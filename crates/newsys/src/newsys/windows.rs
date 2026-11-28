@@ -14,7 +14,6 @@ use tracing::warn;
 
 #[cfg(target_os = "linux")]
 use super::META_REFRESH;
-use super::dos::{ExeKind, exe_kind};
 use super::{META_WIDESCREEN, System, get_ext, walk_dir};
 use crate::backend::Backend;
 #[cfg(target_os = "linux")]
@@ -41,6 +40,7 @@ use crate::wine::{
 #[cfg(target_os = "linux")]
 use crate::wine_sandbox::{self, Sandbox};
 use crate::workfile::WorkFile;
+use release_io::dos::{ExeKind, exe_kind};
 
 #[cfg(target_os = "linux")]
 const CORE_NAME_GAMESCOPE: &str = "gamescope";

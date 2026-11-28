@@ -9,6 +9,7 @@ pub mod c64;
 pub mod cache;
 pub mod cbmconvert;
 pub mod dms;
+pub mod dos;
 pub mod fetch;
 pub mod m3u;
 pub mod release;
