@@ -17,7 +17,7 @@ pub mod crinkler;
 pub mod degas;
 pub mod ffmpeg_emu;
 pub mod health;
-pub mod ilbm;
+pub use ilbm;
 pub mod image_emu;
 pub mod libloader;
 pub mod music_emu;

@@ -1087,5 +1087,5 @@ pub fn load_indexed(path: impl AsRef<Path>) -> Result<IndexedImage> {
 }
 
 #[cfg(test)]
-#[path = "tests/ilbm_tests.rs"]
+#[path = "tests/lib_tests.rs"]
 mod tests;

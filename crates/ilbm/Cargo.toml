@@ -1,0 +1,10 @@
+[package]
+name = "ilbm"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "The Amiga IFF ILBM picture decoder, shared by newsys and minimarc"
+
+[dependencies]
+anyhow.workspace = true
+image.workspace = true

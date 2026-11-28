@@ -59,6 +59,7 @@ built for Android (`docs/ANDROID.md`):
   `retro-ui` (the egui picker and HUD).
 - `minimarc`: the app over those, on winit, wgpu 30 and egui. Its own
   `crates/minimarc/CLAUDE.md` covers the Android work.
+- `ilbm`: the Amiga picture decoder, shared by `newsys` and `minimarc`.
 - `newsys`, `retroarc`, `frameconv`, `rife`, `flash-emu`: desktop only.
 
 Dependencies point one way only. `demarc/src/main.rs` re-exports the moved

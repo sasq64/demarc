@@ -4345,6 +4345,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ilbm"
+version = "1.9.0"
+dependencies = [
+ "anyhow",
+ "image",
+]
+
+[[package]]
 name = "image"
 version = "0.25.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5409,6 +5417,7 @@ dependencies = [
  "cc",
  "dirs",
  "fatfs",
+ "ilbm",
  "image",
  "image-extras",
  "libc",

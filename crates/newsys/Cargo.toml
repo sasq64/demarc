@@ -12,6 +12,8 @@ retro-core = { path = "../retro-core" }
 release-io = { path = "../release-io" }
 # `--check` looks for its library.
 rife = { path = "../rife" }
+# Amiga pictures, shared with minimarc.
+ilbm = { path = "../ilbm" }
 
 anyhow.workspace = true
 dirs.workspace = true
