@@ -1991,7 +1991,7 @@
   and `setprop debug.perf_event_max_sample_rate 100000`. Symbolize against
   `target/amiberry-android/arm64-v8a/libretro/amiberry_libretro.so` (has no
   build id: reinstall first so it matches). Count frames with `screenrecord`
-  + ffmpeg `mpdecimate`; `screencap` is too slow.
+  - ffmpeg `mpdecimate`; `screencap` is too slow.
 
 - Psychedelic (`zoo.6948`) crashed differently on every model (Line-F on the
   A1200, CHK on the A1230, black on the A1240) and changed again with the CLI
@@ -2018,3 +2018,19 @@
   cores build at 28 like amiberry. Bionic's iconv knows only UTF-8/16/32,
   ASCII and Latin-1: ft2's CP850 conversions fail (return NULL) on Android,
   which drops typed text and clipboard pastes into its text boxes.
+
+- A `.txt` on demarc's command line is read as a db file, so a text release
+  can't be tried that way; use another extension. And `.asc` is also a music
+  format (ASC Sound Master) that `MusicSystem` claims, which is why the ASCII
+  system sits ahead of it (it only claims anything in an "ASCII" category).
+
+- `Emulator` calls `Backend::set_cpu_frames` every tick, not only when frame
+  conversion changes, so a backend must act only when the value changes. The
+  GPU text renderer first reset its redraw state there and redrew every frame.
+- A backend's `tracing::warn!` from newsys doesn't show in a headless run's
+  output without `RUST_LOG=newsys=warn,info`, and `eprintln!` doesn't show at all.
+
+- A test that drops a wgpu device right before the process exits crashes at
+  random (double free, SIGSEGV) after passing, because the `gpu-submit` thread
+  is still tearing its queue down. The text renderer's GPU tests leak their
+  emulator to avoid it.

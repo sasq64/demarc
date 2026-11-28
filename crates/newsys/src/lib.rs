@@ -22,9 +22,11 @@ pub mod image_emu;
 pub mod libloader;
 pub mod music_emu;
 pub mod music_vis;
+pub mod gpu;
 pub mod newsys;
 pub mod opts;
 pub mod system_dir;
+pub mod text_renderer;
 pub mod tiff_pal;
 #[cfg(target_os = "windows")]
 pub mod win_runner;
