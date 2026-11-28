@@ -181,3 +181,61 @@ fn a_demozoo_amiga_disk_is_prepared_for_amiberry() {
     assert_eq!(demo.work.get_meta_or("amiberry_jit", ""), "disabled");
     assert!(demo.info.ends_with("Amiga Demo"), "{}", demo.info);
 }
+
+fn demozoo_file(line: &str) -> EmuFile {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("demozoo-amiga.txt");
+    std::fs::write(&db, format!("# Demozoo release database\n{line}\n")).unwrap();
+    read_db(&db).unwrap().1[0].clone()
+}
+
+#[test]
+fn modules_go_to_the_tracker_that_loads_them() {
+    assert_eq!(tracker_core(Path::new("a/Song.MOD")), Some(PROTRACKER_CORE));
+    assert_eq!(tracker_core(Path::new("mod.intro")), Some(PROTRACKER_CORE));
+    assert_eq!(tracker_core(Path::new("tune.xm")), Some(FASTTRACKER_CORE));
+    assert_eq!(tracker_core(Path::new("x.s3m")), Some(FASTTRACKER_CORE));
+    assert_eq!(tracker_core(Path::new("tune.it")), None);
+    assert_eq!(tracker_core(Path::new("model.txt")), None);
+}
+
+#[test]
+fn a_tracked_tune_is_prepared_for_its_tracker() {
+    let dir = tempfile::tempdir().unwrap();
+    let song = dir.path().join("tune.xm");
+    std::fs::write(&song, b"Extended Module: ").unwrap();
+    let mut file = demozoo_file(
+        "id:1\ttitle:Tune\tauthor:A\tcategory:Tracked Music\tdownload:https://x.org/tune.xm",
+    );
+    file.path = FileSource::Path(song);
+    let demo = prepare_with(file, None).unwrap();
+    assert_eq!(demo.platform, Platform::Tracker(FASTTRACKER_CORE));
+    assert_eq!(demo.work.path.file_name().unwrap(), "tune.xm");
+    assert!(demo.picture.is_none());
+    assert!(demo.info.ends_with("\nTracked Music"), "{}", demo.info);
+}
+
+#[test]
+fn amiga_graphics_are_decoded_into_a_picture() {
+    let mut file = demozoo_file(
+        "id:2\ttitle:Pic\tauthor:A\tplatform:Amiga\tcategory:Graphics\tdownload:https://x.org/a.iff",
+    );
+    file.path = FileSource::Path(root("testdata/iffILBM/24.iff"));
+    let demo = prepare_with(file, None).unwrap();
+    assert_eq!(demo.platform, Platform::Picture);
+    let pic = demo.picture.unwrap();
+    assert_eq!(pic.pixels.len(), (pic.width * pic.height) as usize);
+    assert!(pic.width > 0);
+}
+
+#[test]
+fn c64_graphics_and_music_stay_with_vice() {
+    for category in ["Graphics", "Music"] {
+        let file = EmuFile {
+            platforms: vec!["C64"].into(),
+            categories: vec![category].into(),
+            ..Default::default()
+        };
+        assert_eq!(Platform::of(&file), Platform::C64);
+    }
+}

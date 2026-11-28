@@ -22,7 +22,7 @@ use retro_core::backend::{Backend, InputEvent, frame_bytes};
 use retro_core::retro_emu::RetroCoreDirect;
 use retro_core::{dylib_name, find_core};
 
-use crate::load::{Demo, Loaded, Loader, Platform};
+use crate::load::{Demo, Loaded, Loader, Picture, Platform};
 use crate::media::{self, Media};
 use crate::ui::{Button, Ui};
 use database::emu_file::EmuFile;
@@ -298,6 +298,8 @@ struct Gfx {
     /// The border pushed off the screen's short sides.
     zoomed: bool,
     amiga: bool,
+    /// Showing a picture, which zooms to cover the window.
+    picture: bool,
     /// Display aspect the frame is presented at.
     aspect: f32,
     /// Whether `texture` holds a frame of the core that is running.
@@ -463,6 +465,7 @@ impl Gfx {
             bind_group,
             crop,
             zoomed: false,
+            picture: false,
             amiga: false,
             aspect: 0.0,
             has_frame: false,
@@ -574,7 +577,11 @@ impl Gfx {
         let portrait = win.1 > win.0;
         let (mut x, mut y, mut w, mut h) = fit_rect(win, self.aspect);
         let tex = (self.texture.width() as f32, self.texture.height() as f32);
-        if self.zoomed && self.has_frame && self.amiga {
+        if self.zoomed && self.has_frame && self.picture {
+            let scale = (win.0 / w).max(win.1 / h);
+            (w, h) = (w * scale, h * scale);
+            (x, y) = ((win.0 - w) * 0.5, (win.1 - h) * 0.5);
+        } else if self.zoomed && self.has_frame && self.amiga {
             let scale = if portrait {
                 AMIGA_PORTRAIT_ZOOM
             } else {
@@ -1011,6 +1018,8 @@ impl Perf {
 
 pub struct App {
     core: Option<RetroCoreDirect>,
+    /// What is shown in place of a core.
+    picture: Option<Picture>,
     platform: Platform,
     /// The release `core` is running, kept for the temp dir it may sit in.
     work: Option<WorkFile>,
@@ -1069,6 +1078,7 @@ impl App {
         loader.load_db(dbs);
         Self {
             core: None,
+            picture: None,
             platform: Platform::C64,
             work: None,
             startup_keys: Vec::new(),
@@ -1147,6 +1157,7 @@ impl App {
         self.last_key_frame = None;
         self.startup_keys.clear();
         self.core = None;
+        self.picture = None;
         self.work = None;
         self.ui.paused = false;
         self.ui.amiga = false;
@@ -1162,17 +1173,33 @@ impl App {
             work,
             events,
             info,
+            picture,
         } = demo;
         // One core at a time: Android loads it in place, so the old instance
         // has to be gone before the new one starts.
         self.unload();
-        let core = load_core(platform, &work)?;
+        if let Some(picture) = picture {
+            if let Some(gfx) = self.gfx.as_mut() {
+                gfx.zoomed &= gfx.picture;
+            }
+            self.platform = platform;
+            self.picture = Some(picture);
+            self.work = Some(work);
+            self.ui.info(&info);
+            return Ok(());
+        }
+        let mut core = load_core(platform, &work)?;
+        if let Platform::Tracker(_) = platform {
+            // Park the tracker's pointer in the corner, out of the way.
+            Backend::add_mouse_motion(&mut core, 10000.0, 10000.0);
+        }
         self.platform = platform;
         self.ui.amiga = platform == Platform::Amiga;
         if let Some(gfx) = self.gfx.as_mut() {
             let amiga = platform == Platform::Amiga;
-            gfx.zoomed &= gfx.amiga == amiga;
+            gfx.zoomed &= gfx.amiga == amiga && !gfx.picture;
             gfx.amiga = amiga;
+            gfx.picture = false;
         }
         let fps = if core.fps() > 1.0 { core.fps() } else { 50.0 };
         self.frame_time = Duration::from_secs_f64(1.0 / fps);
@@ -1354,7 +1381,7 @@ impl App {
             if gap > start * PINCH || gap * PINCH < start {
                 self.pinch = None;
                 if let Some(gfx) = self.gfx.as_mut() {
-                    gfx.zoomed = gap > start;
+                    gfx.zoomed = if gfx.picture { !gfx.zoomed } else { gap > start };
                 }
             }
         }
@@ -1424,7 +1451,18 @@ impl App {
                     self.gesture = Gesture::Button { id, button, over };
                 }
                 Gesture::Swipe { id, start, began } if began.elapsed() <= SWIPE_TIME => {
-                    if let Some(key) = swipe_key(pos.0 - start.0, pos.1 - start.1) {
+                    let key = swipe_key(pos.0 - start.0, pos.1 - start.1);
+                    if self.picture.is_some() {
+                        let step = match key {
+                            Some(libretro::RETROK_LEFT) => -1,
+                            Some(libretro::RETROK_RIGHT) => 1,
+                            _ => 0,
+                        };
+                        if step != 0 {
+                            self.gesture = Gesture::None;
+                            self.skip(step);
+                        }
+                    } else if let Some(key) = key {
                         self.press(key, true, self.mods());
                         self.gesture = Gesture::Key {
                             id,
@@ -1676,6 +1714,14 @@ impl App {
             self.tap_at = None;
             self.toggle_pause();
         }
+        if let (Some(p), Some(gfx)) = (&self.picture, self.gfx.as_mut())
+            && visible
+            && !gfx.has_frame
+        {
+            gfx.picture = true;
+            gfx.aspect = p.width as f32 / p.height as f32;
+            gfx.upload(p.width, p.height, &p.pixels);
+        }
         if self.core.is_none() || self.ui.paused {
             return;
         }
@@ -1799,7 +1845,7 @@ impl App {
                     if !self.ui.is_open() {
                         self.cancel_touch();
                         self.ui.open();
-                    } else if self.core.is_some() {
+                    } else if self.core.is_some() || self.picture.is_some() {
                         self.ui.close();
                     }
                 }

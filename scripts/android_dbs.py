@@ -24,6 +24,13 @@ AMIGA_CATEGORY = re.compile(
     r"Demo|Intro|\d+[kK] Intro|Cracktro|Invitation|Musicdisk|Diskmag|Slideshow"
 )
 
+MUSIC_CATEGORIES = {"Music", "Tracked Music"}
+# What pt2-clone and ft2-clone load, as minimarc's `tracker_core` names them.
+MODULE = re.compile(
+    r"(?i)(?:.*\.(?:mod|stk|nst|m15|xm|ft|s3m|stm|fst|digi|bem)|(?:mod|stk|xm)\.[^/]+)"
+)
+IFF = re.compile(r"(?i).*\.(?:iff|ilbm|lbm)")
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -89,9 +96,19 @@ def demozoo_amiga(lines):
         fs = fields(line)
         plats = {platforms.get(c) for f in fs if re.fullmatch(r"p\w+", f) for c in f[1:]}
         cats = {categories.get(c) for f in fs if re.fullmatch(r"c\w+", f) for c in f[1:]}
-        if plats & AMIGA_PLATFORMS and any(
-            c and AMIGA_CATEGORY.fullmatch(c) for c in cats
-        ):
+        amiga = bool(plats & AMIGA_PLATFORMS)
+        names = [
+            u.rsplit("/", 1)[-1]
+            for f in fs
+            if f.startswith("download:")
+            for u in f[len("download:") :].split(";")
+        ]
+        if amiga and any(c and AMIGA_CATEGORY.fullmatch(c) for c in cats):
+            yield line
+        elif (amiga or not plats) and cats & MUSIC_CATEGORIES:
+            if names and MODULE.fullmatch(names[0]):
+                yield line
+        elif "Graphics" in cats and (amiga or (not plats and any(map(IFF.fullmatch, names)))):
             yield line
 
 

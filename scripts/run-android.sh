@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build `minimarc` as an Android cdylib, package it into an APK with the VICE and
-# amiberry cores, the csdb database and the fast-load cartridge, install and launch it.
+# Build `minimarc` as an Android cdylib, package it into an APK with the VICE,
+# amiberry and tracker cores, the csdb database and the fast-load cartridge, install and launch it.
 # See docs/ANDROID.md.
 #
 #   scripts/run-android.sh            dev build: se.minnberg.demarc.dev, debug
@@ -68,6 +68,8 @@ done
 # The buildbot has no amiberry for Android; scripts/build-amiberry-android.sh
 # again picks up changes in external/amiberry.
 [[ -f "$JNILIBS/libamiberry_libretro.so" ]] || ABI=$ABI scripts/build-amiberry-android.sh
+[[ -f "$JNILIBS/libpt2clone_libretro.so" && -f "$JNILIBS/libft2clone_libretro.so" ]] \
+    || ABI=$ABI scripts/build-trackers-android.sh
 
 mkdir -p "$ASSETS"
 rm -f "$ASSETS/csdb.txt.gz"

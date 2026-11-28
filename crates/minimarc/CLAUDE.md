@@ -32,6 +32,7 @@ crates/database                 db parsing, EmuFile; used with default-features 
 android/                        Gradle project: MiniActivity (NativeActivity + immersive mode)
 scripts/run-android.sh          the whole build-install-launch loop
 scripts/build-amiberry-android.sh  amiberry core for the APK (~4 min from clean)
+scripts/build-trackers-android.sh  pt2clone and ft2clone cores for the APK
 ```
 
 `retro-ui`, `navigator`, `release-io` and `database` are shared with demarc: a
@@ -147,6 +148,12 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   a `<queries>` entry in the manifest); without it an Amiga pick is an error.
   `amiga.zip` (`ami13`, `amihdd`, `amiga/WHDBoot`, `amiga/floppy_sounds`) is unpacked over the data
   dir on every start. Pinch zoom is C64 only.
+- Music and Graphics that are not C64 (`Platform::of`) are modules and
+  pictures: a module plays in pt2clone or ft2clone by its type
+  (`tracker_core`), a picture (IFF via the `ilbm` crate, else `image`) is
+  shown without a core (`App::picture`), where a sideways swipe is prev/next and any pinch toggles fit and
+  cover. `android_dbs.py` keeps only music whose
+  download is such a module, and Amiga graphics or bare IFF files.
 - The `[csdb.<id>]` and `[zoo.<id>]` entries of `overrides.toml` (an APK asset on Android, the
   system dir elsewhere) are applied in `load.rs`: download, meta, patches,
   boot file and key events. Other sections are skipped unparsed.

@@ -2,7 +2,7 @@
 //! downloading and unpacking a release — on threads of their own.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -27,11 +27,26 @@ pub enum Loaded {
 pub enum Platform {
     C64,
     Amiga,
+    /// A picture, shown without a core.
+    Picture,
+    /// A module, played by the tracker core named.
+    Tracker(&'static str),
 }
+
+const PROTRACKER_CORE: &str = "pt2clone";
+const FASTTRACKER_CORE: &str = "ft2clone";
 
 impl Platform {
     fn of(file: &EmuFile) -> Self {
-        if amiga_platform(file).is_some() {
+        let is = |cats: &[&str]| file.categories.iter().any(|c| cats.contains(c));
+        if file.platforms.contains(&"C64") {
+            Platform::C64
+        } else if is(&["Music", "Tracked Music"]) {
+            // Settled once the module is unpacked, see `unpack_for`.
+            Platform::Tracker(PROTRACKER_CORE)
+        } else if is(&["Graphics"]) {
+            Platform::Picture
+        } else if amiga_platform(file).is_some() {
             Platform::Amiga
         } else {
             Platform::C64
@@ -40,17 +55,105 @@ impl Platform {
 
     pub fn core(self) -> &'static str {
         match self {
-            Platform::C64 => "vice_x64sc",
+            Platform::C64 | Platform::Picture => "vice_x64sc",
             Platform::Amiga => amiga::CORE_NAME_AMIBERRY,
+            Platform::Tracker(core) => core,
         }
     }
 
     pub fn system_dir(self) -> PathBuf {
         match self {
-            Platform::C64 => retro_core::system_dir().to_owned(),
             Platform::Amiga => amiga::amiga_system_dir(),
+            _ => retro_core::system_dir().to_owned(),
         }
     }
+}
+
+/// The tracker core that loads `path`, by its type at either end of the name.
+fn tracker_core(path: &Path) -> Option<&'static str> {
+    let name = path.file_name()?.to_str()?.to_lowercase();
+    let named = |exts: &[&str]| {
+        exts.iter()
+            .any(|e| name.ends_with(&format!(".{e}")) || name.starts_with(&format!("{e}.")))
+    };
+    if named(&["mod", "stk", "nst", "m15"]) {
+        Some(PROTRACKER_CORE)
+    } else if named(&["xm", "ft", "s3m", "stm", "fst", "digi", "bem"]) {
+        Some(FASTTRACKER_CORE)
+    } else {
+        None
+    }
+}
+
+/// How good a picture `path` looks to be, lower is better: an IFF first, a
+/// jpeg last, as it is most often a photo of the screen.
+fn picture_rank(path: &Path) -> Option<u8> {
+    let ext = path.extension()?.to_str()?.to_lowercase();
+    match ext.as_str() {
+        "iff" | "ilbm" | "lbm" => Some(0),
+        "png" | "bmp" | "gif" | "tga" | "tif" | "tiff" => Some(1),
+        "jpg" | "jpeg" => Some(2),
+        _ => {
+            let head = release_io::utils::read_header(path, 12).ok()?;
+            (head.len() == 12 && &head[..4] == b"FORM" && &head[8..] == b"ILBM").then_some(0)
+        }
+    }
+}
+
+/// The files under `path`, or `path` itself, shallowest first.
+fn files_in(path: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    let mut dirs = vec![path.to_owned()];
+    while !dirs.is_empty() {
+        let mut next = vec![];
+        for dir in dirs {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                if dir.is_file() {
+                    out.push(dir);
+                }
+                continue;
+            };
+            let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+            entries.sort();
+            for entry in entries {
+                if entry.is_dir() {
+                    next.push(entry);
+                } else {
+                    out.push(entry);
+                }
+            }
+        }
+        dirs = next;
+    }
+    out
+}
+
+/// A picture as RGBA pixels.
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u32>,
+}
+
+fn decode_picture(path: &Path) -> Result<Picture> {
+    let bytes = std::fs::read(path)?;
+    let img = match ilbm::load_from_memory(&bytes) {
+        Ok(img) => img,
+        Err(_) => image::load_from_memory(&bytes)
+            .with_context(|| format!("Could not decode {}", path.display()))?
+            .into_rgba8(),
+    };
+    let (width, height) = img.dimensions();
+    let pixels = img
+        .into_raw()
+        .chunks_exact(4)
+        .map(|px| u32::from_ne_bytes([px[0], px[1], px[2], 255]))
+        .collect();
+    Ok(Picture {
+        width,
+        height,
+        pixels,
+    })
 }
 
 /// "Amiga" or "Amiga AGA", when that is what `file` is for.
@@ -68,6 +171,7 @@ pub struct Demo {
     pub events: Vec<(u32, InputEvent)>,
     /// Title, author and format, a line each; empty for a release without a title.
     pub info: String,
+    pub picture: Option<Picture>,
 }
 
 /// The Kickstart versions an Amiga release could not start without.
@@ -184,7 +288,7 @@ fn prepare_with(mut file: EmuFile, over: Option<&Override>) -> Result<Demo> {
     } else if let Some(name) = over.and_then(|o| o.download) {
         file.path.pick_download(name);
     }
-    let platform = Platform::of(&file);
+    let mut platform = Platform::of(&file);
     if platform == Platform::Amiga {
         check_kickstarts()?;
     }
@@ -193,7 +297,10 @@ fn prepare_with(mut file: EmuFile, over: Option<&Override>) -> Result<Demo> {
         let mut attempt = source.clone();
         let (path, used) = attempt.resolve_with_progress(&|_, _| {})?;
         let err = match unpack_for(platform, path, &meta, over) {
-            Ok(work) => break work,
+            Ok((work, found)) => {
+                platform = found;
+                break work;
+            }
             Err(e) => e,
         };
         // Try the release's other downloads before giving up.
@@ -222,11 +329,16 @@ fn prepare_with(mut file: EmuFile, over: Option<&Override>) -> Result<Demo> {
         }
     }
     let info = info_text(&file);
+    let picture = match platform {
+        Platform::Picture => Some(decode_picture(&work.path)?),
+        _ => None,
+    };
     Ok(Demo {
         platform,
         work,
         events,
         info,
+        picture,
     })
 }
 
@@ -248,7 +360,7 @@ fn unpack_for(
     path: &std::path::Path,
     meta: &HashMap<String, String>,
     over: Option<&Override>,
-) -> Result<WorkFile> {
+) -> Result<(WorkFile, Platform)> {
     let mut work = release_io::unpack_release(path, meta)
         .with_context(|| format!("Could not unpack {}", path.display()))?;
     if let Some(over) = over {
@@ -265,8 +377,28 @@ fn unpack_for(
                 bail!("Nothing in this release runs on an Amiga");
             }
         }
+        Platform::Picture => {
+            let Some(found) = files_in(&work.path)
+                .into_iter()
+                .filter_map(|p| Some((picture_rank(&p)?, p)))
+                .min_by_key(|(rank, _)| *rank)
+            else {
+                bail!("No picture in this release");
+            };
+            work.path = found.1;
+        }
+        Platform::Tracker(_) => {
+            let Some((core, path)) = files_in(&work.path)
+                .into_iter()
+                .find_map(|p| Some((tracker_core(&p)?, p)))
+            else {
+                bail!("No ProTracker or Fasttracker module in this release");
+            };
+            work.path = path;
+            return Ok((work, Platform::Tracker(core)));
+        }
     }
-    Ok(work)
+    Ok((work, platform))
 }
 
 fn info_text(file: &EmuFile) -> String {
@@ -285,9 +417,10 @@ fn info_text(file: &EmuFile) -> String {
     };
     let platform = match Platform::of(file) {
         Platform::C64 => "C64",
-        Platform::Amiga => amiga_platform(file).unwrap_or("Amiga"),
+        _ => amiga_platform(file).unwrap_or(""),
     };
-    format!("\"{title}\"\n{group}{year}\n{platform} {category}")
+    let format = format!("{platform} {category}");
+    format!("\"{title}\"\n{group}{year}\n{}", format.trim())
         .trim_end()
         .to_owned()
 }

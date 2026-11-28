@@ -2013,3 +2013,8 @@
   Check what the release contains before choosing the path. The `ami13`
   `MakeDir` takes one directory per call; given several it fails with return
   code 20 and stops the sequence.
+
+- ft2-clone calls iconv, which bionic only has from API 28, so the tracker
+  cores build at 28 like amiberry. Bionic's iconv knows only UTF-8/16/32,
+  ASCII and Latin-1: ft2's CP850 conversions fail (return NULL) on Android,
+  which drops typed text and clipboard pastes into its text boxes.

@@ -5114,6 +5114,8 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "egui-winit",
+ "ilbm",
+ "image",
  "indexmap",
  "jni 0.21.1",
  "navigator",
