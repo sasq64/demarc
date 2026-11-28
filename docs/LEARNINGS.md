@@ -1,5 +1,15 @@
 # Learnings
 
+- dosbox-pure's `cycles = max`/`auto` never slowed down on the phone, with the
+  emulation thread at 60% and the audio dry: `retro-core` answered
+  `GET_THROTTLE_STATE` with rate 1.0, which the core takes as ~35 frame times
+  to spend per frame. The rate is now the core's fps, on Android only, as
+  desktop overrides were tuned with the other.
+
+- Two dbs cut from demozoo.txt are both named "Demozoo" (`db_name`), and the
+  name keys the navigator, overrides and favorites, so one of them vanishes.
+  Everything minimarc takes from Demozoo goes in one file.
+
 - A Bluetooth headset does not send play-pause to a MediaSession: it sends
   `MEDIA_PAUSE` or `MEDIA_PLAY` according to the session's `PlaybackState`,
   and does the double tap itself (`MEDIA_NEXT`). minimarc's session always

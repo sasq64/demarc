@@ -2,7 +2,7 @@
 """Cut the csdb and demozoo dbs down to what minimarc shows, for the APK.
 
     android_dbs.py csdb IN OUT
-    android_dbs.py demozoo-amiga IN OUT
+    android_dbs.py demozoo IN OUT
 
 csdb's download urls are shortened to the one-letter link classes of `LINK_BASES` in
 crates/release-io/src/fetch.rs; `LINKS` here must match it.
@@ -23,6 +23,13 @@ AMIGA_PLATFORMS = {"Amiga", "Amiga AGA"}
 AMIGA_CATEGORY = re.compile(
     r"Demo|Intro|\d+[kK] Intro|Cracktro|Invitation|Musicdisk|Diskmag|Slideshow"
 )
+
+DOS_PLATFORM = "MS-Dos"
+DOS_CATEGORY = re.compile(
+    r"Demo|Intro|\d+[bBkK] [Ii]ntro|Cracktro|Invitation|Musicdisk|Diskmag|Slideshow"
+)
+# What an entry keeps of its platforms.
+PLATFORMS = AMIGA_PLATFORMS | {DOS_PLATFORM, "C64"}
 
 MUSIC_CATEGORIES = {"Music", "Tracked Music"}
 # What pt2-clone and ft2-clone load, as minimarc's `tracker_core` names them.
@@ -81,7 +88,15 @@ def csdb(lines):
             yield line
 
 
-def demozoo_amiga(lines):
+def keep_platforms(line, codes):
+    """`line` with only the platforms in `codes`, so the rest are not listed."""
+    return "\t".join(
+        "p" + "".join(c for c in f[1:] if c in codes) if re.fullmatch(r"p\w+", f) else f
+        for f in line.split("\t")
+    )
+
+
+def demozoo(lines):
     platforms, categories = {}, {}
     for line in lines:
         if line.startswith("#"):
@@ -97,6 +112,8 @@ def demozoo_amiga(lines):
         plats = {platforms.get(c) for f in fs if re.fullmatch(r"p\w+", f) for c in f[1:]}
         cats = {categories.get(c) for f in fs if re.fullmatch(r"c\w+", f) for c in f[1:]}
         amiga = bool(plats & AMIGA_PLATFORMS)
+        dos = DOS_PLATFORM in plats
+        line = keep_platforms(line, {c for c, name in platforms.items() if name in PLATFORMS})
         names = [
             u.rsplit("/", 1)[-1]
             for f in fs
@@ -104,6 +121,8 @@ def demozoo_amiga(lines):
             for u in f[len("download:") :].split(";")
         ]
         if amiga and any(c and AMIGA_CATEGORY.fullmatch(c) for c in cats):
+            yield line
+        elif dos and any(c and DOS_CATEGORY.fullmatch(c) for c in cats):
             yield line
         elif (amiga or not plats) and cats & MUSIC_CATEGORIES:
             if names and MODULE.fullmatch(names[0]):
@@ -119,8 +138,8 @@ def main():
     out = []
     if kind == "csdb":
         out = csdb(lines)
-    elif kind == "demozoo-amiga":
-        out = list(demozoo_amiga(lines))
+    elif kind == "demozoo":
+        out = list(demozoo(lines))
         header = sum(1 for l in out if l.startswith("#"))
         out.insert(header, "# release_url:https://demozoo.org/productions/{id}/ release_css:demozoo.css\n")
     else:

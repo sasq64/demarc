@@ -12,9 +12,9 @@ use database::emu_file::{DemoId, EmuFile, FileSource, GameInfo, Override, UrlLis
 use database::files::{DbFilter, collect_db};
 use database::overrides;
 use regex::Regex;
-use release_io::amiga;
 use release_io::release_override::apply_override_meta;
 use release_io::workfile::WorkFile;
+use release_io::{amiga, dos};
 use retro_core::backend::InputEvent;
 
 pub enum Loaded {
@@ -27,12 +27,15 @@ pub enum Loaded {
 pub enum Platform {
     C64,
     Amiga,
+    Dos,
     /// A picture, shown without a core.
     Picture,
     /// A module, played by the tracker core named.
     Tracker(&'static str),
 }
 
+const DOS_PLATFORM: &str = "MS-Dos";
+const ADAPTIVE_CYCLES: u32 = 50_000;
 const PROTRACKER_CORE: &str = "pt2clone";
 const FASTTRACKER_CORE: &str = "ft2clone";
 
@@ -48,6 +51,8 @@ impl Platform {
             Platform::Picture
         } else if amiga_platform(file).is_some() {
             Platform::Amiga
+        } else if file.platforms.contains(&DOS_PLATFORM) {
+            Platform::Dos
         } else {
             Platform::C64
         }
@@ -57,6 +62,7 @@ impl Platform {
         match self {
             Platform::C64 | Platform::Picture => "vice_x64sc",
             Platform::Amiga => amiga::CORE_NAME_AMIBERRY,
+            Platform::Dos => dos::CORE_NAME_DOSBOX,
             Platform::Tracker(core) => core,
         }
     }
@@ -64,6 +70,8 @@ impl Platform {
     pub fn system_dir(self) -> PathBuf {
         match self {
             Platform::Amiga => amiga::amiga_system_dir(),
+            // dosbox-pure searches all of it for sound fonts and ROMs.
+            Platform::Dos => retro_core::system_dir().join("dos"),
             _ => retro_core::system_dir().to_owned(),
         }
     }
@@ -321,12 +329,18 @@ fn prepare_with(mut file: EmuFile, over: Option<&Override>) -> Result<Demo> {
         events.extend_from_slice(&over.events);
     }
     events.extend(release_io::c64::boot_events(&work));
-    if platform == Platform::Amiga {
-        for (key, val) in amiga::default_meta() {
-            if !work.has_meta(key) {
-                work.set_meta(key, val);
-            }
+    let defaults = match platform {
+        Platform::Amiga => amiga::default_meta(),
+        Platform::Dos => dos::default_meta(),
+        _ => HashMap::new(),
+    };
+    for (key, val) in defaults {
+        if !work.has_meta(key) {
+            work.set_meta(key, val);
         }
+    }
+    if platform == Platform::Dos {
+        cap_cycles(&mut work);
     }
     let info = info_text(&file);
     let picture = match platform {
@@ -340,6 +354,16 @@ fn prepare_with(mut file: EmuFile, over: Option<&Override>) -> Result<Demo> {
         info,
         picture,
     })
+}
+
+/// Make a fixed speed a phone may not reach the limit of an adaptive one.
+/// Slower ones are left exact, as what they are for is timing.
+fn cap_cycles(work: &mut WorkFile) {
+    let cycles = work.get_meta_or("dosbox_pure_cycles", "");
+    if cycles.parse().is_ok_and(|n: u32| n >= ADAPTIVE_CYCLES) {
+        work.set_meta("dosbox_pure_cycles", "max");
+        work.set_meta("dosbox_pure_cycles_max", cycles);
+    }
 }
 
 fn check_kickstarts() -> Result<()> {
@@ -375,6 +399,11 @@ fn unpack_for(
         Platform::Amiga => {
             if !amiga::prepare(&mut work, &amiga::AmigaOpts::default())? {
                 bail!("Nothing in this release runs on an Amiga");
+            }
+        }
+        Platform::Dos => {
+            if !dos::prepare(&mut work, dos::Accept::Programs)? {
+                bail!("Nothing in this release runs in DOS");
             }
         }
         Platform::Picture => {
@@ -417,6 +446,7 @@ fn info_text(file: &EmuFile) -> String {
     };
     let platform = match Platform::of(file) {
         Platform::C64 => "C64",
+        Platform::Dos => "MS-DOS",
         _ => amiga_platform(file).unwrap_or(""),
     };
     let format = format!("{platform} {category}");

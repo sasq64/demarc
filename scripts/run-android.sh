@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build `minimarc` as an Android cdylib, package it into an APK with the VICE,
-# amiberry and tracker cores, the csdb database and the fast-load cartridge, install and launch it.
+# amiberry, dosbox-pure and tracker cores, the csdb database and the fast-load cartridge, install and launch it.
 # See docs/ANDROID.md.
 #
 #   scripts/run-android.sh            dev build: se.minnberg.demarc.dev, debug
@@ -70,10 +70,11 @@ done
 [[ -f "$JNILIBS/libamiberry_libretro.so" ]] || ABI=$ABI scripts/build-amiberry-android.sh
 [[ -f "$JNILIBS/libpt2clone_libretro.so" && -f "$JNILIBS/libft2clone_libretro.so" ]] \
     || ABI=$ABI scripts/build-trackers-android.sh
+[[ -f "$JNILIBS/libdosbox_pure_libretro.so" ]] || ABI=$ABI scripts/build-dosbox-android.sh
 
 mkdir -p "$ASSETS"
 rm -f "$ASSETS/csdb.txt.gz"
-cp -u system/vice/C64/*.crt system/web/*.css "$ASSETS/"
+cp -u system/vice/C64/*.crt system/web/*.css system/dos/dos4gw.exe "$ASSETS/"
 # The csdb and demozoo entries, each with the comment lines right above it.
 awk '
     /^\[[a-z]+\.[0-9]+\]$/ { keep = /^\[(csdb|zoo)\./; if (keep) printf "%s", pend; pend = "" }
@@ -82,9 +83,11 @@ awk '
     { pend = "" }
 ' system/overrides.toml > "$ASSETS/overrides.toml"
 
-# The csdb releases and Amiga demos worth watching.
+# The csdb releases, and Amiga and DOS demos worth watching.
 scripts/android_dbs.py csdb demodb/csdb.txt "$ASSETS/csdb.txt"
-scripts/android_dbs.py demozoo-amiga demodb/demozoo.txt "$ASSETS/demozoo-amiga.txt"
+scripts/android_dbs.py demozoo demodb/demozoo.txt "$ASSETS/demozoo-mini.txt"
+# Its name before the DOS demos; gradle packages everything in assets.
+rm -f "$ASSETS/demozoo-amiga.txt"
 # The drives amiberry boots a release from, and WHDLoad.
 rm -f "$ASSETS/amiga.zip"
 (cd system && zip -qr "../$ASSETS/amiga.zip" ami13 amihdd amiga/WHDBoot amiga/floppy_sounds)

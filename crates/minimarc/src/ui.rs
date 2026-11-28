@@ -59,6 +59,11 @@ const AMIGA_ROWS: [&[Button]; 2] = {
     ]
 };
 
+const DOS_ROWS: [&[Button]; 2] = {
+    use Button::*;
+    [&[Esc, Tab, F1, F3, Space, Return, Keyboard, Csdb], ROWS[1]]
+};
+
 const BACK_COLOR: egui::Color32 = egui::Color32::from_rgb(0xff, 0xb8, 0x6c);
 const WEB_COLOR: egui::Color32 = egui::Color32::from_rgb(0xa0, 0x80, 0xfc);
 
@@ -139,6 +144,7 @@ pub struct Ui {
     pub paused: bool,
     /// An Amiga is running: the key bar has the mouse buttons.
     pub amiga: bool,
+    pub dos: bool,
     /// The picker's shuffle button was clicked; see [`Ui::shuffle`].
     pub shuffle_requested: bool,
     info_text: String,
@@ -171,6 +177,7 @@ impl Ui {
             key_rects: Vec::new(),
             paused: false,
             amiga: false,
+            dos: false,
             shuffle_requested: false,
             info_text: String::new(),
             info_shown: false,
@@ -364,7 +371,11 @@ impl Ui {
             None => area.anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -gap)),
         };
         area.show(ctx, |ui| {
-            let rows = if self.amiga { AMIGA_ROWS } else { ROWS };
+            let rows = match () {
+                _ if self.amiga => AMIGA_ROWS,
+                _ if self.dos => DOS_ROWS,
+                _ => ROWS,
+            };
             for row in rows {
                 let width = ctx.content_rect().width() / row.len() as f32 - gap;
                 let size = egui::vec2(width, KEY_SIZE * 2.0);

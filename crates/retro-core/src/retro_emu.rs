@@ -701,7 +701,13 @@ impl RetroCoreDirect {
                 RETRO_ENVIRONMENT_SET_ROTATION => {}
                 RETRO_ENVIRONMENT_GET_THROTTLE_STATE => {
                     let state = data as *mut retro_throttle_state;
-                    (*state).rate = 1.0;
+                    // dosbox-pure adapts its speed to it; desktop overrides
+                    // are tuned for what it makes of 1.0.
+                    (*state).rate = if cfg!(target_os = "android") && self.state.fps > 1.0 {
+                        self.state.fps as f32
+                    } else {
+                        1.0
+                    };
                     (*state).mode = if self.skip_frames > 0 {
                         RETRO_THROTTLE_FAST_FORWARD
                     } else {

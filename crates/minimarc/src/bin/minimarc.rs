@@ -15,7 +15,7 @@ fn main() -> Result<()> {
     let dbs = {
         let args: Vec<_> = std::env::args_os().skip(1).map(Into::into).collect();
         if args.is_empty() {
-            vec!["demodb/csdb.txt".into(), "demodb/demozoo-amiga.txt".into()]
+            vec!["demodb/csdb.txt".into(), "demodb/demozoo-mini.txt".into()]
         } else {
             args
         }

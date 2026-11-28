@@ -297,7 +297,8 @@ struct Gfx {
     crop: wgpu::Buffer,
     /// The border pushed off the screen's short sides.
     zoomed: bool,
-    amiga: bool,
+    /// Zoom enlarges the frame rather than cropping a C64's border.
+    plain_zoom: bool,
     /// Showing a picture, which zooms to cover the window.
     picture: bool,
     /// Display aspect the frame is presented at.
@@ -466,7 +467,7 @@ impl Gfx {
             crop,
             zoomed: false,
             picture: false,
-            amiga: false,
+            plain_zoom: false,
             aspect: 0.0,
             has_frame: false,
             egui_state,
@@ -581,7 +582,7 @@ impl Gfx {
             let scale = (win.0 / w).max(win.1 / h);
             (w, h) = (w * scale, h * scale);
             (x, y) = ((win.0 - w) * 0.5, (win.1 - h) * 0.5);
-        } else if self.zoomed && self.has_frame && self.amiga {
+        } else if self.zoomed && self.has_frame && self.plain_zoom {
             let scale = if portrait {
                 AMIGA_PORTRAIT_ZOOM
             } else {
@@ -1161,6 +1162,7 @@ impl App {
         self.work = None;
         self.ui.paused = false;
         self.ui.amiga = false;
+        self.ui.dos = false;
         if let Some(gfx) = self.gfx.as_mut() {
             gfx.has_frame = false;
         }
@@ -1195,10 +1197,11 @@ impl App {
         }
         self.platform = platform;
         self.ui.amiga = platform == Platform::Amiga;
+        self.ui.dos = platform == Platform::Dos;
         if let Some(gfx) = self.gfx.as_mut() {
-            let amiga = platform == Platform::Amiga;
-            gfx.zoomed &= gfx.amiga == amiga && !gfx.picture;
-            gfx.amiga = amiga;
+            let plain_zoom = matches!(platform, Platform::Amiga | Platform::Dos);
+            gfx.zoomed &= gfx.plain_zoom == plain_zoom && !gfx.picture;
+            gfx.plain_zoom = plain_zoom;
             gfx.picture = false;
         }
         let fps = if core.fps() > 1.0 { core.fps() } else { 50.0 };
@@ -1258,8 +1261,12 @@ impl App {
         if code == KeyCode::ShiftRight {
             return Some((libretro::RETROK_LCTRL, None));
         }
+        let char_key = match self.platform {
+            Platform::Dos => release_io::dos::char_key,
+            _ => release_io::c64::char_key,
+        };
         if !self.ctrl
-            && let Some((key, shifted)) = text.and_then(release_io::c64::char_key)
+            && let Some((key, shifted)) = text.and_then(char_key)
         {
             return Some((key, Some(shifted)));
         }
@@ -1803,6 +1810,10 @@ impl App {
         let Some(core) = self.core.as_mut() else {
             return false;
         };
+        // A DOS program changes it with the video mode.
+        if self.platform == Platform::Dos && core.fps() > 1.0 {
+            self.frame_time = Duration::from_secs_f64(1.0 / core.fps());
+        }
         let rate = core.sample_rate() as f32;
         let audio = &mut self.audio;
         let warp = self.gesture.warp();
@@ -2087,9 +2098,9 @@ fn kickstart_message(missing: &[&str]) -> String {
 #[cfg(any(target_os = "android", target_os = "ios"))]
 const DB_ASSET: &str = "csdb.txt";
 
-/// Built by `scripts/run-android.sh` out of demozoo.txt.
+/// The Amiga and DOS releases, built by `scripts/run-android.sh` out of demozoo.txt.
 #[cfg(any(target_os = "android", target_os = "ios"))]
-const AMIGA_DB: &str = "demozoo-amiga.txt";
+const DEMOZOO_DB: &str = "demozoo-mini.txt";
 
 /// The drive skeletons and WHDLoad, unpacked into the system dir.
 #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -2115,27 +2126,26 @@ fn install_assets<'a>(
     Ok(())
 }
 
-/// The Amiga db and drive skeletons out of the APK, and the Kickstarts out of
+#[cfg(target_os = "android")]
+fn read_asset(app: &winit::platform::android::activity::AndroidApp, name: &str) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let mut asset = app
+        .asset_manager()
+        .open(&std::ffi::CString::new(name)?)
+        .ok_or_else(|| anyhow!("no asset {name} in the APK"))?;
+    let mut bytes = Vec::new();
+    asset.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// The drive skeletons out of the APK, and the Kickstarts out of
 /// Amiga Forever when it is installed.
 #[cfg(target_os = "android")]
 fn install_amiga(
     app: &winit::platform::android::activity::AndroidApp,
     data: &std::path::Path,
 ) -> Result<()> {
-    install_assets(
-        data,
-        [(AMIGA_DB, AMIGA_DB), (AMIGA_ZIP, AMIGA_ZIP)],
-        |name| {
-            use std::io::Read;
-            let mut asset = app
-                .asset_manager()
-                .open(&std::ffi::CString::new(name)?)
-                .ok_or_else(|| anyhow!("no asset {name} in the APK"))?;
-            let mut bytes = Vec::new();
-            asset.read_to_end(&mut bytes)?;
-            Ok(bytes)
-        },
-    )?;
+    install_assets(data, [(AMIGA_ZIP, AMIGA_ZIP)], |name| read_asset(app, name))?;
     crate::amiga::unpack_zip(&data.join(AMIGA_ZIP), data)?;
     if let Some(dir) = app.external_data_path() {
         let dir = dir.join("kickstarts");
@@ -2188,16 +2198,12 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
         }
         release_io::set_cache_dir(data.join("cache"));
         retro_core::set_system_dir(data.clone());
-        install_assets(&data, ASSETS, |name| {
-            use std::io::Read;
-            let mut asset = app
-                .asset_manager()
-                .open(&std::ffi::CString::new(name)?)
-                .ok_or_else(|| anyhow!("no asset {name} in the APK"))?;
-            let mut bytes = Vec::new();
-            asset.read_to_end(&mut bytes)?;
-            Ok(bytes)
-        })?;
+        install_assets(&data, ASSETS, |name| read_asset(&app, name))?;
+        install_assets(
+            &data,
+            [(DEMOZOO_DB, DEMOZOO_DB), ("dos4gw.exe", "dos/dos4gw.exe")],
+            |name| read_asset(&app, name),
+        )?;
         if let Err(e) = install_amiga(&app, &data) {
             tracing::warn!("No Amiga: {e:#}");
         }
@@ -2210,7 +2216,7 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
         let event_loop = EventLoop::builder().with_android_app(app).build()?;
         event_loop.run_app(&mut App::new(vec![
             data.join(DB_ASSET),
-            data.join(AMIGA_DB),
+            data.join(DEMOZOO_DB),
         ]))?;
         Ok(())
     };
@@ -2247,7 +2253,7 @@ pub fn ios_setup() -> Result<Vec<std::path::PathBuf>> {
         std::fs::read(bundle.join(name)).with_context(|| format!("no {name} in the app bundle"))
     })?;
     play_audio();
-    Ok(vec![bundle.join(DB_ASSET), bundle.join(AMIGA_DB)])
+    Ok(vec![bundle.join(DB_ASSET), bundle.join(DEMOZOO_DB)])
 }
 
 /// The default audio session is muted by the silent switch and stops in the

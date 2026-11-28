@@ -116,7 +116,7 @@ fn csdb_root_lists_its_views() {
 }
 
 #[test]
-fn phone_demozoo_root_has_no_platforms_or_awards() {
+fn phone_demozoo_root_has_no_awards() {
     let dbs: IndexMap<String, &'static [EmuFile]> = [(
         "Demozoo".to_string(),
         db("id:1\ttitle:A\tcategory:Demo\tdownload:http://x/a.zip\n"),
@@ -128,7 +128,7 @@ fn phone_demozoo_root_has_no_platforms_or_awards() {
     navigator.goto("Demozoo");
     assert_eq!(
         navigator.get_showing(),
-        vec!["All", "Parties", "Categories", "Authors"]
+        vec!["All", "Parties", "Platforms", "Categories", "Authors"]
     );
 }
 

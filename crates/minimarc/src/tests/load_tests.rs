@@ -239,3 +239,37 @@ fn c64_graphics_and_music_stay_with_vice() {
         assert_eq!(Platform::of(&file), Platform::C64);
     }
 }
+
+#[test]
+fn a_dos_program_is_prepared_for_dosbox() {
+    let dir = tempfile::tempdir().unwrap();
+    let release = dir.path().join("trip");
+    std::fs::create_dir(&release).unwrap();
+    let mut exe = vec![0u8; 0x80];
+    exe[..2].copy_from_slice(b"MZ");
+    std::fs::write(release.join("TRIP.EXE"), &exe).unwrap();
+    let mut file = demozoo_file(
+        "id:3\ttitle:Trip\tauthor:A\tplatform:MS-Dos\tcategory:Demo\tdownload:https://x.org/a.zip",
+    );
+    file.path = FileSource::Path(release);
+    let demo = prepare_with(file, None).unwrap();
+    assert_eq!(demo.platform, Platform::Dos);
+    assert_eq!(demo.platform.core(), "dosbox_pure");
+    assert!(demo.work.path.ends_with("TRIP.EXE"), "{:?}", demo.work.path);
+    assert_eq!(demo.work.get_meta_or("dosbox_pure_gus", ""), "true");
+    assert_eq!(demo.work.get_meta_or("dosbox_pure_cycles", ""), "max");
+    assert_eq!(
+        demo.work.get_meta_or("dosbox_pure_cycles_max", ""),
+        "200000"
+    );
+    assert!(demo.info.ends_with("MS-DOS Demo"), "{}", demo.info);
+}
+
+#[test]
+fn a_slow_fixed_dos_speed_is_kept() {
+    let mut work = WorkFile::new("demo.exe");
+    work.set_meta("dosbox_pure_cycles", "14000");
+    cap_cycles(&mut work);
+    assert_eq!(work.get_meta_or("dosbox_pure_cycles", ""), "14000");
+    assert!(!work.has_meta("dosbox_pure_cycles_max"));
+}

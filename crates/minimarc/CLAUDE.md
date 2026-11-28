@@ -1,9 +1,9 @@
 # minimarc — the Android app
 
-A stripped-down demarc for browsing and watching C64 and Amiga demos on a
-phone: it reads `csdb.txt` and `demozoo-amiga.txt`, shows demarc's picker over
-the navigator tree, downloads the picked release and runs it in the VICE
-or amiberry libretro core. No Bevy, themes, slangp shaders,
+A stripped-down demarc for browsing and watching C64, Amiga and MS-DOS demos on a
+phone: it reads `csdb.txt` and `demozoo-mini.txt`, shows demarc's picker over
+the navigator tree, downloads the picked release and runs it in the VICE,
+amiberry or dosbox-pure libretro core. No Bevy, themes, slangp shaders,
 grid or cross-fade. The same crate runs on the desktop.
 
 The repo-root `CLAUDE.md` applies here too (read `docs/LEARNINGS.md` first,
@@ -22,17 +22,18 @@ crates/minimarc/src/crt.wgsl    minimarc's own cut-down lottes: one fragment ent
 crates/minimarc/src/web.rs      the release page: JNI call to MiniActivity.openWeb, its Open button
 crates/minimarc/src/ui.rs       Ui: picker + HUD + Navigator; draw() returns the picked EmuFile
 crates/minimarc/src/load.rs     Loader threads: db parse (CATEGORIES filter), download + unpack,
-                                overrides.toml; `Platform` (C64 or Amiga) picks prepare and core
+                                overrides.toml; `Platform` picks prepare and core
 crates/minimarc/src/amiga.rs    Kickstarts out of Amiga Forever Essentials' APK, amiga.zip
 crates/retro-core/src/audio.rs  AudioSink (cpal, resampler, drift control), shared with demarc
 crates/navigator                the tree of lists, shared with demarc (src/navigator.rs wraps it)
 crates/retro-ui                 the egui picker/HUD, shared with demarc
-crates/release-io               fetch, cache, unpack, WorkFile, c64::prepare, amiga::prepare
+crates/release-io               fetch, cache, unpack, WorkFile, c64, amiga and dos `prepare`
 crates/database                 db parsing, EmuFile; used with default-features = false
 android/                        Gradle project: MiniActivity (NativeActivity + immersive mode)
 scripts/run-android.sh          the whole build-install-launch loop
 scripts/build-amiberry-android.sh  amiberry core for the APK (~4 min from clean)
 scripts/build-trackers-android.sh  pt2clone and ft2clone cores for the APK
+scripts/build-dosbox-android.sh  dosbox-pure core for the APK
 ```
 
 `retro-ui`, `navigator`, `release-io` and `database` are shared with demarc: a
@@ -138,7 +139,7 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   when the zoom leaves no room (`CHROME_HEIGHT`).
 - The C64 load path: fast-load cartridge `rr38ppal-auto.crt`, then F1 at core
   frame 50 and Return at 55 (`release_io::c64::FAST_LOAD_EVENTS`).
-- Amiga: an entry whose platform starts with "Amiga" (demozoo-amiga.txt, cut
+- Amiga: an entry whose platform starts with "Amiga" (demozoo-mini.txt, cut
   out of demozoo.txt by `run-android.sh`) runs in amiberry, with
   `<data>/amiga` as its system dir. The buildbot has no Android amiberry:
   `scripts/build-amiberry-android.sh` cross-compiles `external/amiberry` in a
@@ -148,6 +149,13 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   a `<queries>` entry in the manifest); without it an Amiga pick is an error.
   `amiga.zip` (`ami13`, `amihdd`, `amiga/WHDBoot`, `amiga/floppy_sounds`) is unpacked over the data
   dir on every start. Pinch zoom is C64 only.
+- MS-DOS: an entry whose platform is "MS-Dos" (same db) runs in dosbox-pure, with
+  `<data>/dos` as its system dir (`dos4gw.exe` from the APK). Built by
+  `scripts/build-dosbox-android.sh` from `libretro/dosbox-pure`; rerun it by hand
+  after changing the core. 86Box releases do not run. A fixed
+  `dosbox_pure_cycles` of `ADAPTIVE_CYCLES` or more becomes the cap of an
+  adaptive speed (`load::cap_cycles`). The key bar is `ui::DOS_ROWS`, a swipe is
+  a cursor key, and typing uses a US layout (`dos::char_key`).
 - Music and Graphics that are not C64 (`Platform::of`) are modules and
   pictures: a module plays in pt2clone or ft2clone by its type
   (`tracker_core`), a picture (IFF via the `ilbm` crate, else `image`) is

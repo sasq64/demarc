@@ -776,6 +776,7 @@ pub fn setup_phone(navigator: &mut Navigator) -> Result<()> {
             Some(WordsIconSource::new(vec![
                 ("All".into(), ALL_ICON),
                 ("Parties".into(), PARTIES_ICON),
+                ("Platforms".into(), PLATFORMS_ICON),
                 ("Categories".into(), CATEGORIES_ICON),
                 ("Authors".into(), AUTHOR_ICON),
             ]))
