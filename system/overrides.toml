@@ -25,6 +25,9 @@ boot = "ARTIL*"
 [csdb.81198]
 boot = "ARTIL*"
 
+[csdb.151377]
+boot = "DAWNFALL"
+
 [zoo.20]
 meta = { wine_res = "1024x768" }
 events = [{ frame = 505, click = [0.0729999989271164, 0.39800000190734863] }, { frame = 603, click = [0.503000020980835, 0.5220000147819519] }]
