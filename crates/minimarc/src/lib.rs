@@ -7,5 +7,6 @@ mod amiga;
 mod load;
 mod media;
 pub mod player;
+mod stars;
 mod ui;
 mod web;

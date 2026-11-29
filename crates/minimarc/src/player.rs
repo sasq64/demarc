@@ -24,6 +24,7 @@ use retro_core::{dylib_name, find_core};
 
 use crate::load::{Demo, Loaded, Loader, Picture, Platform};
 use crate::media::{self, Media};
+use crate::stars::Stars;
 use crate::ui::{Button, Ui};
 use database::emu_file::EmuFile;
 use release_io::workfile::WorkFile;
@@ -307,6 +308,7 @@ struct Gfx {
     has_frame: bool,
     egui_state: egui_winit::State,
     egui_renderer: egui_wgpu::Renderer,
+    stars: Stars,
 }
 
 /// The size of what is drawn on. An iOS window's inner size is its safe area,
@@ -451,6 +453,7 @@ impl Gfx {
             Some(device.limits().max_texture_dimension_2d as usize),
         );
         let egui_renderer = egui_wgpu::Renderer::new(&device, format, Default::default());
+        let stars = Stars::new(&device, format);
 
         Ok(Self {
             window,
@@ -472,6 +475,7 @@ impl Gfx {
             has_frame: false,
             egui_state,
             egui_renderer,
+            stars,
         })
     }
 
@@ -561,6 +565,7 @@ impl Gfx {
             .is_some_and(|v| v.repaint_delay.is_zero());
         let frame = UiFrame {
             repaint,
+            stars: ui.is_open() && !self.has_frame,
             frame_rect,
             frame_crop,
             jobs: ctx.tessellate(output.shapes, output.pixels_per_point),
@@ -651,7 +656,8 @@ impl Gfx {
         Default::default()
     }
 
-    fn render(&mut self, mut ui: UiFrame) {
+    /// Whether the frame was presented.
+    fn render(&mut self, mut ui: UiFrame) -> bool {
         // Before anything that can bail out: egui panics over a delta that is
         // dropped unapplied, and a skipped frame's textures are still current.
         for (id, deltas) in &ui.textures.set {
@@ -662,28 +668,33 @@ impl Gfx {
         }
         let free = std::mem::take(&mut ui.textures.free);
         ui.textures.clear();
-        self.draw(&ui);
+        let presented = self.draw(&ui);
         for id in &free {
             self.egui_renderer.free_texture(id);
         }
+        presented
     }
 
-    fn draw(&mut self, ui: &UiFrame) {
+    fn draw(&mut self, ui: &UiFrame) -> bool {
         use wgpu::CurrentSurfaceTexture as Acquired;
         let Some(surface) = &self.surface else {
-            return;
+            return false;
         };
         let frame = match surface.get_current_texture() {
             Acquired::Success(frame) | Acquired::Suboptimal(frame) => frame,
-            Acquired::Timeout | Acquired::Occluded => return,
+            Acquired::Timeout | Acquired::Occluded => return false,
             _ => {
                 surface.configure(&self.device, &self.config);
-                return;
+                return false;
             }
         };
         let view = frame.texture.create_view(&Default::default());
         let crop: Vec<u8> = ui.frame_crop.iter().flat_map(|v| v.to_ne_bytes()).collect();
         self.queue.write_buffer(&self.crop, 0, &crop);
+        if ui.stars {
+            self.stars
+                .update(&self.queue, self.config.width, self.config.height);
+        }
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let screen = egui_wgpu::ScreenDescriptor {
             size_in_pixels: [self.config.width, self.config.height],
@@ -715,6 +726,9 @@ impl Gfx {
                     multiview_mask: None,
                 })
                 .forget_lifetime();
+            if ui.stars {
+                self.stars.draw(&mut pass);
+            }
             if self.has_frame {
                 let (x, y, w, h) = ui.frame_rect;
                 pass.set_viewport(x, y, w, h, 0.0, 1.0);
@@ -728,6 +742,7 @@ impl Gfx {
         self.queue
             .submit(extra.into_iter().chain([encoder.finish()]));
         self.queue.present(frame);
+        true
     }
 }
 
@@ -735,6 +750,7 @@ impl Gfx {
 struct UiFrame {
     /// egui wants the next frame at once, e.g. a list still scrolling.
     repaint: bool,
+    stars: bool,
     /// Where the emulator frame goes, in pixels.
     frame_rect: (f32, f32, f32, f32),
     /// uv offset and scale of the part of the frame shown.
@@ -2011,7 +2027,11 @@ impl ApplicationHandler for App {
                     if frame.repaint {
                         gfx.window.request_redraw();
                     }
-                    gfx.render(frame);
+                    let stars = frame.stars;
+                    // Paced by the display; `step` starts it again if not shown.
+                    if gfx.render(frame) && stars {
+                        gfx.window.request_redraw();
+                    }
                     if let Some(perf) = self.perf.as_mut() {
                         perf.ui.add(drawn - began);
                         perf.render.add(drawn.elapsed());

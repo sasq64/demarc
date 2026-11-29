@@ -19,6 +19,7 @@ The crate also runs on iOS: `scripts/run-ios.sh` on a Mac, see `docs/iOS.md`.
 crates/minimarc/src/player.rs   window, wgpu 30, CRT pass, egui pass, keys, touch,
                                 android_main, asset unpacking
 crates/minimarc/src/crt.wgsl    minimarc's own cut-down lottes: one fragment entry point
+crates/minimarc/src/stars.rs    star field behind the picker, with stars.wgsl; `Camera::advance` steers it
 crates/minimarc/src/web.rs      the release page: JNI call to MiniActivity.openWeb, its Open button
 crates/minimarc/src/ui.rs       Ui: picker + HUD + Navigator; draw() returns the picked EmuFile
 crates/minimarc/src/load.rs     Loader threads: db parse (CATEGORIES filter), download + unpack,
