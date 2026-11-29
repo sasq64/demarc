@@ -1,4 +1,6 @@
-# Android memory learnings
+# Memory learnings
+
+Android first; [desktop](#desktop) is at the end.
 
 Measured 2026-11-29 on an SM-X230 (Android 16, Mali), `se.minnberg.demarc.dev`
 0.1.5, with csdb (102,120 entries) and demozoo-mini (90,024).
@@ -56,9 +58,7 @@ Content hash identical over all 192,144 entries. Not yet measured in the app;
 
 ## Ideas left (estimates)
 
-- Replace `Meta` with the db line, parsed on demand: 40-60 MB. A pair is 32
-  bytes of pointers into text that is already in memory, and `db`,
-  `release_url` and `release_css` are the same for every entry of a db.
+- Done, see [desktop](#desktop): `Meta` as the db line, 40-60 MB expected here.
 - Index: slice names out of the text and keep the postings in one array: up to
   ~15 of its ~32 MB.
 - Patch wgpu-hal's batch of 16: up to ~50 MB of heap, less of PSS.
@@ -81,3 +81,68 @@ Content hash identical over all 192,144 entries. Not yet measured in the app;
 - Only idle picker and list browsing were measured properly. Heaven Seven in
   dosbox-pure was one sample: 615 MB PSS playing, 484 MB after stop. The other
   cores and leaks over many loads have not been measured.
+
+## Desktop
+
+Measured 2026-11-29 on x86_64 Linux (glibc malloc, NVIDIA), `release-fast`,
+headless, with the plain-text csdb (251,373 entries) and demozoo (303,048): 2.9
+times the Android entries. "Block" sizes are from glibc, "profiled" is jemalloc
+(4 KB sampling, bytes requested). MB is 10^6
+bytes; `memory` reports KiB. Headless has no swapchain; a windowed run has not
+been measured. The figures are from before the fix below.
+
+| State | PSS MB | Heap allocated MB |
+|---|---|---|
+| Idle picker (7 cold starts) | 731-738 | 535 |
+| Demozoo "All" open | 783 | 627 |
+| CSDb "All" open | 814 | 616 |
+| C64 file, no db | 361-363 | 143 |
+| The same, after 8 to 40 loads alternating two C64 files | 365-366 | 157 |
+
+Idle heap by what holds it, before the fix below:
+
+| What | MB | Basis |
+|---|---|---|
+| `Meta` slices | 176 | block, 167 requested; profiled 177 |
+| db text (leaked) | 99 | file sizes; profiled 101 |
+| `Vec<EmuFile>`, 136 bytes each | 75 | size; profiled 84 for all of `main`'s growth |
+| platform and category lists | 33 | block, 16 requested, only 480 distinct |
+| url lists | 20 | block, 11 requested |
+| the rest, mostly NVIDIA driver and glslang | ~132 | remainder |
+
+A process without the dbs has 143 MB of heap, which includes a running core.
+The index is 80-88 MB per "All" list: names ~21, lowercased names ~19, postings
+42-46 of which 12-14 is unused `Vec` capacity.
+
+### Done: `Meta` as the db line
+
+`Meta` keeps the line and a shared header and parses when asked. Lines with a
+repeated key, or their own `year` or `db`, keep pairs, so a lookup can stop at
+the first match. Loading both dbs in a harness calling `collect_db`:
+
+| | Before | After |
+|---|---|---|
+| Heap | 435 MB | 265 MB |
+| RSS | 417 MB | 248 MB |
+| Time | 810 ms | 699 ms |
+| One key of every entry | 19-25 ms | `db` 5, `id` 20, `author` 48, `date` 56, `party` 80, absent 89 ms |
+
+Content hash identical over all 554,421 entries. In the app, idle picker PSS
+went from 731-738 to 562-566 MB, heap from 535 to 363, peak RSS from ~843 to
+~674; "All" is 650 (Demozoo) and 641 (CSDb) MB PSS. `EmuFile` grew from 136 to
+144 bytes, 4 MB. Not measured on Android.
+
+### Next
+
+- Share the platform and category lists (`&'static` slices, interned while
+  parsing): 33 MB, small and independent.
+- The url lists (20 MB, 83% hold one url) and the index.
+
+### Measuring
+
+- MCP tools `memory` and `heap_profile` (needs `launch` with `heap_profile`,
+  which replaces malloc, so do not mix their figures).
+- `screenshot` adds ~70 MB PSS and ~140 MB to the RSS peak, so measure first.
+- `jeprof` credits inlined frames to the wrong caller; check with the raw stacks.
+- The leaked db text is in the profile, under `std::fs::read`.
+- Leaks over loads: only two C64 files in VICE so far.

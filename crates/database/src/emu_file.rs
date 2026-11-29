@@ -767,15 +767,106 @@ pub struct GameInfo {
     // awards: u32,
 }
 
-/// An entry's `key=value` fields. Entries have a dozen keys at most, so a
-/// linear scan beats hashing, and a boxed slice costs a single exact-size
-/// allocation per entry instead of a hash table.
-#[derive(Default, Clone, Debug, PartialEq)]
-pub struct Meta(Box<[(&'static str, &'static str)]>);
+type Pair = (&'static str, &'static str);
+
+/// What every line below a db's header comments shares.
+#[derive(Debug)]
+pub(crate) struct DbHeader {
+    pub meta: Vec<Pair>,
+    pub db: Option<&'static str>,
+}
+
+/// An entry's `key=value` fields.
+#[derive(Clone, Debug)]
+pub struct Meta(MetaRepr);
+
+#[derive(Clone, Debug)]
+enum MetaRepr {
+    Pairs(Box<[Pair]>),
+    /// A line of a leaked db text, parsed when asked for.
+    Line(&'static str, &'static DbHeader),
+}
+
+/// The fields of a db line that are meta.
+fn line_pairs(line: &'static str) -> impl Iterator<Item = Pair> {
+    line.split('\t')
+        .filter_map(|field| field.split_once(':'))
+        .filter(|(k, v)| !matches!(*k, "platform" | "category") && !v.trim().is_empty())
+}
+
+/// What [`line_pairs`] has for `key`, if it is there once.
+fn line_get(line: &'static str, key: &str) -> Option<&'static str> {
+    if matches!(key, "platform" | "category") {
+        return None;
+    }
+    line.split('\t').find_map(|field| {
+        field
+            .strip_prefix(key)?
+            .strip_prefix(':')
+            .filter(|v| !v.trim().is_empty())
+    })
+}
+
+/// Whether [`Meta::from_line`] can stand for a line with these fields: it takes
+/// the first of a key, and never looks for `year` or `db`.
+pub(crate) fn is_plain(fields: &[Pair]) -> bool {
+    fields.iter().enumerate().all(|(i, (key, _))| {
+        !matches!(*key, "year" | "db") && fields[..i].iter().all(|(k, _)| k != key)
+    })
+}
+
+/// Add the pairs that come from no field of their own.
+pub(crate) fn add_derived(pairs: &mut Vec<Pair>, db: Option<&'static str>) {
+    let date = pairs.iter().find(|p| p.0 == "date").map(|p| p.1);
+    if let Some(year) = date.and_then(year_of) {
+        set_pair(pairs, "year", year);
+    }
+    if let Some(db) = db
+        && !pairs.iter().any(|p| p.0 == "db")
+    {
+        pairs.push(("db", db));
+    }
+}
+
+fn year_of(date: &'static str) -> Option<&'static str> {
+    date.split(['-', '/', '.']).next().filter(|y| !y.is_empty())
+}
 
 impl Meta {
+    /// The line has to have [`is_plain`] fields.
+    pub(crate) fn from_line(line: &'static str, header: &'static DbHeader) -> Self {
+        Self(MetaRepr::Line(line, header))
+    }
+
     pub fn get(&self, key: &str) -> Option<&'static str> {
-        self.0.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+        let find = |pairs: &[Pair], key: &str| pairs.iter().find(|p| p.0 == key).map(|p| p.1);
+        match &self.0 {
+            MetaRepr::Pairs(pairs) => find(pairs, key),
+            MetaRepr::Line(line, header) => {
+                let field = |key: &str| line_get(line, key).or_else(|| find(&header.meta, key));
+                match key {
+                    "year" => field("date")
+                        .and_then(year_of)
+                        .or_else(|| find(&header.meta, key)),
+                    "db" => find(&header.meta, key).or(header.db),
+                    _ => field(key),
+                }
+            }
+        }
+    }
+
+    fn pairs(&self) -> Cow<'_, [Pair]> {
+        match &self.0 {
+            MetaRepr::Pairs(pairs) => Cow::Borrowed(pairs),
+            MetaRepr::Line(line, header) => {
+                let mut pairs = header.meta.clone();
+                for (key, val) in line_pairs(line) {
+                    set_pair(&mut pairs, key, val);
+                }
+                add_derived(&mut pairs, header.db);
+                Cow::Owned(pairs)
+            }
+        }
     }
 
     pub fn contains_key(&self, key: &str) -> bool {
@@ -783,9 +874,9 @@ impl Meta {
     }
 
     pub fn insert(&mut self, key: &'static str, val: &'static str) {
-        let mut pairs = std::mem::take(&mut self.0).into_vec();
+        let mut pairs = self.pairs().into_owned();
         set_pair(&mut pairs, key, val);
-        *self = pairs.as_slice().into();
+        *self = pairs.into();
     }
 
     pub fn insert_if_absent(&mut self, key: &'static str, val: &'static str) {
@@ -794,16 +885,28 @@ impl Meta {
         }
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
-        self.0.iter().copied()
+    pub fn iter(&self) -> impl Iterator<Item = Pair> + use<> {
+        self.pairs().into_owned().into_iter()
     }
 
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.pairs().len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.pairs().is_empty()
+    }
+}
+
+impl Default for Meta {
+    fn default() -> Self {
+        Self(MetaRepr::Pairs(Box::default()))
+    }
+}
+
+impl PartialEq for Meta {
+    fn eq(&self, other: &Self) -> bool {
+        self.pairs() == other.pairs()
     }
 }
 
@@ -828,7 +931,7 @@ impl From<Vec<(&'static str, &'static str)>> for Meta {
 
 impl From<&[(&'static str, &'static str)]> for Meta {
     fn from(pairs: &[(&'static str, &'static str)]) -> Self {
-        Meta(pairs.into())
+        Meta(MetaRepr::Pairs(pairs.into()))
     }
 }
 
@@ -864,11 +967,18 @@ const TWEAK_CAT: &[(&str, f32)] = &[
 
 impl GameInfo {
     pub fn new(meta: &Meta, categories: &[&'static str]) -> Self {
-        let title = meta.get("title").unwrap_or("");
-        let author = meta.get("author").unwrap_or("");
+        Self::from_fields(|key| meta.get(key), categories)
+    }
+
+    pub(crate) fn from_fields(
+        get: impl Fn(&str) -> Option<&'static str>,
+        categories: &[&'static str],
+    ) -> Self {
+        let title = get("title").unwrap_or("");
+        let author = get("author").unwrap_or("");
         let category = categories.first().copied().unwrap_or("");
 
-        let date = CompactDate::parse(meta.get("date").unwrap_or("")).unwrap_or_default();
+        let date = CompactDate::parse(get("date").unwrap_or("")).unwrap_or_default();
 
         let tweak = TWEAK_CAT
             .iter()
@@ -878,13 +988,13 @@ impl GameInfo {
         let mut rank = 0;
         let mut cdc = 0;
         let mut vt = false;
-        if let Some(pouet) = meta.get("pouet") {
+        if let Some(pouet) = get("pouet") {
             let fields: Vec<&str> = pouet.split(',').collect();
             let field = |i: usize| fields.get(i).copied().unwrap_or("");
             cdc = field(0).parse::<u32>().unwrap_or(0);
             rank = field(2).trim().parse().unwrap_or(0);
             vt = field(3).split(' ').any(|s| s == "15");
-        } else if let Some(rating) = meta.get("rating") {
+        } else if let Some(rating) = get("rating") {
             // A 0-10 rating mapped onto pouet's rank, where lower is better:
             // 10 → 10, 0 → 1010. Ratings above 10.1 saturate to 0.
             let rating = rating.parse::<f32>().unwrap_or(0.0) * tweak;
@@ -954,7 +1064,7 @@ impl EmuFile {
     pub fn new(title: &'static str, path: PathBuf) -> Self {
         EmuFile {
             path: FileSource::Path(path),
-            meta: Meta(Box::new([])),
+            meta: Meta::default(),
             game_info: GameInfo {
                 title,
                 ..Default::default()

@@ -10,7 +10,8 @@ use tracing::{info, warn};
 
 use crate::{
     emu_file::{
-        CompactDate, EmuFile, FileSource, GameInfo, Meta, UrlList, boxed, set_pair, split_values,
+        CompactDate, DbHeader, EmuFile, FileSource, GameInfo, Meta, UrlList, add_derived, boxed,
+        is_plain, set_pair, split_values,
     },
     m3u::M3u,
     utils::{is_disk_image, unpack_if_packed},
@@ -328,8 +329,14 @@ fn collect_entries(
     let mut platform_table = Vec::new();
     let mut category_table = Vec::new();
 
-    // Reused for every line; an entry gets a copy of the exact size.
-    let mut meta = Vec::new();
+    let make_header = |meta: &Vec<_>| -> &'static DbHeader {
+        let meta = meta.clone();
+        Box::leak(Box::new(DbHeader { meta, db }))
+    };
+    let mut header = make_header(&file_meta);
+
+    // Reused for every line.
+    let mut fields = Vec::new();
 
     for l in text.lines() {
         let line = l.trim();
@@ -345,6 +352,9 @@ fn collect_entries(
                 category_table = parse_code_table(list);
             } else {
                 parse_db_header(comment, &mut file_platform, &mut file_meta);
+                if header.meta != file_meta {
+                    header = make_header(&file_meta);
+                }
             }
             continue;
         }
@@ -353,8 +363,7 @@ fn collect_entries(
             continue;
         }
 
-        meta.clear();
-        meta.extend_from_slice(&file_meta);
+        fields.clear();
         // A `platform` field on the line itself is set below and wins.
         let mut platforms = file_platform.map(split_values).unwrap_or_default();
         let mut categories = Box::default();
@@ -380,7 +389,7 @@ fn collect_entries(
                     if key == "download" {
                         urls = UrlList::parse_field(val);
                     }
-                    set_pair(&mut meta, key, val);
+                    fields.push((key, val));
                 }
             }
         }
@@ -404,22 +413,22 @@ fn collect_entries(
             }
         }
 
-        let date = meta
-            .iter()
-            .find(|(k, _)| *k == "date")
-            .map_or("", |(_, v)| *v);
-        let year = date.split(['-', '/', '.']).next().unwrap_or("");
-        if !year.is_empty() {
-            set_pair(&mut meta, "year", year);
-        }
-        if let Some(db) = db
-            && !meta.iter().any(|(k, _)| *k == "db")
-        {
-            meta.push(("db", db));
-        }
-        let meta = Meta::from(meta.as_slice());
-
-        let game_info = GameInfo::new(&meta, &categories);
+        let (meta, game_info) = if is_plain(&fields) {
+            let field = |key: &str| fields.iter().chain(&header.meta).find(|f| f.0 == key);
+            (
+                Meta::from_line(line, header),
+                GameInfo::from_fields(|key| field(key).map(|f| f.1), &categories),
+            )
+        } else {
+            let mut pairs = header.meta.clone();
+            for &(key, val) in &fields {
+                set_pair(&mut pairs, key, val);
+            }
+            add_derived(&mut pairs, db);
+            let meta = Meta::from(pairs);
+            let game_info = GameInfo::new(&meta, &categories);
+            (meta, game_info)
+        };
 
         out.push(EmuFile {
             game_info,

@@ -507,3 +507,70 @@ fn collect_db_filters_coded_fields() {
     assert_eq!(titles(&re("^category:Demo$"), &[]), ["One", "Three"]);
     assert_eq!(titles(&[], &re("platform:.*Windows")), ["Three"]);
 }
+
+#[test]
+fn line_meta_reads_the_same_by_key_and_by_iteration() {
+    let mut out = vec![];
+    let text = "id:1\ttitle:Old\tdownload:http://a.b/x\n\
+         # rating:5 date:1990 model:A\n\
+         id:2\ttitle:T\ttitle:U\ttitle: \tplatform:C64\tpC\tdate:1992-12\tmodel:B\tdownload:http://a.b/y:z\n\
+         id:3\tyear:7\tdb:Own\tdownload:http://a.b/x\n\
+         id:5\tmodel: \tdate:1993/1\tcategory:Demo\tdownload:http://a.b/x\n\
+         # date:-\n\
+         id:4\tyear:7\tdownload:http://a.b/x\n";
+    collect_entries(text, &DbFilter::default(), Some("Test"), &mut out);
+    let pairs: Vec<Vec<_>> = out.iter().map(|f| f.meta.iter().collect()).collect();
+    assert_eq!(
+        pairs[0],
+        [
+            ("id", "1"),
+            ("title", "Old"),
+            ("download", "http://a.b/x"),
+            ("db", "Test")
+        ]
+    );
+    assert_eq!(
+        pairs[1],
+        [
+            ("rating", "5"),
+            ("date", "1992-12"),
+            ("model", "B"),
+            ("id", "2"),
+            ("title", "U"),
+            ("download", "http://a.b/y:z"),
+            ("year", "1992"),
+            ("db", "Test"),
+        ]
+    );
+    assert_eq!(out[1].game_info.title, "U");
+    assert_eq!(out[2].get_meta("year"), "1990");
+    assert_eq!(out[2].get_meta("db"), "Own");
+    assert_eq!(
+        pairs[3],
+        [
+            ("rating", "5"),
+            ("date", "1993/1"),
+            ("model", "A"),
+            ("id", "5"),
+            ("download", "http://a.b/x"),
+            ("year", "1993"),
+            ("db", "Test"),
+        ]
+    );
+    assert_eq!(out[3].get_meta("model"), "A");
+    assert_eq!(out[3].game_info.year(), 1993);
+    assert_eq!(out[3].meta.get("category"), None);
+    assert_eq!(out[4].get_meta("year"), "7");
+    for (file, pairs) in out.iter().zip(&pairs) {
+        assert!(pairs.iter().all(|(k, v)| file.meta.get(k) == Some(*v)));
+        assert_eq!(file.meta.get("platform"), None);
+    }
+
+    let mut changed = out[1].meta.clone();
+    changed.insert("download", "http://a.b/y");
+    assert_eq!(changed.get("download"), Some("http://a.b/y"));
+    assert_eq!(changed.len(), pairs[1].len());
+    assert_ne!(changed, out[1].meta);
+    changed.insert("download", "http://a.b/y:z");
+    assert_eq!(changed, out[1].meta);
+}
