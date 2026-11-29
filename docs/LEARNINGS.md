@@ -2049,3 +2049,19 @@
   sat at the cap and the tempo was exact. Record the desktop first; comparing
   `record_audio` with an `openmpt123` render of the demo's own module showed
   the GUS path 1.86 semitones flat and the SB16 right.
+
+- A db line's `download` has to be a real URL: an entry with a local path there
+  is dropped silently. Serve the files with `python3 -m http.server` to test
+  anything that needs a db, such as `load_demo`.
+
+- Building with and without `--features mcp` in the same target dir rebuilds
+  everything above tokio each time the feature flips, over a minute.
+
+- Scudo (Android's malloc) shrinks in place: `into_boxed_slice` and
+  `shrink_to_fit` leave a block that was under a page at its old size class.
+  heapprofd counts the bytes asked for, so the slack only shows as a gap between
+  its total and `native_allocated` from the `android_memory` MCP tool.
+
+- `DEMARC_ROOT` comes from the `.cargo/config.toml` of the *current directory*, so
+  `cargo test --manifest-path <other worktree>` fails its file tests: run cargo from
+  inside the tree. Put its target dir on `/home`; `/tmp` is a tmpfs with a quota.

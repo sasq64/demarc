@@ -41,6 +41,11 @@ Run headless with
 
 See `scripts/remote_example.lua`
 
+For interactive debugging, build with
+`cargo build --profile release-fast --features mcp` and use the `demarc` MCP
+tools (`.mcp.json`, `src/mcp/`): `launch`, `wait_frames`, `screenshot`, ... After
+a rebuild, `launch` again; only a change to the bridge needs an `/mcp` reconnect.
+
 *NOTE* Avoid running normally since it opens windows and plays audio.
 
 ## Architecture

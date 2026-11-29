@@ -50,6 +50,8 @@ mod frontend;
 mod headless;
 mod jobs;
 mod loading;
+#[cfg(feature = "mcp")]
+mod mcp;
 mod media_keys;
 mod message_box;
 mod mouse_cursor;
@@ -415,6 +417,11 @@ fn main() {
     // Parse args before touching stdout/stderr so clap's help/errors are visible,
     // and so `--no-silence` can be honoured when setting up logging below.
     let mut args = Args::parse();
+    // stdout belongs to JSON-RPC here, so nothing else may be set up first.
+    #[cfg(feature = "mcp")]
+    if args.mcp {
+        std::process::exit(mcp::bridge::serve());
+    }
     if cfg!(debug_assertions) {
         args.no_silence = true;
     }
@@ -775,6 +782,8 @@ fn main() {
         .add_plugins(message_box::MessageBoxPlugin)
         .init_state::<AppState>()
         .add_systems(Update, enter_running.run_if(in_state(AppState::Startup)));
+    #[cfg(feature = "mcp")]
+    app.add_plugins(mcp::agent::McpAgentPlugin);
     if headless {
         // Nothing drives the loop with winit gone. Emulation paces itself, so
         // this only needs to update about as often as a display would.

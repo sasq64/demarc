@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
+use bevy::ecs::system::SystemParam;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input::{ButtonState, InputSystems};
 use bevy::prelude::*;
@@ -64,7 +65,7 @@ pub enum Action {
 }
 
 /// The answer to an `Ask*` action, picked up by the script a frame later.
-enum Reply {
+pub enum Reply {
     Files(Option<Vec<EmuFile>>),
     Video(f64, u32),
     Status(&'static str, Option<String>),
@@ -369,20 +370,22 @@ fn file_table(lua: &Lua, file: &EmuFile) -> mlua::Result<mlua::Table> {
     Ok(table)
 }
 
+/// The emulator's map is the set of keys demarc can actually deliver, so it
+/// doubles as the list a script may name.
+pub fn key_names() -> HashMap<String, KeyCode> {
+    Emulator::build_keycode_map()
+        .keys()
+        .map(|k| (format!("{k:?}"), *k))
+        .collect()
+}
+
 /// Register the globals a script drives demarc with. Every closure is `Send`
 /// (mlua's `send` feature) and owns a handle to the shared queue rather than
 /// borrowing anything it could not outlive.
 fn register(lua: &Lua, shared: &Arc<Mutex<RemoteState>>, tap: &Arc<Mutex<AudioTap>>) -> Result<()> {
     let globals = lua.globals();
 
-    // The emulator's map is the set of keys demarc can actually deliver, so it
-    // doubles as the list a script may name.
-    let keys: Arc<HashMap<String, KeyCode>> = Arc::new(
-        Emulator::build_keycode_map()
-            .keys()
-            .map(|k| (format!("{k:?}"), *k))
-            .collect(),
-    );
+    let keys = Arc::new(key_names());
 
     let key_table = lua.create_table()?;
     for name in keys.keys() {
@@ -586,8 +589,6 @@ fn register(lua: &Lua, shared: &Arc<Mutex<RemoteState>>, tap: &Arc<Mutex<AudioTa
 /// rather than a `Resource`.
 struct RemoteControl {
     runner: ScriptRunner,
-    /// Screenshots asked for and not on disk yet.
-    shots: Arc<AtomicUsize>,
     /// Frames left before `quit()` gives up on `shots`.
     quitting: Option<u32>,
 }
@@ -607,7 +608,6 @@ fn init_script(world: &mut World) {
             });
             world.insert_non_send(RemoteControl {
                 runner,
-                shots: Arc::default(),
                 quitting: None,
             });
         }
@@ -615,50 +615,62 @@ fn init_script(world: &mut World) {
     }
 }
 
-fn run_script(
-    remote: Option<NonSendMut<RemoteControl>>,
-    mut commands: Commands,
-    mut keys: MessageWriter<KeyboardInput>,
-    mut cmds: MessageWriter<CmdMessage>,
-    mut exit: MessageWriter<AppExit>,
-    mut settings: ResMut<AppSettings>,
-    mut emus: Query<(&mut Emulator, &EmuView)>,
-    mut loads: MessageWriter<LoadFile>,
-    mut navigator: ResMut<Navigator>,
-    mut playlists: ResMut<Playlists>,
-    windows: Query<Entity, With<PrimaryWindow>>,
-    headless: Option<Res<HeadlessTarget>>,
-) {
-    let Some(mut remote) = remote else { return };
-    let window = windows.single().unwrap_or(Entity::PLACEHOLDER);
-    for action in remote.runner.update() {
+/// What it takes to carry out an [`Action`].
+#[derive(SystemParam)]
+pub struct Remote<'w, 's> {
+    pub commands: Commands<'w, 's>,
+    keys: MessageWriter<'w, KeyboardInput>,
+    cmds: MessageWriter<'w, CmdMessage>,
+    exit: MessageWriter<'w, AppExit>,
+    settings: ResMut<'w, AppSettings>,
+    emus: Query<'w, 's, (&'static mut Emulator, &'static EmuView)>,
+    loads: MessageWriter<'w, LoadFile>,
+    navigator: ResMut<'w, Navigator>,
+    playlists: ResMut<'w, Playlists>,
+    windows: Query<'w, 's, Entity, With<PrimaryWindow>>,
+    headless: Option<Res<'w, HeadlessTarget>>,
+    /// Screenshots asked for and not on disk yet.
+    shots: Local<'s, Arc<AtomicUsize>>,
+}
+
+impl Remote<'_, '_> {
+    /// A screenshot of everything demarc shows.
+    pub fn capture(&self) -> Screenshot {
+        match self.headless.as_deref() {
+            Some(h) => Screenshot::image(h.image.clone()),
+            None => Screenshot::primary_window(),
+        }
+    }
+
+    /// The reply is there for the `Ask*` actions only.
+    pub fn apply(&mut self, action: Action) -> Result<Option<Reply>, String> {
+        let window = self.windows.single().unwrap_or(Entity::PLACEHOLDER);
         match action {
             Action::KeyDown(key) => {
-                keys.write(key_message(key, ButtonState::Pressed, window));
+                self.keys
+                    .write(key_message(key, ButtonState::Pressed, window));
             }
             Action::KeyUp(key) => {
-                keys.write(key_message(key, ButtonState::Released, window));
+                self.keys
+                    .write(key_message(key, ButtonState::Released, window));
             }
             Action::Cmd(cmd) => {
-                cmds.write(CmdMessage(cmd));
+                self.cmds.write(CmdMessage(cmd));
             }
             Action::Screenshot(path) => {
                 // Asynchronous: the file lands a frame or two later. Written
                 // through the `image` crate, whose `png` feature this crate
                 // enables even though Bevy's own is off -- don't trim it.
-                let shot = match headless.as_deref() {
-                    Some(h) => Screenshot::image(h.image.clone()),
-                    None => Screenshot::primary_window(),
-                };
+                let shot = self.capture();
                 if let Some(dir) = path.parent()
                     && let Err(e) = fs::create_dir_all(dir)
                 {
                     error!("Remote control: {dir:?}: {e}");
                 }
-                remote.shots.fetch_add(1, Ordering::Relaxed);
-                let shots = remote.shots.clone();
+                self.shots.fetch_add(1, Ordering::Relaxed);
+                let shots = self.shots.clone();
                 let mut save = save_to_disk(path);
-                commands
+                self.commands
                     .spawn(shot)
                     .observe(move |captured: On<ScreenshotCaptured>| {
                         save(captured);
@@ -666,56 +678,55 @@ fn run_script(
                     });
             }
             Action::LoadDemo(id) => {
-                let Some(file) = find_demo(&settings, &id) else {
-                    error!("Remote control: no demo with id {id}");
-                    continue;
+                let Some(file) = find_demo(&self.settings, &id) else {
+                    return Err(format!("no demo with id {id}"));
                 };
-                let db = settings.default_db();
+                let db = self.settings.default_db();
                 if let Some(index) = db.iter().position(|f| std::ptr::eq(f, file)) {
-                    settings.current_game = index as isize;
+                    self.settings.current_game = index as isize;
                 }
                 // Dropped so the load below replaces the startup load of the
                 // db's first entry instead of racing it.
-                for (mut emu, view) in &mut emus {
-                    if view.index == settings.current_emu {
+                for (mut emu, view) in &mut self.emus {
+                    if view.index == self.settings.current_emu {
                         emu.run_next = false;
                         emu.run_prev = false;
                     }
                 }
-                loads.write(LoadFile {
+                self.loads.write(LoadFile {
                     emu_file: file.clone(),
-                    target_emulator: Some(settings.current_emu),
+                    target_emulator: Some(self.settings.current_emu),
                     choose: false,
                 });
             }
             Action::AskNavigator(path) => {
-                remote.runner.reply(Reply::Files(navigator.files_at(&path)));
+                return Ok(Some(Reply::Files(self.navigator.files_at(&path))));
             }
             Action::AskNavigatorTree(pattern) => {
-                let files = navigator.files_under(&pattern);
-                remote.runner.reply(Reply::Files(Some(files)));
+                let files = self.navigator.files_under(&pattern);
+                return Ok(Some(Reply::Files(Some(files))));
             }
             Action::AskPlaylist(name) => {
-                let index = playlists.find(&name);
-                let files = index.map(|i| playlists.lists[i].files.to_vec());
-                remote.runner.reply(Reply::Files(files));
+                let index = self.playlists.find(&name);
+                let files = index.map(|i| self.playlists.lists[i].files.to_vec());
+                return Ok(Some(Reply::Files(files)));
             }
             Action::AskVideo => {
                 let mut stats = (0.0, 0);
-                let current = emus
-                    .iter()
-                    .find(|(emu, view)| !emu.is_crossfade && view.index == settings.current_emu);
+                let current = self.emus.iter().find(|(emu, view)| {
+                    !emu.is_crossfade && view.index == self.settings.current_emu
+                });
                 if let Some(core) = current.and_then(|(emu, _)| emu.core.as_ref()) {
                     core.with_frame(&mut |width, height, pixels| {
                         stats = frame_stats(&pixels[..width * height]);
                     });
                 }
-                remote.runner.reply(Reply::Video(stats.0, stats.1));
+                return Ok(Some(Reply::Video(stats.0, stats.1)));
             }
             Action::AskStatus => {
-                let current = emus
-                    .iter()
-                    .find(|(emu, view)| !emu.is_crossfade && view.index == settings.current_emu);
+                let current = self.emus.iter().find(|(emu, view)| {
+                    !emu.is_crossfade && view.index == self.settings.current_emu
+                });
                 let (status, error) = match current {
                     Some((emu, _)) => match (&emu.state, &emu.load_error) {
                         (EmuState::Loading, _) => ("loading", None),
@@ -725,35 +736,50 @@ fn run_script(
                     },
                     None => ("idle", None),
                 };
-                remote.runner.reply(Reply::Status(status, error));
+                return Ok(Some(Reply::Status(status, error)));
             }
             Action::Playlist { name, id, add } => {
-                let Some(file) = find_demo(&settings, &id) else {
-                    error!("Remote control: no demo with id {id}");
-                    continue;
+                let Some(file) = find_demo(&self.settings, &id) else {
+                    return Err(format!("no demo with id {id}"));
                 };
                 let index = if add {
-                    playlists.create(&name)
+                    self.playlists.create(&name)
                 } else {
-                    playlists.find(&name)
+                    self.playlists.find(&name)
                 };
-                let Some(index) = index else { continue };
-                if playlists.lists[index].contains(file) != add {
-                    playlists.toggle(index, file, "");
+                let Some(index) = index else { return Ok(None) };
+                if self.playlists.lists[index].contains(file) != add {
+                    self.playlists.toggle(index, file, "");
                 }
-                let list = &playlists.lists[index];
-                navigator.add_playlist(&list.name, list.files);
+                let list = &self.playlists.lists[index];
+                self.navigator.add_playlist(&list.name, list.files);
             }
             Action::Quit => {
-                remote.quitting.get_or_insert(QUIT_GRACE_FRAMES);
+                self.exit.write(AppExit::Success);
             }
+        }
+        Ok(None)
+    }
+}
+
+fn run_script(script: Option<NonSendMut<RemoteControl>>, mut remote: Remote) {
+    let Some(mut script) = script else { return };
+    for action in script.runner.update() {
+        if let Action::Quit = action {
+            script.quitting.get_or_insert(QUIT_GRACE_FRAMES);
+            continue;
+        }
+        match remote.apply(action) {
+            Ok(Some(reply)) => script.runner.reply(reply),
+            Ok(None) => {}
+            Err(e) => error!("Remote control: {e}"),
         }
     }
 
     let shots = remote.shots.load(Ordering::Relaxed);
-    if let Some(frames) = &mut remote.quitting {
+    if let Some(frames) = &mut script.quitting {
         if shots == 0 || *frames == 0 {
-            exit.write(AppExit::Success);
+            remote.exit.write(AppExit::Success);
         }
         *frames = frames.saturating_sub(1);
     }

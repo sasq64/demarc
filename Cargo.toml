@@ -152,6 +152,11 @@ serde_json = "1.0.151"
 # Writing to `system/overrides.toml` without losing its layout (src/patch_menu.rs).
 toml_edit = "0.25.13"
 
+# The MCP debug server (src/mcp), behind the `mcp` feature.
+base64 = { version = "0.23.1", optional = true }
+rmcp = { version = "3.12", default-features = false, features = ["base64", "macros", "server", "transport-io"], optional = true }
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"], optional = true }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # Imports the gamescope core's dmabuf ring into the Vulkan device (src/dmabuf_import.rs).
 # The version wgpu-hal uses.
@@ -175,6 +180,8 @@ libc.workspace = true
 
 [features]
 default = ["mp3"]
+# The MCP debug server for agents (src/mcp). Dev profiles only, see build.rs.
+mcp = ["dep:base64", "dep:rmcp", "dep:tokio"]
 # Enables the Flash (SWF) backend (crates/flash-emu) and its Ruffle dependencies.
 flash = ["dep:flash-emu"]
 hotpath = ["hotpath/hotpath"]
