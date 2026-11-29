@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
+use bevy::ecs::system::SystemParam;
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::{ButtonState, InputSystems};
 use bevy::prelude::*;
@@ -170,20 +171,22 @@ fn push(shared: &Arc<Mutex<RemoteState>>, action: Action) {
         .push(action);
 }
 
+/// The emulator's map is the set of keys demarc can actually deliver, so it
+/// doubles as the list a script may name.
+pub fn key_names() -> HashMap<String, KeyCode> {
+    Emulator::build_keycode_map()
+        .keys()
+        .map(|k| (format!("{k:?}"), *k))
+        .collect()
+}
+
 /// Register the globals a script drives demarc with. Every closure is `Send`
 /// (mlua's `send` feature) and owns a handle to the shared queue rather than
 /// borrowing anything it could not outlive.
 fn register(lua: &Lua, shared: &Arc<Mutex<RemoteState>>) -> Result<()> {
     let globals = lua.globals();
 
-    // The emulator's map is the set of keys demarc can actually deliver, so it
-    // doubles as the list a script may name.
-    let keys: Arc<HashMap<String, KeyCode>> = Arc::new(
-        Emulator::build_keycode_map()
-            .keys()
-            .map(|k| (format!("{k:?}"), *k))
-            .collect(),
-    );
+    let keys = Arc::new(key_names());
 
     let key_table = lua.create_table()?;
     for name in keys.keys() {
@@ -344,41 +347,51 @@ fn init_script(world: &mut World) {
     }
 }
 
-fn run_script(
-    remote: Option<NonSendMut<RemoteControl>>,
-    mut commands: Commands,
-    mut keys: MessageWriter<KeyboardInput>,
-    mut cmds: MessageWriter<CmdMessage>,
-    mut exit: MessageWriter<AppExit>,
-    mut settings: ResMut<AppSettings>,
-    windows: Query<Entity, With<PrimaryWindow>>,
-    headless: Option<Res<HeadlessTarget>>,
-) {
-    let Some(mut remote) = remote else { return };
-    let window = windows.single().unwrap_or(Entity::PLACEHOLDER);
-    for action in remote.0.update() {
+/// What it takes to carry out an [`Action`].
+#[derive(SystemParam)]
+pub struct Remote<'w, 's> {
+    pub commands: Commands<'w, 's>,
+    keys: MessageWriter<'w, KeyboardInput>,
+    cmds: MessageWriter<'w, CmdMessage>,
+    exit: MessageWriter<'w, AppExit>,
+    settings: ResMut<'w, AppSettings>,
+    windows: Query<'w, 's, Entity, With<PrimaryWindow>>,
+    headless: Option<Res<'w, HeadlessTarget>>,
+}
+
+impl Remote<'_, '_> {
+    /// A screenshot of everything demarc shows.
+    pub fn capture(&self) -> Screenshot {
+        match self.headless.as_deref() {
+            Some(h) => Screenshot::image(h.image.clone()),
+            None => Screenshot::primary_window(),
+        }
+    }
+
+    pub fn apply(&mut self, action: Action) -> Result<(), String> {
+        let window = self.windows.single().unwrap_or(Entity::PLACEHOLDER);
         match action {
             Action::KeyDown(key) => {
-                keys.write(key_message(key, ButtonState::Pressed, window));
+                self.keys
+                    .write(key_message(key, ButtonState::Pressed, window));
             }
             Action::KeyUp(key) => {
-                keys.write(key_message(key, ButtonState::Released, window));
+                self.keys
+                    .write(key_message(key, ButtonState::Released, window));
             }
             Action::Cmd(cmd) => {
-                cmds.write(CmdMessage(cmd));
+                self.cmds.write(CmdMessage(cmd));
             }
             Action::Screenshot(path) => {
                 // Asynchronous: the file lands a frame or two later. Written
                 // through the `image` crate, whose `png` feature this crate
                 // enables even though Bevy's own is off -- don't trim it.
-                let shot = match headless.as_deref() {
-                    Some(h) => Screenshot::image(h.image.clone()),
-                    None => Screenshot::primary_window(),
-                };
-                commands.spawn(shot).observe(save_to_disk(path));
+                let shot = self.capture();
+                self.commands.spawn(shot).observe(save_to_disk(path));
             }
             Action::LoadDemo(id) => {
-                let index = settings
+                let index = self
+                    .settings
                     .default_db()
                     .iter()
                     .position(|f| f.get_meta("id") == id);
@@ -386,15 +399,25 @@ fn run_script(
                     // Same two steps as picking a row in the file picker: point
                     // `current_game` at the entry and let `Reload` boot it.
                     Some(index) => {
-                        settings.current_game = index as isize;
-                        cmds.write(CmdMessage(Cmd::Reload));
+                        self.settings.current_game = index as isize;
+                        self.cmds.write(CmdMessage(Cmd::Reload));
                     }
-                    None => error!("Remote control: no demo with id {id}"),
+                    None => return Err(format!("no demo with id {id}")),
                 }
             }
             Action::Quit => {
-                exit.write(AppExit::Success);
+                self.exit.write(AppExit::Success);
             }
+        }
+        Ok(())
+    }
+}
+
+fn run_script(script: Option<NonSendMut<RemoteControl>>, mut remote: Remote) {
+    let Some(mut script) = script else { return };
+    for action in script.0.update() {
+        if let Err(e) = remote.apply(action) {
+            error!("Remote control: {e}");
         }
     }
 }

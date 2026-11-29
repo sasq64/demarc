@@ -125,6 +125,16 @@ pub struct Args {
     #[arg(long, value_name = "LUA")]
     pub remote_control: Option<PathBuf>,
 
+    /// Serve MCP on stdio so an agent can launch, drive and look at demarc
+    #[cfg(feature = "mcp")]
+    #[arg(long)]
+    pub mcp: bool,
+
+    /// Address of the `--mcp` bridge that started this process
+    #[cfg(feature = "mcp")]
+    #[arg(long, hide = true)]
+    pub mcp_connect: Option<std::net::SocketAddr>,
+
     /// Only load db entries with a field matching this regex, e.g.
     /// `-I '(Demo|Intro)'`. Matched against each field of the db line on its
     /// own, so it can pick on any one of them but never spans two.

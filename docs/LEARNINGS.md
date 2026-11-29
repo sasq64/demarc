@@ -90,3 +90,23 @@
   invalid`). `librashader-cli transpile -s <pass.slang> -o vertex -f wgsl`,
   built from the fork, prints the whole cause chain and finds the failing pass
   of a preset without bisecting it.
+
+- A db line's `download` has to be a real URL: an entry with a local path there
+  is dropped silently. Serve the files with `python3 -m http.server` to test
+  anything that needs a db, such as `load_demo`.
+
+- Building with and without `--features mcp` in the same target dir rebuilds
+  everything above tokio each time the feature flips, over a minute.
+
+- Scudo (Android's malloc) shrinks in place: `into_boxed_slice` and
+  `shrink_to_fit` leave a block that was under a page at its old size class.
+  heapprofd counts the bytes asked for, so the slack only shows as a gap between
+  its total and `native_allocated` from the `android_memory` MCP tool.
+
+- The Android app under `android/` here is the early VICE-only player. The real
+  one is on the `minimarc`/`android-dosbox` branches; check what is installed on
+  the device before measuring anything.
+
+- `DEMARC_ROOT` comes from the `.cargo/config.toml` of the *current directory*, so
+  `cargo test --manifest-path <other worktree>` fails its file tests: run cargo from
+  inside the tree. Put its target dir on `/home`; `/tmp` is a tmpfs with a quota.
