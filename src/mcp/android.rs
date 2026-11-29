@@ -74,6 +74,8 @@ fn category(name: &str) -> &str {
         _ if name.starts_with("/dev/kgsl") || name.starts_with("/dmabuf") => "gpu mappings",
         _ if name.contains("base.apk") => "base.apk (code and assets)",
         _ if file.ends_with(".so") => "shared libraries",
+        "[heap]" => "heap: glibc main arena",
+        _ if name.starts_with("/dev/nvidia") || name.starts_with("/dev/dri") => "gpu mappings",
         "" => "anonymous, unnamed",
         _ if name.starts_with("[anon:") => "anonymous, named",
         _ => "other files",
@@ -88,14 +90,14 @@ struct Mapping {
 }
 
 #[derive(Serialize, Default, Debug)]
-struct Smaps {
+pub(super) struct Smaps {
     by_category_pss_kb: Vec<(String, u64)>,
     /// Mappings of one name counted together.
     by_name: Vec<Mapping>,
     largest_single: Vec<Mapping>,
 }
 
-fn parse_smaps(text: &str) -> Smaps {
+pub(super) fn parse_smaps(text: &str) -> Smaps {
     let mut maps: Vec<Mapping> = vec![];
     for line in text.lines() {
         let first = line.split_whitespace().next().unwrap_or_default();
@@ -211,7 +213,7 @@ struct Report {
     smaps: Option<Smaps>,
 }
 
-fn field(text: &str, key: &str) -> u64 {
+pub(super) fn field(text: &str, key: &str) -> u64 {
     text.lines()
         .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))
         .and_then(|v| v.split_whitespace().next()?.parse().ok())

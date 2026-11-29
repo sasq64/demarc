@@ -136,6 +136,8 @@ impl Agent {
                 return Ok(false);
             }
             Op::LoadDemo { id: demo } => apply(id, Action::LoadDemo(demo))?,
+            Op::HeapStats { path } => super::memory::write_heap_stats(&path)?,
+            Op::HeapProfile { path } => super::memory::dump_heap_profile(&path)?,
             Op::Quit => apply(id, Action::Quit)?,
         }
         Ok(true)

@@ -8,4 +8,5 @@
 pub mod agent;
 mod android;
 pub mod bridge;
+mod memory;
 mod protocol;

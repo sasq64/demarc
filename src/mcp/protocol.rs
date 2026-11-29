@@ -14,6 +14,8 @@ pub enum Op {
     WaitFrames { n: u32 },
     Screenshot { path: PathBuf },
     LoadDemo { id: String },
+    HeapStats { path: PathBuf },
+    HeapProfile { path: PathBuf },
     Quit,
 }
 

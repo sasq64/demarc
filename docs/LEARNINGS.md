@@ -2065,3 +2065,10 @@
 - `DEMARC_ROOT` comes from the `.cargo/config.toml` of the *current directory*, so
   `cargo test --manifest-path <other worktree>` fails its file tests: run cargo from
   inside the tree. Put its target dir on `/home`; `/tmp` is a tmpfs with a quota.
+
+- `pkill -f <pattern>` in an agent's shell also matches that shell's own command
+  line and kills it. Use `pgrep -x`, or a pattern like `[f]ind`.
+
+- A memory figure taken after `screenshot` includes ~70 MB of the screenshot's
+  own. The picker also remembers its cursor between menus, so a blind `Enter`
+  can open the wrong list: look at a screenshot, but measure before it.

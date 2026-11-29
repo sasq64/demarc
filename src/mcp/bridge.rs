@@ -20,6 +20,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 use tokio::time::timeout;
 
+use super::memory;
 use super::protocol::{Op, Request, Response, to_line};
 use crate::commands::Cmd;
 
@@ -54,6 +55,10 @@ pub struct LaunchParams {
     /// RUST_LOG filter for the log file, e.g. "demarc=debug,retro=debug,warn"; `retro`
     /// is the emulator cores' own log.
     rust_log: Option<String>,
+    /// Run under jemalloc's heap profiler, for the `heap_profile` tool. It replaces
+    /// malloc, so compare `memory` figures only between runs without it.
+    #[serde(default)]
+    heap_profile: bool,
 }
 
 fn default_headless() -> bool {
@@ -163,6 +168,7 @@ impl Link {
 struct Running {
     child: Child,
     log: PathBuf,
+    heap_profile: bool,
 }
 
 struct State {
@@ -210,7 +216,7 @@ impl Bridge {
     }
 
     /// Run `op` in demarc, allowing for it to take `frames` frames.
-    async fn request(&self, op: Op, frames: u32) -> Result<(), String> {
+    pub(super) async fn request(&self, op: Op, frames: u32) -> Result<(), String> {
         // Twenty frames a second is the slowest that still counts as alive.
         let limit = Duration::from_secs(30 + u64::from(frames) / 20);
         let mut slot = self.0.link.lock().await;
@@ -244,6 +250,17 @@ impl Bridge {
             "{what}\nCall `launch` to start it again.\n{}",
             describe_log(&running.log)
         )
+    }
+
+    pub(super) async fn pid(&self) -> Result<u32, String> {
+        let running = self.0.running.lock().await;
+        let pid = running.as_ref().and_then(|r| r.child.id());
+        pid.ok_or_else(|| NOT_RUNNING.into())
+    }
+
+    pub(super) async fn profiling(&self) -> bool {
+        let running = self.0.running.lock().await;
+        running.as_ref().is_some_and(|r| r.heap_profile)
     }
 
     async fn stop_running(&self) -> Result<String, String> {
@@ -292,6 +309,13 @@ impl Bridge {
         if let Some(filter) = &params.rust_log {
             command.env("RUST_LOG", filter);
         }
+        if params.heap_profile {
+            if !Path::new(memory::JEMALLOC).exists() {
+                return Err(format!("heap_profile needs {}", memory::JEMALLOC));
+            }
+            command.env("LD_PRELOAD", memory::JEMALLOC);
+            command.env("MALLOC_CONF", memory::MALLOC_CONF);
+        }
         command.args(&params.args);
         let mut child = command
             .spawn()
@@ -324,6 +348,7 @@ impl Bridge {
         *self.0.running.lock().await = Some(Running {
             child,
             log: log.clone(),
+            heap_profile: params.heap_profile,
         });
         *self.0.link.lock().await = Some(Link {
             responses: BufReader::new(input).lines(),
@@ -464,7 +489,7 @@ impl Bridge {
 }
 
 #[tool_handler(
-    router = (Self::tool_router() + Self::android_router()),
+    router = (Self::tool_router() + Self::android_router() + Self::memory_router()),
     name = "demarc",
     instructions = "Runs and drives a development build of demarc, the demoscene emulator frontend, for debugging. Typical loop: `launch` with the files to play, `wait_frames` (300 is about 5 seconds) for it to boot, `screenshot` to look, then `press_key` or `send_cmd` and look again. After changing code, rebuild with `cargo build --profile release-fast --features mcp` and `launch` again. `launch` and `stop` name a log file with demarc's output: read it when something looks wrong. `stop` when done. The `android_*` tools are separate: they drive and measure the Android dev build already installed on a device connected with adb."
 )]
