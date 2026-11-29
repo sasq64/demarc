@@ -2396,3 +2396,7 @@ meta = { amiga_model = "A1200" }
 [zoo.111386]
 download = "https://files.scene.org/get/mirrors/amigascne/Groups/T/The_Electronic_Knights/TEK-Rampage.DMS"
 # http://http.no.scene.org/scene.org/mirrors/amigascne/Groups/T/The_Electronic_Knights/TEK-Rampage.DMS
+
+# Moralhardcandy / Blasphemy: its GUS driver plays 1.86 semitones flat.
+[zoo.21]
+meta = { dosbox_pure_gus = "false" }

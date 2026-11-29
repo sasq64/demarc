@@ -2044,3 +2044,8 @@
   random (double free, SIGSEGV) after passing, because the `gpu-submit` thread
   is still tearing its queue down. The text renderer's GPU tests leak their
   emulator to avoid it.
+
+- "Plays too slow" on the tablet (Moralhardcandy) was pitch, not speed: cycles
+  sat at the cap and the tempo was exact. Record the desktop first; comparing
+  `record_audio` with an `openmpt123` render of the demo's own module showed
+  the GUS path 1.86 semitones flat and the SB16 right.
