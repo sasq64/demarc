@@ -23,9 +23,9 @@ PSS ~470 MB (446-471 over three cold starts), native heap 323 MB resident,
 | other app and system | 9 | profiled |
 
 - The rows sum to 331 MB; about 15 MB is unexplained.
-- The search index is not there at startup. Opening an "All" list adds ~32 MB of
-  heap, but no PSS: it reuses pages freed after the load. It stays after going
-  home, until another list replaces it.
+- The search index is not there at startup. Before the fixes, opening an "All"
+  list added ~32 MB of heap, but no PSS: it reused pages freed after the load.
+  It stays after going home, until another list replaces it.
 
 ## Fixed on `mem`: exact-size lists
 
@@ -38,8 +38,31 @@ Loading both dbs, in a harness calling the real `collect_db` on the tablet:
 | Peak RSS | 284 MB | 154 MB |
 | Time | ~516 ms | ~451 ms |
 
-Content hash identical over all 192,144 entries. Not yet measured in the app;
-~340 MB PSS for the picker is an extrapolation.
+Content hash identical over all 192,144 entries.
+
+## Measured in the app: exact-size lists and `Meta` as the db line
+
+Idle picker 20 s after a cold start, medians of three, MB (the tool's kB / 1000).
+Before is `b412825`, after is `daab238`, with identical db files; the two fixes
+were not measured apart.
+
+| | Before | After |
+|---|---|---|
+| PSS | 494.1 | 285.6 |
+| Native heap resident | 330.6 | 124.8 |
+| Native heap allocated | 354.4 | 198.1 |
+| Native heap free | 53.0 | 3.3 |
+| Peak RSS | 576.3 | 370.4 |
+| Scudo small blocks, PSS (one run) | 246.3 | 40.4 |
+| Scudo large blocks, PSS (one run) | 84.3 | 84.5 |
+| Graphics | 94.1 | 94.1 |
+
+- Live heap fell 156 MB; most of the other ~50 MB of PSS is probably freed pages
+  scudo still held. This "before" is above the 446-471 baseline at the top, for
+  an unknown reason; against that the saving is 160-185 MB.
+- "All" now adds PSS, as there are few freed pages to reuse (one run): Demozoo
+  316.1 PSS and 228.4 heap, then CSDb 319.8 and 238.4.
+- Large blocks are now the biggest part of the native heap.
 
 ## Why
 
@@ -58,7 +81,7 @@ Content hash identical over all 192,144 entries. Not yet measured in the app;
 
 ## Ideas left (estimates)
 
-- Done, see [desktop](#desktop): `Meta` as the db line, 40-60 MB expected here.
+- Done, see [desktop](#desktop): `Meta` as the db line.
 - Index: slice names out of the text and keep the postings in one array: up to
   ~15 of its ~32 MB.
 - Patch wgpu-hal's batch of 16: up to ~50 MB of heap, less of PSS.
@@ -130,7 +153,8 @@ the first match. Loading both dbs in a harness calling `collect_db`:
 Content hash identical over all 554,421 entries. In the app, idle picker PSS
 went from 731-738 to 562-566 MB, heap from 535 to 363, peak RSS from ~843 to
 ~674; "All" is 650 (Demozoo) and 641 (CSDb) MB PSS. `EmuFile` grew from 136 to
-144 bytes, 4 MB. Not measured on Android.
+144 bytes, 4 MB. For Android see
+[above](#measured-in-the-app-exact-size-lists-and-meta-as-the-db-line).
 
 ### Next
 
