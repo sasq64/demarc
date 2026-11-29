@@ -9,7 +9,9 @@ use regex::Regex;
 use tracing::{info, warn};
 
 use crate::{
-    emu_file::{CompactDate, EmuFile, FileSource, GameInfo, Meta, UrlList, set_pair, split_values},
+    emu_file::{
+        CompactDate, EmuFile, FileSource, GameInfo, Meta, UrlList, boxed, set_pair, split_values,
+    },
     m3u::M3u,
     utils::{is_disk_image, unpack_if_packed},
 };
@@ -123,19 +125,20 @@ pub fn collect_db_unless(
     if skip(&name) {
         return Ok(None);
     }
-    let start = out.len();
     #[cfg(feature = "desktop")]
     if modland {
+        let start = out.len();
         crate::modland::collect(text, filter, out);
+        tag_db(&mut out[start..], &name);
     }
     if !modland {
-        collect_db_text(text, filter, out);
+        collect_entries(text, filter, Some(&name), out);
     }
-    tag_db(&mut out[start..], &name);
     Ok(Some(name))
 }
 
 /// Record which db the entries came from, since ids are only unique within one.
+#[cfg(feature = "desktop")]
 fn tag_db(files: &mut [EmuFile], name: &str) {
     let name = leak(name.to_string());
     for file in files {
@@ -231,10 +234,8 @@ pub fn collect_db_stdin(filter: &DbFilter, out: &mut Vec<EmuFile>) -> Result<Opt
         .read_to_end(&mut data)
         .context("Failed to read db from stdin")?;
     let text = db_text(data, "db from stdin")?;
-    let start = out.len();
-    collect_db_text(text, filter, out);
     let name = db_name(text, "stdin".into());
-    tag_db(&mut out[start..], &name);
+    collect_entries(text, filter, Some(&name), out);
     Ok(Some(name))
 }
 
@@ -295,22 +296,30 @@ fn parse_code_table(list: &'static str) -> Vec<&'static str> {
 }
 
 fn decode(table: &[&'static str], codes: &str) -> Box<[&'static str]> {
-    codes
-        .bytes()
-        .filter_map(|c| {
-            let name = code_index(c)
-                .and_then(|i| table.get(i))
-                .filter(|n| !n.is_empty());
-            if name.is_none() {
-                warn!("Unknown db code {:?}", c as char);
-            }
-            name.copied()
-        })
-        .collect()
+    boxed(codes.bytes().filter_map(|c| {
+        let name = code_index(c)
+            .and_then(|i| table.get(i))
+            .filter(|n| !n.is_empty());
+        if name.is_none() {
+            warn!("Unknown db code {:?}", c as char);
+        }
+        name.copied()
+    }))
 }
 
 /// Parse the contents of a db file — see [`collect_db`] for the format.
 pub fn collect_db_text(text: &'static str, filter: &DbFilter, out: &mut Vec<EmuFile>) {
+    collect_entries(text, filter, None, out);
+}
+
+/// `db`, if given, is recorded on every entry: ids are only unique within one.
+fn collect_entries(
+    text: &'static str,
+    filter: &DbFilter,
+    db: Option<&str>,
+    out: &mut Vec<EmuFile>,
+) {
+    let db = db.map(|name| leak(name.to_string()));
     let mut file_platform: Option<&'static str> = None;
 
     // Meta from header comments, applied to every entry below them.
@@ -318,6 +327,9 @@ pub fn collect_db_text(text: &'static str, filter: &DbFilter, out: &mut Vec<EmuF
 
     let mut platform_table = Vec::new();
     let mut category_table = Vec::new();
+
+    // Reused for every line; an entry gets a copy of the exact size.
+    let mut meta = Vec::new();
 
     for l in text.lines() {
         let line = l.trim();
@@ -341,7 +353,7 @@ pub fn collect_db_text(text: &'static str, filter: &DbFilter, out: &mut Vec<EmuF
             continue;
         }
 
-        let mut meta = Vec::with_capacity(file_meta.len() + 12);
+        meta.clear();
         meta.extend_from_slice(&file_meta);
         // A `platform` field on the line itself is set below and wins.
         let mut platforms = file_platform.map(split_values).unwrap_or_default();
@@ -400,7 +412,12 @@ pub fn collect_db_text(text: &'static str, filter: &DbFilter, out: &mut Vec<EmuF
         if !year.is_empty() {
             set_pair(&mut meta, "year", year);
         }
-        let meta = Meta::from(meta);
+        if let Some(db) = db
+            && !meta.iter().any(|(k, _)| *k == "db")
+        {
+            meta.push(("db", db));
+        }
+        let meta = Meta::from(meta.as_slice());
 
         let game_info = GameInfo::new(&meta, &categories);
 

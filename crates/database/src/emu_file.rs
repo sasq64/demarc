@@ -76,31 +76,27 @@ impl DemoId {
 /// first, see [`cache_keys`]. The one caller that needs to take a URL apart
 /// parses on demand — see [`Self::urls`].
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
-pub struct UrlList(Vec<&'static str>);
+pub struct UrlList(Box<[&'static str]>);
 
 impl UrlList {
     /// The URLs of a db `download` field: `;`-separated, with anything that
     /// doesn't parse as a URL logged and left out. An empty list means the
     /// entry has nothing to fetch and is dropped by the caller.
     pub fn parse_field(field: &'static str) -> Self {
-        Self(
-            field
-                .split(';')
-                .filter(|p| match Url::parse(p) {
-                    Ok(_) => true,
-                    Err(err) => {
-                        warn!("Skipping unparseable URL {p:?}: {err}");
-                        false
-                    }
-                })
-                .collect(),
-        )
+        let urls = field.split(';').filter(|p| match Url::parse(p) {
+            Ok(_) => true,
+            Err(err) => {
+                warn!("Skipping unparseable URL {p:?}: {err}");
+                false
+            }
+        });
+        Self(boxed(urls))
     }
 
     /// A list of the one URL that was picked out of a longer one, so a load
     /// fetches that and nothing else.
     pub fn one(url: &'static str) -> Self {
-        Self(vec![url])
+        Self(Box::new([url]))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -126,7 +122,7 @@ impl UrlList {
 
 impl From<Vec<&'static str>> for UrlList {
     fn from(urls: Vec<&'static str>) -> Self {
-        Self(urls)
+        Self(boxed(urls))
     }
 }
 
@@ -789,7 +785,7 @@ impl Meta {
     pub fn insert(&mut self, key: &'static str, val: &'static str) {
         let mut pairs = std::mem::take(&mut self.0).into_vec();
         set_pair(&mut pairs, key, val);
-        self.0 = pairs.into_boxed_slice();
+        *self = pairs.as_slice().into();
     }
 
     pub fn insert_if_absent(&mut self, key: &'static str, val: &'static str) {
@@ -826,7 +822,13 @@ pub fn set_pair(
 /// The keys must already be unique (built with [`set_pair`]).
 impl From<Vec<(&'static str, &'static str)>> for Meta {
     fn from(pairs: Vec<(&'static str, &'static str)>) -> Self {
-        Meta(pairs.into_boxed_slice())
+        pairs.as_slice().into()
+    }
+}
+
+impl From<&[(&'static str, &'static str)]> for Meta {
+    fn from(pairs: &[(&'static str, &'static str)]) -> Self {
+        Meta(pairs.into())
     }
 }
 
@@ -837,7 +839,7 @@ impl FromIterator<(&'static str, &'static str)> for Meta {
         for (k, v) in iter {
             set_pair(&mut pairs, k, v);
         }
-        Meta(pairs.into_boxed_slice())
+        pairs.into()
     }
 }
 
@@ -937,12 +939,15 @@ pub struct EmuFile {
     pub categories: Box<[&'static str]>,
 }
 
+/// Collect into an allocation of exactly the right size. Scudo, Android's
+/// malloc, shrinks in place, so a collected `Vec` would keep its spare room.
+pub(crate) fn boxed<T: Copy>(items: impl IntoIterator<Item = T>) -> Box<[T]> {
+    Box::from(items.into_iter().collect::<Vec<_>>().as_slice())
+}
+
 /// Split a `;`-separated `platform`/`category` value into its parts.
 pub fn split_values(val: &'static str) -> Box<[&'static str]> {
-    val.split(';')
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .collect()
+    boxed(val.split(';').map(str::trim).filter(|v| !v.is_empty()))
 }
 
 impl EmuFile {
