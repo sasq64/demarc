@@ -163,7 +163,7 @@ fn a_demozoo_amiga_disk_is_prepared_for_amiberry() {
     let db = dir.path().join("demozoo-amiga.txt");
     std::fs::write(
         &db,
-        "# Demozoo release database (https://demozoo.org/)\n# amiberry_model:date\n\
+        "# Demozoo release database (https://demozoo.org/)\n# amiga_model:date\n\
          id:7\ttitle:Rebels\tauthor:Rebels\tdate:1989\tplatform:Amiga\tcategory:Demo\t\
          download:https://x.org/a.zip\n",
     )

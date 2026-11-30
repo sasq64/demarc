@@ -337,7 +337,7 @@ fn test_amiga() {
 
     // A WHDLoad install (a `.slave` next to the data) needs an A1200.
     let work_file = test_load(&testdata.join("nexus7"), "Amiga");
-    assert!(work_file.get_meta_or("amiberry_model", "") == "A1200");
+    assert!(work_file.get_meta_or("amiberry_model", "") == "A1200OG");
     assert!(work_file.get_meta_or("amiberry_jit", "") == "enabled");
 }
 /// A bare music file has no system of its own, so it falls through every
