@@ -40,6 +40,9 @@ struct Row {
 const PANEL_GAP: f32 = 6.0;
 
 const QUERY_SIZE: f32 = 32.0;
+/// Around the entries of the sort-order drop-down.
+const ORDER_GAP: f32 = 8.0;
+const ORDER_PADDING: egui::Vec2 = egui::vec2(12.0, 8.0);
 /// Fixed height of every row, so the box does not resize as the list is
 /// filtered or emptied.
 const ROW_HEIGHT: f32 = ROW_SIZE * 1.3;
@@ -683,7 +686,11 @@ impl<T: 'static> Picker<T> {
                         });
                     ui.add_space(TITLE_GAP);
                 }
-                field.show(ui, |ui| {
+                let mut query_field = field.clone();
+                if self.compact {
+                    query_field.fill = theme.widgets.noninteractive.fill;
+                }
+                query_field.show(ui, |ui| {
                     let inner_width = ui.available_width();
                     ui.set_width(inner_width);
                     // The picker is modal, so the search box keeps focus the whole
@@ -719,13 +726,10 @@ impl<T: 'static> Picker<T> {
                         }
                         if let Some(order) = order {
                             let was_down = std::mem::take(&mut self.order_down);
-                            let response = ui.add(
-                                egui::Button::new(order)
-                                    .frame(true)
-                                    .frame_when_inactive(was_down)
-                                    .selected(was_down),
-                            );
+                            let response = ui.add(egui::Button::new(order).selected(was_down));
                             egui::Popup::menu(&response).show(|ui| {
+                                ui.spacing_mut().item_spacing.y = ORDER_GAP;
+                                ui.spacing_mut().button_padding = ORDER_PADDING;
                                 for order in SortOrder::CHOICES {
                                     let text = egui::RichText::new(order.icon())
                                         .font(picker_font(ctx, QUERY_SIZE))
