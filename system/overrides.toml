@@ -382,6 +382,10 @@ meta = { amiga_model = "A1230" }
 [zoo.179518]
 meta = { amiga_model = "A1240", amiberry_cpu_thread = "enabled" }
 
+# Danzig
+[zoo.147380]
+meta = { amiga_model = "A1240", amiberry_cpu_thread = "enabled" }
+
 # Prototype 1
 [zoo.1067]
 meta = { amiberry_cpu_thread = "enabled" }

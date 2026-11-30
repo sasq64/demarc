@@ -2094,3 +2094,9 @@
 
 - The tree is not rustfmt-clean: `cargo fmt -p minimarc` after a small edit rewrites
   unrelated code and tests. Format only the lines touched, by hand.
+
+- A C++ `thread_local` in a core built for Android below API 29 is emulated TLS
+  (`__emutls_get_address` + `pthread_getspecific`). Amiberry's threaded CPU asked
+  `is_mainthread()`/`cpu_worker` every colour clock, enough to hold Last Train To
+  Danzig at 44 fps on a tablet. Core pinning and minimarc's own thread were
+  suspected first; `simpleperf record --app` with the unstripped core showed it.
