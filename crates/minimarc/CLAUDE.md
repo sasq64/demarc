@@ -99,6 +99,9 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   its first frame (`App::reveal`), a skip does not scroll. A finger belongs to
   the page it came down on (`App::ui_touches`). On the emulator the left mouse
   button is a finger (`App::mouse_event`).
+- Dragging left on the emulator slides in a strip with an arrow
+  (`Ui::draw_next`); letting go with all of it in view (`Pager::armed`, the
+  arrow lights up) plays the next release, else it snaps back.
 - `App::touch_input` (off, nothing sets it yet) makes a swipe during a demo a cursor
   key, and moves the mouse on an Amiga, instead of scrolling. A long press
   (held past `SWIPE_TIME` without moving) or a tap opens or closes the key bar

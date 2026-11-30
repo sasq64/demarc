@@ -133,10 +133,19 @@ impl Launch {
         if wrap && len > 0 {
             index = index.rem_euclid(len);
         }
-        let &id = self.ids.get(usize::try_from(index).ok()?)?;
-        let file = self.source.get_data(id)?;
+        let (id, file) = self.entry(index)?;
         self.index = index;
         Some((file, self.source.file_index(id)))
+    }
+
+    /// Whether there is an entry `d` steps away, without wrapping.
+    pub fn has(&self, d: isize) -> bool {
+        self.entry(self.index + d).is_some()
+    }
+
+    fn entry(&self, index: isize) -> Option<(usize, EmuFile)> {
+        let &id = self.ids.get(usize::try_from(index).ok()?)?;
+        Some((id, self.source.get_data(id)?))
     }
 }
 

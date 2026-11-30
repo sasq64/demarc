@@ -552,12 +552,15 @@ impl Gfx {
             self.safe_area() / ui.ctx.pixels_per_point(),
         ));
         let ppp = ui.ctx.pixels_per_point();
-        let (frame_rect, frame_crop) = self.frame_rect(ui.key_bar_height() * ppp);
+        let bar = ui.key_bar_height() * ppp;
+        let (frame_rect, _) = self.frame_rect(bar, 0.0);
         let portrait = self.config.height > self.config.width;
         ui.bar_top = (portrait && self.has_frame).then(|| (frame_rect.1 + frame_rect.3) / ppp);
         let ctx = ui.ctx.clone();
         let mut picked = None;
         let mut output = ctx.run_ui(input, |egui_ui| picked = ui.draw(egui_ui.ctx()));
+        let dx = (ui.next_pos() * self.config.width as f32).round();
+        let (frame_rect, frame_crop) = self.frame_rect(bar, -dx);
         // The soft keyboard covers the picker's buttons.
         if MOBILE {
             let ime = &mut output.platform_output.ime;
@@ -598,8 +601,9 @@ impl Gfx {
 
     /// Where the frame goes, in pixels: in portrait, high enough that the key
     /// bar, `bar` pixels tall, fits under it above the soft keyboard. With
-    /// the uv crop of what the window edges cut off when zoomed.
-    fn frame_rect(&self, bar: f32) -> ((f32, f32, f32, f32), [f32; 4]) {
+    /// the uv crop of what the window edges cut off when zoomed, or moved `dx`
+    /// sideways.
+    fn frame_rect(&self, bar: f32, dx: f32) -> ((f32, f32, f32, f32), [f32; 4]) {
         let win = (self.config.width as f32, self.config.height as f32);
         let portrait = win.1 > win.0;
         let (mut x, mut y, mut w, mut h) = fit_rect(win, self.aspect);
@@ -641,7 +645,7 @@ impl Gfx {
             let bottom = win.1 - self.safe_area().bottom - margin - bar;
             y = y.min((bottom - h).floor()).max(0.0);
         }
-        clip_rect(win, (x, y, w, h))
+        clip_rect(win, (x + dx, y, w, h))
     }
 
     /// Physical pixels on each side covered by the camera cutout, rounded
@@ -1560,6 +1564,7 @@ impl App {
                     return;
                 }
                 let gesture = self.gesture;
+                let next = self.ui.next_armed();
                 self.set_gesture(Gesture::None);
                 if t.phase == TouchPhase::Cancelled {
                     return;
@@ -1573,6 +1578,7 @@ impl App {
                             self.ui.keys_open = false;
                         }
                     }
+                    Gesture::Pan { .. } if next => self.skip(1),
                     Gesture::Swipe { .. } => self.toggle_keys(),
                     Gesture::Pointer { start, began, .. }
                         if began.elapsed() <= SWIPE_TIME

@@ -351,6 +351,15 @@ fn shuffle_launches_and_is_undone_on_return() {
     assert_eq!(navigator.current_launch.as_ref().unwrap().index, 0);
     assert!(shuffled[0].contains(&file.game_info.title));
 
+    let launch = navigator.current_launch.as_mut().unwrap();
+    assert!(launch.has(1) && !launch.has(-1));
+    assert_eq!(launch.index, 0);
+    while launch.has(1) {
+        launch.step(1, false).unwrap();
+    }
+    assert_eq!(launch.index, 19);
+    assert!(launch.step(1, false).is_none());
+
     navigator.back();
     navigator.take_show();
     navigator.goto("Demozoo/Parties/Evoke 2005/Demo");

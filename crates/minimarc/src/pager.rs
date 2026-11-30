@@ -8,6 +8,10 @@ const SNAP_TIME: Duration = Duration::from_millis(180);
 const FLICK_WINDOW: Duration = Duration::from_millis(80);
 /// Pages per second past which a release follows the finger's direction.
 const FLICK_SPEED: f32 = 0.6;
+/// Width of the next-demo strip right of the emulator, in pages.
+pub const NEXT_WIDTH: f32 = 0.25;
+/// How much of the strip may be out of view when it arms.
+const NEXT_SLACK: f32 = 0.02;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
@@ -35,8 +39,10 @@ enum Motion {
 }
 
 pub struct Pager {
-    /// 0 at the picker, 1 at the emulator.
+    /// 0 at the picker, 1 at the emulator, more with the strip in view.
     pos: f32,
+    /// How far the drag reaches.
+    max: f32,
     /// Where it rests or is heading; a drag leaves it until released.
     page: Page,
     motion: Motion,
@@ -46,6 +52,7 @@ impl Pager {
     pub fn new() -> Self {
         Self {
             pos: 0.0,
+            max: 1.0,
             page: Page::Picker,
             motion: Motion::Rest,
         }
@@ -76,8 +83,12 @@ impl Pager {
         };
     }
 
-    pub fn grab(&mut self, now: Instant) {
+    /// A finger took hold. `next`: there is a demo to go on to.
+    pub fn grab(&mut self, now: Instant, next: bool) {
         self.tick(now);
+        let next = next && self.page == Page::Emulator;
+        let max = if next { 1.0 + NEXT_WIDTH } else { 1.0 };
+        self.max = self.pos.max(max);
         self.motion = Motion::Drag(VecDeque::from([(now, self.pos)]));
     }
 
@@ -86,9 +97,14 @@ impl Pager {
         let Motion::Drag(samples) = &mut self.motion else {
             return;
         };
-        self.pos = (self.pos - dx / width).clamp(0.0, 1.0);
+        self.pos = (self.pos - dx / width).clamp(0.0, self.max);
         samples.push_back((now, self.pos));
         samples.retain(|(at, _)| now - *at <= FLICK_WINDOW);
+    }
+
+    /// Whether letting go now plays the next demo.
+    pub fn armed(&self) -> bool {
+        matches!(self.motion, Motion::Drag(_)) && self.pos >= 1.0 + NEXT_WIDTH * (1.0 - NEXT_SLACK)
     }
 
     /// The finger lifted: head for a page.
@@ -102,7 +118,9 @@ impl Pager {
             .map_or(0.0, |(at, pos)| {
                 (self.pos - pos) / (now - *at).as_secs_f32().max(0.001)
             });
-        let forward = if speed.abs() >= FLICK_SPEED {
+        let forward = if self.pos > 1.0 {
+            true
+        } else if speed.abs() >= FLICK_SPEED {
             speed > 0.0
         } else {
             self.pos >= 0.5

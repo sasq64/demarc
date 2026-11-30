@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::pager::{Page, Pager};
+use crate::pager::{NEXT_WIDTH, Page, Pager};
 use database::emu_file::{EmuFile, bytes_in_progress};
 use database::playlists::Playlists;
 use indexmap::IndexMap;
@@ -121,6 +121,8 @@ const HEART: &str = "\u{f02d1}";
 const HEART_OUTLINE: &str = "\u{f02d5}";
 /// The heart's size over the info text's.
 const HEART_SCALE: f32 = 2.0;
+const ARROW: &str = "\u{f061}";
+const ARROW_SIZE: f32 = 40.0;
 const KEY_SIZE: f32 = 26.0;
 const HUD_SCALE: f32 = 0.35;
 /// Physical pixels from the top and right edges to the info text.
@@ -250,7 +252,17 @@ impl Ui {
 
     /// 0 with the picker scrolled in, 1 with it scrolled out.
     pub fn scroll_pos(&self) -> f32 {
-        self.pager.pos()
+        self.pager.pos().min(1.0)
+    }
+
+    /// How far the next-demo strip is scrolled in, in pages.
+    pub fn next_pos(&self) -> f32 {
+        (self.pager.pos() - 1.0).max(0.0)
+    }
+
+    /// Whether letting go of the pan plays the next demo.
+    pub fn next_armed(&self) -> bool {
+        self.pager.armed()
     }
 
     pub fn scrolling(&self) -> bool {
@@ -261,7 +273,9 @@ impl Ui {
         if !self.is_open() {
             self.refresh();
         }
-        self.pager.grab(Instant::now());
+        let launch = self.navigator.current_launch.as_ref();
+        let next = launch.is_some_and(|l| l.has(1));
+        self.pager.grab(Instant::now(), next);
     }
 
     pub fn pan(&mut self, dx: f64, width: f64) {
@@ -470,6 +484,28 @@ impl Ui {
             .push((Button::Favorite, rect.expand(size * 0.5)));
     }
 
+    /// The next-demo strip, coming in from the right.
+    fn draw_next(&self, ctx: &egui::Context) {
+        let screen = ctx.viewport_rect();
+        let x = (1.0 - self.next_pos() + NEXT_WIDTH / 2.0) * screen.width();
+        let pos = egui::pos2(screen.min.x + x, screen.center().y);
+        let color = if self.next_armed() {
+            BACK_COLOR
+        } else {
+            retro_ui::theme(ctx).hud.text.gamma_multiply(0.4)
+        };
+        let font = retro_ui::picker_font(ctx, ARROW_SIZE);
+        egui::Area::new(egui::Id::new("next_strip"))
+            .fixed_pos(egui::Pos2::ZERO)
+            .constrain(false)
+            .interactable(false)
+            .show(ctx, |ui| {
+                let align = egui::Align2::CENTER_CENTER;
+                let painter = ui.painter().with_clip_rect(screen);
+                painter.text(pos, align, ARROW, font, color)
+            });
+    }
+
     /// Height of the key bar, in points, while it is open.
     pub fn key_bar_height(&self) -> f32 {
         if !self.bar_visible() {
@@ -513,6 +549,9 @@ impl Ui {
             {
                 self.draw_heart(ctx, info);
             }
+        }
+        if pos > 1.0 {
+            self.draw_next(ctx);
         }
         if !self.has_list() || pos >= 1.0 {
             return None;

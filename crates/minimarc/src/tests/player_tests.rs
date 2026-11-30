@@ -313,3 +313,10 @@ fn the_mouse_is_a_finger_on_the_emulator() {
     mouse_button(&mut app, ElementState::Pressed);
     assert!(!app.mouse_touch && app.touches.is_empty());
 }
+
+#[test]
+fn a_frame_moved_off_the_left_edge_is_cropped() {
+    let (rect, crop) = clip_rect((1000.0, 800.0), (-250.0, 0.0, 1000.0, 800.0));
+    assert_eq!(rect, (0.0, 0.0, 750.0, 800.0));
+    assert_eq!(crop, [0.25, 0.0, 0.75, 1.0]);
+}
