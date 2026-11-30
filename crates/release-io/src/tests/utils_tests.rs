@@ -113,3 +113,38 @@ fn copy_dir_all_merges_ignoring_case() {
         "system"
     );
 }
+
+#[test]
+fn unpacks_a_tgz() {
+    use std::io::Write;
+
+    let mut header = [0u8; 512];
+    header[..8].copy_from_slice(b"demo.prg");
+    header[100..108].copy_from_slice(b"0000644\0");
+    header[124..136].copy_from_slice(b"00000000004\0");
+    header[148..156].fill(b' ');
+    header[156] = b'0';
+    header[257..265].copy_from_slice(b"ustar\x0000");
+    let sum: u32 = header.iter().map(|b| u32::from(*b)).sum();
+    header[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    let mut tar = header.to_vec();
+    tar.extend(b"\x60\x1aAB");
+    tar.resize(2048, 0);
+
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["DEMO.TGZ", "demo.tgz", "demo.tar.gz"] {
+        let path = dir.path().join(name);
+        let mut gz = flate2::write::GzEncoder::new(
+            fs::File::create(&path).unwrap(),
+            flate2::Compression::default(),
+        );
+        gz.write_all(&tar).unwrap();
+        gz.finish().unwrap();
+        let work = crate::unpack_release(&path, &Default::default()).unwrap();
+        assert_eq!(
+            fs::read(work.join("demo.prg")).unwrap(),
+            b"\x60\x1aAB",
+            "{name}"
+        );
+    }
+}

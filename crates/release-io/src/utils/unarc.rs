@@ -3,7 +3,7 @@ use std::{fs, io::BufReader, path::Path};
 use anyhow::{Result, bail};
 use unarc_rs::unified::ArchiveFormat;
 
-use super::{entry_path, unpack_7z};
+use super::{entry_path, has_extension, unpack_7z};
 
 /// Archive formats [`unpack_to_temp`] knows how to extract.
 fn is_supported_archive(format: ArchiveFormat) -> bool {
@@ -130,7 +130,9 @@ fn unpack_as(path: &Path, target_dir: &Path, format: Option<ArchiveFormat>) -> R
     if is_single_file_compressor(format)
         && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
     {
-        archive.set_single_file_name(stem.to_string());
+        // Named as a tar, so `unpack_release` unpacks that too.
+        let tgz = has_extension(path, "tgz");
+        archive.set_single_file_name(format!("{stem}{}", if tgz { ".tar" } else { "" }));
     }
 
     while let Some(entry) = archive.next_entry()? {
