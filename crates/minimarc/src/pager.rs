@@ -8,8 +8,8 @@ const SNAP_TIME: Duration = Duration::from_millis(180);
 const FLICK_WINDOW: Duration = Duration::from_millis(80);
 /// Pages per second past which a release follows the finger's direction.
 const FLICK_SPEED: f32 = 0.6;
-/// Width of the next-demo strip right of the emulator, in pages.
-pub const NEXT_WIDTH: f32 = 0.25;
+/// Width of the next-demo strip until the screen's size is known, in pages.
+const NEXT_WIDTH: f32 = 0.25;
 /// How much of the strip may be out of view when it arms.
 const NEXT_SLACK: f32 = 0.02;
 
@@ -46,6 +46,8 @@ pub struct Pager {
     /// Where it rests or is heading; a drag leaves it until released.
     page: Page,
     motion: Motion,
+    /// Width of the next-demo strip right of the emulator, in pages.
+    pub next_width: f32,
 }
 
 impl Pager {
@@ -55,6 +57,7 @@ impl Pager {
             max: 1.0,
             page: Page::Picker,
             motion: Motion::Rest,
+            next_width: NEXT_WIDTH,
         }
     }
 
@@ -98,7 +101,7 @@ impl Pager {
     pub fn grab(&mut self, now: Instant, next: bool) {
         self.tick(now);
         let next = next && self.page == Page::Emulator;
-        let max = if next { 1.0 + NEXT_WIDTH } else { 1.0 };
+        let max = if next { 1.0 + self.next_width } else { 1.0 };
         self.max = self.pos.max(max);
         self.motion = Motion::Drag(VecDeque::from([(now, self.pos)]));
     }
@@ -115,7 +118,7 @@ impl Pager {
 
     /// Whether letting go now plays the next demo.
     pub fn armed(&self) -> bool {
-        matches!(self.motion, Motion::Drag(_)) && self.pos >= 1.0 + NEXT_WIDTH * (1.0 - NEXT_SLACK)
+        matches!(self.motion, Motion::Drag(_)) && self.pos >= 1.0 + self.next_width * (1.0 - NEXT_SLACK)
     }
 
     /// The finger lifted: head for a page.

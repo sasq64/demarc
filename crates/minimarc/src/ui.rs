@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::pager::{NEXT_WIDTH, Page, Pager};
+use crate::pager::{Page, Pager};
 use crate::roms::RomKind;
 use database::emu_file::{EmuFile, bytes_in_progress};
 use database::playlists::Playlists;
@@ -341,6 +341,11 @@ impl Ui {
         (self.pager.pos() - 1.0).max(0.0)
     }
 
+    /// Make the next-demo strip `width` pages wide.
+    pub fn set_next_width(&mut self, width: f32) {
+        self.pager.next_width = width;
+    }
+
     /// Whether letting go of the pan plays the next demo.
     pub fn next_armed(&self) -> bool {
         self.pager.armed()
@@ -654,7 +659,7 @@ impl Ui {
     /// The next-demo strip, coming in from the right.
     fn draw_next(&self, ctx: &egui::Context) {
         let screen = ctx.viewport_rect();
-        let x = (1.0 - self.next_pos() + NEXT_WIDTH / 2.0) * screen.width();
+        let x = (1.0 - self.next_pos() + self.pager.next_width / 2.0) * screen.width();
         let pos = egui::pos2(screen.min.x + x, screen.center().y);
         let color = if self.next_armed() {
             BACK_COLOR

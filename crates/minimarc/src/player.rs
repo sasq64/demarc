@@ -35,6 +35,8 @@ const WINDOW_SIZE: (u32, u32) = (720, 576);
 /// How far a finger has to travel, in logical pixels, before it is a pan or a
 /// vertical drag. Past egui's `max_click_dist`, so a pan never clicks.
 const PAN_SLOP: f64 = 12.0;
+/// How far a finger travels to arm the next demo, in millimetres.
+const NEXT_DIST: f32 = 20.0;
 /// The finger the mouse is on the emulator.
 const MOUSE_FINGER: u64 = u64::MAX;
 /// How far a finger has to travel, in physical pixels, before it is a swipe,
@@ -557,6 +559,8 @@ impl Gfx {
             let pick = ui.draw(egui_ui.ctx());
             picked = pick.or(picked.take());
         });
+        let next = NEXT_DIST / 25.4 * screen_dpi(scale) - PAN_SLOP as f32 * scale;
+        ui.set_next_width((next / self.config.width as f32).min(1.0));
         let dx = (ui.emulator_pos() * self.config.width as f32).round();
         let (frame_rect, frame_crop) = self.frame_rect(bar, dx);
         // The soft keyboard covers the picker's buttons.
@@ -910,6 +914,38 @@ fn is_touchpad(device: DeviceId) -> bool {
 #[cfg(not(target_os = "android"))]
 fn is_touchpad(_device: DeviceId) -> bool {
     false
+}
+
+/// Physical pixels per inch.
+#[cfg(target_os = "android")]
+fn screen_dpi(scale: f32) -> f32 {
+    use jni::JavaVM;
+    static DPI: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+
+    let nominal = 160.0 * scale;
+    let Some(app) = crate::web::app() else {
+        return nominal;
+    };
+    *DPI.get_or_init(|| {
+        let result = (|| -> jni::errors::Result<f32> {
+            // SAFETY: the pointer stays valid for as long as the activity.
+            let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast())? };
+            let mut env = vm.attach_current_thread()?;
+            let class = "android/content/res/Resources";
+            let sig = "()Landroid/content/res/Resources;";
+            let res = env.call_static_method(class, "getSystem", sig, &[])?.l()?;
+            let sig = "()Landroid/util/DisplayMetrics;";
+            let metrics = env.call_method(&res, "getDisplayMetrics", sig, &[])?.l()?;
+            env.get_field(&metrics, "xdpi", "F")?.f()
+        })();
+        tracing::info!("Screen dpi: {result:?}, nominal {nominal}");
+        result.ok().filter(|dpi| *dpi >= 1.0).unwrap_or(nominal)
+    })
+}
+
+#[cfg(not(target_os = "android"))]
+fn screen_dpi(scale: f32) -> f32 {
+    160.0 * scale
 }
 
 /// What the finger that counts is doing.
