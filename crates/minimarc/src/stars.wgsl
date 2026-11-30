@@ -13,8 +13,8 @@ struct Camera {
 @group(0) @binding(0) var<uniform> camera: Camera;
 
 // Width of a star at SIZE_AT, as a fraction of the short side.
-const SIZE: f32 = 0.002;
-const MIN_PIXELS: f32 = 2.0;
+const SIZE: f32 = 0.005;
+const MIN_PIXELS: f32 = 3.0;
 const NEAR: f32 = 0.01;
 const FALLOFF: f32 = 0.5;
 // Distance at which a star has SIZE.
@@ -66,7 +66,8 @@ fn vertex(
     let f = distance / far;
     out.light = (1.0 - f * f * f * f) * min(wanted / pixels, 1.0);
     out.position = vec4<f32>(
-        (center * side + out.corner * pixels) / camera.window.xy, 0.0, 1.0);
+        (center * side + out.corner * pixels) / camera.window.xy, 0.0, 1.0
+    );
     return out;
 }
 

@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 const STARS_WGSL: &str = include_str!("stars.wgsl");
-const COUNT: u32 = 4500;
+const COUNT: u32 = 1500;
 /// Widths of the repeating star cube per second.
 const SPEED: f64 = 0.05;
 /// Longest step, so the field does not jump after a pause.
