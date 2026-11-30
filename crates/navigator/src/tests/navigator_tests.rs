@@ -444,3 +444,19 @@ fn peek_shows_the_neighbours_without_going_there() {
     assert_eq!(nav.peek(1).unwrap().title_select, pos as i32);
     assert_eq!(nav.pos, pos - 1);
 }
+
+#[test]
+fn tracked_music_is_listed_under_music() {
+    let files = db(
+        "id:1\ttitle:A\tauthor:G\tcategory:Tracked Music\tdownload:http://x/a.mod\n\
+         id:2\ttitle:B\tauthor:G\tcategory:Music\tdownload:http://x/b.mod\n\
+         id:3\ttitle:C\tauthor:G\tcategory:Streaming Music\tdownload:http://x/c.mp3\n",
+    );
+    let dbs: IndexMap<String, &'static [EmuFile]> = [("Demozoo".into(), files)].into();
+    let mut nav = Navigator::new();
+    setup_navigator(&dbs, &mut nav, &system_dir()).unwrap();
+    nav.goto("Demozoo/Categories");
+    assert_eq!(nav.get_showing(), vec!["Music", "Streaming Music"]);
+    nav.goto("Demozoo/Categories/Music");
+    assert_eq!(nav.get_showing(), vec!["A / G", "B / G"]);
+}

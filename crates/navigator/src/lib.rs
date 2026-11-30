@@ -755,7 +755,7 @@ fn split_path(path: &str) -> Vec<String> {
         .collect()
 }
 
-static CATS: [&str; 10] = [
+static CATS: [&str; 9] = [
     "Demo",
     "One-File Demo",
     "Intro",
@@ -765,8 +765,15 @@ static CATS: [&str; 10] = [
     "1K Intro",
     "Graphics",
     "Music",
-    "Tracked Music",
 ];
+
+fn listed_category(f: &EmuFile) -> Option<&'static str> {
+    match *f.categories {
+        ["Tracked Music"] => Some("Music"),
+        [one] => Some(one),
+        _ => None,
+    }
+}
 
 fn glob_match(pattern: &str, text: &str) -> bool {
     let mut parts = pattern.split('*');
@@ -812,10 +819,7 @@ fn awards(f: &EmuFile) -> impl Iterator<Item = (String, Award, bool)> {
 fn category_list(files: &'static [EmuFile]) -> WordsIconSource {
     let mut cats: Vec<String> = files
         .iter()
-        .filter_map(|f| match *f.categories {
-            [one] => Some(one),
-            _ => None,
-        })
+        .filter_map(listed_category)
         .collect::<IndexSet<_>>()
         .into_iter()
         .map(String::from)
@@ -836,7 +840,7 @@ fn category_entries(path: &[&str], files: &'static [EmuFile]) -> Option<PickerSo
     let subset: Vec<u32> = files
         .iter()
         .enumerate()
-        .filter(|(_, f)| *f.categories == [path[1]])
+        .filter(|(_, f)| listed_category(f) == Some(path[1]))
         .map(|(i, _)| i as u32)
         .collect();
     Some(PickerSource::new(files, Some(subset), IconMode::Platforms))
