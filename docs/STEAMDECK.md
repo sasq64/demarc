@@ -14,7 +14,7 @@ The Deck: SteamOS 3.6.20, glibc 2.39, glib 2.78, gamescope 3.15.14, bubblewrap
 Working, confirmed on the device by the user:
 
 - Emulated demos (C64, Amiga, Atari ST, ...) with video and audio.
-- Browsing the Demozoo and CSDb databases with `--select`.
+- Browsing the Demozoo and CSDb databases.
 - Gamepad navigation in the picker and gamepad commands.
 - Windows demos through wine and demarc's gamescope core.
 
@@ -46,10 +46,10 @@ Open:
   dm -> demarc-x86_64-unknown-linux-gnu/demarc    v1.8.0 release binary
   demarc-dev           stripped workstation build (what the launcher runs)
   glibc/               the workstation's ld-linux, libc, libm, libstdc++, ...
-  demozoo.txt.gz csdb.txt.gz
   natrium.prg rebels.adf                     test files
   one.lua multi.lua hold.lua mon.sh gput.sh  test scripts, see "Testing"
   prefix-setup/        setup-wine.sh, prefix/, cabextract, setup.log
+~/.config/demarc/demodb/       demozoo.txt.gz csdb.txt.gz, loaded when no files are given
 ~/.local/share/demarc/wine/    Kron4ek wine 11.17 amd64-wow64, + cabextract in bin/
 ~/.wine-demarc/                the prefix
 ~/Demos/{1995,Lifeforce,Masagin}   Windows demos that were already there

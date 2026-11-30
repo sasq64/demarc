@@ -12,14 +12,14 @@ out=target/steamdeck
 rm -rf "$out"
 stage=$out/payload
 dist=$out/demarc-steamdeck
-mkdir -p "$stage/glibc" "$stage/bin" "$dist"
+mkdir -p "$stage/glibc" "$stage/bin" "$stage/demodb" "$dist"
 strip -o "$stage/demarc-dev" target/release-fast/demarc
 cp steamdeck/demarc.sh steamdeck/setup.sh "$stage/"
 for lib in ld-linux-x86-64.so.2 libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 \
-    libresolv.so.2 librt.so.1 libgcc_s.so.1 libstdc++.so.6; do
+    libresolv.so.2 librt.so.1 libmvec.so.1 libgcc_s.so.1 libstdc++.so.6; do
     cp -L "/usr/lib/$lib" "$stage/glibc/"
 done
-cp demodb/demozoo.txt.gz demodb/csdb.txt.gz "$stage/"
+cp demodb/demozoo.txt.gz demodb/csdb.txt.gz "$stage/demodb/"
 # SteamOS has no cabextract, which winetricks needs.
 cp -L "$(command -v cabextract)" "$stage/bin/"
 

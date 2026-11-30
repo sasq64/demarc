@@ -24,7 +24,8 @@ done
 [ -f test-args ] && set -- $(cat test-args)
 if [ $# -eq 0 ]; then
     # The panel's own size: the GPU is pegged at the 1920x1080 default.
-    set -- demozoo.txt.gz csdb.txt.gz --select -x use_tracker=true -x wine_res=1280x800
+    # No files: the databases in ~/.config/demarc/demodb and the picker.
+    set -- -x use_tracker=true -x wine_res=1280x800
 fi
 # Own IPC namespace: demarc's gamescope otherwise sends its frame stats to the
 # same message queue as the Deck's, and the performance HUD jumps between the two.
@@ -32,4 +33,4 @@ fi
 X=/tmp/.X11-unix
 # A workstation build runs on the glibc it was built against (SteamOS has 2.39).
 exec bwrap --dev-bind / / --tmpfs $X --bind $X/X0 $X/X0 --bind $X/X1 $X/X1 --unshare-ipc --die-with-parent -- \
-    ./glibc/ld-linux-x86-64.so.2 --library-path ./glibc:/usr/lib ./demarc-dev "$@" >demarc.log 2>&1
+    ./glibc/ld-linux-x86-64.so.2 --library-path ./glibc:/usr/lib ./demarc-dev "$@" </dev/null >demarc.log 2>&1

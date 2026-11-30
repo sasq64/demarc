@@ -2091,3 +2091,6 @@
 - The agent's shell is zsh: `R="adb exec-out ..."; $R ls` is not word-split (use a
   function), an unmatched glob aborts the command, and `find $U/` with `U` empty
   searches all of `/`.
+
+- The tree is not rustfmt-clean: `cargo fmt -p minimarc` after a small edit rewrites
+  unrelated code and tests. Format only the lines touched, by hand.
