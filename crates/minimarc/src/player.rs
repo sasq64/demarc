@@ -18,8 +18,8 @@ use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 use retro_core::audio::{AudioSink, rate_adjust, smooth_fill};
-use retro_core::backend::{Backend, InputEvent, frame_bytes};
-use retro_core::retro_emu::RetroCoreDirect;
+use retro_core::backend::{Backend, VideoFrame, frame_bytes};
+use retro_core::retro_emu::RetroCoreThreaded;
 use retro_core::{dylib_name, find_core};
 
 use crate::load::{Demo, Loaded, Loader, Picture, Platform};
@@ -50,7 +50,7 @@ const UI_MAX_HEIGHT: f32 = if MOBILE { 600.0 } else { f32::INFINITY };
 const DOUBLE_TAP: Duration = Duration::from_millis(400);
 /// Core frames a key is held at least, see `App::flush_keys`; also what makes
 /// a tap shorter than a frame land.
-const MIN_KEY_FRAMES: u32 = 3;
+const MIN_KEY_FRAMES: u64 = 4;
 
 // -------------------------------------------------------------------------
 // Keyboard
@@ -842,11 +842,14 @@ fn create_bind_group(
 // -------------------------------------------------------------------------
 
 /// Sink fill, in samples, the drift control steers between. Under the lower
-/// one an extra frame is run rather than let the ring run dry.
+/// one the core runs ahead rather than let the ring run dry.
 const AUDIO_BUF: (usize, usize) = (3000, 18000);
 
 /// Frames the picture is held back, to meet the sound.
 const VIDEO_DELAY: usize = 12;
+/// The part of `VIDEO_DELAY` the core's thread may run ahead, its slack for
+/// frames that take too long.
+const QUEUE: usize = 4;
 
 /// How long after the pointer last moved the picture stays undelayed.
 const POINTER_UNDELAY: Duration = Duration::from_secs(2);
@@ -1039,14 +1042,15 @@ struct Perf {
     last_tick: Option<Instant>,
     ticks: u32,
     gap_max: Duration,
-    core: Stat,
+    /// `frames_stepped` at `since`.
+    stepped: u64,
     ui: Stat,
     render: Stat,
     audio_min: Option<usize>,
 }
 
 impl Perf {
-    fn tick(&mut self) {
+    fn tick(&mut self, stepped: u64, cpu: f32) {
         let now = Instant::now();
         if let Some(last) = self.last_tick {
             self.gap_max = self.gap_max.max(now - last);
@@ -1058,11 +1062,11 @@ impl Perf {
         if secs >= 5.0 {
             let per_sec = |n: u32| n as f64 / secs;
             info!(
-                "perf: ticks {:.1}/s, core {:.1}/s {}, draws {:.1}/s ui {} render {}, \
+                "perf: ticks {:.1}/s, core {:.1}/s {:.0}%, draws {:.1}/s ui {} render {}, \
                  max gap {:.1}ms, audio min {:?}",
                 per_sec(self.ticks),
-                per_sec(self.core.n),
-                self.core,
+                stepped.saturating_sub(self.stepped) as f64 / secs,
+                cpu * 100.0,
                 per_sec(self.render.n),
                 self.ui,
                 self.render,
@@ -1071,6 +1075,7 @@ impl Perf {
             );
             *self = Perf {
                 since: Some(now),
+                stepped,
                 last_tick: Some(now),
                 ..Default::default()
             };
@@ -1079,15 +1084,13 @@ impl Perf {
 }
 
 pub struct App {
-    core: Option<RetroCoreDirect>,
+    core: Option<RetroCoreThreaded>,
     /// What is shown in place of a core.
     picture: Option<Picture>,
     platform: Platform,
     /// The release `core` is running, kept for the temp dir it may sit in.
     work: Option<WorkFile>,
-    /// Keys to tap once `core` has run that many frames.
-    startup_keys: Vec<(u32, libretro::retro_key)>,
-    core_frames: u32,
+    core_frames: u64,
     ui: Ui,
     loader: Loader,
     gfx: Option<Gfx>,
@@ -1095,7 +1098,9 @@ pub struct App {
     /// Smoothed fill of `audio`, see `smooth_fill`.
     audio_fill: f64,
     /// Frames waiting out `VIDEO_DELAY`, oldest first.
-    frames: VecDeque<(u32, u32, Vec<u32>)>,
+    frames: VecDeque<VideoFrame>,
+    /// How many frames the core's thread may run ahead, see `QUEUE`.
+    queue: usize,
     alt: bool,
     shift: bool,
     ctrl: bool,
@@ -1105,8 +1110,8 @@ pub struct App {
     /// Key changes not yet given to the core, see `flush_keys`.
     key_queue: VecDeque<(libretro::retro_key, bool, u16)>,
     /// The core frame each key the core has down went down on.
-    keys_down: HashMap<libretro::retro_key, u32>,
-    last_key_frame: Option<u32>,
+    keys_down: HashMap<libretro::retro_key, u64>,
+    last_key_frame: Option<u64>,
     /// Every finger currently down and where, so a second one can veto the
     /// swipe.
     touches: Vec<(u64, (f64, f64))>,
@@ -1128,7 +1133,7 @@ pub struct App {
     /// so another finger can move the mouse meanwhile.
     mouse: Option<(u64, Button)>,
     /// The core frame a tap's left click ends on.
-    click: Option<u32>,
+    click: Option<u64>,
     /// Mouse movement not yet a whole mouse unit.
     mouse_rest: (f64, f64),
     /// When the pointer last moved, see `POINTER_UNDELAY`.
@@ -1154,7 +1159,6 @@ impl App {
             picture: None,
             platform: Platform::C64,
             work: None,
-            startup_keys: Vec::new(),
             core_frames: 0,
             ui,
             loader,
@@ -1162,6 +1166,7 @@ impl App {
             audio: AudioSink::default(),
             audio_fill: 0.0,
             frames: VecDeque::new(),
+            queue: 0,
             alt: false,
             shift: false,
             ctrl: false,
@@ -1243,7 +1248,6 @@ impl App {
         self.key_queue.clear();
         self.keys_down.clear();
         self.last_key_frame = None;
-        self.startup_keys.clear();
         self.reveal = false;
         self.click = None;
         self.core = None;
@@ -1303,16 +1307,13 @@ impl App {
         }
         let fps = if core.fps() > 1.0 { core.fps() } else { 50.0 };
         self.frame_time = Duration::from_secs_f64(1.0 / fps);
-        self.startup_keys = events
-            .into_iter()
-            .filter_map(|(frame, event)| match event {
-                InputEvent::Key(key) => Some((frame, key)),
-                _ => None,
-            })
-            .collect();
+        core.send_events(&events);
+        self.audio.set_low_water(AUDIO_BUF.0);
+        core.set_audio_out(self.audio.out());
         self.core_frames = 0;
         self.audio_fill = 0.0;
         self.frames.clear();
+        self.queue = 0;
         self.disk = 0;
         self.core = Some(core);
         self.work = Some(work);
@@ -1426,7 +1427,7 @@ impl App {
         }
     }
 
-    /// Hand queued key changes to the core, one per frame: VICE only sees a
+    /// Hand queued key changes to the core, a frame apart: VICE only sees a
     /// shift that was down before the key, and the soft keyboard sends shift,
     /// key and both releases at once. A release also waits until its key has
     /// been down for `MIN_KEY_FRAMES`, or the C64 never scans it.
@@ -1436,7 +1437,8 @@ impl App {
         };
         let now = self.core_frames;
         while let Some(&(key, down, mods)) = self.key_queue.front() {
-            if self.last_key_frame == Some(now) {
+            // The core may be in the middle of the frame counted.
+            if self.last_key_frame.is_some_and(|at| now < at + 2) {
                 break;
             }
             if down {
@@ -1941,7 +1943,11 @@ impl App {
     /// surface (on Android, in the background) the core only plays its sound.
     fn step(&mut self) {
         if let Some(perf) = self.perf.as_mut() {
-            perf.tick();
+            let core = self.core.as_ref();
+            perf.tick(
+                core.map_or(0, |c| c.frames_stepped()),
+                core.map_or(0.0, |c| c.cpu_load()),
+            );
         }
         let Some(gfx) = self.gfx.as_ref() else {
             return;
@@ -1976,19 +1982,12 @@ impl App {
             gfx.upload(p.width, p.height, &p.pixels);
         }
         self.reveal();
+        if let Some(core) = self.core.as_ref() {
+            core.keep_alive(self.ui.paused);
+            core.set_warp(self.gesture.warp());
+        }
         if self.core.is_none() || self.ui.paused {
             return;
-        }
-        if self.gesture.warp() {
-            let end = Instant::now() + self.frame_time.mul_f32(0.8);
-            while Instant::now() < end {
-                self.run_frame();
-            }
-        } else {
-            // Timer jitter and a late frame both drain the ring.
-            if self.run_frame() && self.audio.occupied_len() < AUDIO_BUF.0 {
-                self.run_frame();
-            }
         }
         self.audio_fill = smooth_fill(self.audio_fill, self.audio.occupied_len());
         if let Some(perf) = self.perf.as_mut() {
@@ -2009,71 +2008,57 @@ impl App {
             (self.idle_frames + 1).min(VIDEO_DELAY * DELAY_RAMP)
         };
         let delay = self.idle_frames / DELAY_RAMP;
-        let (Some(core), Some(gfx)) = (self.core.as_mut(), self.gfx.as_mut()) else {
+        self.pull(delay);
+        let (Some(core), Some(gfx)) = (self.core.as_ref(), self.gfx.as_mut()) else {
             return;
         };
         if !visible {
+            self.frames.clear();
             return;
         }
-        gfx.aspect = core.aspect_ratio();
-        let (width, height) = core.get_frame_size();
-        if width == 0 || height == 0 {
-            return;
-        }
-        let mut buf = Vec::new();
-        while self.frames.len() > delay {
-            buf = self.frames.pop_front().map(|f| f.2).unwrap_or_default();
-        }
-        core.with_frame(|w, h, pixels| {
-            buf.clear();
-            buf.extend_from_slice(&pixels[..w * h]);
-            self.frames.push_back((w as u32, h as u32, buf));
-        });
-        if let Some((w, h, pixels)) = self.frames.front() {
-            gfx.upload(*w, *h, pixels);
+        if let Some(frame) = self.frames.front() {
+            gfx.aspect = core.aspect_ratio();
+            gfx.upload(frame.width as u32, frame.height as u32, &frame.pixels);
         }
         self.reveal();
     }
 
-    /// Run the core one frame and queue its sound. Whether there was any.
-    fn run_frame(&mut self) -> bool {
+    /// Take the next frame off the core's thread, leaving the one to show at
+    /// the front of `frames`.
+    fn pull(&mut self, delay: usize) {
         let Some(core) = self.core.as_mut() else {
-            return false;
+            return;
         };
-        let began = Instant::now();
-        core.run();
-        if let Some(perf) = self.perf.as_mut() {
-            perf.core.add(began.elapsed());
+        let queue = delay.clamp(1, QUEUE);
+        // A queue that may grow does so by a frame left in it.
+        let grows = queue > std::mem::replace(&mut self.queue, queue);
+        core.set_latency(queue);
+        let mut pulled = !grows && core.run();
+        loop {
+            if pulled {
+                let frame = core.frame();
+                if frame.width > 0 && frame.height > 0 {
+                    self.frames.push_back(frame);
+                }
+            }
+            if core.queued_frames() <= queue {
+                break;
+            }
+            pulled = core.run();
+            if !pulled {
+                break;
+            }
         }
-        self.core_frames += 1;
-        let frames = self.core_frames;
-        for (_, key) in self
-            .startup_keys
-            .extract_if(.., |(frame, _)| *frame <= frames)
-        {
-            self.key_queue.push_back((key, true, 0));
-            self.key_queue.push_back((key, false, 0));
+        while self.frames.len() > (delay - delay.min(queue)) + 1 {
+            self.frames.pop_front();
         }
-        self.flush_keys();
-        self.end_click();
-        let Some(core) = self.core.as_mut() else {
-            return false;
-        };
         // A DOS or ST program changes it with the video mode.
         if matches!(self.platform, Platform::Dos | Platform::AtariSt) && core.fps() > 1.0 {
             self.frame_time = Duration::from_secs_f64(1.0 / core.fps());
         }
-        let rate = core.sample_rate() as f32;
-        let audio = &mut self.audio;
-        let warp = self.gesture.warp();
-        let mut heard = false;
-        core.with_audio(|samples| {
-            heard = !samples.is_empty();
-            if !warp {
-                audio.push_audio(rate, samples);
-            }
-        });
-        heard
+        self.core_frames = core.frames_stepped();
+        self.flush_keys();
+        self.end_click();
     }
 
     /// Whether `event` was for the picker rather than the emulator.
@@ -2334,7 +2319,7 @@ impl ApplicationHandler for App {
     }
 }
 
-fn load_core(platform: Platform, work: &WorkFile) -> Result<RetroCoreDirect> {
+fn load_core(platform: Platform, work: &WorkFile) -> Result<RetroCoreThreaded> {
     let name = platform.core();
     let path = find_core(name).ok_or_else(|| {
         anyhow!(
@@ -2346,7 +2331,7 @@ fn load_core(platform: Platform, work: &WorkFile) -> Result<RetroCoreDirect> {
     let system = platform.system_dir(work)?;
     info!("Core: {}", path.display());
     info!("System dir: {}", system.display());
-    RetroCoreDirect::new(&path, &system, Some(&work.path), work.get_all_meta())
+    RetroCoreThreaded::new(&path, &system, Some(&work.path), work.get_all_meta(), false)
         .with_context(|| format!("could not start {}", path.display()))
 }
 

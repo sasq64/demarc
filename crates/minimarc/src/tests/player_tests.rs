@@ -30,16 +30,17 @@ fn picking_an_entry_starts_it_and_a_second_pick_replaces_it() {
             path: database::emu_file::FileSource::Path(root("testdata/c64").join(demo)),
             ..Default::default()
         });
-        app.core_frames = u32::MAX;
+        app.core_frames = u64::MAX;
         wait_for(&mut app, demo, |app| app.core_frames == 0);
         let core = app.core.as_mut().unwrap();
-        for _ in 0..frames {
+        let start = Instant::now();
+        while core.frames_stepped() < frames {
+            assert!(start.elapsed() < Duration::from_secs(20), "{demo} stalled");
             core.run();
+            std::thread::sleep(Duration::from_millis(1));
         }
         assert!(core.get_frame_size().0 > 0, "{demo} drew nothing");
     }
-    // The disk set came with the fast-load cartridge, whose menu takes keys.
-    assert!(!app.startup_keys.is_empty());
 }
 
 #[test]

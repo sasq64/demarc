@@ -49,6 +49,7 @@ struct Fill {
     /// Milliseconds since `epoch` the frontend last ticked.
     last_tick: AtomicU64,
     paused: AtomicBool,
+    warp: AtomicBool,
 }
 
 impl Default for Fill {
@@ -59,6 +60,7 @@ impl Default for Fill {
             epoch: Instant::now(),
             last_tick: AtomicU64::new(0),
             paused: AtomicBool::new(false),
+            warp: AtomicBool::new(false),
         }
     }
 }
@@ -345,9 +347,19 @@ impl RetroCoreThreaded {
 /// again; the frontend wakes it sooner by taking a frame.
 const THROTTLE_POLL: Duration = Duration::from_millis(5);
 
+/// Frames in a row without samples after which a low ring is no reason to run.
+const MAX_SOUNDLESS: u32 = 50;
+
 const CPU_WINDOW: Duration = Duration::from_millis(250);
 
 impl RetroCoreThreaded {
+    /// Run flat out and unheard, dropping the frames nobody takes.
+    pub fn set_warp(&self, warp: bool) {
+        if self.fill.warp.swap(warp, Ordering::Relaxed) != warp {
+            self.wake_worker();
+        }
+    }
+
     fn wake_worker(&self) {
         if let Some(handle) = &self.handle {
             handle.thread().unpark();
@@ -388,6 +400,8 @@ fn worker_loop(
     let mut idle = Duration::ZERO;
     let mut cpu = 0.0f32;
     let mut out: Option<AudioOut> = None;
+    // A ring nothing is pushed to stays low.
+    let mut soundless = 0u32;
     loop {
         let frame = frames.load(Ordering::Relaxed);
 
@@ -407,9 +421,12 @@ fn worker_loop(
         }
 
         let full = fill.queued.load(Ordering::Acquire) >= fill.limit.load(Ordering::Relaxed);
+        let warp = fill.warp.load(Ordering::Relaxed);
         let free_run = full
             && !fill.paused.load(Ordering::Relaxed)
-            && out.as_ref().is_some_and(|o| o.is_low(fill.stalled()));
+            && (warp
+                || soundless < MAX_SOUNDLESS
+                    && out.as_ref().is_some_and(|o| o.is_low(fill.stalled())));
         if !core.visible || (!speed_test && full && !free_run) {
             let t = Instant::now();
             thread::park_timeout(THROTTLE_POLL);
@@ -494,7 +511,10 @@ fn worker_loop(
 
             let mut audio = Vec::new();
             core.with_audio(|s| audio.extend_from_slice(s));
-            if let Some(out) = &out {
+            soundless = if audio.is_empty() { soundless + 1 } else { 0 };
+            if let Some(out) = &out
+                && !warp
+            {
                 out.push(core.sample_rate() as f32, &audio);
             }
 

@@ -150,6 +150,27 @@ fn a_paused_worker_does_not_free_run_on_a_low_ring() {
 }
 
 #[test]
+fn a_warping_worker_runs_unheard_with_its_queue_full() {
+    let core_path = core("vice_x64sc");
+    let game = root("testdata/c64/quantum.prg");
+    let mut emu =
+        RetroCoreThreaded::new(&core_path, &root("system"), Some(&game), HashMap::new(), false)
+            .unwrap();
+    emu.set_latency(1);
+    emu.set_warp(true);
+    std::thread::sleep(Duration::from_millis(300));
+    let before = emu.frames_stepped();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(emu.frames_stepped() > before);
+
+    emu.set_warp(false);
+    std::thread::sleep(Duration::from_millis(100));
+    let before = emu.frames_stepped();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(emu.frames_stepped(), before);
+}
+
+#[test]
 fn retro_threaded_multi_works() {
     super::set_dupe_cores(true);
     let amiga_core = core("amiberry");

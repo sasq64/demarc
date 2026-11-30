@@ -76,7 +76,7 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
 ```
 
 - `adb shell setprop debug.minimarc.perf 1` before launch logs `perf:` lines
-  every 5 s (core, ui and render ms per frame, avg/max); `MINIMARC_PERF` on
+  every 5 s (core frames and load, ui and render ms per frame, avg/max); `MINIMARC_PERF` on
   the desktop.
 - Tracing and the core's own log both go to logcat tag `demarc`. A crash shows
   as `Fatal signal` / `DEBUG   :` lines, not under that tag.
@@ -203,8 +203,10 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
 - A started release shows title, author and "<platform> <category>" for five seconds
   (`Ui::info`): top left of the window in portrait, bottom right of the
   picture in landscape (`Hud::info_place`).
-- Sound goes through `retro_core::audio::AudioSink`; `App::step` steers the
-  resample ratio by the ring fill (`AUDIO_BUF`) and runs an extra frame when
+- The core runs on a thread of its own (`RetroCoreThreaded`), up to `QUEUE` frames ahead;
+  `App::pull` takes one a tick. Anything counted in core frames goes by `frames_stepped`.
+- Sound goes from there to `retro_core::audio::AudioSink`; `App::step` steers the
+  resample ratio by the ring fill (`AUDIO_BUF`). The core's thread runs an extra frame when
   the ring is nearly dry.
 
 ## Android facts that cost time
