@@ -4,6 +4,7 @@ use database::{
     files::{DbFilter, collect_db},
 };
 use indexmap::IndexMap;
+use retro_ui::fuzzy_list::SortOrder;
 use std::path::PathBuf;
 
 #[test]
@@ -381,4 +382,46 @@ fn glob() {
 
 fn system_dir() -> PathBuf {
     PathBuf::from(env!("DEMARC_ROOT")).join("system")
+}
+
+#[test]
+fn sorting_orders_the_list_until_changed() {
+    let lines = "id:1\ttitle:b\tdate:2001-01-01\tpouet:0,9,2,,\tparty:P;Demo;1\tdownload:http://x/1.zip\n\
+                 id:2\ttitle:C\tparty:P;Demo;2\tdownload:http://x/2.zip\n\
+                 id:3\ttitle:A\tdate:2003-01-01\tpouet:0,9,1,,\tparty:P;Demo;3\tdownload:http://x/3.zip\n";
+    let dbs: IndexMap<String, &'static [EmuFile]> = [("Demozoo".to_string(), db(lines))].into();
+    let mut navigator = Navigator::new();
+    setup_navigator(&dbs, &mut navigator, &system_dir()).unwrap();
+    let titles = |n: &Navigator| -> String {
+        let source = n.current().unwrap().source;
+        let ids = source.search("", usize::MAX);
+        ids.iter().map(|&id| source.get_lines(id).0).collect()
+    };
+    navigator.goto("Demozoo/Parties/P/Demo");
+    navigator.take_show();
+    assert_eq!(titles(&navigator), "bCA");
+    for (order, want) in [
+        (SortOrder::Title, "AbC"),
+        (SortOrder::Date, "AbC"),
+        (SortOrder::DateReversed, "bAC"),
+        (SortOrder::Rank, "bCA"),
+        (SortOrder::RankReversed, "ACb"),
+    ] {
+        navigator.sort(order);
+        assert_eq!(titles(&navigator), want, "{order:?}");
+        assert_eq!(navigator.current().unwrap().source.order(), order);
+    }
+    navigator.back();
+    navigator.take_show();
+    navigator.forward();
+    navigator.take_show();
+    assert_eq!(titles(&navigator), "ACb");
+    assert!(navigator.shuffle().is_some());
+    assert!(navigator.shuffle().is_some());
+
+    navigator.goto("Demozoo/All");
+    navigator.sort(SortOrder::Rank);
+    assert_eq!(titles(&navigator), "AbC");
+    navigator.sort(SortOrder::RankReversed);
+    assert_eq!(titles(&navigator), "bAC");
 }

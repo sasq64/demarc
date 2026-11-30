@@ -5,6 +5,7 @@ use bevy::{camera::visibility::RenderLayers, prelude::*};
 use bevy_egui::{
     EguiContexts, EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext, egui,
 };
+use retro_ui::fuzzy_list::SortOrder;
 use retro_ui::{Hud, Picker};
 
 use crate::config::Args;
@@ -202,8 +203,8 @@ impl HudState {
         self.picker.take_title_click()
     }
 
-    pub fn take_shuffle_click(&mut self) -> bool {
-        self.picker.take_shuffle_click()
+    pub fn take_order_click(&mut self) -> Option<SortOrder> {
+        self.picker.take_order_click()
     }
 
     pub fn close_list(&mut self) {

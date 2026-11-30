@@ -1,8 +1,9 @@
 //! The [`FuzzySource`]s behind the file and download pickers.
 
-use database::emu_file::{EmuFile, FileSource, UrlList};
+use database::emu_file::{CompactDate, EmuFile, FileSource, UrlList};
 use regex::{Regex, RegexBuilder};
-use retro_ui::fuzzy_list::{FuzzySource, IndexedSource, ListIcon};
+use retro_ui::fuzzy_list::{FuzzySource, IndexedSource, ListIcon, SortOrder};
+use std::cmp::Reverse;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -28,6 +29,8 @@ pub struct PickerSource {
     subset: Option<Vec<u32>>,
     emu_files: &'static [EmuFile],
     width: u32,
+    /// Ranking is by place in the compo.
+    compo: bool,
 }
 
 impl PickerSource {
@@ -45,7 +48,13 @@ impl PickerSource {
             emu_files: files,
             width: 70,
             mode: icon_mode,
+            compo: false,
         }
+    }
+
+    pub fn compo(mut self) -> Self {
+        self.compo = true;
+        self
     }
 
     fn index(&self, id: usize) -> Option<usize> {
@@ -92,8 +101,33 @@ impl FuzzySource<EmuFile> for PickerSource {
         }
     }
 
-    fn can_shuffle(&self) -> bool {
+    fn can_sort(&self) -> bool {
         true
+    }
+
+    // Entries without a date or rank come last either way.
+    fn sort(&self, ids: &mut [usize], order: SortOrder) {
+        let date = |id| self.file(id).map(|f| f.game_info.date).unwrap_or_default();
+        let rank = |id| match self.file(id) {
+            Some(f) if self.compo => match f.get_numeric_place() {
+                253.. => u32::MAX,
+                place => place as u32,
+            },
+            Some(f) if f.game_info.rank > 0 => f.game_info.rank,
+            _ => u32::MAX,
+        };
+        match order {
+            SortOrder::Title => ids.sort_by_cached_key(|&id| self.get_lines(id).0.to_lowercase()),
+            SortOrder::Date => ids.sort_by_key(|&id| Reverse(date(id))),
+            SortOrder::DateReversed => {
+                ids.sort_by_key(|&id| (date(id) == CompactDate::default(), date(id)))
+            }
+            SortOrder::Rank => ids.sort_by_key(|&id| rank(id)),
+            SortOrder::RankReversed => {
+                ids.sort_by_key(|&id| (rank(id) == u32::MAX, Reverse(rank(id))))
+            }
+            SortOrder::Default | SortOrder::Shuffle => {}
+        }
     }
 
     fn file_index(&self, id: usize) -> Option<usize> {

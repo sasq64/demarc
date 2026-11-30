@@ -8,6 +8,7 @@ use database::playlists::Playlists;
 use indexmap::IndexMap;
 use navigator::{FAVORITES, Navigator, setup_navigator, setup_phone};
 use retro_core::libretro;
+use retro_ui::fuzzy_list::SortOrder;
 use retro_ui::message_box::MessageBox;
 use retro_ui::{Hud, HudLocation, Picker, TitleClick};
 
@@ -149,7 +150,7 @@ pub struct Ui {
     /// An Amiga is running: the key bar has the mouse buttons.
     pub amiga: bool,
     pub dos: bool,
-    /// The picker's shuffle button was clicked; see [`Ui::shuffle`].
+    /// Shuffle was chosen in the picker; see [`Ui::shuffle`].
     pub shuffle_requested: bool,
     info_text: String,
     info_shown: bool,
@@ -582,7 +583,16 @@ impl Ui {
             self.show_changed();
         }
         let picked = self.picker.show(ctx, |_, _, _| vec![]);
-        self.shuffle_requested |= self.picker.take_shuffle_click() && open;
+        if let Some(order) = self.picker.take_order_click()
+            && open
+        {
+            if order == SortOrder::Shuffle {
+                self.shuffle_requested = true;
+            } else {
+                self.navigator.sort(order);
+                self.refresh();
+            }
+        }
         if !open {
             self.picker.take_query_click();
             return None;

@@ -12,7 +12,7 @@ use tracing::{debug, warn};
 
 use database::emu_file::{Award, CompactDate, EmuFile};
 use database::{csdb_latest, demozoo_latest};
-use retro_ui::fuzzy_list::{AllWordsSource, FuzzySource, ListIcon, WordsIconSource};
+use retro_ui::fuzzy_list::{AllWordsSource, FuzzySource, ListIcon, SortOrder, WordsIconSource};
 
 pub mod picker_sources;
 
@@ -87,8 +87,8 @@ pub struct NavList {
     /// Source id of the row this list was left on.
     pub selected: Option<usize>,
     pub scroll: f32,
-    /// Rebuilt in its normal order the next time it is shown.
-    shuffled: bool,
+    /// `source` in the order chosen in the picker.
+    ordered: Option<Arc<OrderedSource>>,
 }
 
 impl NavList {
@@ -100,7 +100,7 @@ impl NavList {
             prompt: String::new(),
             selected: None,
             scroll: 0.0,
-            shuffled: false,
+            ordered: None,
         }
     }
 
@@ -149,16 +149,39 @@ impl Launch {
     }
 }
 
-/// A list in a random order that holds while it is up.
-struct ShuffledSource {
+/// A list in another order than its own.
+struct OrderedSource {
     inner: ListSource,
-    state: RandomState,
+    order: SortOrder,
+    /// The place of each id in the order.
+    places: Vec<usize>,
 }
 
-impl FuzzySource<EmuFile> for ShuffledSource {
+impl OrderedSource {
+    fn new(inner: ListSource, order: SortOrder) -> Self {
+        let mut ids = inner.search("", usize::MAX);
+        if order == SortOrder::Shuffle {
+            let state = RandomState::new();
+            ids.sort_by_cached_key(|&id| state.hash_one(id));
+        } else {
+            inner.sort(&mut ids, order);
+        }
+        let mut places = vec![usize::MAX; ids.iter().max().map_or(0, |id| id + 1)];
+        for (place, id) in ids.into_iter().enumerate() {
+            places[id] = place;
+        }
+        Self {
+            inner,
+            order,
+            places,
+        }
+    }
+}
+
+impl FuzzySource<EmuFile> for OrderedSource {
     fn search(&self, query: &str, limit: usize) -> Vec<usize> {
         let mut ids = self.inner.search(query, usize::MAX);
-        ids.sort_by_cached_key(|&id| self.state.hash_one(id));
+        ids.sort_by_key(|&id| self.places.get(id));
         ids.truncate(limit);
         ids
     }
@@ -183,8 +206,11 @@ impl FuzzySource<EmuFile> for ShuffledSource {
     fn get_icon(&self, id: usize) -> (Option<ListIcon>, Option<ListIcon>) {
         self.inner.get_icon(id)
     }
-    fn can_shuffle(&self) -> bool {
+    fn can_sort(&self) -> bool {
         true
+    }
+    fn order(&self) -> SortOrder {
+        self.order
     }
 }
 
@@ -318,12 +344,16 @@ impl Navigator {
             return None;
         }
         self.showing = self.pos;
-        if let Some(list) = self.stack.get_mut(self.pos as usize)
-            && std::mem::take(&mut list.shuffled)
-        {
-            list.source = OnceLock::new();
-        }
+        self.drop_shuffle(self.pos);
         self.current()
+    }
+
+    fn drop_shuffle(&mut self, pos: isize) {
+        if let Some(list) = self.stack.get_mut(pos as usize)
+            && (list.ordered.as_ref()).is_some_and(|o| o.order == SortOrder::Shuffle)
+        {
+            list.ordered = None;
+        }
     }
 
     /// The current list, whether or not it was handed out before.
@@ -349,21 +379,32 @@ impl Navigator {
         file_index
     }
 
+    fn reorder(&mut self, order: SortOrder) -> Option<ListSource> {
+        let list = self.stack.get(usize::try_from(self.pos).ok()?)?;
+        let inner = self.base_source(list);
+        if list.id != 0 || !inner.can_sort() {
+            return None;
+        }
+        let source = Arc::new(OrderedSource::new(inner, order));
+        self.stack[self.pos as usize].ordered = Some(source.clone());
+        Some(source)
+    }
+
+    /// Put the current list in `order`, with its first entry selected.
+    pub fn sort(&mut self, order: SortOrder) -> &mut Self {
+        if let Some(source) = self.reorder(order) {
+            let list = &mut self.stack[self.pos as usize];
+            list.selected = source.search(&list.prompt, 1).first().copied();
+            list.scroll = 0.0;
+        }
+        self
+    }
+
     /// Put the current list in a random order, launch its first entry and
     /// return it, with its index into its db.
     pub fn shuffle(&mut self) -> Option<(EmuFile, Option<usize>)> {
-        let list = self.stack.get(usize::try_from(self.pos).ok()?)?;
-        let inner = self.list_source(list);
-        if list.id != 0 || !inner.can_shuffle() {
-            return None;
-        }
-        let source: ListSource = Arc::new(ShuffledSource {
-            inner,
-            state: RandomState::new(),
-        });
+        let source = self.reorder(SortOrder::Shuffle)?;
         let list = &mut self.stack[self.pos as usize];
-        list.source = OnceLock::from(source.clone());
-        list.shuffled = true;
         let ids = source.search(&list.prompt, usize::MAX);
         let index = ids.iter().position(|&id| source.get_data(id).is_some())?;
         list.selected = Some(ids[index]);
@@ -398,6 +439,13 @@ impl Navigator {
     }
 
     fn list_source(&self, list: &NavList) -> ListSource {
+        match &list.ordered {
+            Some(ordered) => ordered.clone(),
+            None => self.base_source(list),
+        }
+    }
+
+    fn base_source(&self, list: &NavList) -> ListSource {
         list.source
             .get_or_init(|| {
                 if list.path.is_empty() {
@@ -595,6 +643,11 @@ impl Navigator {
         for list in &mut self.stack {
             if list.id == 0 && list.path == [name] {
                 let source: ListSource = Arc::new(PickerSource::new(files, None, IconMode::All));
+                list.ordered = list
+                    .ordered
+                    .take()
+                    .filter(|o| o.order != SortOrder::Shuffle)
+                    .map(|o| Arc::new(OrderedSource::new(source.clone(), o.order)));
                 list.source = OnceLock::from(source);
             }
         }
@@ -908,7 +961,7 @@ pub fn setup_navigator(
                 .map(|(i, _)| i as u32)
                 .collect();
             subset.sort_by_key(|i| files[*i as usize].get_numeric_place());
-            Some(PickerSource::new(files, Some(subset), IconMode::Platforms))
+            Some(PickerSource::new(files, Some(subset), IconMode::Platforms).compo())
         },
     )?;
 

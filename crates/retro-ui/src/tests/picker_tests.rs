@@ -456,3 +456,46 @@ fn a_long_title_keeps_the_current_parts_parent_in_view() {
     assert!(area.x_range().contains(h.find(" part10 ").right()));
     assert!(!h.has(" part39 "));
 }
+
+struct Sortable;
+
+impl FuzzySource<()> for Sortable {
+    fn search(&self, _query: &str, _limit: usize) -> Vec<usize> {
+        (0..20).collect()
+    }
+    fn get_text(&self, id: usize) -> String {
+        format!("row {id}")
+    }
+    fn can_sort(&self) -> bool {
+        true
+    }
+    fn order(&self) -> SortOrder {
+        SortOrder::Shuffle
+    }
+}
+
+#[test]
+fn the_drop_down_reports_every_choice() {
+    let mut h = Harness::new();
+    let mut picker = opened(&mut h, Arc::new(Sortable) as ListSource<()>);
+    step(&mut h, &mut picker, vec![]);
+    step(&mut h, &mut picker, vec![]);
+    let face = format!("{} \u{f0d7}", SortOrder::Shuffle.icon());
+    for order in SortOrder::CHOICES {
+        h.click_text(&face, |ctx| {
+            picker.show(ctx, |_, _, _| vec![]);
+        });
+        step(&mut h, &mut picker, vec![]);
+        assert_eq!(picker.take_order_click(), None);
+        h.click_text(order.icon(), |ctx| {
+            picker.show(ctx, |_, _, _| vec![]);
+        });
+        assert_eq!(picker.take_order_click(), Some(order));
+        step(&mut h, &mut picker, vec![]);
+    }
+    h.click_text(&face, |ctx| {
+        picker.show(ctx, |_, _, _| vec![]);
+    });
+    step(&mut h, &mut picker, vec![key(egui::Key::Escape)]);
+    assert!(picker.is_open());
+}

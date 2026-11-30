@@ -85,14 +85,61 @@ pub trait FuzzySource<T = ()>: Send + Sync + 'static {
         None
     }
 
-    /// Whether the picker offers to shuffle the list and play it.
-    fn can_shuffle(&self) -> bool {
+    /// Whether the picker offers to sort the list, or shuffle and play it.
+    fn can_sort(&self) -> bool {
         false
     }
+
+    /// The order `search` reports items in.
+    fn order(&self) -> SortOrder {
+        SortOrder::Default
+    }
+
+    /// Stably sort `ids` by `order`.
+    fn sort(&self, _ids: &mut [usize], _order: SortOrder) {}
 
     /// Icons drawn at the left and the far right of the item's row.
     fn get_icon(&self, _id: usize) -> (Option<ListIcon>, Option<ListIcon>) {
         (None, None)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SortOrder {
+    /// The source's own order.
+    #[default]
+    Default,
+    Title,
+    /// Newest first.
+    Date,
+    DateReversed,
+    /// Best first.
+    Rank,
+    RankReversed,
+    Shuffle,
+}
+
+impl SortOrder {
+    /// The orders the picker offers.
+    pub const CHOICES: [SortOrder; 6] = [
+        SortOrder::Title,
+        SortOrder::Date,
+        SortOrder::DateReversed,
+        SortOrder::Rank,
+        SortOrder::RankReversed,
+        SortOrder::Shuffle,
+    ];
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            SortOrder::Default => " \u{f0dc} ",
+            SortOrder::Title => " \u{f15d} ",
+            SortOrder::Date => " \u{f175}\u{e385} ",
+            SortOrder::DateReversed => " \u{f176}\u{e385} ",
+            SortOrder::Rank => " \u{f175}\u{f091} ",
+            SortOrder::RankReversed => " \u{f176}\u{f091} ",
+            SortOrder::Shuffle => " \u{f074} ",
+        }
     }
 }
 

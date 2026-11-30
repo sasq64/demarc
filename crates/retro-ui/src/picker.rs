@@ -12,7 +12,7 @@ use egui::{
     text::{CCursor, CCursorRange},
 };
 
-use crate::fuzzy_list::{DEFAULT_MAX_RESULTS, FuzzySource, ListIcon};
+use crate::fuzzy_list::{DEFAULT_MAX_RESULTS, FuzzySource, ListIcon, SortOrder};
 use crate::{MARGIN, picker_font, take_key, theme};
 
 pub type ListSource<T> = Arc<dyn FuzzySource<T>>;
@@ -264,8 +264,8 @@ pub struct Picker<T> {
     button_down: Option<usize>,
     pick_requested: bool,
     query_clicked: bool,
-    shuffle_clicked: bool,
-    shuffle_down: bool,
+    order_clicked: Option<SortOrder>,
+    order_down: bool,
 }
 
 impl<T> Default for Picker<T> {
@@ -303,8 +303,8 @@ impl<T> Default for Picker<T> {
             button_down: None,
             pick_requested: false,
             query_clicked: false,
-            shuffle_clicked: false,
-            shuffle_down: false,
+            order_clicked: None,
+            order_down: false,
         }
     }
 }
@@ -349,9 +349,9 @@ impl<T: 'static> Picker<T> {
         std::mem::take(&mut self.query_clicked)
     }
 
-    /// Whether the shuffle button was clicked since the last call.
-    pub fn take_shuffle_click(&mut self) -> bool {
-        std::mem::take(&mut self.shuffle_clicked)
+    /// The order chosen in the drop-down since the last call.
+    pub fn take_order_click(&mut self) -> Option<SortOrder> {
+        self.order_clicked.take()
     }
 
     /// Picks the highlighted row on the next [`Picker::show`], as Enter does.
@@ -539,8 +539,12 @@ impl<T: 'static> Picker<T> {
         let pick = pick || std::mem::take(&mut self.pick_requested);
         let alt = pick && shift;
         if close {
-            self.show_list = false;
-            return None;
+            if egui::Popup::is_any_open(ctx) {
+                egui::Popup::close_all(ctx);
+            } else {
+                self.show_list = false;
+                return None;
+            }
         }
         let extra = self.extra_chrome(ctx);
         let delta = row_steps
@@ -659,11 +663,12 @@ impl<T: 'static> Picker<T> {
                     // take focus away and leave typing going nowhere.
                     ui.horizontal(|ui| {
                         let font = picker_font(ctx, QUERY_SIZE);
-                        let shuffle = source.can_shuffle().then(|| {
+                        let order = source.can_sort().then(|| {
+                            let text = format!("{} \u{f0d7}", source.order().icon());
                             ui.painter()
-                                .layout_no_wrap("".into(), font.clone(), theme.picker.text)
+                                .layout_no_wrap(text, font.clone(), theme.picker.text)
                         });
-                        let shuffle_width = shuffle.as_ref().map_or(0.0, |g| {
+                        let order_width = order.as_ref().map_or(0.0, |g| {
                             g.size().x
                                 + 2.0 * ui.spacing().button_padding.x
                                 + ui.spacing().item_spacing.x
@@ -674,7 +679,7 @@ impl<T: 'static> Picker<T> {
                                 // Our own `panel_frame` already draws the box.
                                 .frame(egui::Frame::NONE)
                                 .margin(egui::Margin::ZERO)
-                                .desired_width(inner_width - shuffle_width)
+                                .desired_width(inner_width - order_width)
                                 .font(font)
                                 .text_color(theme.picker.text),
                         );
@@ -682,19 +687,29 @@ impl<T: 'static> Picker<T> {
                         if !response.has_focus() {
                             response.request_focus();
                         }
-                        if let Some(shuffle) = shuffle {
-                            let was_down = std::mem::take(&mut self.shuffle_down);
+                        if let Some(order) = order {
+                            let was_down = std::mem::take(&mut self.order_down);
                             let response = ui.add(
-                                egui::Button::new(shuffle)
+                                egui::Button::new(order)
                                     .frame(true)
                                     .frame_when_inactive(was_down)
                                     .selected(was_down),
                             );
-                            if response.clicked() {
-                                self.shuffle_clicked = true;
-                            }
+                            egui::Popup::menu(&response).show(|ui| {
+                                for order in SortOrder::CHOICES {
+                                    let text = egui::RichText::new(order.icon())
+                                        .font(picker_font(ctx, QUERY_SIZE))
+                                        .color(theme.picker.text);
+                                    if ui
+                                        .selectable_label(order == source.order(), text)
+                                        .clicked()
+                                    {
+                                        self.order_clicked = Some(order);
+                                    }
+                                }
+                            });
                             if response.is_pointer_button_down_on() {
-                                self.shuffle_down = true;
+                                self.order_down = true;
                                 ui.ctx().request_repaint();
                             }
                         }

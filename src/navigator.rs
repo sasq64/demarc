@@ -10,6 +10,7 @@ use crate::playlists::{FAVORITES, Playlists};
 use crate::ui::{FuzzyListSelect, ShowFuzzyList};
 use ::navigator::{PLAYLIST_MENU, PLAYLIST_ROOT_MENU, ShowList, setup_navigator};
 use retro_ui::TitleClick;
+use retro_ui::fuzzy_list::SortOrder;
 
 /// The shared navigator, as a resource.
 #[derive(Resource, Deref, DerefMut)]
@@ -178,16 +179,23 @@ fn handle_selection(
     }
 }
 
-/// The picker's shuffle button: stop the running demo, shuffle the open list
-/// and play its first entry.
-fn shuffle_list(
+/// The picker's order drop-down. Shuffling also stops the running demo and
+/// plays the list's first entry.
+fn order_list(
     mut hud: ResMut<HudState>,
     mut navigator: ResMut<Navigator>,
     mut settings: ResMut<AppSettings>,
     mut emus: Query<(&EmuView, &mut Emulator)>,
     mut load_writer: MessageWriter<LoadFile>,
+    mut list_writer: MessageWriter<ShowFuzzyList>,
 ) {
-    if !hud.take_shuffle_click() {
+    let Some(order) = hud.take_order_click() else {
+        return;
+    };
+    if order != SortOrder::Shuffle {
+        navigator.remember_hud(&hud);
+        navigator.sort(order);
+        navigator.open(&mut list_writer);
         return;
     }
     // Before shuffling, which can stall this thread.
@@ -232,7 +240,7 @@ impl Plugin for NavigatorPlugin {
                 Update,
                 (
                     update_navigator,
-                    shuffle_list,
+                    order_list,
                     handle_selection.run_if(on_message::<FuzzyListSelect>),
                 ),
             );
