@@ -73,6 +73,11 @@ pub fn has_archive_filename(path: &Path) -> Result<bool> {
     }
 }
 
+/// Is `name` that of an archive, of a kind we unpack or not?
+pub fn names_archive(name: &str) -> bool {
+    ArchiveFormat::from_path(Path::new(name)).is_some()
+}
+
 pub fn is_archive(path: &Path) -> Result<bool> {
     let mut file = BufReader::new(fs::File::open(path)?);
     let Some(format) = ArchiveFormat::detect(&mut file, Some(path))? else {

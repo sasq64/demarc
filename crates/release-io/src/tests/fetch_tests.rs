@@ -269,3 +269,41 @@ fn reads_the_content_disposition_filename() {
     assert_eq!(disposition_filename(r#"attachment; filename="../""#), None);
     assert_eq!(disposition_filename("inline"), None);
 }
+
+/// Serve `body` once for any request, returning the server's address.
+fn serve(body: &'static [u8]) -> std::net::SocketAddr {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        use std::io::Read;
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = vec![];
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            stream.read_exact(&mut byte).unwrap();
+            request.push(byte[0]);
+        }
+        let len = body.len();
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\n\r\n").unwrap();
+        stream.write_all(body).unwrap();
+    });
+    addr
+}
+
+#[test]
+fn refuses_a_web_page_for_an_archive() {
+    let page = b"\xef\xbb\xbf\n<!DOCTYPE html><html lang=\"nb\">";
+    for name in ["a.lha", "a.zip", "a.TGZ", "a.tar.gz"] {
+        assert!(
+            download(&format!("http://{}/{name}", serve(page))).is_err(),
+            "{name}"
+        );
+    }
+    for name in ["a.html", "a/", "a.exe"] {
+        assert!(
+            download(&format!("http://{}/{name}", serve(page))).is_ok(),
+            "{name}"
+        );
+    }
+    assert!(download(&format!("http://{}/a.zip", serve(b"PK\x03\x04"))).is_ok());
+}

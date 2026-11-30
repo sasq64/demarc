@@ -12,7 +12,9 @@ mod unarc;
 
 #[cfg(test)]
 use unarc::strip_lha_comment;
-pub use unarc::{has_archive_filename, is_archive, unpack_if_packed, unpack_into, unpack_sfx};
+pub use unarc::{
+    has_archive_filename, is_archive, names_archive, unpack_if_packed, unpack_into, unpack_sfx,
+};
 
 pub fn has_extension(path: &Path, ext: &str) -> bool {
     path.extension()

@@ -11,7 +11,7 @@ use tracing::{info, warn};
 use url::Url;
 
 use crate::cache::FileCache;
-use crate::utils::read_at;
+use crate::utils::{names_archive, read_at};
 
 /// Bytes still to arrive, across every download whose size is known.
 static BYTES_IN_PROGRESS: AtomicU64 = AtomicU64::new(0);
@@ -532,7 +532,20 @@ fn download_part(url: &str, path: &Path, on_progress: OnProgress<'_>) -> anyhow:
     if read_at(path, 0, MIRROR_BANNER.len())? == MIRROR_BANNER {
         anyhow::bail!("mirror put its banner in front of the file");
     }
+    if names_archive(&url_filename(url)) && is_html(&read_at(path, 0, 256)?) {
+        anyhow::bail!("{url} is a web page instead of an archive");
+    }
     Ok(())
+}
+
+/// Does `head`, the start of a file, look like a web page?
+fn is_html(head: &[u8]) -> bool {
+    let head = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
+    let head = head.trim_ascii_start();
+    [&b"<!doctype html"[..], b"<html"].iter().any(|tag| {
+        head.get(..tag.len())
+            .is_some_and(|h| h.eq_ignore_ascii_case(tag))
+    })
 }
 
 /// NetCologne (scene.org's `de-https`) serves an `.html` with its own welcome
