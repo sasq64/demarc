@@ -688,7 +688,7 @@ impl<T: 'static> Picker<T> {
                 }
                 let mut query_field = field.clone();
                 if self.compact {
-                    query_field.fill = theme.widgets.noninteractive.fill;
+                    query_field.fill = egui::Color32::from_rgba_unmultiplied(28, 23, 34, 242);
                 }
                 query_field.show(ui, |ui| {
                     let inner_width = ui.available_width();
