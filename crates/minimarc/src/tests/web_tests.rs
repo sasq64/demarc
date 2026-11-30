@@ -46,3 +46,11 @@ fn host_of_release_url() {
     );
     assert_eq!(url_host(""), None);
 }
+
+#[test]
+fn release_is_found_by_id() {
+    let found = |id| release_in(id, &db()).map(|f| f.get_meta("id").to_owned());
+    assert_eq!(found("1"), Some("1".into()));
+    assert_eq!(found("2"), None);
+    assert_eq!(found(""), None);
+}

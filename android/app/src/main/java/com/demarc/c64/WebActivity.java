@@ -35,7 +35,11 @@ public class WebActivity extends Activity {
 
     private static native void nativeOpenPath(String kind, String name, String host);
 
-    /** What the page's Open button calls: `kind` is the page type ("event" or "group"), `name` its title, `host` the site. */
+    private static native boolean nativeHasRelease(String id, String host);
+
+    private static native void nativeRun(String id, String host);
+
+    /** What the page's Open and Run buttons call: `kind` is the page type ("event" or "group"), `name` its title, `host` the site. */
     private class Bridge {
         @JavascriptInterface
         public boolean has(String kind, String name, String host) {
@@ -45,6 +49,17 @@ public class WebActivity extends Activity {
         @JavascriptInterface
         public void open(String kind, String name, String host) {
             nativeOpenPath(kind, name, host);
+            runOnUiThread(WebActivity.this::finish);
+        }
+
+        @JavascriptInterface
+        public boolean hasRelease(String id, String host) {
+            return nativeHasRelease(id, host);
+        }
+
+        @JavascriptInterface
+        public void run(String id, String host) {
+            nativeRun(id, host);
             runOnUiThread(WebActivity.this::finish);
         }
     }
@@ -133,27 +148,34 @@ public class WebActivity extends Activity {
         }
     }
 
-    /** An Open button in the header of a party or group page the db has releases for. */
-    private static final String OPEN_BUTTON =
+    /** An Open button in the header of a party or group page the db has releases for, or a Run button on a release's. */
+    private static final String PAGE_BUTTON =
             "if(document.getElementById('minimarc-open'))return;"
-            + "var k,n,h,p=location.pathname.split('/')[1];"
+            + "var k,n,h,id,p=location.pathname.split('/')[1];"
             + "if(/(^|\\.)demozoo\\.org$/.test(location.hostname)){"
             + "k={groups:'group',parties:'event'}[p];"
+            + "id=(location.pathname.match(/^\\/(?:productions|graphics|music)\\/(\\d+)\\/?$/)||[])[1];"
             + "n=document.title.replace(/ - Demozoo$/,'');"
             + "h=document.querySelector('.site__header');"
             + "}else{"
             + "var t=document.querySelector('font[size=\"6\"]');"
+            + "if(/^\\/release\\/(index\\.php)?$/.test(location.pathname))"
+            + "id=new URLSearchParams(location.search).get('id');"
             + "k=p;n=t&&t.textContent;"
             + "h=document.querySelector('td[background*=\"topgfx\"] td');}"
-            + "if(k&&n&&h&&minimarc.has(k,n,location.hostname)){"
-            + "var b=document.createElement('button');b.id='minimarc-open';b.textContent='Open';"
-            + "b.onclick=function(){minimarc.open(k,n,location.hostname);};"
-            + "h.insertBefore(b,h.firstChild);}";
+            + "var host=location.hostname;"
+            + "function add(text,click){"
+            + "var b=document.createElement('button');b.id='minimarc-open';b.textContent=text;"
+            + "b.onclick=click;h.insertBefore(b,h.firstChild);}"
+            + "if(h&&id&&minimarc.hasRelease(id,host))"
+            + "add('Run',function(){minimarc.run(id,host);});"
+            + "else if(k&&n&&h&&minimarc.has(k,n,host))"
+            + "add('Open',function(){minimarc.open(k,n,host);});";
 
     /** Adds a phone viewport and `css` (passed as base64, so no quoting) to the page, once. */
     private static String styleScript(String css) {
         String b64 = Base64.encodeToString(css.getBytes(), Base64.NO_WRAP);
-        return "(function(){" + OPEN_BUTTON + "})();(function(){"
+        return "(function(){" + PAGE_BUTTON + "})();(function(){"
                 + "if(document.getElementById('minimarc-css'))return;"
                 + "var p=document.head||document.documentElement;"
                 + "var m=document.createElement('meta');m.name='viewport';"

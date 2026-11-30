@@ -1955,8 +1955,13 @@ impl App {
         for m in media::take() {
             self.media(m);
         }
-        if let Some(path) = crate::web::take() {
-            self.ui.goto(path);
+        match crate::web::take() {
+            Some(crate::web::Request::Open(path)) => self.ui.goto(path),
+            Some(crate::web::Request::Run(file)) => {
+                self.picked = true;
+                self.load(file);
+            }
+            None => {}
         }
         if self.tap_at.is_some_and(|t| t.elapsed() >= DOUBLE_TAP) {
             self.tap_at = None;

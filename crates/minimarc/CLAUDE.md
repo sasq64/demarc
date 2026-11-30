@@ -130,7 +130,8 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   JNI; Android only). Back finishes it; the demo plays on underneath.
   On a CSDb event/group or Demozoo party/group page whose name a db has releases under, an Open
   button in the header (a JS bridge to `nativeHasPath`/`nativeOpenPath` in
-  `web.rs`) finishes it and opens Parties/<name> or Authors/<name>.
+  `web.rs`) finishes it and opens Parties/<name> or Authors/<name>. On a release's page whose id is
+  in that host's db, a Run button finishes it and loads the release instead.
 - Escape or Back toggles the picker;
   Left/Right keys go back and forward in the tree.
 - The picker has a button column left of the info box: back closes the

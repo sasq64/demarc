@@ -5,7 +5,13 @@ use std::sync::Mutex;
 use database::emu_file::EmuFile;
 
 static DBS: Mutex<Vec<(String, &'static [EmuFile])>> = Mutex::new(Vec::new());
-static PENDING: Mutex<Option<Vec<String>>> = Mutex::new(None);
+static PENDING: Mutex<Option<Request>> = Mutex::new(None);
+
+/// What a button on the page asked for.
+pub enum Request {
+    Open(Vec<String>),
+    Run(EmuFile),
+}
 
 pub fn set_dbs(dbs: Vec<(String, &'static [EmuFile])>) {
     *DBS.lock().unwrap() = dbs;
@@ -33,12 +39,7 @@ fn path_in(kind: &str, name: &str, files: &[EmuFile]) -> Option<Vec<String>> {
 /// releases rather than CSDb's.
 fn path(kind: &str, name: &str, host: &str) -> Option<Vec<String>> {
     let dbs = DBS.lock().unwrap();
-    let on_host = |files: &[EmuFile]| {
-        files
-            .first()
-            .is_some_and(|f| url_host(f.get_meta("release_url")) == Some(host))
-    };
-    let (mut ordered, rest): (Vec<_>, Vec<_>) = dbs.iter().partition(|(_, f)| on_host(f));
+    let (mut ordered, rest): (Vec<_>, Vec<_>) = dbs.iter().partition(|(_, f)| on_host(f, host));
     ordered.extend(rest);
     ordered.into_iter().find_map(|(db, files)| {
         let mut path = path_in(kind, name, files)?;
@@ -47,12 +48,32 @@ fn path(kind: &str, name: &str, host: &str) -> Option<Vec<String>> {
     })
 }
 
+fn on_host(files: &[EmuFile], host: &str) -> bool {
+    files
+        .first()
+        .is_some_and(|f| url_host(f.get_meta("release_url")) == Some(host))
+}
+
+/// The release with `id` in the db whose pages are on `host`.
+fn release(id: &str, host: &str) -> Option<EmuFile> {
+    let dbs = DBS.lock().unwrap();
+    dbs.iter()
+        .filter(|(_, files)| on_host(files, host))
+        .find_map(|(_, files)| release_in(id, files))
+}
+
+fn release_in(id: &str, files: &[EmuFile]) -> Option<EmuFile> {
+    if id.is_empty() {
+        return None;
+    }
+    files.iter().find(|f| f.get_meta("id") == id).cloned()
+}
+
 fn url_host(url: &str) -> Option<&str> {
     url.split_once("://")?.1.split(['/', '?']).next()
 }
 
-/// The path the page's Open button asked for.
-pub fn take() -> Option<Vec<String>> {
+pub fn take() -> Option<Request> {
     PENDING.lock().unwrap().take()
 }
 
@@ -138,7 +159,37 @@ mod android {
         host: JString,
     ) {
         if let Some(path) = page_path(&mut env, &kind, &name, &host) {
-            *super::PENDING.lock().unwrap() = Some(path);
+            *super::PENDING.lock().unwrap() = Some(super::Request::Open(path));
+        }
+    }
+
+    fn page_release(env: &mut JNIEnv, id: &JString, host: &JString) -> Option<super::EmuFile> {
+        let id: String = env.get_string(id).ok()?.into();
+        let host: String = env.get_string(host).ok()?.into();
+        super::release(&id, &host)
+    }
+
+    /// `WebActivity.nativeHasRelease(id, host)`.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_demarc_c64_WebActivity_nativeHasRelease(
+        mut env: JNIEnv,
+        _class: JClass,
+        id: JString,
+        host: JString,
+    ) -> jboolean {
+        page_release(&mut env, &id, &host).is_some() as jboolean
+    }
+
+    /// `WebActivity.nativeRun(id, host)`.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_demarc_c64_WebActivity_nativeRun(
+        mut env: JNIEnv,
+        _class: JClass,
+        id: JString,
+        host: JString,
+    ) {
+        if let Some(file) = page_release(&mut env, &id, &host) {
+            *super::PENDING.lock().unwrap() = Some(super::Request::Run(file));
         }
     }
 }
