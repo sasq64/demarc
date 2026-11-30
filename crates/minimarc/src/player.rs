@@ -855,12 +855,8 @@ const VIDEO_DELAY: usize = 12;
 /// frames that take too long.
 const QUEUE: usize = 4;
 
-/// How long after the pointer last moved the picture stays undelayed.
-const POINTER_UNDELAY: Duration = Duration::from_secs(2);
-/// Frames per frame of delay added back once the pointer is idle.
+/// Frames per frame of delay added back once there is no input to show.
 const DELAY_RAMP: usize = 5;
-/// How far, in physical pixels, a pointer finger must move before it undelays.
-const POINTER_DELTA: f64 = 24.0;
 
 // -------------------------------------------------------------------------
 // Touch
@@ -1172,9 +1168,7 @@ pub struct App {
     click: Option<u64>,
     /// Mouse movement not yet a whole mouse unit.
     mouse_rest: (f64, f64),
-    /// When the pointer last moved, see `POINTER_UNDELAY`.
-    pointer_moved: Option<Instant>,
-    /// Frames since the pointer went idle, see `DELAY_RAMP`.
+    /// Frames since the picture was last undelayed, see `DELAY_RAMP`.
     idle_frames: usize,
     frame_time: Duration,
     next_frame: Instant,
@@ -1222,7 +1216,6 @@ impl App {
             pinch: None,
             gesture: Gesture::None,
             mouse_rest: (0.0, 0.0),
-            pointer_moved: None,
             idle_frames: VIDEO_DELAY * DELAY_RAMP,
             frame_time: Duration::from_secs_f64(1.0 / 50.0),
             next_frame: Instant::now(),
@@ -1505,19 +1498,13 @@ impl App {
                 touch.1 = pos;
                 if mine
                     && self.fingers() == 1
-                    && let Gesture::Pointer { start, .. } = self.gesture
+                    && let Gesture::Pointer { .. } = self.gesture
                 {
-                    if (pos.0 - start.0).hypot(pos.1 - start.1) > POINTER_DELTA {
-                        self.pointer_moved = Some(Instant::now());
-                    }
                     self.move_mouse(dx, dy);
                 }
             }
             None if t.phase == TouchPhase::Started => {
                 self.touches.push((t.id, pos));
-                if self.fingers() > 1 {
-                    self.pointer_moved = None;
-                }
             }
             None => {}
         }
@@ -2033,12 +2020,7 @@ impl App {
         let adjust = rate_adjust(self.audio_fill, AUDIO_BUF.0, AUDIO_BUF.1);
         self.audio.set_adjust(adjust);
 
-        let pointing = self.fingers() < 2
-            && self.pointer_moved.is_some_and(|t| {
-                t.elapsed() < POINTER_UNDELAY
-                    || matches!(self.gesture, Gesture::Pointer { began, .. } if t >= began)
-            });
-        self.idle_frames = if pointing {
+        self.idle_frames = if self.ui.touch_input || self.ui.soft_keyboard {
             0
         } else {
             (self.idle_frames + 1).min(VIDEO_DELAY * DELAY_RAMP)
