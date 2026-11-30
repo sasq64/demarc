@@ -28,17 +28,17 @@ import java.io.OutputStream;
 
 /** NativeActivity in immersive mode: the theme alone cannot hide the navigation bar. */
 public class MiniActivity extends NativeActivity {
-    private static final int PICK_KICKSTARTS = 1;
+    private static final int PICK_ROMS = 1;
     private static final long MAX_PICKED_SIZE = 16 << 20;
 
     private MediaSession session;
-    private String kickstartDir;
+    private String romDir;
 
     /** Hands an Android keycode to minimarc's media handling; false if it is not a media key. */
     private static native boolean nativeMediaKey(int keyCode);
 
-    /** Tells minimarc the picked Kickstarts are copied and can be imported. */
-    private static native void nativeKickstartsPicked();
+    /** Tells minimarc the picked ROMs are copied and can be imported. */
+    private static native void nativeRomsPicked();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -142,22 +142,22 @@ public class MiniActivity extends NativeActivity {
         }
     }
 
-    /** Called from native code: let the user pick Kickstarts, or zips of them, to copy into dest. */
-    public void pickKickstarts(String dest) {
+    /** Called from native code: let the user pick ROMs, or zips of them, to copy into dest. */
+    public void pickRoms(String dest) {
         runOnUiThread(() -> {
-            kickstartDir = dest;
+            romDir = dest;
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("*/*")
-                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), PICK_KICKSTARTS);
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), PICK_ROMS);
         });
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != PICK_KICKSTARTS || resultCode != RESULT_OK || data == null
-                || kickstartDir == null) {
+        if (requestCode != PICK_ROMS || resultCode != RESULT_OK || data == null
+                || romDir == null) {
             return;
         }
         ClipData clip = data.getClipData();
@@ -168,7 +168,7 @@ public class MiniActivity extends NativeActivity {
         } else if (data.getData() != null) {
             copyPicked(data.getData());
         }
-        nativeKickstartsPicked();
+        nativeRomsPicked();
     }
 
     private void copyPicked(Uri uri) {
@@ -189,7 +189,7 @@ public class MiniActivity extends NativeActivity {
         if (size > MAX_PICKED_SIZE) {
             return;
         }
-        File dir = new File(kickstartDir);
+        File dir = new File(romDir);
         dir.mkdirs();
         try (InputStream in = getContentResolver().openInputStream(uri);
              OutputStream out = new FileOutputStream(new File(dir, name))) {

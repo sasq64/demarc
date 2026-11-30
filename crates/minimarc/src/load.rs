@@ -14,8 +14,10 @@ use database::overrides;
 use regex::Regex;
 use release_io::release_override::apply_override_meta;
 use release_io::workfile::WorkFile;
-use release_io::{amiga, dos};
+use release_io::{amiga, atari_st, dos, spectrum};
 use retro_core::backend::InputEvent;
+
+use crate::roms::{MissingRoms, RomKind};
 
 pub enum Loaded {
     Db(Result<Vec<(String, &'static [EmuFile])>>),
@@ -28,6 +30,8 @@ pub enum Platform {
     C64,
     Amiga,
     Dos,
+    AtariSt,
+    Spectrum,
     /// A picture, shown without a core.
     Picture,
     /// A module, played by the tracker core named.
@@ -35,6 +39,9 @@ pub enum Platform {
 }
 
 const DOS_PLATFORM: &str = "MS-Dos";
+const FALCON_PLATFORM: &str = "Atari Falcon";
+const ATARI_PLATFORMS: [&str; 2] = ["Atari ST", FALCON_PLATFORM];
+const SPECTRUM_PLATFORM: &str = "ZX Spectrum";
 const ADAPTIVE_CYCLES: u32 = 50_000;
 const PROTRACKER_CORE: &str = "pt2clone";
 const FASTTRACKER_CORE: &str = "ft2clone";
@@ -53,6 +60,10 @@ impl Platform {
             Platform::Amiga
         } else if file.platforms.contains(&DOS_PLATFORM) {
             Platform::Dos
+        } else if atari_platform(file).is_some() {
+            Platform::AtariSt
+        } else if file.platforms.contains(&SPECTRUM_PLATFORM) {
+            Platform::Spectrum
         } else {
             Platform::C64
         }
@@ -63,17 +74,20 @@ impl Platform {
             Platform::C64 | Platform::Picture => "vice_x64sc",
             Platform::Amiga => amiga::CORE_NAME_AMIBERRY,
             Platform::Dos => dos::CORE_NAME_DOSBOX,
+            Platform::AtariSt => atari_st::CORE_NAME_HATARI,
+            Platform::Spectrum => spectrum::CORE_NAME_FUSE,
             Platform::Tracker(core) => core,
         }
     }
 
-    pub fn system_dir(self) -> PathBuf {
-        match self {
+    pub fn system_dir(self, work: &WorkFile) -> Result<PathBuf> {
+        Ok(match self {
             Platform::Amiga => amiga::amiga_system_dir(),
             // dosbox-pure searches all of it for sound fonts and ROMs.
             Platform::Dos => retro_core::system_dir().join("dos"),
+            Platform::AtariSt => crate::tos::system_dir(&machine(work))?,
             _ => retro_core::system_dir().to_owned(),
-        }
+        })
     }
 }
 
@@ -172,6 +186,28 @@ fn amiga_platform(file: &EmuFile) -> Option<&'static str> {
         .find(|p| p.starts_with("Amiga"))
 }
 
+/// "Atari ST" or "Atari Falcon", when that is what `file` is for.
+fn atari_platform(file: &EmuFile) -> Option<&'static str> {
+    ATARI_PLATFORMS
+        .into_iter()
+        .find(|p| file.platforms.contains(p))
+}
+
+/// The Atari `work` runs on.
+fn machine(work: &WorkFile) -> String {
+    work.get_meta_or("hatari_machinetype", "")
+}
+
+/// The Atari `file` runs on, as far as it shows before it is unpacked.
+fn expected_machine(file: &EmuFile, over: Option<&Override>) -> &'static str {
+    let given = over.and_then(|o| o.meta.get("hatari_machinetype"));
+    let falcon = match given {
+        Some(machine) => *machine == "falcon",
+        None => atari_platform(file) == Some(FALCON_PLATFORM),
+    };
+    if falcon { "falcon" } else { "st" }
+}
+
 pub struct Demo {
     pub platform: Platform,
     pub work: WorkFile,
@@ -181,18 +217,6 @@ pub struct Demo {
     pub info: String,
     pub picture: Option<Picture>,
 }
-
-/// The Kickstart versions an Amiga release could not start without.
-#[derive(Debug)]
-pub struct MissingKickstarts(pub Vec<&'static str>);
-
-impl std::fmt::Display for MissingKickstarts {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Missing Kickstart ROMs: {}", self.0.join(", "))
-    }
-}
-
-impl std::error::Error for MissingKickstarts {}
 
 pub struct Loader {
     tx: Sender<Loaded>,
@@ -297,8 +321,10 @@ fn prepare_with(mut file: EmuFile, over: Option<&Override>) -> Result<Demo> {
         file.path.pick_download(name);
     }
     let mut platform = Platform::of(&file);
-    if platform == Platform::Amiga {
-        check_kickstarts()?;
+    match platform {
+        Platform::Amiga => check_kickstarts()?,
+        Platform::AtariSt => crate::tos::check_tos(expected_machine(&file, over))?,
+        _ => {}
     }
     let mut source = file.path.clone();
     let mut work = loop {
@@ -332,6 +358,8 @@ fn prepare_with(mut file: EmuFile, over: Option<&Override>) -> Result<Demo> {
     let defaults = match platform {
         Platform::Amiga => amiga::default_meta(),
         Platform::Dos => dos::default_meta(),
+        Platform::AtariSt => atari_st::default_meta(),
+        Platform::Spectrum => spectrum::default_meta(),
         _ => HashMap::new(),
     };
     for (key, val) in defaults {
@@ -368,13 +396,17 @@ fn cap_cycles(work: &mut WorkFile) {
 
 fn check_kickstarts() -> Result<()> {
     let dir = amiga::amiga_system_dir();
-    if let Err(e) = crate::amiga::import_kickstarts(&crate::amiga::user_rom_dir(), &dir) {
+    if let Err(e) = RomKind::Kickstart.import() {
         tracing::warn!("Could not import Kickstarts: {e:#}");
     }
     let missing = crate::amiga::missing_kickstarts(&dir);
     if !missing.is_empty() {
-        let versions = missing.iter().map(|rom| rom.version).collect();
-        return Err(MissingKickstarts(versions).into());
+        let names: Vec<_> = missing.iter().map(|rom| rom.version).collect();
+        return Err(MissingRoms {
+            kind: RomKind::Kickstart,
+            names: names.join(", "),
+        }
+        .into());
     }
     Ok(())
 }
@@ -404,6 +436,16 @@ fn unpack_for(
         Platform::Dos => {
             if !dos::prepare(&mut work, dos::Accept::Programs)? {
                 bail!("Nothing in this release runs in DOS");
+            }
+        }
+        Platform::AtariSt => {
+            if !atari_st::prepare(&mut work, false)? {
+                bail!("Nothing in this release runs on an Atari ST");
+            }
+        }
+        Platform::Spectrum => {
+            if !spectrum::prepare(&mut work)? {
+                bail!("Nothing in this release runs on a ZX Spectrum");
             }
         }
         Platform::Picture => {
@@ -447,6 +489,8 @@ fn info_text(file: &EmuFile) -> String {
     let platform = match Platform::of(file) {
         Platform::C64 => "C64",
         Platform::Dos => "MS-DOS",
+        Platform::AtariSt => atari_platform(file).unwrap_or(""),
+        Platform::Spectrum => SPECTRUM_PLATFORM,
         _ => amiga_platform(file).unwrap_or(""),
     };
     let format = format!("{platform} {category}");

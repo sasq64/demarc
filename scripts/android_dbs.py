@@ -28,8 +28,11 @@ DOS_PLATFORM = "MS-Dos"
 DOS_CATEGORY = re.compile(
     r"Demo|Intro|\d+[bBkK] [Ii]ntro|Cracktro|Invitation|Musicdisk|Diskmag|Slideshow"
 )
+ATARI_PLATFORMS = {"Atari ST", "Atari Falcon"}
+SPECTRUM_PLATFORM = "ZX Spectrum"
+
 # What an entry keeps of its platforms.
-PLATFORMS = AMIGA_PLATFORMS | {DOS_PLATFORM, "C64"}
+PLATFORMS = AMIGA_PLATFORMS | ATARI_PLATFORMS | {DOS_PLATFORM, SPECTRUM_PLATFORM, "C64"}
 
 MUSIC_CATEGORIES = {"Music", "Tracked Music"}
 # What pt2-clone and ft2-clone load, as minimarc's `tracker_core` names them.
@@ -113,6 +116,8 @@ def demozoo(lines):
         cats = {categories.get(c) for f in fs if re.fullmatch(r"c\w+", f) for c in f[1:]}
         amiga = bool(plats & AMIGA_PLATFORMS)
         dos = DOS_PLATFORM in plats
+        atari = bool(plats & ATARI_PLATFORMS)
+        spectrum = SPECTRUM_PLATFORM in plats
         line = keep_platforms(line, {c for c, name in platforms.items() if name in PLATFORMS})
         names = [
             u.rsplit("/", 1)[-1]
@@ -123,6 +128,10 @@ def demozoo(lines):
         if amiga and any(c and AMIGA_CATEGORY.fullmatch(c) for c in cats):
             yield line
         elif dos and any(c and DOS_CATEGORY.fullmatch(c) for c in cats):
+            yield line
+        elif atari and any(c and DOS_CATEGORY.fullmatch(c) for c in cats):
+            yield line
+        elif spectrum and any(c and DOS_CATEGORY.fullmatch(c) for c in cats):
             yield line
         elif (amiga or not plats) and cats & MUSIC_CATEGORIES:
             if names and MODULE.fullmatch(names[0]):

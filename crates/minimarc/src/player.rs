@@ -24,6 +24,7 @@ use retro_core::{dylib_name, find_core};
 
 use crate::load::{Demo, Loaded, Loader, Picture, Platform};
 use crate::media::{self, Media};
+use crate::roms::{MissingRoms, RomKind};
 use crate::stars::Stars;
 use crate::ui::{Button, Ui};
 use database::emu_file::EmuFile;
@@ -1197,14 +1198,14 @@ impl App {
 
     /// Act on what the loader threads have finished.
     fn poll_loader(&mut self) {
-        if crate::amiga::take_picked() {
-            let dest = release_io::amiga::amiga_system_dir();
-            match crate::amiga::import_kickstarts(&crate::amiga::user_rom_dir(), &dest) {
-                Ok(0) => self.ui.message("No Kickstarts found in the picked files"),
-                Ok(_) => self.ui.message("Kickstarts successfully imported"),
-                Err(e) => self
+        if let Some(kind) = crate::roms::take_picked() {
+            let name = kind.name();
+            match kind.import() {
+                Ok(0) => self
                     .ui
-                    .error(&format!("Could not import Kickstarts: {e:#}")),
+                    .message(format!("No new {name} found in the picked files")),
+                Ok(_) => self.ui.message(format!("{name} successfully imported")),
+                Err(e) => self.ui.error(&format!("Could not import {name}: {e:#}")),
             }
         }
         while let Some(loaded) = self.loader.poll() {
@@ -1224,11 +1225,11 @@ impl App {
                 if std::mem::take(&mut self.picked) {
                     self.ui.close();
                 }
-                match e.downcast_ref::<crate::load::MissingKickstarts>() {
-                    Some(missing) if cfg!(target_os = "android") => self
-                        .ui
-                        .message_with(kickstart_message(&missing.0), "Import Kickstarts..."),
-                    Some(missing) => self.ui.message(kickstart_message(&missing.0)),
+                match e.downcast_ref::<MissingRoms>() {
+                    Some(missing) if cfg!(target_os = "android") => {
+                        self.ui.message_import(rom_message(missing), missing.kind)
+                    }
+                    Some(missing) => self.ui.message(rom_message(missing)),
                     None => {}
                 }
             }
@@ -1253,6 +1254,7 @@ impl App {
         self.ui.touch_input = false;
         self.ui.amiga = false;
         self.ui.dos = false;
+        self.ui.spectrum = false;
         if let Some(gfx) = self.gfx.as_mut() {
             gfx.has_frame = false;
         }
@@ -1287,10 +1289,14 @@ impl App {
             Backend::add_mouse_motion(&mut core, 10000.0, 10000.0);
         }
         self.platform = platform;
-        self.ui.amiga = platform == Platform::Amiga;
+        self.ui.amiga = matches!(platform, Platform::Amiga | Platform::AtariSt);
         self.ui.dos = platform == Platform::Dos;
+        self.ui.spectrum = platform == Platform::Spectrum;
         if let Some(gfx) = self.gfx.as_mut() {
-            let plain_zoom = matches!(platform, Platform::Amiga | Platform::Dos);
+            let plain_zoom = matches!(
+                platform,
+                Platform::Amiga | Platform::Dos | Platform::AtariSt | Platform::Spectrum
+            );
             gfx.zoomed &= gfx.plain_zoom == plain_zoom && !gfx.picture;
             gfx.plain_zoom = plain_zoom;
             gfx.picture = false;
@@ -1354,7 +1360,8 @@ impl App {
             return Some((libretro::RETROK_LCTRL, None));
         }
         let char_key = match self.platform {
-            Platform::Dos => release_io::dos::char_key,
+            Platform::Dos | Platform::AtariSt => release_io::dos::char_key,
+            Platform::Spectrum => release_io::spectrum::char_key,
             _ => release_io::c64::char_key,
         };
         if !self.ctrl
@@ -1672,12 +1679,12 @@ impl App {
     fn tap(&mut self) {
         if !self.bar_locked() {
             self.toggle_keys();
-        } else if self.platform == Platform::Amiga {
+        } else if self.ui.amiga {
             self.click = Some(self.core_frames + MIN_KEY_FRAMES);
             self.update_mouse_buttons();
         } else {
             let key = match self.platform {
-                Platform::C64 => libretro::RETROK_SPACE,
+                Platform::C64 | Platform::Spectrum => libretro::RETROK_SPACE,
                 _ => libretro::RETROK_RETURN,
             };
             self.press(key, true, self.mods());
@@ -2047,8 +2054,8 @@ impl App {
         let Some(core) = self.core.as_mut() else {
             return false;
         };
-        // A DOS program changes it with the video mode.
-        if self.platform == Platform::Dos && core.fps() > 1.0 {
+        // A DOS or ST program changes it with the video mode.
+        if matches!(self.platform, Platform::Dos | Platform::AtariSt) && core.fps() > 1.0 {
             self.frame_time = Duration::from_secs_f64(1.0 / core.fps());
         }
         let rate = core.sample_rate() as f32;
@@ -2331,7 +2338,7 @@ fn load_core(platform: Platform, work: &WorkFile) -> Result<RetroCoreDirect> {
             dylib_name(name)
         )
     })?;
-    let system = platform.system_dir();
+    let system = platform.system_dir(work)?;
     info!("Core: {}", path.display());
     info!("System dir: {}", system.display());
     RetroCoreDirect::new(&path, &system, Some(&work.path), work.get_all_meta())
@@ -2358,27 +2365,41 @@ const ASSETS: [(&str, &str); 5] = [
     ),
 ];
 
-fn kickstart_message(missing: &[&str]) -> String {
+fn rom_message(missing: &MissingRoms) -> String {
+    let (needs, files) = match missing.kind {
+        RomKind::Kickstart => ("Amiga demos need the Kickstart ROMs", "Kickstart files"),
+        RomKind::Tos => ("Atari demos need a TOS ROM", "TOS images"),
+    };
     let own = if cfg!(target_os = "android") {
         "\n".to_owned()
     } else {
         format!(
-            "Copy your own Kickstart files to\n{}",
-            crate::amiga::user_rom_dir().display()
+            "Copy your own {files} to\n{}",
+            missing.kind.user_dir().display()
         )
     };
-    format!(
-        "Amiga demos need the Kickstart ROMs\nMissing: {}\n{own}",
-        missing.join(", ")
-    )
+    format!("{needs}\nMissing: {}\n{own}", missing.names)
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 const DB_ASSET: &str = "csdb.txt";
 
-/// The Amiga and DOS releases, built by `scripts/run-android.sh` out of demozoo.txt.
+/// The releases that are not for the C64, built by `scripts/run-android.sh` out of demozoo.txt.
 #[cfg(any(target_os = "android", target_os = "ios"))]
 const DEMOZOO_DB: &str = "demozoo-mini.txt";
+
+/// What Fuse does not have built in: the Scorpion, which it runs TR-DOS disks
+/// on, and the Pentagon.
+#[cfg(target_os = "android")]
+const FUSE_ROMS: [&str; 7] = [
+    "256s-0.rom",
+    "256s-1.rom",
+    "256s-2.rom",
+    "256s-3.rom",
+    "128p-0.rom",
+    "128p-1.rom",
+    "trdos.rom",
+];
 
 /// The drive skeletons and WHDLoad, unpacked into the system dir.
 #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -2425,11 +2446,6 @@ fn install_amiga(
 ) -> Result<()> {
     install_assets(data, [(AMIGA_ZIP, AMIGA_ZIP)], |name| read_asset(app, name))?;
     crate::amiga::unpack_zip(&data.join(AMIGA_ZIP), data)?;
-    if let Some(dir) = app.external_data_path() {
-        let dir = dir.join("kickstarts");
-        std::fs::create_dir_all(&dir)?;
-        crate::amiga::set_user_rom_dir(dir);
-    }
     let apk = crate::amiga::package_path(app, crate::amiga::FOREVER_PACKAGE)
         .ok_or_else(|| anyhow!("{} is not installed", crate::amiga::FOREVER_PACKAGE))?;
     crate::amiga::install_kickstarts(&apk, &release_io::amiga::amiga_system_dir())?;
@@ -2479,9 +2495,24 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
         install_assets(&data, ASSETS, |name| read_asset(&app, name))?;
         install_assets(
             &data,
-            [(DEMOZOO_DB, DEMOZOO_DB), ("dos4gw.exe", "dos/dos4gw.exe")],
+            [
+                (DEMOZOO_DB, DEMOZOO_DB),
+                ("dos4gw.exe", "dos/dos4gw.exe"),
+                // The empty floppy of hatari's hard drive boot.
+                ("BOOT.ST", "hatari/BOOT.ST"),
+            ],
             |name| read_asset(&app, name),
         )?;
+        for rom in FUSE_ROMS {
+            install_assets(&data, [(rom, &*format!("fuse/{rom}"))], |name| {
+                read_asset(&app, name)
+            })?;
+        }
+        if let Some(dir) = app.external_data_path()
+            && let Err(e) = crate::roms::set_user_dir(dir)
+        {
+            tracing::warn!("No directory for ROMs: {e:#}");
+        }
         if let Err(e) = install_amiga(&app, &data) {
             tracing::warn!("No Amiga: {e:#}");
         }

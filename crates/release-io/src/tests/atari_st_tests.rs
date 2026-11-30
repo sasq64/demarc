@@ -158,7 +158,7 @@ fn program_picked_by_an_override_brings_its_release() {
 
     let mut file = WorkFile::new(prg);
     file.set_meta(RELEASE_DIR, base.to_str().unwrap());
-    assert!(AtariStSystem { falcon: false }.load(&mut file).unwrap());
+    assert!(prepare(&mut file, false).unwrap());
     let drive = file.path.parent().unwrap().join("harddrive");
 
     assert!(drive.join("zik.raw").exists());

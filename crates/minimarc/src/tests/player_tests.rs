@@ -213,6 +213,7 @@ fn the_input_lock_keeps_the_key_bar_open() {
     for (platform, key) in [
         (Platform::C64, libretro::RETROK_SPACE),
         (Platform::Dos, libretro::RETROK_RETURN),
+        (Platform::Spectrum, libretro::RETROK_SPACE),
     ] {
         app.platform = platform;
         drag(&mut app, LEFT, LEFT);

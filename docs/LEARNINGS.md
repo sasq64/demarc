@@ -2076,3 +2076,18 @@
 - A memory figure taken after `screenshot` includes ~70 MB of the screenshot's
   own. The picker also remembers its cursor between menus, so a blind `Enter`
   can open the wrong list: look at a screenshot, but measure before it.
+
+- `scripts/libretro-smoke.py` passes only a path, so a core with
+  `need_fullpath=False` (fuse) boots to its menu and looks as if it ignored the
+  content. Such a core needs the file's bytes in `retro_game_info`.
+
+- A `--falcon` run of a `release-fast` demarc writes `system/hatari/falcon/` into the
+  repo (its system dir is the repo's); delete it before anything packs `system/`.
+
+- TOS 2.06 is not a safe default for an ST: The Cuddly Demos crash on it (four bombs)
+  and play on TOS 1.02, which is why minimarc's `tos.rs` prefers 1.0x on an ST.
+  files.dhs.nu answers curl with 403; `FujiologyFile` links have the same releases.
+
+- The agent's shell is zsh: `R="adb exec-out ..."; $R ls` is not word-split (use a
+  function), an unmatched glob aborts the command, and `find $U/` with `U` empty
+  searches all of `/`.

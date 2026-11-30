@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use crate::pager::{NEXT_WIDTH, Page, Pager};
+use crate::roms::RomKind;
 use database::emu_file::{EmuFile, bytes_in_progress};
 use database::playlists::Playlists;
 use indexmap::IndexMap;
@@ -21,6 +22,10 @@ pub enum Button {
     F3,
     F5,
     F7,
+    Digit1,
+    Digit2,
+    Digit3,
+    Digit4,
     MouseLeft,
     MouseRight,
     Tab,
@@ -67,6 +72,16 @@ const DOS_ROWS: [&[Button]; 2] = {
     [&[Esc, Tab, F1, F3, Space, Return, InputLock, Csdb], ROWS[1]]
 };
 
+const SPECTRUM_ROWS: [&[Button]; 2] = {
+    use Button::*;
+    [
+        &[
+            Digit1, Digit2, Digit3, Digit4, Space, Return, InputLock, Csdb,
+        ],
+        ROWS[1],
+    ]
+};
+
 const BACK_COLOR: egui::Color32 = egui::Color32::from_rgb(0xff, 0xb8, 0x6c);
 const WEB_COLOR: egui::Color32 = egui::Color32::from_rgb(0xa0, 0x80, 0xfc);
 
@@ -84,6 +99,10 @@ impl Button {
             Button::F3 => RETROK_F3,
             Button::F5 => RETROK_F5,
             Button::F7 => RETROK_F7,
+            Button::Digit1 => RETROK_1,
+            Button::Digit2 => RETROK_2,
+            Button::Digit3 => RETROK_3,
+            Button::Digit4 => RETROK_4,
             Button::Space => RETROK_SPACE,
             Button::Return => RETROK_RETURN,
             Button::Esc => RETROK_ESCAPE,
@@ -98,6 +117,10 @@ impl Button {
             Button::F3 => "F3",
             Button::F5 => "F5",
             Button::F7 => "F7",
+            Button::Digit1 => "1",
+            Button::Digit2 => "2",
+            Button::Digit3 => "3",
+            Button::Digit4 => "4",
             Button::MouseLeft => "\u{f037d}L",
             Button::MouseRight => "\u{f037d}R",
             Button::Tab => "\u{f0312}",
@@ -152,7 +175,7 @@ pub struct Ui {
     /// Set by a tap on the search box, until a tap elsewhere, or a swipe up
     /// on the emulator.
     pub soft_keyboard: bool,
-    /// Fingers on the emulator are cursor keys, or the mouse on an Amiga.
+    /// Fingers on the emulator are cursor keys, or the mouse on an Amiga or ST.
     pub touch_input: bool,
     pub keys_open: bool,
     /// Where the key bar starts, in points, when it goes under the frame.
@@ -161,9 +184,10 @@ pub struct Ui {
     pub key_held: Option<Button>,
     key_rects: Vec<(Button, egui::Rect)>,
     pub paused: bool,
-    /// An Amiga is running: the key bar has the mouse buttons.
+    /// An Amiga or Atari ST is running: the key bar has the mouse buttons.
     pub amiga: bool,
     pub dos: bool,
+    pub spectrum: bool,
     /// Shuffle was chosen in the picker; see [`Ui::shuffle`].
     pub shuffle_requested: bool,
     info_text: String,
@@ -172,6 +196,8 @@ pub struct Ui {
     /// The release last handed to the loader.
     pub playing: Option<EmuFile>,
     message: MessageBox,
+    /// What the message's button imports.
+    import_kind: RomKind,
     /// The emulator's page shows why a load failed.
     pub load_failed: bool,
     /// The error text scrolls with the emulator's page.
@@ -228,12 +254,14 @@ impl Ui {
             paused: false,
             amiga: false,
             dos: false,
+            spectrum: false,
             shuffle_requested: false,
             info_text: String::new(),
             info_shown: false,
             favorites: None,
             playing: None,
             message: MessageBox::default(),
+            import_kind: RomKind::Kickstart,
             load_failed: false,
             error_on_page: false,
         }
@@ -473,8 +501,11 @@ impl Ui {
         self.message.open(text);
     }
 
-    pub fn message_with(&mut self, text: impl Into<String>, button: &str) {
-        self.message.open_with(text, button);
+    /// A message with a button for importing `kind`.
+    pub fn message_import(&mut self, text: impl Into<String>, kind: RomKind) {
+        self.import_kind = kind;
+        self.message
+            .open_with(text, format!("Import {}...", kind.name()));
     }
 
     /// Whether input goes to egui.
@@ -568,6 +599,7 @@ impl Ui {
             let rows = match () {
                 _ if self.amiga => AMIGA_ROWS,
                 _ if self.dos => DOS_ROWS,
+                _ if self.spectrum => SPECTRUM_ROWS,
                 _ => ROWS,
             };
             for row in rows {
@@ -675,7 +707,7 @@ impl Ui {
         }
         if self.message.show(ctx) {
             #[cfg(target_os = "android")]
-            crate::amiga::pick_kickstarts();
+            crate::roms::pick(self.import_kind);
         }
         let error_dx = match self.error_on_page {
             true => (self.emulator_pos() * ctx.viewport_rect().width()).round(),

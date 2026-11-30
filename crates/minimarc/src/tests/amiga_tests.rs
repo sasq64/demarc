@@ -1,5 +1,6 @@
 use super::*;
 use std::io::Write;
+use std::sync::OnceLock;
 
 fn encrypt(rom: &[u8], key: &[u8]) -> Vec<u8> {
     let mut out = CLOANTO_HEADER.to_vec();

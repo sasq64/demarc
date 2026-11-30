@@ -2,11 +2,12 @@
 //! Forever, and the drive skeletons the release is booted from.
 
 use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::path::Path;
 
 use anyhow::{Context, Result};
 use tracing::info;
+
+use crate::roms::{MAX_ROM_SIZE, for_each_rom};
 
 /// Amiga Forever Essentials, the Android app holding the ROMs.
 pub const FOREVER_PACKAGE: &str = "com.cloanto.amigaforever.essentials";
@@ -57,20 +58,6 @@ const ROMS: [Rom; 4] = [
     },
 ];
 
-static USER_ROM_DIR: OnceLock<PathBuf> = OnceLock::new();
-
-/// Where the user can copy Kickstarts of their own.
-pub fn set_user_rom_dir(dir: PathBuf) {
-    let _ = USER_ROM_DIR.set(dir);
-}
-
-pub fn user_rom_dir() -> PathBuf {
-    USER_ROM_DIR
-        .get()
-        .cloned()
-        .unwrap_or_else(release_io::amiga::amiga_system_dir)
-}
-
 /// The CRC32 of a ROM, of one half when it is a 1.x ROM stored twice over.
 fn rom_crc(data: &[u8]) -> u32 {
     let (a, b) = data.split_at(data.len() / 2);
@@ -83,7 +70,7 @@ fn rom_crc(data: &[u8]) -> u32 {
 
 fn file_crc(path: &Path) -> Option<u32> {
     let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > 0x80000 {
+    if !meta.is_file() || meta.len() > MAX_ROM_SIZE {
         return None;
     }
     std::fs::read(path).ok().map(|data| rom_crc(&data))
@@ -105,11 +92,8 @@ fn import_in(from: &Path, dest: &Path, roms: &[Rom]) -> Result<usize> {
     if missing.is_empty() {
         return Ok(0);
     }
-    let Ok(entries) = std::fs::read_dir(from) else {
-        return Ok(0);
-    };
     let mut written = 0;
-    let mut install = |data: &[u8], source: &Path| -> Result<()> {
+    let install = |data: &[u8], source: &Path| -> Result<()> {
         let crc = rom_crc(data);
         if let Some(i) = missing.iter().position(|rom| rom.crcs.contains(&crc)) {
             let rom = missing.remove(i);
@@ -120,24 +104,7 @@ fn import_in(from: &Path, dest: &Path, roms: &[Rom]) -> Result<usize> {
         }
         Ok(())
     };
-    for path in entries.flatten().map(|e| e.path()) {
-        if let Ok(file) = std::fs::File::open(&path)
-            && let Ok(mut zip) = zip::ZipArchive::new(file)
-        {
-            for i in 0..zip.len() {
-                let mut entry = zip.by_index(i)?;
-                if entry.is_file() && entry.size() <= 0x80000 {
-                    let mut data = vec![];
-                    entry.read_to_end(&mut data)?;
-                    install(&data, &path.join(entry.name()))?;
-                }
-            }
-            continue;
-        }
-        if std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= 0x80000) {
-            install(&std::fs::read(&path)?, &path)?;
-        }
-    }
+    for_each_rom(from, install)?;
     Ok(written)
 }
 
@@ -235,54 +202,6 @@ pub fn package_path(
         Ok(Some(env.get_string(&path)?.into()))
     })();
     result.ok().flatten().map(Into::into)
-}
-
-static PICKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Whether the user has picked files since the last call.
-pub fn take_picked() -> bool {
-    PICKED.swap(false, std::sync::atomic::Ordering::Relaxed)
-}
-
-/// `MiniActivity.nativeKickstartsPicked()`, once the picked files are copied.
-#[cfg(target_os = "android")]
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_demarc_c64_MiniActivity_nativeKickstartsPicked(
-    _env: *mut std::ffi::c_void,
-    _class: *mut std::ffi::c_void,
-) {
-    PICKED.store(true, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Let the user pick Kickstart files or zips to copy into [`user_rom_dir`].
-#[cfg(target_os = "android")]
-pub fn pick_kickstarts() {
-    use jni::JavaVM;
-    use jni::objects::JObject;
-
-    let Some(app) = crate::web::app() else {
-        return;
-    };
-    let result = (|| -> jni::errors::Result<()> {
-        // SAFETY: both pointers stay valid for as long as the activity.
-        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast())? };
-        let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
-        let mut env = vm.attach_current_thread()?;
-        let dest = env.new_string(user_rom_dir().to_string_lossy())?;
-        let call = env.call_method(
-            &activity,
-            "pickKickstarts",
-            "(Ljava/lang/String;)V",
-            &[(&dest).into()],
-        );
-        if call.is_err() {
-            let _ = env.exception_clear();
-        }
-        call.map(|_| ())
-    })();
-    if let Err(e) = result {
-        tracing::warn!("Can't pick Kickstarts: {e}");
-    }
 }
 
 #[cfg(test)]

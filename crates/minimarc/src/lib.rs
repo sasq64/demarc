@@ -8,6 +8,8 @@ mod load;
 mod media;
 pub mod pager;
 pub mod player;
+mod roms;
 mod stars;
+mod tos;
 mod ui;
 mod web;

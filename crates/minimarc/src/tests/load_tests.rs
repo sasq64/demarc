@@ -265,6 +265,77 @@ fn a_dos_program_is_prepared_for_dosbox() {
     assert!(demo.info.ends_with("MS-DOS Demo"), "{}", demo.info);
 }
 
+fn atari_file(platform: &str) -> EmuFile {
+    demozoo_file(
+        format!("id:5\ttitle:St\tauthor:A\tdate:1990\tplatform:{platform}\tcategory:Demo\tdownload:https://x.org/a.zip")
+            .leak(),
+    )
+}
+
+#[test]
+fn an_st_floppy_is_prepared_for_hatari() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("DEMO.MSA"), "floppy").unwrap();
+    let mut file = atari_file("Atari ST");
+    file.path = FileSource::Path(dir.path().to_owned());
+    let demo = prepare_with(file, None).unwrap();
+    assert_eq!(demo.platform, Platform::AtariSt);
+    assert_eq!(demo.platform.core(), "hatari");
+    assert!(demo.work.path.ends_with("DEMO.MSA"), "{:?}", demo.work.path);
+    assert_eq!(demo.work.get_meta_or("hatari_borders", ""), "enabled");
+    assert!(demo.info.ends_with("Atari ST Demo"), "{}", demo.info);
+}
+
+#[test]
+fn an_st_program_is_prepared_as_an_ste_hard_drive() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("DEMO.PRG"), [0x60, 0x1a, 0, 0]).unwrap();
+    let mut file = atari_file("Atari ST");
+    file.path = FileSource::Path(dir.path().to_owned());
+    let demo = prepare_with(file, None).unwrap();
+    assert!(demo.work.path.ends_with("harddrive.gem"));
+    assert_eq!(machine(&demo.work), "ste");
+}
+
+#[test]
+fn only_a_falcon_release_expects_a_falcon() {
+    let falcon = atari_file("Atari Falcon");
+    assert_eq!(Platform::of(&falcon), Platform::AtariSt);
+    assert_eq!(expected_machine(&falcon, None), "falcon");
+    let both = atari_file("Atari ST;Atari Falcon");
+    assert_eq!(expected_machine(&both, None), "st");
+    let over = Override {
+        meta: [("hatari_machinetype", "falcon")].into(),
+        ..Default::default()
+    };
+    assert_eq!(expected_machine(&both, Some(&over)), "falcon");
+}
+
+#[test]
+fn a_spectrum_tape_is_prepared_for_fuse() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("DEMO.TAP"), "x").unwrap();
+    let mut file = demozoo_file(
+        "id:4\ttitle:Zx\tauthor:A\tplatform:ZX Spectrum\tcategory:Demo\tdownload:https://x.org/a.zip",
+    );
+    file.path = FileSource::Path(dir.path().to_owned());
+    let demo = prepare_with(file, None).unwrap();
+    assert_eq!(demo.platform, Platform::Spectrum);
+    assert_eq!(demo.platform.core(), "fuse");
+    assert!(demo.work.path.ends_with("DEMO.TAP"), "{:?}", demo.work.path);
+    assert_eq!(demo.work.get_meta_or("fuse_machine", ""), "Spectrum 128K");
+    assert!(demo.info.ends_with("ZX Spectrum Demo"), "{}", demo.info);
+}
+
+#[test]
+fn a_zx_next_release_is_not_a_spectrum_one() {
+    let file = EmuFile {
+        platforms: vec!["ZX Next"].into(),
+        ..Default::default()
+    };
+    assert_ne!(Platform::of(&file), Platform::Spectrum);
+}
+
 #[test]
 fn a_slow_fixed_dos_speed_is_kept() {
     let mut work = WorkFile::new("demo.exe");

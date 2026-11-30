@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build `minimarc` as an Android cdylib, package it into an APK with the VICE,
-# amiberry, dosbox-pure and tracker cores, the csdb database and the fast-load cartridge, install and launch it.
+# amiberry, dosbox-pure, hatari, fuse and tracker cores, the csdb database and the fast-load cartridge, install and launch it.
 # See docs/ANDROID.md.
 #
 #   scripts/run-android.sh            dev build: se.minnberg.demarc.dev, debug
@@ -29,7 +29,7 @@ ABI="${ABI:-arm64-v8a}"
 API=26
 PKG=se.minnberg.demarc
 ACTIVITY=com.demarc.c64.MiniActivity
-CORES=(vice_x64sc)
+CORES=(vice_x64sc fuse)
 JNILIBS=android/app/src/main/jniLibs/$ABI
 ASSETS=android/app/src/main/assets
 
@@ -71,10 +71,13 @@ done
 [[ -f "$JNILIBS/libpt2clone_libretro.so" && -f "$JNILIBS/libft2clone_libretro.so" ]] \
     || ABI=$ABI scripts/build-trackers-android.sh
 [[ -f "$JNILIBS/libdosbox_pure_libretro.so" ]] || ABI=$ABI scripts/build-dosbox-android.sh
+[[ -f "$JNILIBS/libhatari_libretro.so" ]] || ABI=$ABI scripts/build-hatari-android.sh
 
 mkdir -p "$ASSETS"
 rm -f "$ASSETS/csdb.txt.gz"
-cp -u system/vice/C64/*.crt system/web/*.css system/dos/dos4gw.exe "$ASSETS/"
+cp -u system/vice/C64/*.crt system/web/*.css system/dos/dos4gw.exe system/hatari/BOOT.ST "$ASSETS/"
+# What fuse does not have built in: `FUSE_ROMS` in player.rs.
+cp -u system/fuse/{256s-?,128p-?,trdos}.rom "$ASSETS/"
 # The csdb and demozoo entries, each with the comment lines right above it.
 awk '
     /^\[[a-z]+\.[0-9]+\]$/ { keep = /^\[(csdb|zoo)\./; if (keep) printf "%s", pend; pend = "" }

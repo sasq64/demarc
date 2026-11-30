@@ -5,6 +5,7 @@
 pub mod adf;
 pub mod amiga;
 pub mod amiga_config;
+pub mod atari_st;
 pub mod c64;
 pub mod cache;
 pub mod cbmconvert;
@@ -15,6 +16,7 @@ pub mod m3u;
 pub mod release;
 pub mod release_override;
 pub mod song_name;
+pub mod spectrum;
 pub mod utils;
 pub mod workfile;
 
