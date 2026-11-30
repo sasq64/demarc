@@ -700,7 +700,7 @@ impl<T: 'static> Picker<T> {
                     ui.horizontal(|ui| {
                         let font = picker_font(ctx, QUERY_SIZE);
                         let order = source.can_sort().then(|| {
-                            let text = format!("{} \u{f0d7}", source.order().icon());
+                            let text = format!("{}  ", source.order().icon());
                             ui.painter()
                                 .layout_no_wrap(text, font.clone(), theme.picker.text)
                         });
@@ -734,9 +734,7 @@ impl<T: 'static> Picker<T> {
                                     let text = egui::RichText::new(order.icon())
                                         .font(picker_font(ctx, QUERY_SIZE))
                                         .color(theme.picker.text);
-                                    if ui
-                                        .selectable_label(order == source.order(), text)
-                                        .clicked()
+                                    if ui.selectable_label(order == source.order(), text).clicked()
                                     {
                                         self.order_clicked = Some(order);
                                     }

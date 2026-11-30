@@ -132,13 +132,13 @@ impl SortOrder {
 
     pub fn icon(self) -> &'static str {
         match self {
-            SortOrder::Default => " \u{f0dc} ",
-            SortOrder::Title => " \u{f15d} ",
-            SortOrder::Date => " \u{f175}\u{e385} ",
-            SortOrder::DateReversed => " \u{f176}\u{e385} ",
-            SortOrder::Rank => " \u{f175}\u{f091} ",
-            SortOrder::RankReversed => " \u{f176}\u{f091} ",
-            SortOrder::Shuffle => " \u{f074} ",
+            SortOrder::Default => "󰒺 ",
+            SortOrder::Title => "\u{f15d} ",
+            SortOrder::Date => "\u{f175}\u{e385} ",
+            SortOrder::DateReversed => "\u{f176}\u{e385} ",
+            SortOrder::Rank => "\u{f175}\u{f091} ",
+            SortOrder::RankReversed => "\u{f176}\u{f091} ",
+            SortOrder::Shuffle => "\u{f074} ",
         }
     }
 }
