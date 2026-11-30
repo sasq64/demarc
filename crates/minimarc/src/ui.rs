@@ -134,6 +134,15 @@ const FOREVER: Duration = Duration::from_secs(3600 * 24 * 365);
 pub struct Ui {
     pub ctx: egui::Context,
     picker: Picker<EmuFile>,
+    /// The list beside the current one while they scroll.
+    other: Picker<EmuFile>,
+    /// Stack positions of the lists in `other` and `picker`.
+    other_pos: isize,
+    shown_pos: isize,
+    /// Scrolls between those two; its page is the side `picker` is on.
+    lists: Pager,
+    /// The pan moves `lists`, not `pager`.
+    pan_lists: bool,
     pager: Pager,
     hud: Hud,
     navigator: Navigator,
@@ -160,18 +169,43 @@ pub struct Ui {
     message: MessageBox,
 }
 
+/// The pages of [`Ui::lists`].
+const LEFT: Page = Page::Picker;
+const RIGHT: Page = Page::Emulator;
+
+fn open_list(picker: &mut Picker<EmuFile>, list: navigator::ShowList) {
+    picker.open(
+        list.id,
+        list.source,
+        Some(&list.prompt),
+        list.selected,
+        &list.title,
+        list.title_select,
+        true,
+    );
+    picker.set_scroll(list.scroll);
+}
+
 impl Ui {
     pub fn new() -> Self {
         let ctx = egui::Context::default();
         retro_ui::apply_style(&ctx, FONT.to_vec());
         let mut picker = Picker::default();
-        picker.right_icons = false;
-        picker.compact = true;
-        picker.phone = true;
+        let mut other = Picker::with_id("other");
+        for picker in [&mut picker, &mut other] {
+            picker.right_icons = false;
+            picker.compact = true;
+            picker.phone = true;
+        }
         navigator::picker_sources::SHOW_URL.store(false, std::sync::atomic::Ordering::Relaxed);
         Self {
             ctx,
             picker,
+            other,
+            other_pos: -1,
+            shown_pos: -1,
+            lists: Pager::new(),
+            pan_lists: false,
             pager: Pager::new(),
             hud: Hud::scaled(HUD_SCALE),
             navigator: Navigator::new(),
@@ -267,23 +301,74 @@ impl Ui {
     }
 
     pub fn scrolling(&self) -> bool {
-        self.pager.moving()
+        self.pager.moving() || self.lists.moving()
     }
 
-    pub fn pan_start(&mut self) {
+    /// A drag began towards `dx`; `running`: there is an emulator page.
+    /// Whether there is anything that way.
+    pub fn pan_start(&mut self, dx: f64, running: bool) -> bool {
+        let now = Instant::now();
+        let on_picker = self.is_open() && self.pager.tick(now) == 0.0;
+        self.pan_lists = on_picker && (!self.lists.resting() || self.peek(dx));
+        if self.pan_lists {
+            self.lists.grab(now, false);
+            return true;
+        }
+        if on_picker && (dx > 0.0 || !running) {
+            return false;
+        }
         if !self.is_open() {
             self.refresh();
         }
         let launch = self.navigator.current_launch.as_ref();
         let next = launch.is_some_and(|l| l.has(1));
-        self.pager.grab(Instant::now(), next);
+        self.pager.grab(now, next);
+        true
+    }
+
+    /// Put the list a drag towards `dx` uncovers beside the current one.
+    fn peek(&mut self, dx: f64) -> bool {
+        let (d, page) = if dx > 0.0 { (-1, RIGHT) } else { (1, LEFT) };
+        let Some(list) = self.navigator.peek(d) else {
+            return false;
+        };
+        open_list(&mut self.other, list);
+        self.other.passive = true;
+        self.other_pos = self.navigator.pos + d;
+        self.lists.jump(page);
+        true
+    }
+
+    /// Make the list beside the current one the current one.
+    fn swap_lists(&mut self) {
+        std::mem::swap(&mut self.picker, &mut self.other);
+        self.picker.passive = false;
+        self.other.passive = true;
+        std::mem::swap(&mut self.shown_pos, &mut self.other_pos);
     }
 
     pub fn pan(&mut self, dx: f64, width: f64) {
-        self.pager.drag(dx as f32, width as f32, Instant::now());
+        let pager = if self.pan_lists {
+            &mut self.lists
+        } else {
+            &mut self.pager
+        };
+        pager.drag(dx as f32, width as f32, Instant::now());
     }
 
     pub fn pan_end(&mut self) {
+        if std::mem::take(&mut self.pan_lists) {
+            let page = self.lists.page();
+            self.lists.release(Instant::now());
+            if self.lists.page() != page {
+                self.swap_lists();
+                self.navigator.pos = self.shown_pos;
+                if let Some(list) = self.navigator.take_show() {
+                    self.show(list);
+                }
+            }
+            return;
+        }
         self.pager.release(Instant::now());
         if !self.is_open() {
             self.soft_keyboard = false;
@@ -390,21 +475,29 @@ impl Ui {
 
     fn show(&mut self, list: navigator::ShowList) {
         self.soft_keyboard = false;
-        self.picker.open(
-            list.id,
-            list.source,
-            Some(&list.prompt),
-            list.selected,
-            &list.title,
-            list.title_select,
-            true,
-        );
-        self.picker.set_scroll(list.scroll);
+        self.shown_pos = self.navigator.pos;
+        open_list(&mut self.picker, list);
     }
 
     fn show_changed(&mut self) {
         if let Some(list) = self.navigator.take_show() {
-            self.show(list);
+            let now = Instant::now();
+            let (from, to) = (self.shown_pos, self.navigator.pos);
+            let in_view = self.has_list() && self.pager.pos() < 1.0;
+            if from == to || !in_view || from >= self.navigator.stack.len() as isize {
+                self.lists.jump(LEFT);
+                self.show(list);
+            } else {
+                self.swap_lists();
+                self.show(list);
+                let (old, new) = if to > from {
+                    (LEFT, RIGHT)
+                } else {
+                    (RIGHT, LEFT)
+                };
+                self.lists.jump(old);
+                self.lists.go(new, now);
+            }
             self.pager.go(Page::Picker, Instant::now());
         }
     }
@@ -528,6 +621,7 @@ impl Ui {
     /// Draw one frame, and return the release the user picked.
     pub fn draw(&mut self, ctx: &egui::Context) -> Option<EmuFile> {
         let pos = self.pager.tick(Instant::now());
+        let lists_pos = self.lists.tick(Instant::now());
         let margin = INFO_MARGIN / ctx.pixels_per_point();
         let place = ctx.viewport_rect();
         let place = place
@@ -559,11 +653,23 @@ impl Ui {
         }
         // Whole pixels keep the text sharp.
         let ppp = ctx.pixels_per_point();
-        let dx = (pos * ctx.viewport_rect().width() * ppp).round() / ppp;
-        ctx.set_transform_layer(
-            retro_ui::picker::layer_id(),
-            egui::emath::TSTransform::from_translation(egui::vec2(-dx, 0.0)),
-        );
+        let width = ctx.viewport_rect().width();
+        let place = |picker: &Picker<EmuFile>, x: f32| {
+            let dx = ((x - pos) * width * ppp).round() / ppp;
+            ctx.set_transform_layer(
+                picker.layer_id(),
+                egui::emath::TSTransform::from_translation(egui::vec2(dx, 0.0)),
+            );
+        };
+        let (left, right) = match self.lists.page() {
+            LEFT => (&self.picker, &self.other),
+            RIGHT => (&self.other, &self.picker),
+        };
+        place(left, -lists_pos);
+        place(right, 1.0 - lists_pos);
+        if self.lists.resting() {
+            self.other.show_list = false;
+        }
         if let Some(list) = self.navigator.current()
             && let Some(query) = self.picker.query(list.id)
         {
@@ -583,6 +689,9 @@ impl Ui {
             self.show_changed();
         }
         let picked = self.picker.show(ctx, |_, _, _| vec![]);
+        if !self.lists.resting() {
+            self.other.show(ctx, |_, _, _| vec![]);
+        }
         if let Some(order) = self.picker.take_order_click()
             && open
         {

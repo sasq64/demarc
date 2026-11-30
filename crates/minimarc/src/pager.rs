@@ -70,6 +70,17 @@ impl Pager {
         matches!(self.motion, Motion::Snap { .. })
     }
 
+    pub fn resting(&self) -> bool {
+        matches!(self.motion, Motion::Rest)
+    }
+
+    /// Be at `page` at once.
+    pub fn jump(&mut self, page: Page) {
+        self.page = page;
+        self.pos = page.pos();
+        self.motion = Motion::Rest;
+    }
+
     pub fn go(&mut self, page: Page, now: Instant) {
         let heading = !matches!(self.motion, Motion::Drag(_)) && self.page == page;
         if heading {

@@ -425,3 +425,22 @@ fn sorting_orders_the_list_until_changed() {
     navigator.sort(SortOrder::RankReversed);
     assert_eq!(titles(&navigator), "bAC");
 }
+
+#[test]
+fn peek_shows_the_neighbours_without_going_there() {
+    let files = db("id:1\ttitle:A\tcategory:Demo\tdate:2001\n");
+    let dbs: IndexMap<String, &'static [EmuFile]> = [("Db".into(), files)].into();
+    let mut nav = Navigator::new();
+    setup_navigator(&dbs, &mut nav, &system_dir()).unwrap();
+    nav.go_root().enter(&["Db"]);
+    // The root of a single db is skipped.
+    assert!(nav.peek(-1).is_none());
+    assert!(nav.peek(1).is_none());
+    nav.enter(&["All"]);
+    let pos = nav.pos;
+    assert_eq!(nav.peek(-1).unwrap().title_select, pos as i32 - 1);
+    assert_eq!(nav.pos, pos);
+    nav.back();
+    assert_eq!(nav.peek(1).unwrap().title_select, pos as i32);
+    assert_eq!(nav.pos, pos - 1);
+}

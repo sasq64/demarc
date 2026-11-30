@@ -499,3 +499,30 @@ fn the_drop_down_reports_every_choice() {
     step(&mut h, &mut picker, vec![key(egui::Key::Escape)]);
     assert!(picker.is_open());
 }
+
+#[test]
+fn a_passive_picker_leaves_keys_and_focus_alone() {
+    let ctx = egui::Context::default();
+    let mut picker: Picker<()> = Picker::with_id("other");
+    picker.passive = true;
+    let source = crate::fuzzy_list::AllWordsSource::new(vec!["a".into(), "b".into()]);
+    picker.open(0, Arc::new(source), None, None, &[], -1, true);
+    for _ in 0..3 {
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        ctx.begin_pass(egui::RawInput {
+            events: vec![key(egui::Key::ArrowDown), key(egui::Key::Enter)],
+            ..Default::default()
+        });
+        assert!(picker.show(&ctx, |_, _, _| vec![]).is_none());
+        assert!(ctx.input(|i| i.key_pressed(egui::Key::Enter)));
+        ctx.end_pass().textures_delta.clear();
+    }
+    assert_eq!(picker.list_selected, 0);
+    assert!(!ctx.memory(|m| m.has_focus(picker.edit_id)));
+}

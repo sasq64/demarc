@@ -358,9 +358,23 @@ impl Navigator {
 
     /// The current list, whether or not it was handed out before.
     pub fn current(&self) -> Option<ShowList> {
-        let list = self.stack.get(usize::try_from(self.pos).ok()?)?;
+        self.list_at(self.pos)
+    }
+
+    /// The list `d` steps from the current one, if there is one to go to.
+    pub fn peek(&mut self, d: isize) -> Option<ShowList> {
+        let pos = self.pos + d;
+        if pos < self.min_pos() {
+            return None;
+        }
+        self.drop_shuffle(pos);
+        self.list_at(pos)
+    }
+
+    fn list_at(&self, pos: isize) -> Option<ShowList> {
+        let list = self.stack.get(usize::try_from(pos).ok()?)?;
         let title = self.stack.last()?.path.clone();
-        Some(list.show(self.list_source(list), self.pos as i32, title))
+        Some(list.show(self.list_source(list), pos as i32, title))
     }
 
     /// Make the list `item` was picked from the one [`Launch::step`] walks,

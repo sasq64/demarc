@@ -101,10 +101,10 @@ fn scrolling_moves_the_picker_and_a_pan_clicks_nothing() {
     let (from, to) = (egui::pos2(400.0, 300.0), egui::pos2(300.0, 300.0));
     draw(&mut ui, vec![egui::Event::PointerMoved(from)]);
     draw(&mut ui, vec![button(from, true)]);
-    ui.pan_start();
+    assert!(ui.pan_start(-100.0, true));
     ui.pan(-100.0, size.x as f64);
     draw(&mut ui, vec![egui::Event::PointerMoved(to)]);
-    let moved = ctx.layer_transform_to_global(retro_ui::picker::layer_id());
+    let moved = ctx.layer_transform_to_global(ui.picker.layer_id());
     let x = moved.expect("the picker did not move").translation.x;
     assert!((x + 100.0).abs() < 1.0, "{x}");
     assert!(draw(&mut ui, vec![button(to, false)]).is_none());
@@ -116,4 +116,182 @@ fn scrolling_moves_the_picker_and_a_pan_clicks_nothing() {
     draw(&mut ui, vec![]);
     assert_eq!(ui.scroll_pos(), 1.0);
     assert!(!ui.is_open() && ui.has_list());
+}
+
+const SIZE: egui::Vec2 = egui::vec2(538.0, 600.0);
+
+/// Draw a frame, and return its texts and where they start.
+fn frame(ui: &mut Ui, events: Vec<egui::Event>) -> Vec<(String, f32)> {
+    let ctx = ui.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE)),
+        events,
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(input, |egui_ui| {
+        ui.draw(egui_ui.ctx());
+    });
+    out.textures_delta.clear();
+    out.shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos.x)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn settle(ui: &mut Ui) {
+    frame(ui, vec![]);
+    std::thread::sleep(Duration::from_millis(250));
+    frame(ui, vec![]);
+    assert!(ui.lists.resting() && !ui.scrolling());
+    assert!(!ui.other.is_open());
+}
+
+fn browse() -> Ui {
+    let mut ui = Ui::new();
+    let mut files = vec![];
+    for i in 0..60 {
+        database::files::collect_db_text(
+            format!("id:{i}\ttitle:Demo{i:02}\tauthor:G{i:02}\tcategory:Demo\tdownload:http://x/{i}.zip\n").leak(),
+            &Default::default(),
+            &mut files,
+        );
+    }
+    ui.set_db(vec![("CSDb".into(), files.leak())]).unwrap();
+    settle(&mut ui);
+    // Into the db, whatever the root list does.
+    ui.goto(vec!["CSDb".into()]);
+    settle(&mut ui);
+    ui
+}
+
+fn enter(ui: &mut Ui, name: &str) {
+    ui.navigator.enter(&[name]);
+    ui.show_changed();
+}
+
+/// Drag `dx` slowly enough not to be a flick, and let go.
+fn drag(ui: &mut Ui, dx: f64) -> bool {
+    if !ui.pan_start(dx, true) {
+        return false;
+    }
+    ui.pan(dx, SIZE.x as f64);
+    frame(ui, vec![]);
+    std::thread::sleep(Duration::from_millis(100));
+    ui.pan(0.0, SIZE.x as f64);
+    std::thread::sleep(Duration::from_millis(100));
+    ui.pan_end();
+    true
+}
+
+fn path(ui: &Ui) -> Vec<String> {
+    ui.navigator.stack[ui.navigator.pos as usize].path.clone()
+}
+
+#[test]
+fn a_tapped_folder_scrolls_in_from_the_first_frame() {
+    let mut ui = browse();
+    let rows = frame(&mut ui, vec![]);
+    let pos = rows.iter().find(|r| r.0 == "All").expect("no All row").1;
+    assert!(pos < SIZE.x);
+    ui.picker.pick_selected();
+    let all = ui.navigator.stack[ui.navigator.pos as usize].path.len();
+    frame(&mut ui, vec![]);
+    assert_eq!(path(&ui).len(), all + 1);
+    let texts = frame(&mut ui, vec![]);
+    assert!(ui.scrolling());
+    let x = |p: &Picker<EmuFile>| {
+        let t = ui.ctx.layer_transform_to_global(p.layer_id());
+        t.map_or(0.0, |t| t.translation.x)
+    };
+    assert!((x(&ui.picker) - x(&ui.other) - SIZE.x).abs() < 1.5);
+    assert!(texts.iter().any(|t| t.0.starts_with("Demo") && t.1 > pos));
+    assert!(texts.iter().any(|t| t.0 == "All" && t.1 <= pos));
+    settle(&mut ui);
+    assert_eq!(ui.pager.page(), Page::Picker);
+}
+
+#[test]
+fn dragging_right_goes_back_and_left_forward() {
+    let mut ui = browse();
+    enter(&mut ui, "Authors");
+    settle(&mut ui);
+    frame(&mut ui, vec![egui::Event::Text("g".into())]);
+    frame(&mut ui, vec![]);
+    ui.picker.set_scroll(300.0);
+    frame(&mut ui, vec![]);
+    let query = ui.picker.query(0).unwrap().to_owned();
+    let scroll = ui.picker.scroll();
+    assert_eq!((query.as_str(), scroll), ("g", 300.0));
+    enter(&mut ui, "G30");
+    settle(&mut ui);
+    let leaf = path(&ui);
+
+    assert!(drag(&mut ui, 100.0));
+    settle(&mut ui);
+    assert_eq!(path(&ui), leaf);
+
+    assert!(drag(&mut ui, 400.0));
+    settle(&mut ui);
+    assert_eq!(path(&ui), ["CSDb", "Authors"]);
+    assert_eq!(ui.picker.query(0), Some("g"));
+    assert_eq!(ui.picker.scroll(), scroll);
+
+    assert!(drag(&mut ui, -400.0));
+    settle(&mut ui);
+    assert_eq!(path(&ui), leaf);
+    assert!(ui.is_open());
+
+    // The leaf: on to the emulator, and back.
+    assert!(drag(&mut ui, -400.0));
+    settle(&mut ui);
+    assert!(!ui.is_open());
+    assert!(drag(&mut ui, 400.0));
+    settle(&mut ui);
+    assert!(ui.is_open());
+    assert_eq!(path(&ui), leaf);
+}
+
+#[test]
+fn typing_goes_to_the_folder_swiped_to() {
+    let mut ui = browse();
+    enter(&mut ui, "Authors");
+    settle(&mut ui);
+    drag(&mut ui, 400.0);
+    frame(&mut ui, vec![]);
+    frame(&mut ui, vec![egui::Event::Text("a".into())]);
+    settle(&mut ui);
+    assert_eq!(path(&ui), ["CSDb"]);
+    assert_eq!(ui.picker.query(0), Some("a"));
+}
+
+#[test]
+fn a_finger_catches_a_scrolling_folder() {
+    let mut ui = browse();
+    enter(&mut ui, "Authors");
+    frame(&mut ui, vec![]);
+    let now = Instant::now();
+    assert!(ui.pan_start(-10.0, true));
+    ui.pan(SIZE.x as f64, SIZE.x as f64);
+    assert_eq!(ui.lists.tick(now), 0.0);
+    std::thread::sleep(Duration::from_millis(100));
+    ui.pan_end();
+    settle(&mut ui);
+    assert_eq!(path(&ui), ["CSDb"]);
+}
+
+#[test]
+fn nothing_to_pan_to() {
+    let mut ui = browse();
+    ui.navigator.to_depth(0);
+    ui.show_changed();
+    settle(&mut ui);
+    assert!(!ui.pan_start(10.0, true));
+    // Past the last folder with nothing running.
+    enter(&mut ui, FAVORITES);
+    settle(&mut ui);
+    assert!(!ui.pan_start(-10.0, false));
+    assert!(!ui.scrolling());
 }

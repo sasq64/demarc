@@ -19,11 +19,6 @@ pub type ListSource<T> = Arc<dyn FuzzySource<T>>;
 
 const AREA_ID: &str = "fuzzy_list";
 
-/// The layer the picker is drawn in.
-pub fn layer_id() -> egui::LayerId {
-    egui::LayerId::new(egui::Order::Foreground, egui::Id::new(AREA_ID))
-}
-
 const ROW_SIZE: f32 = 28.0;
 /// Side of the square a [`RowImage`] is painted into.
 const ROW_IMAGE_SIZE: f32 = 32.0;
@@ -245,7 +240,10 @@ pub struct Picker<T> {
     list_source: Option<ListSource<T>>,
     /// Built rows by item id, for the current `list_source`.
     rows: HashMap<usize, Row>,
+    area_id: egui::Id,
     edit_id: egui::Id,
+    /// Only drawn: takes no keys, focus or clicks.
+    pub passive: bool,
     /// Labels of the buttons drawn in a column left of the info box.
     pub buttons: Vec<String>,
     /// Replaces `buttons` while the highlighted row has no data (a directory).
@@ -290,7 +288,9 @@ impl<T> Default for Picker<T> {
             list_info_dir: false,
             list_source: None,
             rows: HashMap::new(),
+            area_id: egui::Id::new(AREA_ID),
             edit_id: egui::Id::new("edit_id"),
+            passive: false,
             buttons: Vec::new(),
             dir_buttons: Vec::new(),
             button_colors: Vec::new(),
@@ -310,6 +310,20 @@ impl<T> Default for Picker<T> {
 }
 
 impl<T: 'static> Picker<T> {
+    /// A picker that can be drawn at the same time as the default one.
+    pub fn with_id(id: &str) -> Self {
+        Self {
+            area_id: egui::Id::new((AREA_ID, id)),
+            edit_id: egui::Id::new(("edit_id", id)),
+            ..Self::default()
+        }
+    }
+
+    /// The layer the picker is drawn in.
+    pub fn layer_id(&self) -> egui::LayerId {
+        egui::LayerId::new(egui::Order::Foreground, self.area_id)
+    }
+
     pub fn is_open(&self) -> bool {
         self.show_list
     }
@@ -510,7 +524,7 @@ impl<T: 'static> Picker<T> {
         // their own width from this one, via `available_width`.
         let fits = screen.width() - 2.0 * MARGIN.x;
         let width = ctx
-            .memory(|m| m.area_rect(egui::Id::new(AREA_ID)))
+            .memory(|m| m.area_rect(self.area_id))
             .map_or(0.0, |area| {
                 screen.width() - 2.0 * (screen.height() - area.height())
             })
@@ -525,6 +539,9 @@ impl<T: 'static> Picker<T> {
         // when several repeats land in one frame.
         let len = self.list_items.len();
         let (row_steps, page_steps, pick, close, shift) = ctx.input_mut(|i| {
+            if self.passive {
+                return (0, 0, false, false, false);
+            }
             take_key(i, egui::Key::ArrowLeft);
             take_key(i, egui::Key::ArrowRight);
             let rows = take_key(i, egui::Key::ArrowDown) - take_key(i, egui::Key::ArrowUp);
@@ -583,9 +600,14 @@ impl<T: 'static> Picker<T> {
             self.list_info_item = info_item;
         }
 
+        // An area's first pass is invisible; phone lists scroll in at once.
+        if self.phone && ctx.memory(|m| m.area_rect(self.area_id)).is_none() {
+            ctx.request_discard("new picker area");
+        }
         let theme = theme(ctx);
         let field = self.field(ctx);
-        let clicked = egui::Area::new(egui::Id::new(AREA_ID))
+        let clicked = egui::Area::new(self.area_id)
+            .interactable(!self.passive)
             .order(egui::Order::Foreground)
             .fade_in(!self.phone)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
@@ -676,6 +698,7 @@ impl<T: 'static> Picker<T> {
                         let response = ui.add(
                             egui::TextEdit::singleline(&mut self.list_query)
                                 .id(self.edit_id)
+                                .interactive(!self.passive)
                                 // Our own `panel_frame` already draws the box.
                                 .frame(egui::Frame::NONE)
                                 .margin(egui::Margin::ZERO)
@@ -684,7 +707,7 @@ impl<T: 'static> Picker<T> {
                                 .text_color(theme.picker.text),
                         );
                         self.query_clicked |= response.clicked();
-                        if !response.has_focus() {
+                        if !self.passive && !response.has_focus() {
                             response.request_focus();
                         }
                         if let Some(order) = order {
@@ -831,6 +854,13 @@ impl<T: 'static> Picker<T> {
             .inner;
 
         self.list_reopened = false;
+        if self.passive {
+            self.title_click = None;
+            self.button_click = None;
+            self.order_clicked = None;
+            self.query_clicked = false;
+            return None;
+        }
         if let Some((row, double)) = clicked {
             self.list_selected = row;
             if (double || self.phone)

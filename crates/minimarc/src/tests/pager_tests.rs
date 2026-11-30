@@ -119,3 +119,14 @@ fn swipe_back(left: f32, right: f32) {
 fn no_next_strip_without_a_next_demo() {
     assert_eq!(hold(false, -5000.0, Instant::now()).pos(), 1.0);
 }
+
+#[test]
+fn a_jump_is_there_at_once() {
+    let now = Instant::now();
+    let mut pager = Pager::new();
+    pager.go(Page::Picker, now);
+    pager.grab(now, false);
+    pager.jump(Page::Emulator);
+    assert!(pager.resting());
+    assert_eq!((pager.page(), pager.tick(now)), (Page::Emulator, 1.0));
+}

@@ -558,7 +558,11 @@ impl Gfx {
         ui.bar_top = (portrait && self.has_frame).then(|| (frame_rect.1 + frame_rect.3) / ppp);
         let ctx = ui.ctx.clone();
         let mut picked = None;
-        let mut output = ctx.run_ui(input, |egui_ui| picked = ui.draw(egui_ui.ctx()));
+        let mut output = ctx.run_ui(input, |egui_ui| {
+            // egui may run this twice.
+            let pick = ui.draw(egui_ui.ctx());
+            picked = pick.or(picked.take());
+        });
         let dx = (ui.next_pos() * self.config.width as f32).round();
         let (frame_rect, frame_crop) = self.frame_rect(bar, -dx);
         // The soft keyboard covers the picker's buttons.
@@ -944,7 +948,7 @@ enum Gesture {
         id: u64,
         start: (f64, f64),
     },
-    /// Scrolling between the picker and the emulator.
+    /// Scrolling between folders, or the picker and the emulator.
     Pan {
         id: u64,
         last_x: f64,
@@ -1741,7 +1745,7 @@ impl App {
         self.loader.load_demo(file);
     }
 
-    /// A sideways drag over the picker scrolls to the emulator.
+    /// A sideways drag over the picker scrolls to a folder or the emulator.
     fn nav_touch(&mut self, t: &Touch) {
         let pos = (t.location.x, t.location.y);
         match t.phase {
@@ -1768,7 +1772,7 @@ impl App {
 
     fn can_pan(&self) -> bool {
         if self.ui.is_open() {
-            (self.core.is_some() || self.picture.is_some()) && !self.ui.has_message()
+            !self.ui.has_message()
         } else {
             self.ui.has_list()
         }
@@ -1782,11 +1786,11 @@ impl App {
         if dx.hypot(dy) < PAN_SLOP * scale {
             return;
         }
-        if dx.abs() <= dy.abs() || !self.can_pan() {
+        let running = self.core.is_some() || self.picture.is_some();
+        if dx.abs() <= dy.abs() || !self.can_pan() || !self.ui.pan_start(dx, running) {
             self.set_gesture(Gesture::None);
             return;
         }
-        self.ui.pan_start();
         self.gesture = Gesture::Pan {
             id,
             last_x: pos.0,

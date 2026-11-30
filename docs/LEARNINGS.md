@@ -1,5 +1,9 @@
 # Learnings
 
+- A new egui `Area` draws its first pass invisible and only asks for a repaint,
+  not a discard, so a list scrolling in was blank for a frame. `Picker::show`
+  asks for the discard itself in phone mode.
+
 - dosbox-pure's `cycles = max`/`auto` never slowed down on the phone, with the
   emulation thread at 60% and the audio dry: `retro-core` answered
   `GET_THROTTLE_STATE` with rate 1.0, which the core takes as ~35 frame times

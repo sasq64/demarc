@@ -99,6 +99,9 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   its first frame (`App::reveal`), a skip does not scroll. A finger belongs to
   the page it came down on (`App::ui_touches`). On the emulator the left mouse
   button is a finger (`App::mouse_event`).
+- Folders are pages too: entering one, or going back, scrolls (`Ui::lists`
+  over two `Picker`s, `Ui::show_changed`). A drag right in the picker goes back, a drag left
+  goes to the folder ahead or, with none, to the emulator (`Ui::pan_start`).
 - Dragging left on the emulator slides in a strip with an arrow
   (`Ui::draw_next`); letting go with all of it in view (`Pager::armed`, the
   arrow lights up) plays the next release, else it snaps back.
