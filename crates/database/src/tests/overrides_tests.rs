@@ -90,24 +90,6 @@ fn folds_assigns_into_one_meta_value() {
     );
 }
 
-/// `fast = true` is one word standing in for a whole Amiga configuration,
-/// and is applied before the entry's own options so those still win.
-#[test]
-fn takes_the_fast_amiga_configuration() {
-    let overrides = parse(
-        r#"
-        [zoo.7236]
-        fast = true
-
-        [zoo.108]
-        file = "2nd_real.zip"
-        "#,
-    )
-    .unwrap();
-    assert!(overrides[&zoo(7236)].fast);
-    assert!(!overrides[&zoo(108)].fast);
-}
-
 #[test]
 fn jit_maps_to_the_amiberry_option() {
     let overrides = parse(
@@ -119,7 +101,7 @@ fn jit_maps_to_the_amiberry_option() {
         jit = false
 
         [zoo.3]
-        fast = true
+        unadf = true
         "#,
     )
     .unwrap();
@@ -335,7 +317,7 @@ fn parses_cache_writeback() {
         [zoo.7236]
         cache_writeback = true
         [zoo.108]
-        fast = true
+        unadf = true
         "#,
     )
     .unwrap();

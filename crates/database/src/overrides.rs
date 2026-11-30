@@ -41,7 +41,6 @@
 //! assign = { Love = "SYS:" }         # AmigaDOS assigns to make before booting
 //!
 //! [zoo.7236]
-//! fast = true                        # accelerated A1200 with FPU, Z3 mem and JIT
 //! jit = false                        # amiberry_jit disabled (true: enabled)
 //! unadf = true                       # boot the floppy as a hard drive
 //!
@@ -75,7 +74,7 @@
 //! is described on [`Override`]; the three are applied at the three stages of a
 //! load — `file`/`download` when it is downloaded
 //! ([`FileSource::pick_download`](crate::emu_file::FileSource::pick_download)),
-//! `patch` once it is unpacked and `boot`/`libretro`/`fast` as it is handed to
+//! `patch` once it is unpacked and `boot`/`libretro` as it is handed to
 //! a system (both in `NewSys::load_file`).
 
 use std::collections::HashMap;
@@ -170,12 +169,6 @@ struct RawOverride {
     /// Anything else that belongs on the entry, under its own name.
     #[serde(default)]
     meta: toml::Table,
-    /// `fast = true` to run the release on the fast Amiga configuration —
-    /// an accelerated A1200 with fast/Z3 memory, an FPU and the JIT. Shorthand
-    /// for the half-dozen core options that spells out, see
-    /// `newsys::amiga::apply_fast`.
-    #[serde(default)]
-    fast: bool,
     /// Shorthand for `amiberry_jit = "enabled"` / `"disabled"`.
     jit: Option<bool>,
     /// Boot a single AmigaDOS floppy as a hard drive, as `--unadf` does.
@@ -470,7 +463,6 @@ impl RawOverride {
             boot_args,
             meta,
             patches,
-            fast: self.fast,
             events,
             cache_writeback: self.cache_writeback,
             sfx: self.sfx,

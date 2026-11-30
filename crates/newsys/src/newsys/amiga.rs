@@ -19,7 +19,6 @@ impl AmigaSystem {
             opts: AmigaOpts {
                 aga: args.aga,
                 xmem: args.xmem,
-                fast: args.fast,
                 unadf: args.unadf,
             },
         }

@@ -476,9 +476,8 @@ handed over one file at a time):
   needs nothing comes back untouched; a sheet that can't be rewritten is still handed over as-is
   because the core may make more of it than we do.
 
-**`apply_override`** — parts are independent and any may be absent. `fast` goes on **first**, because
-it is a whole Amiga configuration written as one word (`amiga::apply_fast`), so an entry that also
-names an option of its own has that one stand. `boot_file` narrows the work file's path to one
+**`apply_override`** — parts are independent and any may be absent.
+`boot_file` narrows the work file's path to one
 program, which skips the systems' own file picking — and sets `RELEASE_DIR` meta, because a system
 tells "one loose program the user pointed at" from "a whole release" by whether the work file is a
 file or a directory and copies data files along only in the second case (`copy_all` in
@@ -526,14 +525,11 @@ patch = { target = "SOUND.CFG", contents = "U0RJR1VT…", info = "GUS 0x240" }
 
 [zoo.119665]
 assign = { Love = "SYS:" }         # AmigaDOS assigns to make before booting
-
-[zoo.7236]
-fast = true                        # accelerated A1200 with FPU, Z3 mem and JIT
 ```
 
 Every key is optional; several patches go in an array (`[[zoo.<id>.patch]]`). The three stages of a
 load each take their part: `file` when it is downloaded (`FileSource::pick_download`), `patch` once
-unpacked, and `boot`/`libretro`/`fast` as it is handed to a system (both in `NewSys::load_file`).
+unpacked, and `boot`/`libretro` as it is handed to a system (both in `NewSys::load_file`).
 
 - `search_paths()`: the directory demarc was started in → the user's config dir → the system dir the
   bundled assets are extracted to. First that exists wins, so a file in the working directory is how
@@ -633,11 +629,6 @@ command is lent from the skeleton drive. The release is copied to a temp dir fir
 usually read straight off the file system and the mounted drive has to be writeable. Amiga text is
 not necessarily UTF-8, so the sequence is handled as bytes. `find_ignoring_case` matches the way
 AmigaDOS would — a release ships `C/Assign` or `c/assign` as it pleases.
-
-**`apply_fast`** = accelerated A1200, fast + Zorro III memory, FPU, JIT. What `fast = true` in
-`overrides.toml` asks for, for releases where the year-and-tags guessing in `AmigaSystem::load` picks
-a machine too small. Applied *before* the rest of an override's meta so an entry can still name a
-single option of its own and win.
 
 ### `--unadf`
 

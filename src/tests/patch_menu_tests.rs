@@ -72,10 +72,7 @@ fn sets_file() {
 
 #[test]
 fn amiga_settings_replace_each_other() {
-    let out = apply(81, Change::Amiga(Amiga::Fast));
-    assert!(out.contains("fast = true"), "{out}");
-    let out = apply_to(&out, 81, Change::Amiga(Amiga::Aga));
-    assert!(!out.contains("fast"), "{out}");
+    let out = apply(81, Change::Amiga(Amiga::Aga));
     assert!(out.contains(r#"aga = "true""#), "{out}");
     assert!(out.contains(r#"dos4gw = "true""#), "{out}");
     let out = apply_to(&out, 81, Change::Amiga(Amiga::Cpu68030));

@@ -176,15 +176,7 @@ pub fn unpack_release_writeback(
 
 pub use release_io::release_override::{BOOT_COMMAND, RELEASE_DIR, apply_override_meta};
 
-/// [`release_io::apply_override`], after the one part of an override that
-/// belongs to a system: `fast` goes on first, because it is a whole Amiga
-/// configuration written as one word (see [`amiga::apply_fast`]) and an entry
-/// that also names an option of its own means that one to stand.
 fn apply_override(file: &mut WorkFile, over: &Override) -> Result<()> {
-    // if over.fast {
-    //     debug!("Override asks for the fast Amiga configuration");
-    //     amiga::apply_fast(file);
-    // }
     release_io::apply_override(file, over, system_dir())
 }
 

@@ -28,13 +28,12 @@ const ITEMS: &[&str] = &[
     "Apply download",
     "Add Enter x 3",
     "Apply AGA",
-    "Apply Fast",
     "Apply 68030",
     "Record Events",
     "Debug",
 ];
-const RECORD: usize = 8;
-const DEBUG: usize = 9;
+const RECORD: usize = 7;
+const DEBUG: usize = 8;
 
 pub struct PatchMenuPlugin;
 
@@ -203,7 +202,6 @@ enum Change {
 #[derive(Debug, PartialEq)]
 enum Amiga {
     Aga,
-    Fast,
     Cpu68030,
 }
 
@@ -236,8 +234,7 @@ fn change_for(emu: &Emulator, item: usize) -> Result<Change> {
         }
         4 => Change::Enters,
         5 => Change::Amiga(Amiga::Aga),
-        6 => Change::Amiga(Amiga::Fast),
-        7 => Change::Amiga(Amiga::Cpu68030),
+        6 => Change::Amiga(Amiga::Cpu68030),
         _ => bail!("Unknown patch"),
     })
 }
@@ -292,7 +289,6 @@ fn edit(doc: &mut DocumentMut, id: DemoId, change: &Change) -> Result<()> {
     match change {
         Change::Meta(key, val) => set_meta(entry, key, val)?,
         Change::Amiga(amiga) => {
-            entry.remove("fast");
             for table in ["meta", "libretro"] {
                 let Some(t) = entry.get_mut(table).and_then(Item::as_table_like_mut) else {
                     continue;
@@ -304,7 +300,6 @@ fn edit(doc: &mut DocumentMut, id: DemoId, change: &Change) -> Result<()> {
             }
             match amiga {
                 Amiga::Aga => set_meta(entry, "aga", "true")?,
-                Amiga::Fast => _ = entry.insert("fast", value(true)),
                 Amiga::Cpu68030 => set_meta(entry, "amiberry_cpu_model", "68030")?,
             }
         }

@@ -286,7 +286,6 @@ fn parse_exe<R: Read + Seek>(reader: &mut HunkReader<R>) -> Option<()> {
 pub struct AmigaOpts {
     pub aga: bool,
     pub xmem: bool,
-    pub fast: bool,
     pub unadf: bool,
 }
 

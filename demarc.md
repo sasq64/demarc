@@ -184,9 +184,6 @@ Options:
       --ste
           Atari ST: Force STE
 
-      --fast
-          Amiga: Force high specs (68030 + FPU)
-
       --xmem
           Amiga/Atari ST: add extra memory
 

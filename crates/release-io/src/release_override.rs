@@ -90,9 +90,6 @@ pub struct Override {
     pub meta: HashMap<&'static str, &'static str>,
     // Patch these files after unpacking
     pub patches: Vec<Patch>,
-    // Run the release on the fast Amiga configuration ([`amiga::apply_fast`](crate::newsys::amiga::apply_fast)),
-    // for the ones that need more machine than their year or tags suggest.
-    pub fast: bool,
     // Passed to `Backend::send_events` once the backend is created
     pub events: Vec<(u32, InputEvent)>,
     // Replace the download in the cache with the unpacked (and patched)

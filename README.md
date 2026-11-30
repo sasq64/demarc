@@ -109,7 +109,7 @@ browser-extension/install.sh
 Then open `chrome://extensions`, turn on *Developer mode* and *Load unpacked*
 the `browser-extension` directory.
 
-The extension's options take extra menu entries, one per line: `AGA=--aga --fast`
+The extension's options take extra menu entries, one per line: `AGA=--aga`
 adds *Run in Demarc (AGA)*, which runs with those options.
 
 ## USING WINE (LINUX ONLY)

@@ -183,31 +183,6 @@ fn an_override_names_a_file_by_its_path_in_the_release() {
     assert_eq!(fs::read(copy.join("server/app.js")).unwrap(), b"....");
 }
 
-/// `fast = true` writes the accelerated Amiga configuration, and does it
-/// first, so an entry that also names one of those options keeps it.
-#[test]
-fn fast_sets_the_amiga_configuration_the_entry_can_still_amend() {
-    let over = Override {
-        fast: true,
-        meta: HashMap::from([("amiberry_cpu_model", "68040")]),
-        ..Default::default()
-    };
-
-    let mut wf = WorkFile::new(PathBuf::from("demo.lha"));
-    apply_override(&mut wf, &over).unwrap();
-
-    assert_eq!(wf.get_meta_or("amiberry_model", ""), "A1200");
-    assert_eq!(wf.get_meta_or("amiberry_fastmem_size", ""), "8");
-    assert_eq!(wf.get_meta_or("amiberry_z3mem_size", ""), "128");
-    assert_eq!(wf.get_meta_or("amiberry_jit", ""), "enabled");
-    assert_eq!(wf.get_meta_or("amiberry_cpu_speed", ""), "max");
-    assert_eq!(
-        wf.get_meta_or("amiberry_cpu_model", ""),
-        "68040",
-        "the entry's own option is written after the fast configuration"
-    );
-}
-
 /// A patch with an offset writes into the file it names rather than
 /// replacing it, and one naming a file that isn't there creates it.
 #[test]

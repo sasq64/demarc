@@ -181,10 +181,6 @@ pub struct Args {
     #[arg(long)]
     pub falcon: bool,
 
-    /// Amiga: Force high specs (68030 + FPU)
-    #[arg(long)]
-    pub fast: bool,
-
     /// Amiga/Atari ST: add extra memory
     #[arg(long)]
     pub xmem: bool,
@@ -500,7 +496,6 @@ impl From<&Args> for SysOpts {
             aga: a.aga,
             cbm_variant: a.cbm_variant.into(),
             extra_options: a.extra_options.clone(),
-            fast: a.fast,
             falcon: a.falcon,
             grid: a.grid,
             latency: a.latency.setting().latency as u32,

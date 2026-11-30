@@ -92,8 +92,7 @@ only: `backend::InputEvent` and `libretro::retro_key` (both really in
 taking the system dir from `retro_core::system_dir` would let it build
 without `desktop` (`qbsdiff`, `toml`, `serde` are pure Rust). Applying an
 override (`apply_override`, `apply_patches`, `write_patch`, `apply_bsdiff`
-in `newsys/src/newsys.rs:168-300`) has no system dependency except
-`amiga::apply_fast`, so the generic part could move to `release-io` next to
+in `newsys/src/newsys.rs:168-300`) has no system dependency, so the generic part could move to `release-io` next to
 `unpack_release`. Today only 2 entries in `system/overrides.toml` are csdb
 ones, so the value for minimarc is mostly future-proofing — rank this below
 2.1–2.3.

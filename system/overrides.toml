@@ -1,8 +1,6 @@
 # Overrides for specific demos from demozoo
 # Can selects which file to download, and which file in the archive to load
 # Can also add meta data and patch files from the archive, data as base64 and full replacement for now
-# 'fast = true' runs an Amiga release on an accelerated A1200 (68030+FPU, 8MB fast, 128MB Z3, JIT);
-# options written in the same entry are applied on top of it.
 # 'unadf = true' boots a single AmigaDOS floppy as a hard drive, like --unadf.
 
 # For Norah
@@ -361,7 +359,6 @@ events = [{ frame = 10, key = "Enter" }]
 [zoo.7236]
 boot = "dEEP"
 file = "CNCD_PRX-Deep.lha"
-fast = true
 
 [zoo.160452]
 boot = "hoffman-everyway"
@@ -579,7 +576,6 @@ events = [{ frame = 50, key = "Enter" }, { frame = 60, key = "Enter" }, { frame 
 # Killer / CNCD
 [zoo.19401]
 assign = { Killer = "SYS:" }
-fast = true
 
 [zoo.18030]
 patch = {
@@ -864,7 +860,6 @@ libretro = { dosbox_pure_cycles = 150000 }
 
 [zoo.90015]
 boot = "dEEPMiX"
-fast = true
 
 # VectorDemo / Ultraforce: its Sound Blaster IRQ detection fails on a fast CPU.
 # Installs for a fast AT with the detected card, then runs the demo.
@@ -2356,7 +2351,7 @@ meta = { wine_res = "1280x720" }
 file = "hg-luma-final.zip"
 
 [zoo.59676]
-meta = { fast = "true", amiberry_cpu_model = "68030" }
+meta = { amiberry_cpu_model = "68030" }
 
 [zoo.202828]
 meta = { amiberry_cpu_model = "68030" }
@@ -2367,9 +2362,6 @@ meta = { amiberry_cpu_model = "68040" }
 # Bacon of Hope by Desire
 [zoo.385573]
 meta = { amiberry_model = "A500" }
-
-# [zoo.8891]
-# fast = true
 
 # Hephaestus / org_100h: Win32 512b despite the MS-Dos tag. Its maximized "edit"
 # popup blitted with StretchDIBits stays black in the session without a desktop.
