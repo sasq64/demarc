@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use crate::pager::{Page, Pager};
 use database::emu_file::{EmuFile, bytes_in_progress};
 use database::playlists::Playlists;
 use indexmap::IndexMap;
@@ -130,6 +131,7 @@ const FOREVER: Duration = Duration::from_secs(3600 * 24 * 365);
 pub struct Ui {
     pub ctx: egui::Context,
     picker: Picker<EmuFile>,
+    pager: Pager,
     hud: Hud,
     navigator: Navigator,
     start: Instant,
@@ -167,6 +169,7 @@ impl Ui {
         Self {
             ctx,
             picker,
+            pager: Pager::new(),
             hud: Hud::scaled(HUD_SCALE),
             navigator: Navigator::new(),
             start: Instant::now(),
@@ -217,13 +220,58 @@ impl Ui {
         Ok(())
     }
 
-    pub fn is_open(&self) -> bool {
+    /// Whether the picker is there to be scrolled in.
+    pub fn has_list(&self) -> bool {
         self.picker.is_open()
     }
 
+    /// Whether the picker has the input: scrolled in, or about to be.
+    pub fn is_open(&self) -> bool {
+        self.has_list() && self.pager.page() == Page::Picker
+    }
+
     pub fn open(&mut self) {
-        if let Some(list) = self.navigator.current() {
-            self.show(list);
+        if self.refresh() {
+            self.pager.go(Page::Picker, Instant::now());
+        }
+    }
+
+    fn refresh(&mut self) -> bool {
+        let Some(list) = self.navigator.current() else {
+            return false;
+        };
+        self.show(list);
+        true
+    }
+
+    pub fn has_message(&self) -> bool {
+        self.message.is_open()
+    }
+
+    /// 0 with the picker scrolled in, 1 with it scrolled out.
+    pub fn scroll_pos(&self) -> f32 {
+        self.pager.pos()
+    }
+
+    pub fn scrolling(&self) -> bool {
+        self.pager.moving()
+    }
+
+    pub fn pan_start(&mut self) {
+        if !self.is_open() {
+            self.refresh();
+        }
+        self.pager.grab(Instant::now());
+    }
+
+    pub fn pan(&mut self, dx: f64, width: f64) {
+        self.pager.drag(dx as f32, width as f32, Instant::now());
+    }
+
+    pub fn pan_end(&mut self) {
+        self.pager.release(Instant::now());
+        if !self.is_open() {
+            self.soft_keyboard = false;
         }
     }
 
@@ -234,7 +282,7 @@ impl Ui {
 
     pub fn close(&mut self) {
         self.soft_keyboard = false;
-        self.picker.show_list = false;
+        self.pager.go(Page::Emulator, Instant::now());
     }
 
     pub fn back(&mut self) {
@@ -250,7 +298,6 @@ impl Ui {
     /// Shuffle the open list and return its first entry, now launched.
     pub fn shuffle(&mut self) -> Option<EmuFile> {
         let (file, _) = self.navigator.shuffle()?;
-        self.close();
         Some(file)
     }
 
@@ -323,7 +370,7 @@ impl Ui {
     }
 
     fn bar_visible(&self) -> bool {
-        self.keys_open && !self.picker.is_open()
+        self.keys_open && !self.is_open()
     }
 
     fn show(&mut self, list: navigator::ShowList) {
@@ -343,6 +390,7 @@ impl Ui {
     fn show_changed(&mut self) {
         if let Some(list) = self.navigator.take_show() {
             self.show(list);
+            self.pager.go(Page::Picker, Instant::now());
         }
     }
 
@@ -442,6 +490,7 @@ impl Ui {
 
     /// Draw one frame, and return the release the user picked.
     pub fn draw(&mut self, ctx: &egui::Context) -> Option<EmuFile> {
+        let pos = self.pager.tick(Instant::now());
         let margin = INFO_MARGIN / ctx.pixels_per_point();
         let place = ctx.viewport_rect();
         let place = place
@@ -465,9 +514,16 @@ impl Ui {
                 self.draw_heart(ctx, info);
             }
         }
-        if !self.picker.is_open() {
+        if !self.has_list() || pos >= 1.0 {
             return None;
         }
+        // Whole pixels keep the text sharp.
+        let ppp = ctx.pixels_per_point();
+        let dx = (pos * ctx.viewport_rect().width() * ppp).round() / ppp;
+        ctx.set_transform_layer(
+            retro_ui::picker::layer_id(),
+            egui::emath::TSTransform::from_translation(egui::vec2(-dx, 0.0)),
+        );
         if let Some(list) = self.navigator.current()
             && let Some(query) = self.picker.query(list.id)
         {
@@ -475,7 +531,10 @@ impl Ui {
             self.navigator.remember_state(&query, selected);
             self.navigator.remember_scroll(self.picker.scroll());
         }
-        if let Some(click) = self.picker.take_title_click() {
+        let open = self.is_open();
+        if let Some(click) = self.picker.take_title_click()
+            && open
+        {
             match click {
                 TitleClick::Depth(depth) => self.navigator.to_depth(depth),
                 TitleClick::Back => self.navigator.back(),
@@ -484,7 +543,11 @@ impl Ui {
             self.show_changed();
         }
         let picked = self.picker.show(ctx, |_, _, _| vec![]);
-        self.shuffle_requested |= self.picker.take_shuffle_click();
+        self.shuffle_requested |= self.picker.take_shuffle_click() && open;
+        if !open {
+            self.picker.take_query_click();
+            return None;
+        }
         if self.picker.take_query_click() {
             self.soft_keyboard = true;
         } else if ctx.input(|i| i.pointer.any_click()) {
@@ -494,7 +557,7 @@ impl Ui {
         match picked.data {
             Some(file) => {
                 self.navigator.launch(picked.item);
-                self.close();
+                self.soft_keyboard = false;
                 Some(file)
             }
             None => {

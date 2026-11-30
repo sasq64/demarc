@@ -122,3 +122,194 @@ fn override_key_names_resolve_to_retro_keys() {
     assert_eq!(key_by_name("NoSuchKey"), None);
     assert_eq!(retro_key(KeyCode::F7), Some(libretro::RETROK_F7));
 }
+
+fn app_with_picker() -> App {
+    let mut app = App::new(vec![root("testdata/demos.txt")]);
+    let files: &'static [EmuFile] = Box::leak(Box::new([EmuFile::default()]));
+    app.ui.set_db(vec![("CSDb".into(), files)]).unwrap();
+    app
+}
+
+fn show_picture(app: &mut App) {
+    app.picture = Some(Picture {
+        width: 1,
+        height: 1,
+        pixels: vec![0],
+    });
+}
+
+/// Route a finger's event as the event loop does. Whether it was the picker's.
+fn finger(app: &mut App, id: u64, phase: TouchPhase, x: f64, y: f64) -> bool {
+    let touch = Touch {
+        device_id: DeviceId::dummy(),
+        phase,
+        location: (x, y).into(),
+        force: None,
+        id,
+    };
+    let event = WindowEvent::Touch(touch);
+    let ours = app.ui_event(&event);
+    if !ours {
+        app.touch(touch);
+    }
+    ours
+}
+
+fn drag(app: &mut App, from: (f64, f64), to: (f64, f64)) {
+    finger(app, 0, TouchPhase::Started, from.0, from.1);
+    for i in 1..=10 {
+        let at = |a: f64, b: f64| a + (b - a) * i as f64 / 10.0;
+        finger(app, 0, TouchPhase::Moved, at(from.0, to.0), at(from.1, to.1));
+    }
+    finger(app, 0, TouchPhase::Ended, to.0, to.1);
+}
+
+const LEFT: (f64, f64) = (50.0, 300.0);
+const RIGHT: (f64, f64) = (650.0, 300.0);
+
+#[test]
+fn dragging_scrolls_the_picker_out_and_in() {
+    let mut app = app_with_picker();
+    show_picture(&mut app);
+    drag(&mut app, RIGHT, LEFT);
+    assert!(!app.ui.is_open());
+    assert!(!app.ui.keys_open);
+    drag(&mut app, LEFT, RIGHT);
+    assert!(app.ui.is_open());
+    assert!(app.picture.is_some());
+}
+
+#[test]
+fn there_is_no_page_to_drag_to_without_a_demo() {
+    let mut app = app_with_picker();
+    drag(&mut app, RIGHT, LEFT);
+    assert!(app.ui.is_open());
+    assert_eq!(app.ui.scroll_pos(), 0.0);
+}
+
+#[test]
+fn only_a_tap_opens_the_key_bar() {
+    let mut app = app_with_picker();
+    app.ui.close();
+    for amiga in [false, true] {
+        app.ui.amiga = amiga;
+        for to in [(50.0, 310.0 + SWIPE_DIST), (50.0, 250.0)] {
+            drag(&mut app, LEFT, to);
+            assert!(!app.ui.keys_open && !app.ui.is_open());
+            assert!(app.key_queue.is_empty());
+        }
+        drag(&mut app, LEFT, LEFT);
+        assert!(app.ui.keys_open);
+        app.ui.keys_open = false;
+    }
+}
+
+#[test]
+fn touch_input_gives_swipes_to_the_core() {
+    let mut app = app_with_picker();
+    app.touch_input = true;
+    app.ui.close();
+    drag(&mut app, LEFT, RIGHT);
+    assert!(!app.ui.is_open());
+    let keys: Vec<_> = app.key_queue.iter().map(|k| (k.0, k.1)).collect();
+    let right = libretro::RETROK_RIGHT;
+    assert_eq!(keys, [(right, true), (right, false)]);
+}
+
+#[test]
+fn a_cancelled_pan_still_snaps() {
+    let mut app = app_with_picker();
+    app.ui.close();
+    finger(&mut app, 0, TouchPhase::Started, 50.0, 300.0);
+    finger(&mut app, 0, TouchPhase::Moved, 100.0, 300.0);
+    finger(&mut app, 0, TouchPhase::Moved, 300.0, 300.0);
+    assert!(matches!(app.gesture, Gesture::Pan { .. }));
+    // Another finger does not take over.
+    finger(&mut app, 1, TouchPhase::Started, 400.0, 300.0);
+    assert!(matches!(app.gesture, Gesture::Pan { .. }));
+    assert!(app.pinch.is_none());
+    app.cancel_touch();
+    assert!(matches!(app.gesture, Gesture::None));
+    assert!(app.ui.scrolling());
+}
+
+#[test]
+fn a_finger_stays_with_the_page_it_came_down_on() {
+    let mut app = app_with_picker();
+    assert!(finger(&mut app, 0, TouchPhase::Started, 50.0, 300.0));
+    app.ui.close();
+    assert!(finger(&mut app, 0, TouchPhase::Ended, 50.0, 300.0));
+    assert!(!app.ui.keys_open);
+    assert!(!finger(&mut app, 0, TouchPhase::Started, 50.0, 300.0));
+    app.ui.open();
+    assert!(!finger(&mut app, 0, TouchPhase::Ended, 50.0, 300.0));
+}
+
+#[test]
+fn the_picker_waits_for_a_picked_release() {
+    let mut app = app_with_picker();
+    app.picked = true;
+    app.reveal();
+    assert!(app.ui.is_open());
+    app.loader.load_demo(EmuFile {
+        path: database::emu_file::FileSource::Path(root("testdata/c64/quantum.prg")),
+        ..Default::default()
+    });
+    retro_core::set_system_dir(root("system"));
+    wait_for(&mut app, "the demo", |app| app.core.is_some());
+    assert!(app.reveal && !app.picked);
+    // No frame on screen yet.
+    app.reveal();
+    assert!(app.ui.is_open());
+}
+
+fn mouse(app: &mut App, event: WindowEvent) {
+    if !app.mouse_event(&event) {
+        app.ui_event(&event);
+    }
+}
+
+fn mouse_to(app: &mut App, (x, y): (f64, f64)) {
+    let device_id = DeviceId::dummy();
+    let position = (x, y).into();
+    mouse(app, WindowEvent::CursorMoved { device_id, position });
+}
+
+fn mouse_button(app: &mut App, state: ElementState) {
+    let (device_id, button) = (DeviceId::dummy(), MouseButton::Left);
+    mouse(
+        app,
+        WindowEvent::MouseInput {
+            device_id,
+            state,
+            button,
+        },
+    );
+}
+
+#[test]
+fn the_mouse_is_a_finger_on_the_emulator() {
+    let mut app = app_with_picker();
+    show_picture(&mut app);
+    app.ui.close();
+    mouse_to(&mut app, LEFT);
+    mouse_button(&mut app, ElementState::Pressed);
+    mouse_button(&mut app, ElementState::Released);
+    assert!(app.ui.keys_open);
+    // Moving without the button does nothing.
+    mouse_to(&mut app, RIGHT);
+    assert!(!app.ui.is_open() && matches!(app.gesture, Gesture::None));
+
+    mouse_to(&mut app, LEFT);
+    mouse_button(&mut app, ElementState::Pressed);
+    for x in [100.0, 300.0, 600.0] {
+        mouse_to(&mut app, (x, 300.0));
+    }
+    assert!(matches!(app.gesture, Gesture::Pan { .. }));
+    mouse_button(&mut app, ElementState::Released);
+    assert!(app.ui.is_open());
+
+    // On the picker it is egui's.
+    mouse_button(&mut app, ElementState::Pressed);
+    assert!(!app.mouse_touch && app.touches.is_empty());
+}

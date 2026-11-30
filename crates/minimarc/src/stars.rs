@@ -61,7 +61,7 @@ impl Stars {
             source: wgpu::ShaderSource::Wgsl(STARS_WGSL.into()),
         });
         let add = wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::One,
+            src_factor: wgpu::BlendFactor::Constant,
             dst_factor: wgpu::BlendFactor::One,
             operation: wgpu::BlendOperation::Add,
         };
@@ -132,6 +132,7 @@ impl Stars {
         queue.write_buffer(&self.uniform, 0, &self.camera.uniform(width, height));
     }
 
+    /// Scaled by the pass' blend constant.
     pub fn draw(&self, pass: &mut wgpu::RenderPass) {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);

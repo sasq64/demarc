@@ -1,0 +1,132 @@
+//! The scroll position between the picker's page and the emulator's.
+
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+const SNAP_TIME: Duration = Duration::from_millis(180);
+/// How far back a release looks for the finger's speed.
+const FLICK_WINDOW: Duration = Duration::from_millis(80);
+/// Pages per second past which a release follows the finger's direction.
+const FLICK_SPEED: f32 = 0.6;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Page {
+    Picker,
+    Emulator,
+}
+
+impl Page {
+    fn pos(self) -> f32 {
+        match self {
+            Page::Picker => 0.0,
+            Page::Emulator => 1.0,
+        }
+    }
+}
+
+enum Motion {
+    Rest,
+    /// Where the finger has been, lately.
+    Drag(VecDeque<(Instant, f32)>),
+    Snap {
+        from: f32,
+        began: Instant,
+    },
+}
+
+pub struct Pager {
+    /// 0 at the picker, 1 at the emulator.
+    pos: f32,
+    /// Where it rests or is heading; a drag leaves it until released.
+    page: Page,
+    motion: Motion,
+}
+
+impl Pager {
+    pub fn new() -> Self {
+        Self {
+            pos: 0.0,
+            page: Page::Picker,
+            motion: Motion::Rest,
+        }
+    }
+
+    pub fn page(&self) -> Page {
+        self.page
+    }
+
+    pub fn pos(&self) -> f32 {
+        self.pos
+    }
+
+    pub fn moving(&self) -> bool {
+        matches!(self.motion, Motion::Snap { .. })
+    }
+
+    pub fn go(&mut self, page: Page, now: Instant) {
+        let heading = !matches!(self.motion, Motion::Drag(_)) && self.page == page;
+        if heading {
+            return;
+        }
+        self.tick(now);
+        self.page = page;
+        self.motion = Motion::Snap {
+            from: self.pos,
+            began: now,
+        };
+    }
+
+    pub fn grab(&mut self, now: Instant) {
+        self.tick(now);
+        self.motion = Motion::Drag(VecDeque::from([(now, self.pos)]));
+    }
+
+    /// The finger moved `dx`, on a page `width` wide.
+    pub fn drag(&mut self, dx: f32, width: f32, now: Instant) {
+        let Motion::Drag(samples) = &mut self.motion else {
+            return;
+        };
+        self.pos = (self.pos - dx / width).clamp(0.0, 1.0);
+        samples.push_back((now, self.pos));
+        samples.retain(|(at, _)| now - *at <= FLICK_WINDOW);
+    }
+
+    /// The finger lifted: head for a page.
+    pub fn release(&mut self, now: Instant) {
+        let Motion::Drag(samples) = &self.motion else {
+            return;
+        };
+        let speed = samples
+            .iter()
+            .find(|(at, _)| now - *at <= FLICK_WINDOW)
+            .map_or(0.0, |(at, pos)| {
+                (self.pos - pos) / (now - *at).as_secs_f32().max(0.001)
+            });
+        let forward = if speed.abs() >= FLICK_SPEED {
+            speed > 0.0
+        } else {
+            self.pos >= 0.5
+        };
+        let page = if forward { Page::Emulator } else { Page::Picker };
+        self.go(page, now);
+    }
+
+    /// Move on to `now`.
+    pub fn tick(&mut self, now: Instant) -> f32 {
+        if let Motion::Snap { from, began } = self.motion {
+            let t = (now - began).as_secs_f32() / SNAP_TIME.as_secs_f32();
+            let to = self.page.pos();
+            if t >= 1.0 {
+                self.pos = to;
+                self.motion = Motion::Rest;
+            } else {
+                self.pos = from + (to - from) * (1.0 - (1.0 - t).powi(3));
+            }
+        }
+        self.pos
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/pager_tests.rs"]
+mod tests;

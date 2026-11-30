@@ -6,6 +6,7 @@
 mod amiga;
 mod load;
 mod media;
+pub mod pager;
 pub mod player;
 mod stars;
 mod ui;

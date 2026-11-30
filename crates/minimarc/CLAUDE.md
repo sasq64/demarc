@@ -19,6 +19,7 @@ The crate also runs on iOS: `scripts/run-ios.sh` on a Mac, see `docs/iOS.md`.
 crates/minimarc/src/player.rs   window, wgpu 30, CRT pass, egui pass, keys, touch,
                                 android_main, asset unpacking
 crates/minimarc/src/crt.wgsl    minimarc's own cut-down lottes: one fragment entry point
+crates/minimarc/src/pager.rs    scroll position between the picker and the emulator
 crates/minimarc/src/stars.rs    star field behind the picker, with stars.wgsl; `Camera::advance` steers it
 crates/minimarc/src/web.rs      the release page: JNI call to MiniActivity.openWeb, its Open button
 crates/minimarc/src/ui.rs       Ui: picker + HUD + Navigator; draw() returns the picked EmuFile
@@ -91,13 +92,20 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
 - Starts in the picker with no core. A pick goes to a loader thread; the
   result replaces the core (`App::start`). Stale results are dropped.
 - Picker open: all input goes to egui. Closed: keys go to the core.
-- During a demo a swipe in any direction is that cursor key, and a long press
+- The picker and the emulator are two pages side by side (`pager.rs`): a
+  sideways drag scrolls between them and snaps on release
+  (`player::Gesture::Pan`). `Ui::draw` moves the picker's egui layer; the stars
+  and the emulator fade by the scroll position. A picked demo is scrolled to at
+  its first frame (`App::reveal`), a skip does not scroll. A finger belongs to
+  the page it came down on (`App::ui_touches`). On the emulator the left mouse
+  button is a finger (`App::mouse_event`).
+- `App::touch_input` (off, nothing sets it yet) makes a swipe during a demo a cursor
+  key, and moves the mouse on an Amiga, instead of scrolling. A long press
   (held past `SWIPE_TIME` without moving) or a tap opens or closes the key bar
   (`Ui::draw_keys`, `ui::ROWS`).
   Its buttons are hit-tested in `App::touch`, not by egui. Row one is
   F1/F3/F5/F7/Space/Return (held keys, `Button::key`), the soft keyboard and C; on an Amiga
-  (`ui::AMIGA_ROWS`) the first four are mouse left/right (held), pointer mode
-  (fingers off the bar move the mouse, a tap toggles the bar) and Esc; row two (`App::bar_button`) is disk flip (shows
+  (`ui::AMIGA_ROWS`) the first four are mouse left/right (held), Tab and Esc; row two (`App::bar_button`) is disk flip (shows
   the disk number), stop (unloads the core, back to the picker), reset, pause,
   warp (while held, audio dropped), prev, next and back. `Button::closes_bar`
   says which buttons close the bar: C and all of row two. One touch gesture
@@ -110,8 +118,7 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   button in the header (a JS bridge to `nativeHasPath`/`nativeOpenPath` in
   `web.rs`) finishes it and opens Parties/<name> or Authors/<name>.
 - Escape or Back toggles the picker;
-  Left/Right keys, or a sideways swipe over the picker (`nav_touch`), go back
-  and forward in the tree.
+  Left/Right keys go back and forward in the tree.
 - The picker has a button column left of the info box: back closes the
   picker, play picks the highlighted row (an arrow when it is a directory,
   `Picker::dir_buttons`). The db is sorted by rating on load.
@@ -155,12 +162,11 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   `scripts/build-dosbox-android.sh` from `libretro/dosbox-pure`; rerun it by hand
   after changing the core. 86Box releases do not run. A fixed
   `dosbox_pure_cycles` of `ADAPTIVE_CYCLES` or more becomes the cap of an
-  adaptive speed (`load::cap_cycles`). The key bar is `ui::DOS_ROWS`, a swipe is
-  a cursor key, and typing uses a US layout (`dos::char_key`).
+  adaptive speed (`load::cap_cycles`). The key bar is `ui::DOS_ROWS`, and typing uses a US layout (`dos::char_key`).
 - Music and Graphics that are not C64 (`Platform::of`) are modules and
   pictures: a module plays in pt2clone or ft2clone by its type
   (`tracker_core`), a picture (IFF via the `ilbm` crate, else `image`) is
-  shown without a core (`App::picture`), where a sideways swipe is prev/next and any pinch toggles fit and
+  shown without a core (`App::picture`), where any pinch toggles fit and
   cover. `android_dbs.py` keeps only music whose
   download is such a module, and Amiga graphics or bare IFF files.
 - The `[csdb.<id>]` and `[zoo.<id>]` entries of `overrides.toml` (an APK asset on Android, the

@@ -19,6 +19,11 @@ pub type ListSource<T> = Arc<dyn FuzzySource<T>>;
 
 const AREA_ID: &str = "fuzzy_list";
 
+/// The layer the picker is drawn in.
+pub fn layer_id() -> egui::LayerId {
+    egui::LayerId::new(egui::Order::Foreground, egui::Id::new(AREA_ID))
+}
+
 const ROW_SIZE: f32 = 28.0;
 /// Side of the square a [`RowImage`] is painted into.
 const ROW_IMAGE_SIZE: f32 = 32.0;
@@ -578,6 +583,7 @@ impl<T: 'static> Picker<T> {
         let field = self.field(ctx);
         let clicked = egui::Area::new(egui::Id::new(AREA_ID))
             .order(egui::Order::Foreground)
+            .fade_in(!self.phone)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.set_width(width);

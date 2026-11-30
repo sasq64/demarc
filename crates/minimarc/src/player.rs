@@ -12,7 +12,7 @@ use anyhow::{Context, Result, anyhow};
 use tracing::info;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
-use winit::event::{DeviceId, ElementState, KeyEvent, Touch, TouchPhase, WindowEvent};
+use winit::event::{DeviceId, ElementState, KeyEvent, MouseButton, Touch, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
@@ -31,6 +31,11 @@ use release_io::workfile::WorkFile;
 
 const WINDOW_SIZE: (u32, u32) = (720, 576);
 
+/// How far a finger has to travel, in logical pixels, before it is a pan or a
+/// vertical drag. Past egui's `max_click_dist`, so a pan never clicks.
+const PAN_SLOP: f64 = 12.0;
+/// The finger the mouse is on the emulator.
+const MOUSE_FINGER: u64 = u64::MAX;
 /// How far a finger has to travel, in physical pixels, before it is a swipe,
 /// and how long it may take to get there.
 const SWIPE_DIST: f64 = 80.0;
@@ -418,7 +423,18 @@ impl Gfx {
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some(FRAGMENT),
-                targets: &[Some(format.into())],
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::Constant,
+                            dst_factor: wgpu::BlendFactor::OneMinusConstant,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent::REPLACE,
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
                 compilation_options: Default::default(),
             }),
             primitive: wgpu::PrimitiveState::default(),
@@ -564,8 +580,13 @@ impl Gfx {
             .get(&egui::ViewportId::ROOT)
             .is_some_and(|v| v.repaint_delay.is_zero());
         let frame = UiFrame {
-            repaint,
-            stars: ui.is_open() && !self.has_frame,
+            repaint: repaint || ui.scrolling(),
+            stars: if ui.has_list() {
+                1.0 - ui.scroll_pos()
+            } else {
+                0.0
+            },
+            fade: if self.has_frame { ui.scroll_pos() } else { 0.0 },
             frame_rect,
             frame_crop,
             jobs: ctx.tessellate(output.shapes, output.pixels_per_point),
@@ -691,7 +712,7 @@ impl Gfx {
         let view = frame.texture.create_view(&Default::default());
         let crop: Vec<u8> = ui.frame_crop.iter().flat_map(|v| v.to_ne_bytes()).collect();
         self.queue.write_buffer(&self.crop, 0, &crop);
-        if ui.stars {
+        if ui.stars > 0.0 {
             self.stars
                 .update(&self.queue, self.config.width, self.config.height);
         }
@@ -726,10 +747,16 @@ impl Gfx {
                     multiview_mask: None,
                 })
                 .forget_lifetime();
-            if ui.stars {
+            let weight = |w: f32| {
+                let w = w as f64;
+                wgpu::Color { r: w, g: w, b: w, a: w }
+            };
+            if ui.stars > 0.0 {
+                pass.set_blend_constant(weight(ui.stars));
                 self.stars.draw(&mut pass);
             }
-            if self.has_frame {
+            if ui.fade > 0.0 {
+                pass.set_blend_constant(weight(ui.fade));
                 let (x, y, w, h) = ui.frame_rect;
                 pass.set_viewport(x, y, w, h, 0.0, 1.0);
                 pass.set_pipeline(&self.pipeline);
@@ -750,7 +777,9 @@ impl Gfx {
 struct UiFrame {
     /// egui wants the next frame at once, e.g. a list still scrolling.
     repaint: bool,
-    stars: bool,
+    /// How bright the stars and the emulator frame are.
+    stars: f32,
+    fade: f32,
     /// Where the emulator frame goes, in pixels.
     frame_rect: (f32, f32, f32, f32),
     /// uv offset and scale of the part of the frame shown.
@@ -911,6 +940,13 @@ enum Gesture {
         id: u64,
         start: (f64, f64),
     },
+    /// Scrolling between the picker and the emulator.
+    Pan {
+        id: u64,
+        last_x: f64,
+        /// Where egui is told the finger stays, so its list does not scroll.
+        y: f64,
+    },
 }
 
 impl Gesture {
@@ -921,7 +957,8 @@ impl Gesture {
             | Gesture::Key { id, .. }
             | Gesture::Button { id, .. }
             | Gesture::Pointer { id, .. }
-            | Gesture::Nav { id, .. } => Some(id),
+            | Gesture::Nav { id, .. }
+            | Gesture::Pan { id, .. } => Some(id),
         }
     }
 
@@ -1065,6 +1102,17 @@ pub struct App {
     /// Every finger currently down and where, so a second one can veto the
     /// swipe.
     touches: Vec<(u64, (f64, f64))>,
+    /// Fingers that came down on the picker, which are egui's until lifted.
+    ui_touches: Vec<u64>,
+    cursor: (f64, f64),
+    /// The mouse button went down on the emulator.
+    mouse_touch: bool,
+    /// Whether fingers on the emulator are cursor keys and the mouse.
+    touch_input: bool,
+    /// The release being loaded was picked, so scroll to it once it shows.
+    picked: bool,
+    /// Scroll to the emulator at its first frame.
+    reveal: bool,
     /// Whether each touch device seen is a touchpad, see [`is_touchpad`].
     touchpads: HashMap<DeviceId, bool>,
     /// How far apart two fingers started, while they may still pinch.
@@ -1114,6 +1162,12 @@ impl App {
             keys_down: HashMap::new(),
             last_key_frame: None,
             touches: Vec::new(),
+            ui_touches: Vec::new(),
+            cursor: (0.0, 0.0),
+            mouse_touch: false,
+            touch_input: false,
+            picked: false,
+            reveal: false,
             touchpads: HashMap::new(),
             mouse: None,
             pinch: None,
@@ -1153,6 +1207,7 @@ impl App {
             };
             if let Err(e) = result {
                 tracing::error!("{e:#}");
+                self.picked = false;
                 match e.downcast_ref::<crate::load::MissingKickstarts>() {
                     Some(missing) if cfg!(target_os = "android") => self
                         .ui
@@ -1173,6 +1228,7 @@ impl App {
         self.keys_down.clear();
         self.last_key_frame = None;
         self.startup_keys.clear();
+        self.reveal = false;
         self.core = None;
         self.picture = None;
         self.work = None;
@@ -1203,6 +1259,7 @@ impl App {
             self.platform = platform;
             self.picture = Some(picture);
             self.work = Some(work);
+            self.reveal = std::mem::take(&mut self.picked);
             self.ui.info(&info);
             return Ok(());
         }
@@ -1235,6 +1292,7 @@ impl App {
         self.disk = 0;
         self.core = Some(core);
         self.work = Some(work);
+        self.reveal = std::mem::take(&mut self.picked);
         self.ui.info(&info);
         Ok(())
     }
@@ -1370,7 +1428,8 @@ impl App {
         }
     }
 
-    /// A swipe is a cursor key, a tap or a long press opens or closes the key
+    /// With `touch_input` a swipe is a cursor key, otherwise a sideways one
+    /// scrolls to the picker. A tap or a long press opens or closes the key
     /// bar; keys are held for as long as the finger is on them. A second
     /// finger cancels a swipe and blocks another until the screen is clear:
     /// the touchpad sits on the keyboard, so typing drags fingers across it.
@@ -1409,6 +1468,7 @@ impl App {
             }
         }
         match t.phase {
+            TouchPhase::Started if matches!(self.gesture, Gesture::Pan { .. }) => {}
             TouchPhase::Started => {
                 let id = t.id;
                 if let Some(button) = self.ui.key_at(pos.0, pos.1)
@@ -1437,7 +1497,7 @@ impl App {
                         },
                     };
                     self.set_gesture(gesture);
-                } else if self.ui.amiga {
+                } else if self.ui.amiga && self.touch_input {
                     match self.gesture {
                         Gesture::None if self.fingers() == 1 => {
                             self.gesture = Gesture::Pointer {
@@ -1454,7 +1514,7 @@ impl App {
                             self.pinch = (self.fingers() == 2).then(|| self.finger_gap());
                         }
                     }
-                } else if self.touches.len() == 1 {
+                } else if self.fingers() == 1 {
                     let began = Instant::now();
                     self.set_gesture(Gesture::Swipe {
                         id,
@@ -1465,7 +1525,7 @@ impl App {
                     if let Gesture::Swipe { .. } = self.gesture {
                         self.gesture = Gesture::None;
                     }
-                    self.pinch = (self.touches.len() == 2).then(|| self.finger_gap());
+                    self.pinch = (self.fingers() == 2).then(|| self.finger_gap());
                 }
             }
             TouchPhase::Moved if mine => match self.gesture {
@@ -1473,19 +1533,12 @@ impl App {
                     let over = self.ui.key_at(pos.0, pos.1) == Some(button);
                     self.gesture = Gesture::Button { id, button, over };
                 }
+                Gesture::Pan { id, last_x, y } => self.pan(id, pos.0, last_x, y),
+                Gesture::Swipe { id, start, .. } if !self.touch_input => {
+                    self.try_pan(id, start, pos)
+                }
                 Gesture::Swipe { id, start, began } if began.elapsed() <= SWIPE_TIME => {
-                    let key = swipe_key(pos.0 - start.0, pos.1 - start.1);
-                    if self.picture.is_some() {
-                        let step = match key {
-                            Some(libretro::RETROK_LEFT) => -1,
-                            Some(libretro::RETROK_RIGHT) => 1,
-                            _ => 0,
-                        };
-                        if step != 0 {
-                            self.gesture = Gesture::None;
-                            self.skip(step);
-                        }
-                    } else if let Some(key) = key {
+                    if let Some(key) = swipe_key(pos.0 - start.0, pos.1 - start.1) {
                         self.press(key, true, self.mods());
                         self.gesture = Gesture::Key {
                             id,
@@ -1547,6 +1600,10 @@ impl App {
     fn set_gesture(&mut self, gesture: Gesture) {
         match std::mem::replace(&mut self.gesture, gesture) {
             Gesture::Key { key, .. } => self.press(key, false, self.mods()),
+            Gesture::Pan { .. } => {
+                self.ui.pan_end();
+                self.redraw();
+            }
             _ => {}
         }
     }
@@ -1678,30 +1735,118 @@ impl App {
         self.loader.load_demo(file);
     }
 
-    /// A sideways swipe over the picker is Left or Right.
+    /// A sideways drag over the picker scrolls to the emulator.
     fn nav_touch(&mut self, t: &Touch) {
+        let pos = (t.location.x, t.location.y);
         match t.phase {
             TouchPhase::Started => {
+                if matches!(self.gesture, Gesture::Pan { .. }) {
+                    return;
+                }
                 // Whatever the fingers did before the picker opened is over.
                 self.cancel_touch();
-                let start = (t.location.x, t.location.y);
-                self.gesture = Gesture::Nav { id: t.id, start };
-            }
-            TouchPhase::Moved => {}
-            TouchPhase::Ended | TouchPhase::Cancelled => {
-                let Gesture::Nav { id, start } = self.gesture else {
-                    return;
+                self.gesture = Gesture::Nav {
+                    id: t.id,
+                    start: pos,
                 };
-                self.gesture = Gesture::None;
-                if id != t.id || t.phase == TouchPhase::Cancelled {
-                    return;
-                }
-                match swipe_key(t.location.x - start.0, t.location.y - start.1) {
-                    Some(libretro::RETROK_LEFT) => self.ui.back(),
-                    Some(libretro::RETROK_RIGHT) => self.ui.forward(),
-                    _ => {}
-                }
             }
+            _ if self.gesture.id() != Some(t.id) => {}
+            TouchPhase::Moved => match self.gesture {
+                Gesture::Nav { id, start } => self.try_pan(id, start, pos),
+                Gesture::Pan { id, last_x, y } => self.pan(id, pos.0, last_x, y),
+                _ => {}
+            },
+            TouchPhase::Ended | TouchPhase::Cancelled => self.set_gesture(Gesture::None),
+        }
+    }
+
+    fn can_pan(&self) -> bool {
+        if self.ui.is_open() {
+            (self.core.is_some() || self.picture.is_some()) && !self.ui.has_message()
+        } else {
+            self.ui.has_list()
+        }
+    }
+
+    /// Turn a finger that has moved far enough into a pan, or out of the way
+    /// if it went up or down.
+    fn try_pan(&mut self, id: u64, start: (f64, f64), pos: (f64, f64)) {
+        let scale = self.gfx.as_ref().map_or(1.0, |g| g.window.scale_factor());
+        let (dx, dy) = (pos.0 - start.0, pos.1 - start.1);
+        if dx.hypot(dy) < PAN_SLOP * scale {
+            return;
+        }
+        if dx.abs() <= dy.abs() || !self.can_pan() {
+            self.set_gesture(Gesture::None);
+            return;
+        }
+        self.ui.pan_start();
+        self.gesture = Gesture::Pan {
+            id,
+            last_x: pos.0,
+            y: pos.1,
+        };
+        self.redraw();
+    }
+
+    fn pan(&mut self, id: u64, x: f64, last_x: f64, y: f64) {
+        let width = self.gfx.as_ref().map_or(WINDOW_SIZE.0, |g| g.config.width);
+        self.ui.pan(x - last_x, width as f64);
+        self.gesture = Gesture::Pan { id, last_x: x, y };
+        self.redraw();
+    }
+
+    /// The left mouse button is a finger on the emulator. Whether `event` was
+    /// that finger's.
+    fn mouse_event(&mut self, event: &WindowEvent) -> bool {
+        let (device_id, phase) = match event {
+            WindowEvent::CursorMoved {
+                device_id,
+                position,
+            } => {
+                self.cursor = (position.x, position.y);
+                (*device_id, TouchPhase::Moved)
+            }
+            WindowEvent::MouseInput {
+                device_id,
+                state,
+                button: MouseButton::Left,
+            } => match state {
+                ElementState::Pressed => {
+                    self.mouse_touch = !self.ui.is_open();
+                    (*device_id, TouchPhase::Started)
+                }
+                ElementState::Released => (*device_id, TouchPhase::Ended),
+            },
+            _ => return false,
+        };
+        if !self.mouse_touch {
+            return false;
+        }
+        self.mouse_touch = phase != TouchPhase::Ended;
+        self.touch(Touch {
+            device_id,
+            phase,
+            location: self.cursor.into(),
+            force: None,
+            id: MOUSE_FINGER,
+        });
+        // A move still goes on to egui, which has to know where the mouse is.
+        phase != TouchPhase::Moved
+    }
+
+    fn redraw(&self) {
+        if let Some(gfx) = self.gfx.as_ref() {
+            gfx.window.request_redraw();
+        }
+    }
+
+    /// Scroll to a picked release once it has something to show.
+    fn reveal(&mut self) {
+        if self.reveal && self.gfx.as_ref().is_some_and(|g| g.has_frame) {
+            self.reveal = false;
+            self.cancel_touch();
+            self.ui.close();
         }
     }
 
@@ -1745,6 +1890,7 @@ impl App {
             gfx.aspect = p.width as f32 / p.height as f32;
             gfx.upload(p.width, p.height, &p.pixels);
         }
+        self.reveal();
         if self.core.is_none() || self.ui.paused {
             return;
         }
@@ -1801,6 +1947,7 @@ impl App {
         if let Some((w, h, pixels)) = self.frames.front() {
             gfx.upload(*w, *h, pixels);
         }
+        self.reveal();
     }
 
     /// Run the core one frame and queue its sound. Whether there was any.
@@ -1873,6 +2020,7 @@ impl App {
                         self.cancel_touch();
                         self.ui.open();
                     } else if self.core.is_some() || self.picture.is_some() {
+                        self.cancel_touch();
                         self.ui.close();
                     }
                 }
@@ -1890,16 +2038,50 @@ impl App {
                 return true;
             }
         }
-        if !self.ui.is_open() {
-            return false;
-        }
         if let WindowEvent::Touch(t) = event {
+            if t.phase == TouchPhase::Started {
+                self.ui_touches.retain(|id| *id != t.id);
+                if !self.ui.is_open() {
+                    return false;
+                }
+                self.ui_touches.push(t.id);
+            } else if !self.ui_touches.contains(&t.id) {
+                return false;
+            }
+            let was = self.gesture;
             self.nav_touch(t);
+            let mut t = *t;
+            if let Gesture::Pan { id, y, .. } = match self.gesture {
+                Gesture::Pan { .. } => self.gesture,
+                _ => was,
+            } && id == t.id
+            {
+                t.location.y = y;
+            }
+            if matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                self.ui_touches.retain(|id| *id != t.id);
+            }
+            if let Some(gfx) = self.gfx.as_mut() {
+                let event = WindowEvent::Touch(t);
+                let _ = gfx.egui_state.on_window_event(&gfx.window, &event);
+            }
+            return true;
+        }
+        // egui follows the mouse, and sees every release, whichever page it is on.
+        let follow = matches!(
+            event,
+            WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseInput {
+                    state: ElementState::Released,
+                    ..
+                }
+        );
+        if !self.ui.is_open() && !follow {
+            return false;
         }
         let input = matches!(
             event,
             WindowEvent::KeyboardInput { .. }
-                | WindowEvent::Touch(_)
                 | WindowEvent::CursorMoved { .. }
                 | WindowEvent::CursorLeft { .. }
                 | WindowEvent::MouseInput { .. }
@@ -1969,7 +2151,7 @@ impl ApplicationHandler for App {
         {
             return;
         }
-        if self.ui_event(&event) {
+        if self.mouse_event(&event) || self.ui_event(&event) {
             if let Some(gfx) = self.gfx.as_ref() {
                 gfx.window.request_redraw();
             }
@@ -2027,7 +2209,7 @@ impl ApplicationHandler for App {
                     if frame.repaint {
                         gfx.window.request_redraw();
                     }
-                    let stars = frame.stars;
+                    let stars = frame.stars > 0.0;
                     // Paced by the display; `step` starts it again if not shown.
                     if gfx.render(frame) && stars {
                         gfx.window.request_redraw();
@@ -2037,6 +2219,7 @@ impl ApplicationHandler for App {
                         perf.render.add(drawn.elapsed());
                     }
                     if let Some(file) = picked {
+                        self.picked = true;
                         self.load(file);
                     }
                     if std::mem::take(&mut self.ui.shuffle_requested) {
@@ -2044,6 +2227,7 @@ impl ApplicationHandler for App {
                         self.unload();
                         self.ui.info("");
                         if let Some(file) = self.ui.shuffle() {
+                            self.picked = true;
                             self.load(file);
                         }
                     }
