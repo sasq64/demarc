@@ -205,15 +205,70 @@ fn only_a_tap_opens_the_key_bar() {
 }
 
 #[test]
+fn the_input_lock_keeps_the_key_bar_open() {
+    let mut app = app_with_picker();
+    app.ui.close();
+    app.ui.keys_open = true;
+    app.bar_button(Button::InputLock);
+    for (platform, key) in [
+        (Platform::C64, libretro::RETROK_SPACE),
+        (Platform::Dos, libretro::RETROK_RETURN),
+    ] {
+        app.platform = platform;
+        drag(&mut app, LEFT, LEFT);
+        let keys: Vec<_> = app.key_queue.drain(..).map(|k| (k.0, k.1)).collect();
+        assert_eq!(keys, [(key, true), (key, false)]);
+        assert!(app.ui.keys_open);
+    }
+    app.platform = Platform::Amiga;
+    app.ui.amiga = true;
+    drag(&mut app, LEFT, LEFT);
+    assert!(app.click.is_some() && app.key_queue.is_empty());
+    app.end_click();
+    assert!(app.click.is_some());
+    app.core_frames += MIN_KEY_FRAMES;
+    app.end_click();
+    assert!(app.click.is_none());
+    assert!(app.ui.keys_open);
+}
+
+#[test]
 fn touch_input_gives_swipes_to_the_core() {
     let mut app = app_with_picker();
-    app.touch_input = true;
     app.ui.close();
+    app.bar_button(Button::InputLock);
+    assert!(app.ui.touch_input);
     drag(&mut app, LEFT, RIGHT);
     assert!(!app.ui.is_open());
     let keys: Vec<_> = app.key_queue.iter().map(|k| (k.0, k.1)).collect();
     let right = libretro::RETROK_RIGHT;
     assert_eq!(keys, [(right, true), (right, false)]);
+    drag(&mut app, (50.0, 400.0), (50.0, 200.0));
+    assert!(!app.ui.soft_keyboard);
+}
+
+#[test]
+fn a_swipe_up_shows_the_soft_keyboard_and_one_down_hides_it() {
+    let mut app = app_with_picker();
+    app.ui.close();
+    let (low, high) = ((50.0, 400.0), (60.0, 200.0));
+    drag(&mut app, low, (50.0, 400.0 - SWIPE_DIST / 2.0));
+    assert!(!app.ui.soft_keyboard);
+    drag(&mut app, low, high);
+    assert!(app.ui.soft_keyboard && !app.ui.keys_open);
+    drag(&mut app, high, low);
+    assert!(!app.ui.soft_keyboard);
+}
+
+#[test]
+fn a_second_finger_cancels_a_swipe_up() {
+    let mut app = app_with_picker();
+    app.ui.close();
+    finger(&mut app, 0, TouchPhase::Started, 50.0, 400.0);
+    finger(&mut app, 0, TouchPhase::Moved, 50.0, 300.0);
+    finger(&mut app, 1, TouchPhase::Started, 400.0, 300.0);
+    finger(&mut app, 0, TouchPhase::Ended, 50.0, 200.0);
+    assert!(!app.ui.soft_keyboard);
 }
 
 #[test]

@@ -27,7 +27,8 @@ pub enum Button {
     Esc,
     Space,
     Return,
-    Keyboard,
+    /// Toggles [`Ui::touch_input`].
+    InputLock,
     /// The release's web page.
     Csdb,
     Disk,
@@ -46,7 +47,7 @@ pub enum Button {
 const ROWS: [&[Button]; 2] = {
     use Button::*;
     [
-        &[F1, F3, F5, F7, Space, Return, Keyboard, Csdb],
+        &[F1, F3, F5, F7, Space, Return, InputLock, Csdb],
         &[Disk, Stop, Reset, Pause, Warp, Prev, Next, Back],
     ]
 };
@@ -55,7 +56,7 @@ const AMIGA_ROWS: [&[Button]; 2] = {
     use Button::*;
     [
         &[
-            MouseLeft, MouseRight, Tab, Esc, Space, Return, Keyboard, Csdb,
+            MouseLeft, MouseRight, Tab, Esc, Space, Return, InputLock, Csdb,
         ],
         ROWS[1],
     ]
@@ -63,7 +64,7 @@ const AMIGA_ROWS: [&[Button]; 2] = {
 
 const DOS_ROWS: [&[Button]; 2] = {
     use Button::*;
-    [&[Esc, Tab, F1, F3, Space, Return, Keyboard, Csdb], ROWS[1]]
+    [&[Esc, Tab, F1, F3, Space, Return, InputLock, Csdb], ROWS[1]]
 };
 
 const BACK_COLOR: egui::Color32 = egui::Color32::from_rgb(0xff, 0xb8, 0x6c);
@@ -91,7 +92,7 @@ impl Button {
         })
     }
 
-    fn label(self, paused: bool) -> &'static str {
+    fn label(self, paused: bool, amiga: bool) -> &'static str {
         match self {
             Button::F1 => "F1",
             Button::F3 => "F3",
@@ -103,7 +104,8 @@ impl Button {
             Button::Esc => "󱊷",
             Button::Space => "󱁐",
             Button::Return => "󰌑",
-            Button::Keyboard => "󰌌",
+            Button::InputLock if amiga => "",
+            Button::InputLock => "󰁁",
             Button::Csdb => "󰖟",
             Button::Back => "",
             Button::Stop => "",
@@ -147,8 +149,11 @@ pub struct Ui {
     hud: Hud,
     navigator: Navigator,
     start: Instant,
-    /// Set by a tap on the search box, until a tap elsewhere.
+    /// Set by a tap on the search box, until a tap elsewhere, or a swipe up
+    /// on the emulator.
     pub soft_keyboard: bool,
+    /// Fingers on the emulator are cursor keys, or the mouse on an Amiga.
+    pub touch_input: bool,
     pub keys_open: bool,
     /// Where the key bar starts, in points, when it goes under the frame.
     pub bar_top: Option<f32>,
@@ -215,6 +220,7 @@ impl Ui {
             navigator: Navigator::new(),
             start: Instant::now(),
             soft_keyboard: false,
+            touch_input: false,
             keys_open: false,
             bar_top: None,
             key_held: None,
@@ -569,7 +575,7 @@ impl Ui {
                 let size = egui::vec2(width, KEY_SIZE * 2.0);
                 ui.horizontal(|ui| {
                     for &button in row {
-                        let mut text = egui::RichText::new(button.label(self.paused))
+                        let mut text = egui::RichText::new(button.label(self.paused, self.amiga))
                             .font(retro_ui::picker_font(ctx, KEY_SIZE));
                         if button == Button::Back {
                             text = text.color(BACK_COLOR);
@@ -577,7 +583,10 @@ impl Ui {
                             text = text.color(WEB_COLOR);
                         }
                         let widget = egui::Button::new(text)
-                            .selected(self.key_held == Some(button))
+                            .selected(
+                                self.key_held == Some(button)
+                                    || (button == Button::InputLock && self.touch_input),
+                            )
                             .min_size(size);
                         self.key_rects.push((button, ui.add(widget).rect));
                     }

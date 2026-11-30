@@ -94,27 +94,32 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
 - Picker open: all input goes to egui. Closed: keys go to the core.
 - The picker and the emulator are two pages side by side (`pager.rs`): a
   sideways drag scrolls between them and snaps on release
-  (`player::Gesture::Pan`). `Ui::draw` moves the picker's egui layer; the stars
-  and the emulator fade by the scroll position. A picked demo is scrolled to at
-  its first frame (`App::reveal`), a skip does not scroll. A finger belongs to
+  (`player::Gesture::Pan`). `Ui::draw` moves the picker's egui layer and
+  `Gfx::frame_rect` the emulator; the stars fade by the scroll position. A picked demo is scrolled to at
+  its first frame (`App::reveal`), a skip does not scroll.
+  A failed load shows its error there too (`Ui::load_error`), until the next load. A finger belongs to
   the page it came down on (`App::ui_touches`). On the emulator the left mouse
   button is a finger (`App::mouse_event`).
 - Folders are pages too: entering one, or going back, scrolls (`Ui::lists`
-  over two `Picker`s, `Ui::show_changed`). A drag right in the picker goes back, a drag left
+  over two `Picker`s, `Ui::show_changed`). Only the lists move
+  (`Picker::list_dx`), not the title and search box. A drag right in the picker goes back, a drag left
   goes to the folder ahead or, with none, to the emulator (`Ui::pan_start`).
 - Dragging left on the emulator slides in a strip with an arrow
   (`Ui::draw_next`); letting go with all of it in view (`Pager::armed`, the
   arrow lights up) plays the next release, else it snaps back.
-- `App::touch_input` (off, nothing sets it yet) makes a swipe during a demo a cursor
-  key, and moves the mouse on an Amiga, instead of scrolling. A long press
+- `Ui::touch_input` (the key bar's lock, off again at the next load) makes a swipe
+  during a demo a cursor key, and moves the mouse on an Amiga, instead of scrolling.
+  Without it a swipe up shows the soft keyboard and one down hides it. A long press
   (held past `SWIPE_TIME` without moving) or a tap opens or closes the key bar
   (`Ui::draw_keys`, `ui::ROWS`).
   Its buttons are hit-tested in `App::touch`, not by egui. Row one is
-  F1/F3/F5/F7/Space/Return (held keys, `Button::key`), the soft keyboard and C; on an Amiga
+  F1/F3/F5/F7/Space/Return (held keys, `Button::key`), the input lock and C; on an Amiga
   (`ui::AMIGA_ROWS`) the first four are mouse left/right (held), Tab and Esc; row two (`App::bar_button`) is disk flip (shows
   the disk number), stop (unloads the core, back to the picker), reset, pause,
   warp (while held, audio dropped), prev, next and back. `Button::closes_bar`
-  says which buttons close the bar: C and all of row two. One touch gesture
+  says which buttons close the bar: C and all of row two.
+  With the lock on nothing closes it, and a tap is a left click on an Amiga, Space
+  on the C64, else Return (`App::tap`). One touch gesture
   at a time (`player::Gesture`).
 - C opens the release's page in `WebActivity`, a WebView: the db header's
   `release_url` (with `{id}`) and `release_css`, an APK asset from
@@ -227,7 +232,7 @@ Not yet confirmed on the phone:
 - sound, touch scrolling of the list, a demo running past the loader.
 
 Known rough edges: the soft keyboard is only asked for after a tap on the
-search box (`Ui::soft_keyboard`), until a tap elsewhere; no on-screen C64 keyboard; no playlists.
+search box (`Ui::soft_keyboard`), until a tap elsewhere, or a swipe up on the emulator; no on-screen C64 keyboard; no playlists.
 
 The shared audio sink, the overrides and the info text have only been run by
 the tests and the cross-compile check, not on the phone.

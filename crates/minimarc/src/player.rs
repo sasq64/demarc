@@ -564,7 +564,7 @@ impl Gfx {
             if !ui.soft_keyboard {
                 *ime = None;
             } else if ime.is_none() {
-                // Asked for from the key bar, with no text field to focus.
+                // Asked for by a swipe, with no text field to focus.
                 *ime = Some(egui::output::IMEOutput {
                     purpose: Default::default(),
                     rect: egui::Rect::NOTHING,
@@ -941,6 +941,11 @@ enum Gesture {
         id: u64,
         start: (f64, f64),
     },
+    /// Going up or down the emulator, see [`App::vertical_swipe`].
+    Vertical {
+        id: u64,
+        start: (f64, f64),
+    },
     /// Scrolling between folders, or the picker and the emulator.
     Pan {
         id: u64,
@@ -959,6 +964,7 @@ impl Gesture {
             | Gesture::Button { id, .. }
             | Gesture::Pointer { id, .. }
             | Gesture::Nav { id, .. }
+            | Gesture::Vertical { id, .. }
             | Gesture::Pan { id, .. } => Some(id),
         }
     }
@@ -1108,8 +1114,6 @@ pub struct App {
     cursor: (f64, f64),
     /// The mouse button went down on the emulator.
     mouse_touch: bool,
-    /// Whether fingers on the emulator are cursor keys and the mouse.
-    touch_input: bool,
     /// The release being loaded was picked, so scroll to it once it shows.
     picked: bool,
     /// Scroll to the emulator at its first frame.
@@ -1122,6 +1126,8 @@ pub struct App {
     /// The finger holding a mouse button on the key bar, apart from `gesture`
     /// so another finger can move the mouse meanwhile.
     mouse: Option<(u64, Button)>,
+    /// The core frame a tap's left click ends on.
+    click: Option<u32>,
     /// Mouse movement not yet a whole mouse unit.
     mouse_rest: (f64, f64),
     /// When the pointer last moved, see `POINTER_UNDELAY`.
@@ -1166,11 +1172,11 @@ impl App {
             ui_touches: Vec::new(),
             cursor: (0.0, 0.0),
             mouse_touch: false,
-            touch_input: false,
             picked: false,
             reveal: false,
             touchpads: HashMap::new(),
             mouse: None,
+            click: None,
             pinch: None,
             gesture: Gesture::None,
             mouse_rest: (0.0, 0.0),
@@ -1238,11 +1244,13 @@ impl App {
         self.last_key_frame = None;
         self.startup_keys.clear();
         self.reveal = false;
+        self.click = None;
         self.core = None;
         self.picture = None;
         self.work = None;
         self.ui.clear_load_error();
         self.ui.paused = false;
+        self.ui.touch_input = false;
         self.ui.amiga = false;
         self.ui.dos = false;
         if let Some(gfx) = self.gfx.as_mut() {
@@ -1484,12 +1492,8 @@ impl App {
                 if let Some(button) = self.ui.key_at(pos.0, pos.1)
                     && matches!(button, Button::MouseLeft | Button::MouseRight)
                 {
-                    self.release_mouse();
-                    self.set_mouse_buttons(
-                        button == Button::MouseLeft,
-                        button == Button::MouseRight,
-                    );
                     self.mouse = Some((id, button));
+                    self.update_mouse_buttons();
                 } else if let Some(button) = self.ui.key_at(pos.0, pos.1) {
                     let gesture = match button.key() {
                         Some(key) => {
@@ -1507,7 +1511,7 @@ impl App {
                         },
                     };
                     self.set_gesture(gesture);
-                } else if self.ui.amiga && self.touch_input {
+                } else if self.ui.amiga && self.ui.touch_input {
                     match self.gesture {
                         Gesture::None if self.fingers() == 1 => {
                             self.gesture = Gesture::Pointer {
@@ -1532,7 +1536,7 @@ impl App {
                         began,
                     });
                 } else {
-                    if let Gesture::Swipe { .. } = self.gesture {
+                    if let Gesture::Swipe { .. } | Gesture::Vertical { .. } = self.gesture {
                         self.gesture = Gesture::None;
                     }
                     self.pinch = (self.fingers() == 2).then(|| self.finger_gap());
@@ -1544,8 +1548,13 @@ impl App {
                     self.gesture = Gesture::Button { id, button, over };
                 }
                 Gesture::Pan { id, last_x, y } => self.pan(id, pos.0, last_x, y),
-                Gesture::Swipe { id, start, .. } if !self.touch_input => {
-                    self.try_pan(id, start, pos)
+                Gesture::Swipe { id, start, .. } if !self.ui.touch_input => {
+                    self.try_pan(id, start, pos);
+                    if matches!(self.gesture, Gesture::None)
+                        && (pos.1 - start.1).abs() >= (pos.0 - start.0).abs()
+                    {
+                        self.gesture = Gesture::Vertical { id, start };
+                    }
                 }
                 Gesture::Swipe { id, start, began } if began.elapsed() <= SWIPE_TIME => {
                     if let Some(key) = swipe_key(pos.0 - start.0, pos.1 - start.1) {
@@ -1580,17 +1589,18 @@ impl App {
                         button, over: true, ..
                     } => {
                         self.bar_button(button);
-                        if button.closes_bar() {
+                        if button.closes_bar() && !self.ui.touch_input {
                             self.ui.keys_open = false;
                         }
                     }
                     Gesture::Pan { .. } if next => self.skip(1),
-                    Gesture::Swipe { .. } => self.toggle_keys(),
+                    Gesture::Swipe { .. } => self.tap(),
+                    Gesture::Vertical { start, .. } => self.vertical_swipe(start, pos),
                     Gesture::Pointer { start, began, .. }
                         if began.elapsed() <= SWIPE_TIME
                             && (pos.0 - start.0).hypot(pos.1 - start.1) < SWIPE_DIST =>
                     {
-                        self.toggle_keys()
+                        self.tap()
                     }
                     _ => {}
                 }
@@ -1622,7 +1632,7 @@ impl App {
 
     fn release_mouse(&mut self) {
         if self.mouse.take().is_some() {
-            self.set_mouse_buttons(false, false);
+            self.update_mouse_buttons();
         }
     }
 
@@ -1635,7 +1645,10 @@ impl App {
             .count()
     }
 
-    fn set_mouse_buttons(&mut self, left: bool, right: bool) {
+    fn update_mouse_buttons(&mut self) {
+        let held = self.mouse.map(|(_, b)| b);
+        let left = self.click.is_some() || held == Some(Button::MouseLeft);
+        let right = held == Some(Button::MouseRight);
         if let Some(core) = self.core.as_mut() {
             Backend::set_mouse_buttons(core, left, right, false);
         }
@@ -1651,9 +1664,55 @@ impl App {
         Backend::add_mouse_motion(core, x.trunc() as f32, y.trunc() as f32);
     }
 
+    fn bar_locked(&self) -> bool {
+        self.ui.touch_input && self.ui.keys_open
+    }
+
+    /// With the key bar locked open, a tap clicks or presses a key instead.
+    fn tap(&mut self) {
+        if !self.bar_locked() {
+            self.toggle_keys();
+        } else if self.platform == Platform::Amiga {
+            self.click = Some(self.core_frames + MIN_KEY_FRAMES);
+            self.update_mouse_buttons();
+        } else {
+            let key = match self.platform {
+                Platform::C64 => libretro::RETROK_SPACE,
+                _ => libretro::RETROK_RETURN,
+            };
+            self.press(key, true, self.mods());
+            self.press(key, false, self.mods());
+        }
+    }
+
+    /// Let go of the button a tap pressed.
+    fn end_click(&mut self) {
+        if self.click.is_some_and(|until| self.core_frames >= until) {
+            self.click = None;
+            self.update_mouse_buttons();
+        }
+    }
+
     fn toggle_keys(&mut self) {
         self.ui.keys_open = !self.ui.keys_open;
         self.ui.soft_keyboard = false;
+    }
+
+    /// A swipe up shows the soft keyboard, one down hides it.
+    fn vertical_swipe(&mut self, start: (f64, f64), pos: (f64, f64)) {
+        let dy = pos.1 - start.1;
+        if dy.abs() < SWIPE_DIST || dy.abs() < (pos.0 - start.0).abs() {
+            return;
+        }
+        self.ui.soft_keyboard = dy < 0.0;
+        // Asked for again, as the system may have hidden it meanwhile.
+        if MOBILE
+            && self.ui.soft_keyboard
+            && let Some(gfx) = self.gfx.as_ref()
+        {
+            gfx.window.set_ime_allowed(true);
+        }
+        self.redraw();
     }
 
     fn toggle_pause(&mut self) {
@@ -1666,15 +1725,15 @@ impl App {
             && began.elapsed() >= SWIPE_TIME
         {
             self.gesture = Gesture::None;
-            self.toggle_keys();
+            if !self.bar_locked() {
+                self.toggle_keys();
+            }
         }
     }
 
     fn bar_button(&mut self, button: Button) {
         match button {
-            Button::Keyboard => {
-                self.ui.soft_keyboard = !self.ui.soft_keyboard;
-            }
+            Button::InputLock => self.ui.touch_input = !self.ui.touch_input,
             Button::Disk => {
                 if let Some(core) = self.core.as_mut() {
                     let disks = core.get_number_of_disks();
@@ -1984,6 +2043,7 @@ impl App {
             self.key_queue.push_back((key, false, 0));
         }
         self.flush_keys();
+        self.end_click();
         let Some(core) = self.core.as_mut() else {
             return false;
         };
