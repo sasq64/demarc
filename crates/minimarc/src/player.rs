@@ -1202,21 +1202,29 @@ impl App {
             }
         }
         while let Some(loaded) = self.loader.poll() {
-            let result = match loaded {
-                Loaded::Db(dbs) => dbs.and_then(|dbs| self.ui.set_db(dbs)),
-                Loaded::Demo(_, demo) => demo.and_then(|demo| self.start(demo)),
+            let (demo, result) = match loaded {
+                Loaded::Db(dbs) => (false, dbs.and_then(|dbs| self.ui.set_db(dbs))),
+                Loaded::Demo(_, demo) => (true, demo.and_then(|demo| self.start(demo))),
             };
             if let Err(e) = result {
                 tracing::error!("{e:#}");
-                self.picked = false;
+                if !demo {
+                    self.ui.error(&format!("{e:#}"));
+                    self.ui.open();
+                    continue;
+                }
+                self.unload();
+                self.ui.load_error(&format!("{e:#}"));
+                if std::mem::take(&mut self.picked) {
+                    self.ui.close();
+                }
                 match e.downcast_ref::<crate::load::MissingKickstarts>() {
                     Some(missing) if cfg!(target_os = "android") => self
                         .ui
                         .message_with(kickstart_message(&missing.0), "Import Kickstarts..."),
                     Some(missing) => self.ui.message(kickstart_message(&missing.0)),
-                    None => self.ui.error(&format!("{e:#}")),
+                    None => {}
                 }
-                self.ui.open();
             }
         }
     }
@@ -1233,6 +1241,7 @@ impl App {
         self.core = None;
         self.picture = None;
         self.work = None;
+        self.ui.clear_load_error();
         self.ui.paused = false;
         self.ui.amiga = false;
         self.ui.dos = false;
@@ -1735,7 +1744,13 @@ impl App {
 
     fn load(&mut self, file: EmuFile) {
         self.ui.playing = Some(file.clone());
+        self.ui.clear_load_error();
         self.loader.load_demo(file);
+    }
+
+    /// Whether there is anything on the emulator's page.
+    fn has_page(&self) -> bool {
+        self.core.is_some() || self.picture.is_some() || self.ui.load_failed
     }
 
     /// A sideways drag over the picker scrolls to a folder or the emulator.
@@ -1764,11 +1779,7 @@ impl App {
     }
 
     fn can_pan(&self) -> bool {
-        if self.ui.is_open() {
-            !self.ui.has_message()
-        } else {
-            self.ui.has_list()
-        }
+        self.ui.has_list() && !self.ui.has_message()
     }
 
     /// Turn a finger that has moved far enough into a pan, or out of the way
@@ -1779,7 +1790,7 @@ impl App {
         if dx.hypot(dy) < PAN_SLOP * scale {
             return;
         }
-        let running = self.core.is_some() || self.picture.is_some();
+        let running = self.has_page();
         if dx.abs() <= dy.abs() || !self.can_pan() || !self.ui.pan_start(dx, running) {
             self.set_gesture(Gesture::None);
             return;
@@ -1816,7 +1827,7 @@ impl App {
                 button: MouseButton::Left,
             } => match state {
                 ElementState::Pressed => {
-                    self.mouse_touch = !self.ui.is_open();
+                    self.mouse_touch = !self.ui.takes_input();
                     (*device_id, TouchPhase::Started)
                 }
                 ElementState::Released => (*device_id, TouchPhase::Ended),
@@ -2022,7 +2033,7 @@ impl App {
                     if !self.ui.is_open() {
                         self.cancel_touch();
                         self.ui.open();
-                    } else if self.core.is_some() || self.picture.is_some() {
+                    } else if self.has_page() {
                         self.cancel_touch();
                         self.ui.close();
                     }
@@ -2044,7 +2055,7 @@ impl App {
         if let WindowEvent::Touch(t) = event {
             if t.phase == TouchPhase::Started {
                 self.ui_touches.retain(|id| *id != t.id);
-                if !self.ui.is_open() {
+                if !self.ui.takes_input() {
                     return false;
                 }
                 self.ui_touches.push(t.id);
@@ -2079,7 +2090,7 @@ impl App {
                     ..
                 }
         );
-        if !self.ui.is_open() && !follow {
+        if !self.ui.takes_input() && !follow {
             return false;
         }
         let input = matches!(

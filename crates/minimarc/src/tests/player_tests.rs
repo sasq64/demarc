@@ -320,3 +320,39 @@ fn a_frame_moved_off_the_left_edge_is_cropped() {
     assert_eq!(rect, (0.0, 0.0, 750.0, 800.0));
     assert_eq!(crop, [0.25, 0.0, 0.75, 1.0]);
 }
+
+#[test]
+fn a_failed_load_shows_its_error_on_the_emulators_page() {
+    let mut app = App::new(vec![root("testdata/demos.txt")]);
+    wait_for(&mut app, "the database", |app| app.ui.is_open());
+    show_picture(&mut app);
+    let missing = EmuFile {
+        path: database::emu_file::FileSource::Path(root("testdata/no-such-file.prg")),
+        ..Default::default()
+    };
+    app.picked = true;
+    app.load(missing.clone());
+    wait_for(&mut app, "the failure", |app| app.ui.load_failed);
+    assert!(!app.ui.is_open());
+    assert!(app.picture.is_none() && app.has_page());
+
+    // A skip that fails leaves the picker up.
+    app.ui.open();
+    app.load(missing);
+    assert!(!app.ui.load_failed);
+    wait_for(&mut app, "the failure", |app| app.ui.load_failed);
+    assert!(app.ui.is_open());
+
+    app.stop();
+    assert!(!app.has_page());
+}
+
+#[test]
+fn a_message_on_the_emulators_page_gets_the_touches() {
+    let mut app = app_with_picker();
+    app.ui.close();
+    assert!(!finger(&mut app, 0, TouchPhase::Started, 10.0, 10.0));
+    finger(&mut app, 0, TouchPhase::Ended, 10.0, 10.0);
+    app.ui.message("hello");
+    assert!(finger(&mut app, 1, TouchPhase::Started, 10.0, 10.0));
+}

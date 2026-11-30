@@ -167,6 +167,10 @@ pub struct Ui {
     /// The release last handed to the loader.
     pub playing: Option<EmuFile>,
     message: MessageBox,
+    /// The emulator's page shows why a load failed.
+    pub load_failed: bool,
+    /// The error text scrolls with the emulator's page.
+    error_on_page: bool,
 }
 
 /// The pages of [`Ui::lists`].
@@ -224,6 +228,8 @@ impl Ui {
             favorites: None,
             playing: None,
             message: MessageBox::default(),
+            load_failed: false,
+            error_on_page: false,
         }
     }
 
@@ -465,8 +471,28 @@ impl Ui {
         self.message.open_with(text, button);
     }
 
+    /// Whether input goes to egui.
+    pub fn takes_input(&self) -> bool {
+        self.is_open() || self.has_message()
+    }
+
+    /// Show a failed load on the emulator's page, until the next load.
+    pub fn load_error(&mut self, text: &str) {
+        self.info("");
+        self.load_failed = true;
+        self.error_on_page = true;
+        self.hud_text(HudLocation::Error, text, FOREVER);
+    }
+
+    pub fn clear_load_error(&mut self) {
+        if std::mem::take(&mut self.load_failed) {
+            self.hud_text(HudLocation::Error, "", Duration::ZERO);
+        }
+    }
+
     pub fn error(&mut self, text: &str) {
         self.status("");
+        self.error_on_page = false;
         self.hud_text(HudLocation::Error, text, Duration::from_secs(8));
     }
 
@@ -642,6 +668,14 @@ impl Ui {
             #[cfg(target_os = "android")]
             crate::amiga::pick_kickstarts();
         }
+        let error_dx = match self.error_on_page {
+            true => (self.emulator_pos() * ctx.viewport_rect().width()).round(),
+            false => 0.0,
+        };
+        ctx.set_transform_layer(
+            Hud::error_layer(),
+            egui::emath::TSTransform::from_translation(egui::vec2(error_dx, 0.0)),
+        );
         let info_rect = self.hud.show(ctx, self.now(), bytes_in_progress(), None);
         if show {
             self.draw_keys(ctx);

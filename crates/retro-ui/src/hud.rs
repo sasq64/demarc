@@ -45,7 +45,14 @@ impl Default for Hud {
     }
 }
 
+const ERROR_AREA: &str = "overlay_error";
+
 impl Hud {
+    /// The layer the error text is drawn in.
+    pub fn error_layer() -> egui::LayerId {
+        egui::LayerId::new(egui::Order::Tooltip, egui::Id::new(ERROR_AREA))
+    }
+
     /// A HUD whose corner texts are `scale` times the usual size.
     pub fn scaled(scale: f32) -> Self {
         Self {
@@ -179,10 +186,10 @@ impl Hud {
             })
             .inner;
 
-        // Above the picker, which a failed load reopens over it.
+        // Above the picker, which a failed load reopens over it in demarc.
         let (error, t) = self.fade(ctx, HudLocation::Error, now);
         if t > 0.0 {
-            egui::Area::new(egui::Id::new("overlay_error"))
+            egui::Area::new(egui::Id::new(ERROR_AREA))
                 .fixed_pos(rect.min)
                 .constrain_to(ctx.viewport_rect())
                 .order(egui::Order::Tooltip)
