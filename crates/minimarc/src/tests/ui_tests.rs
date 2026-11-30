@@ -202,11 +202,11 @@ fn a_tapped_folder_scrolls_in_from_the_first_frame() {
     assert_eq!(path(&ui).len(), all + 1);
     let texts = frame(&mut ui, vec![]);
     assert!(ui.scrolling());
-    let x = |p: &Picker<EmuFile>| {
-        let t = ui.ctx.layer_transform_to_global(p.layer_id());
-        t.map_or(0.0, |t| t.translation.x)
-    };
-    assert!((x(&ui.picker) - x(&ui.other) - SIZE.x).abs() < 1.5);
+    assert!((ui.picker.list_dx - ui.other.list_dx - SIZE.x).abs() < 1.5);
+    // The title stays put, drawn once.
+    let titles: Vec<_> = texts.iter().filter(|t| t.0 == " CSDb ").collect();
+    let before = rows.iter().find(|t| t.0 == " CSDb ").unwrap();
+    assert_eq!(titles, [before]);
     assert!(texts.iter().any(|t| t.0.starts_with("Demo") && t.1 > pos));
     assert!(texts.iter().any(|t| t.0 == "All" && t.1 <= pos));
     settle(&mut ui);

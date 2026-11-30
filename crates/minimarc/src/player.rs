@@ -425,14 +425,7 @@ impl Gfx {
                 entry_point: Some(FRAGMENT),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: Some(wgpu::BlendState {
-                        color: wgpu::BlendComponent {
-                            src_factor: wgpu::BlendFactor::Constant,
-                            dst_factor: wgpu::BlendFactor::OneMinusConstant,
-                            operation: wgpu::BlendOperation::Add,
-                        },
-                        alpha: wgpu::BlendComponent::REPLACE,
-                    }),
+                    blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: Default::default(),
@@ -563,8 +556,8 @@ impl Gfx {
             let pick = ui.draw(egui_ui.ctx());
             picked = pick.or(picked.take());
         });
-        let dx = (ui.next_pos() * self.config.width as f32).round();
-        let (frame_rect, frame_crop) = self.frame_rect(bar, -dx);
+        let dx = (ui.emulator_pos() * self.config.width as f32).round();
+        let (frame_rect, frame_crop) = self.frame_rect(bar, dx);
         // The soft keyboard covers the picker's buttons.
         if MOBILE {
             let ime = &mut output.platform_output.ime;
@@ -593,7 +586,7 @@ impl Gfx {
             } else {
                 0.0
             },
-            fade: if self.has_frame { ui.scroll_pos() } else { 0.0 },
+            show_frame: self.has_frame && frame_rect.0 < self.config.width as f32,
             frame_rect,
             frame_crop,
             jobs: ctx.tessellate(output.shapes, output.pixels_per_point),
@@ -763,8 +756,7 @@ impl Gfx {
                 pass.set_blend_constant(weight(ui.stars));
                 self.stars.draw(&mut pass);
             }
-            if ui.fade > 0.0 {
-                pass.set_blend_constant(weight(ui.fade));
+            if ui.show_frame {
                 let (x, y, w, h) = ui.frame_rect;
                 pass.set_viewport(x, y, w, h, 0.0, 1.0);
                 pass.set_pipeline(&self.pipeline);
@@ -785,9 +777,10 @@ impl Gfx {
 struct UiFrame {
     /// egui wants the next frame at once, e.g. a list still scrolling.
     repaint: bool,
-    /// How bright the stars and the emulator frame are.
+    /// How bright the stars are.
     stars: f32,
-    fade: f32,
+    /// Whether the emulator frame is in view.
+    show_frame: bool,
     /// Where the emulator frame goes, in pixels.
     frame_rect: (f32, f32, f32, f32),
     /// uv offset and scale of the part of the frame shown.

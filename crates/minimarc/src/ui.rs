@@ -290,6 +290,12 @@ impl Ui {
         self.pager.pos().min(1.0)
     }
 
+    /// How far the emulator's page is from filling the screen, in pages:
+    /// right of it, or left with the next-demo strip in view.
+    pub fn emulator_pos(&self) -> f32 {
+        1.0 - self.pager.pos()
+    }
+
     /// How far the next-demo strip is scrolled in, in pages.
     pub fn next_pos(&self) -> f32 {
         (self.pager.pos() - 1.0).max(0.0)
@@ -654,19 +660,19 @@ impl Ui {
         // Whole pixels keep the text sharp.
         let ppp = ctx.pixels_per_point();
         let width = ctx.viewport_rect().width();
-        let place = |picker: &Picker<EmuFile>, x: f32| {
-            let dx = ((x - pos) * width * ppp).round() / ppp;
+        let pixels = |pages: f32| (pages * width * ppp).round() / ppp;
+        for picker in [&self.picker, &self.other] {
             ctx.set_transform_layer(
                 picker.layer_id(),
-                egui::emath::TSTransform::from_translation(egui::vec2(dx, 0.0)),
+                egui::emath::TSTransform::from_translation(egui::vec2(pixels(-pos), 0.0)),
             );
-        };
+        }
         let (left, right) = match self.lists.page() {
-            LEFT => (&self.picker, &self.other),
-            RIGHT => (&self.other, &self.picker),
+            LEFT => (&mut self.picker, &mut self.other),
+            RIGHT => (&mut self.other, &mut self.picker),
         };
-        place(left, -lists_pos);
-        place(right, 1.0 - lists_pos);
+        left.list_dx = pixels(-lists_pos);
+        right.list_dx = pixels(1.0 - lists_pos);
         if self.lists.resting() {
             self.other.show_list = false;
         }

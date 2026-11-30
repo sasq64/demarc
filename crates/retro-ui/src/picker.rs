@@ -244,6 +244,9 @@ pub struct Picker<T> {
     edit_id: egui::Id,
     /// Only drawn: takes no keys, focus or clicks.
     pub passive: bool,
+    /// How far sideways the list is moved, in points, under the title and
+    /// search box. A passive picker draws neither of those.
+    pub list_dx: f32,
     /// Labels of the buttons drawn in a column left of the info box.
     pub buttons: Vec<String>,
     /// Replaces `buttons` while the highlighted row has no data (a directory).
@@ -291,6 +294,7 @@ impl<T> Default for Picker<T> {
             area_id: egui::Id::new(AREA_ID),
             edit_id: egui::Id::new("edit_id"),
             passive: false,
+            list_dx: 0.0,
             buttons: Vec::new(),
             dir_buttons: Vec::new(),
             button_colors: Vec::new(),
@@ -614,6 +618,9 @@ impl<T: 'static> Picker<T> {
             .show(ctx, |ui| {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing.y = PANEL_GAP;
+                if self.passive {
+                    ui.set_opacity(0.0);
+                }
 
                 let (index, title) = &self.list_title;
                 if !title.is_empty() {
@@ -739,6 +746,11 @@ impl<T: 'static> Picker<T> {
                     });
                 });
 
+                if self.passive {
+                    ui.set_opacity(1.0);
+                }
+                let layer = ui.layer_id();
+                let first_shape = ctx.graphics_mut(|g| g.entry(layer).next_idx());
                 // Phone mode shows no selection, so a reopen keeps its scroll.
                 let follow = if self.list_reopened {
                     !self.phone
@@ -803,7 +815,18 @@ impl<T: 'static> Picker<T> {
                     },
                 );
                 self.list_scroll = scrolled.state.offset.y;
-                let clicked = scrolled.inner;
+                let mut clicked = scrolled.inner;
+                if self.list_dx != 0.0 {
+                    // The rows are not where they are drawn.
+                    clicked = None;
+                    let dx = egui::vec2(self.list_dx, 0.0);
+                    ctx.graphics_mut(|g| {
+                        let list = g.entry(layer);
+                        let end = list.next_idx();
+                        let move_by = egui::emath::TSTransform::from_translation(dx);
+                        list.transform_range(first_shape, end, move_by);
+                    });
+                }
 
                 let info_height = self.info_height(ctx);
                 let (buttons, colors) = if self.list_info_dir && !self.dir_buttons.is_empty() {
