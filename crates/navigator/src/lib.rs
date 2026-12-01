@@ -599,7 +599,7 @@ impl Navigator {
         }
     }
 
-    fn current_path(&self) -> &[String] {
+    pub fn current_path(&self) -> &[String] {
         if self.pos < 0 {
             return &[];
         }
@@ -632,8 +632,8 @@ impl Navigator {
         self.pos >= 0 && self.current_path().is_empty()
     }
 
-    /// Add the files in `dir` as the root's [`LOCAL`] folder, if it has any,
-    /// or update it.
+    /// Add the files in `dir` as the root's [`LOCAL`] folder, or update
+    /// it. The folder is only there while it has any.
     pub fn add_local(&mut self, dir: &Path) {
         let mut paths: Vec<_> = std::fs::read_dir(dir)
             .into_iter()
@@ -647,6 +647,10 @@ impl Navigator {
             })
             .collect();
         if paths.is_empty() {
+            if self.files.shift_remove(LOCAL).is_some() {
+                self.update_root();
+                self.update_list(LOCAL, &[]);
+            }
             return;
         }
         paths.sort();

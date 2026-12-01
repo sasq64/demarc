@@ -4,13 +4,14 @@ use std::time::{Duration, Instant};
 
 use crate::pager::{Page, Pager};
 use crate::roms::RomKind;
-use database::emu_file::{EmuFile, bytes_in_progress};
+use database::emu_file::{EmuFile, FileSource, bytes_in_progress};
 use database::playlists::Playlists;
 use indexmap::IndexMap;
-use navigator::{FAVORITES, IMPORT, Navigator, setup_navigator, setup_phone};
+use navigator::{FAVORITES, IMPORT, LOCAL, Navigator, setup_navigator, setup_phone};
 use retro_core::libretro;
 use retro_ui::fuzzy_list::SortOrder;
 use retro_ui::message_box::MessageBox;
+use retro_ui::popup_menu::PopupMenu;
 use retro_ui::{Hud, HudLocation, Picker, TitleClick};
 
 const FONT: &[u8] = include_bytes!("../../../system/font.ttf");
@@ -160,6 +161,8 @@ impl Button {
         }
     }
 }
+const DELETE: &str = "\u{f1f8} Delete";
+const CANCEL: &str = "\u{f073a} Cancel";
 const HEART: &str = "\u{f02d1}";
 const HEART_OUTLINE: &str = "\u{f02d5}";
 /// The heart's size over the info text's.
@@ -217,6 +220,9 @@ pub struct Ui {
     /// The release last handed to the loader.
     pub playing: Option<EmuFile>,
     message: MessageBox,
+    menu: PopupMenu,
+    /// The entry `menu` is for, and the list it is in.
+    menu_target: Option<(String, EmuFile)>,
     /// What the message's button imports.
     import_kind: RomKind,
     /// The emulator's page shows why a load failed.
@@ -291,6 +297,8 @@ impl Ui {
             favorites: None,
             playing: None,
             message: MessageBox::default(),
+            menu: PopupMenu::default(),
+            menu_target: None,
             import_kind: RomKind::Kickstart,
             load_failed: false,
             error_on_page: false,
@@ -362,6 +370,47 @@ impl Ui {
 
     pub fn has_message(&self) -> bool {
         self.message.is_open()
+    }
+
+    pub fn has_menu(&self) -> bool {
+        self.menu.is_open()
+    }
+
+    pub fn close_menu(&mut self) {
+        self.menu.close();
+    }
+
+    /// Open the menu of a long pressed row, if its list has one.
+    fn open_menu(&mut self, ctx: &egui::Context, file: EmuFile) {
+        let [list] = self.navigator.current_path() else {
+            return;
+        };
+        if list != FAVORITES && list != LOCAL {
+            return;
+        }
+        self.menu_target = Some((list.clone(), file));
+        let pos = ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default();
+        self.menu.open(pos, vec![DELETE.into(), CANCEL.into()]);
+    }
+
+    /// Take `file` out of the favorites, or delete it from the Local folder.
+    fn delete(&mut self, list: &str, file: &EmuFile) {
+        if list == LOCAL {
+            let FileSource::Path(path) = &file.path else {
+                return;
+            };
+            if let Err(e) = std::fs::remove_file(path) {
+                self.error(&format!("Could not delete {}: {e}", path.display()));
+            }
+            self.reload_local();
+        } else if let Some(favorites) = self.favorites.as_mut()
+            && favorites.is_favorite(file)
+        {
+            favorites.toggle(0, file, "");
+            self.navigator
+                .add_playlist(FAVORITES, favorites.lists[0].files);
+            self.refresh();
+        }
     }
 
     /// 0 with the picker scrolled in, 1 with it scrolled out.
@@ -775,6 +824,11 @@ impl Ui {
             #[cfg(target_os = "android")]
             crate::roms::pick(crate::roms::Pick::Roms(self.import_kind));
         }
+        if self.menu.show(ctx) == Some(0)
+            && let Some((list, file)) = self.menu_target.take()
+        {
+            self.delete(&list, &file);
+        }
         let error_dx = match self.error_on_page {
             true => (self.emulator_pos() * ctx.viewport_rect().width()).round(),
             false => 0.0,
@@ -848,6 +902,10 @@ impl Ui {
                 self.navigator.sort(order);
                 self.refresh();
             }
+        }
+        let menu_request = self.picker.take_menu_request();
+        if open && let Some(file) = menu_request.and_then(|row| row.data) {
+            self.open_menu(ctx, file);
         }
         if !open {
             self.picker.take_query_click();

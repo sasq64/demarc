@@ -190,6 +190,8 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   them shows (`MissingRoms`, `MiniActivity.pickFiles`), and are told by their contents.
 - The root's last line, Import (Android only), opens the same file picker and copies what is
   picked to the Local folder (`local/` of the external files dir).
+- A long press on an entry in Favorites or Local opens a menu (`Ui::open_menu`,
+  `retro_ui::popup_menu`) with Delete and Cancel.
 - ZX Spectrum: an entry whose platform is "ZX Spectrum" runs in the buildbot's fuse
   (`release_io::spectrum`: a tape or a TR-DOS disk). Fuse switches from the 128K to a
   Scorpion for a disk, whose ROMs (`FUSE_ROMS`) go from the APK to `<data>/fuse`. The

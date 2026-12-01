@@ -196,6 +196,14 @@ pub struct Picked<T> {
     pub data: Option<T>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Click {
+    Single,
+    Double,
+    /// A long press, or a right click.
+    Menu,
+}
+
 /// A click on part of the title line, taken with [`Picker::take_title_click`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TitleClick {
@@ -270,6 +278,8 @@ pub struct Picker<T> {
     /// The button a pointer was pressed on last frame.
     button_down: Option<usize>,
     pick_requested: bool,
+    /// Long pressed or right clicked.
+    menu_request: Option<Picked<T>>,
     query_clicked: bool,
     order_clicked: Option<SortOrder>,
     order_down: bool,
@@ -312,6 +322,7 @@ impl<T> Default for Picker<T> {
             button_click: None,
             button_down: None,
             pick_requested: false,
+            menu_request: None,
             query_clicked: false,
             order_clicked: None,
             order_down: false,
@@ -376,6 +387,11 @@ impl<T: 'static> Picker<T> {
     /// The order chosen in the drop-down since the last call.
     pub fn take_order_click(&mut self) -> Option<SortOrder> {
         self.order_clicked.take()
+    }
+
+    /// The row long pressed or right clicked since the last call.
+    pub fn take_menu_request(&mut self) -> Option<Picked<T>> {
+        self.menu_request.take()
     }
 
     /// Picks the highlighted row on the next [`Picker::show`], as Enter does.
@@ -893,9 +909,17 @@ impl<T: 'static> Picker<T> {
             self.query_clicked = false;
             return None;
         }
-        if let Some((row, double)) = clicked {
+        if let Some((row, Click::Menu)) = clicked {
+            self.menu_request = self.list_items.get(row).map(|&item| Picked {
+                id: self.list_id,
+                item: source.get_item(item),
+                text: source.get_text(item),
+                alt: false,
+                data: source.get_data(item),
+            });
+        } else if let Some((row, click)) = clicked {
             self.list_selected = row;
-            if (double || self.phone)
+            if (click == Click::Double || self.phone)
                 && let Some(&item) = self.list_items.get(row)
             {
                 self.show_list = self.keep_open;
@@ -936,7 +960,7 @@ fn visible_rows(ctx: &egui::Context, extra: f32, row_height: f32, fill: bool) ->
 /// business.
 ///
 /// Sizes itself: as wide as `ui` leaves room for, and [`visible_rows`] rows tall.
-/// Returns the row clicked, if any, and whether it was a double click.
+/// Returns the row clicked, if any, and how.
 fn scroll_area<T>(
     ui: &mut Ui,
     selected: usize,
@@ -949,7 +973,7 @@ fn scroll_area<T>(
     highlight: bool,
     fill_color: egui::Color32,
     mut render: impl FnMut(&mut Ui, egui::Rect, &T),
-) -> ScrollAreaOutput<Option<(usize, bool)>> {
+) -> ScrollAreaOutput<Option<(usize, Click)>> {
     let view_height = visible_rows(ui.ctx(), extra, row_height, fill) * row_height;
     let id = ui.id();
     let theme = theme(ui.ctx());
@@ -993,10 +1017,12 @@ fn scroll_area<T>(
                         egui::vec2(ui.available_width(), row_height),
                         egui::Sense::click(),
                     );
-                    if response.double_clicked() {
-                        clicked = Some((row, true));
+                    if response.secondary_clicked() {
+                        clicked = Some((row, Click::Menu));
+                    } else if response.double_clicked() {
+                        clicked = Some((row, Click::Double));
                     } else if response.clicked() {
-                        clicked = Some((row, false));
+                        clicked = Some((row, Click::Single));
                     }
                     // Fades live in egui's animation map, keyed by absolute row
                     // rather than by position in the viewport, so they follow

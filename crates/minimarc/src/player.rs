@@ -2011,7 +2011,7 @@ impl App {
     }
 
     fn can_pan(&self) -> bool {
-        self.ui.has_list() && !self.ui.has_message()
+        self.ui.has_list() && !self.ui.has_message() && !self.ui.has_menu()
     }
 
     /// Turn a finger that has moved far enough into a pan, or out of the way
@@ -2091,6 +2091,7 @@ impl App {
     fn reveal(&mut self) {
         if self.reveal && self.gfx.as_ref().is_some_and(|g| g.has_frame) {
             self.reveal = false;
+            self.ui.close_menu();
             self.cancel_touch();
             self.ui.close();
         }
@@ -2264,7 +2265,10 @@ impl App {
                 || *physical_key == PhysicalKey::Code(KeyCode::Escape)
             {
                 if down && !repeat {
-                    if !self.ui.is_open() {
+                    if self.ui.has_menu() {
+                        self.ui.close_menu();
+                        self.redraw();
+                    } else if !self.ui.is_open() {
                         self.cancel_touch();
                         self.ui.open();
                     } else if self.has_page() {
@@ -2275,6 +2279,7 @@ impl App {
                 return true;
             }
             if self.ui.is_open()
+                && !self.ui.has_menu()
                 && let PhysicalKey::Code(code @ (KeyCode::ArrowLeft | KeyCode::ArrowRight)) =
                     physical_key
             {

@@ -324,3 +324,83 @@ fn nothing_to_pan_to() {
     assert!(!ui.pan_start(-10.0, false));
     assert!(!ui.scrolling());
 }
+
+/// Hold a finger at `pos`, then let go.
+fn long_press(ui: &mut Ui, pos: egui::Pos2) {
+    let touch = |phase| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(0),
+        id: egui::TouchId(1),
+        phase,
+        pos,
+        force: None,
+    };
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame(ui, vec![egui::Event::PointerMoved(pos)]);
+    frame(ui, vec![touch(egui::TouchPhase::Start), button(true)]);
+    std::thread::sleep(Duration::from_millis(900));
+    for _ in 0..70 {
+        frame(ui, vec![]);
+    }
+    frame(
+        ui,
+        vec![
+            touch(egui::TouchPhase::End),
+            button(false),
+            egui::Event::PointerGone,
+        ],
+    );
+    frame(ui, vec![]);
+}
+
+#[test]
+fn a_long_press_opens_the_menu_only_where_entries_can_be_deleted() {
+    let mut ui = browse();
+    enter(&mut ui, "All");
+    settle(&mut ui);
+    let pos = egui::pos2(200.0, 250.0);
+    long_press(&mut ui, pos);
+    assert!(!ui.has_menu());
+
+    let (dir, mut files) = (tempfile::tempdir().unwrap(), vec![]);
+    database::files::collect_db_text(
+        "id:1\ttitle:A\tdownload:http://x/a.zip\nid:2\ttitle:B\tdownload:http://x/b.zip\n",
+        &Default::default(),
+        &mut files,
+    );
+    let mut favorites = Playlists::load(dir.path());
+    for file in &files {
+        favorites.toggle(0, file, "");
+    }
+    ui.navigator
+        .add_playlist(FAVORITES, favorites.lists[0].files);
+    ui.favorites = Some(favorites);
+    ui.goto(vec![FAVORITES.into()]);
+    settle(&mut ui);
+    long_press(&mut ui, pos);
+    assert!(ui.has_menu());
+    let texts = frame(&mut ui, vec![]);
+    for row in [DELETE, CANCEL] {
+        assert!(texts.iter().any(|t| t.0 == row), "{texts:?}");
+    }
+    let (list, file) = ui.menu_target.take().unwrap();
+    ui.close_menu();
+    ui.delete(&list, &file);
+    let left = Playlists::load(dir.path());
+    assert_eq!(left.lists[0].files.len(), 1);
+    assert!(!left.is_favorite(&file));
+}
+
+#[test]
+fn deleting_a_local_entry_removes_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.prg");
+    std::fs::write(&path, b"").unwrap();
+    let mut ui = browse();
+    ui.delete(LOCAL, &EmuFile::new("a.prg", path.clone()));
+    assert!(!path.exists());
+}

@@ -10,6 +10,7 @@ pub mod fuzzy_list;
 pub mod hud;
 pub mod message_box;
 pub mod picker;
+pub mod popup_menu;
 pub mod shader_dialog;
 pub mod theme;
 

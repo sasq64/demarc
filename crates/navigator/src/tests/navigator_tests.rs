@@ -192,6 +192,17 @@ fn import_is_last_and_local_updates_while_open() {
     std::fs::write(dir.path().join("b.prg"), b"").unwrap();
     navigator.add_local(dir.path());
     assert_eq!(navigator.get_showing(), vec!["a.d64", "b.prg"]);
+
+    for name in ["a.d64", "b.prg"] {
+        std::fs::remove_file(dir.path().join(name)).unwrap();
+    }
+    navigator.add_local(dir.path());
+    assert!(navigator.get_showing().is_empty());
+    navigator.go_root();
+    assert_eq!(
+        navigator.get_showing(),
+        vec![crate::FAVORITES, crate::IMPORT]
+    );
 }
 
 #[test]
