@@ -101,6 +101,22 @@ impl FuzzySource<EmuFile> for PickerSource {
         }
     }
 
+    fn get_extra(&self, id: usize) -> String {
+        let Some(file) = self.file(id) else {
+            return String::new();
+        };
+        if self.compo {
+            return match file.get_numeric_place() {
+                place @ 1..253 => format!("#{place}"),
+                _ => String::new(),
+            };
+        }
+        match file.game_info.year() {
+            0 => String::new(),
+            year => year.to_string(),
+        }
+    }
+
     fn can_sort(&self) -> bool {
         true
     }

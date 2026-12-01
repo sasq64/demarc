@@ -194,6 +194,9 @@ impl FuzzySource<EmuFile> for OrderedSource {
     fn get_lines(&self, id: usize) -> (String, String) {
         self.inner.get_lines(id)
     }
+    fn get_extra(&self, id: usize) -> String {
+        self.inner.get_extra(id)
+    }
     fn get_info(&self, id: usize) -> String {
         self.inner.get_info(id)
     }

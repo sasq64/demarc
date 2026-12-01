@@ -427,6 +427,32 @@ fn sorting_orders_the_list_until_changed() {
 }
 
 #[test]
+fn rows_show_the_year_or_in_a_compo_the_place() {
+    let lines = "id:1\ttitle:A\tdate:2001-01-01\tparty:P;Demo;=1\tdownload:http://x/1.zip\n\
+                 id:2\ttitle:B\tparty:P;Demo;\tdownload:http://x/2.zip\n";
+    let dbs: IndexMap<String, &'static [EmuFile]> = [("Demozoo".to_string(), db(lines))].into();
+    let mut navigator = Navigator::new();
+    setup_navigator(&dbs, &mut navigator, &system_dir()).unwrap();
+    for (path, want) in [
+        ("Demozoo/All", ["2001", ""]),
+        ("Demozoo/Parties/P/Demo", ["#1", ""]),
+    ] {
+        navigator.goto(path);
+        for order in [SortOrder::Default, SortOrder::Title] {
+            navigator.sort(order);
+            let source = navigator.current().unwrap().source;
+            let mut rows: Vec<_> = source
+                .search("", usize::MAX)
+                .into_iter()
+                .map(|id| (source.get_lines(id).0, source.get_extra(id)))
+                .collect();
+            rows.sort();
+            assert_eq!([&*rows[0].1, &*rows[1].1], want, "{path} {order:?}");
+        }
+    }
+}
+
+#[test]
 fn peek_shows_the_neighbours_without_going_there() {
     let files = db("id:1\ttitle:A\tcategory:Demo\tdate:2001\n");
     let dbs: IndexMap<String, &'static [EmuFile]> = [("Db".into(), files)].into();

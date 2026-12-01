@@ -48,6 +48,9 @@ const ORDER_PADDING: egui::Vec2 = egui::vec2(12.0, 8.0);
 const ROW_HEIGHT: f32 = ROW_SIZE * 1.3;
 /// The second, smaller line of a row in phone mode.
 const SUB_SIZE: f32 = 20.0;
+/// Between the author and the year or place after it.
+const EXTRA_GAP: f32 = 10.0;
+const EXTRA_COLOR: egui::Color32 = egui::Color32::from_rgb(0xff, 0xe0, 0x40);
 const PHONE_ROW_HEIGHT: f32 = (ROW_SIZE + SUB_SIZE) * 1.3;
 /// Fraction of the screen height the list box is allowed to take up.
 const LIST_HEIGHT_FRACTION: f32 = 0.6;
@@ -773,10 +776,10 @@ impl<T: 'static> Picker<T> {
                     !phone,
                     |ui, rect, &id| {
                         let row = self.rows.entry(id).or_insert_with(|| {
-                            let (text, sub) = if phone {
-                                source.get_lines(id)
+                            let ((text, author), extra) = if phone {
+                                (source.get_lines(id), source.get_extra(id))
                             } else {
-                                (source.get_text(id), String::new())
+                                ((source.get_text(id), String::new()), String::new())
                             };
                             let mut job = egui::text::LayoutJob::default();
                             job.append(
@@ -787,13 +790,17 @@ impl<T: 'static> Picker<T> {
                                     theme.picker.text,
                                 ),
                             );
-                            let sub = (!sub.is_empty()).then(|| {
-                                egui::text::LayoutJob::simple_singleline(
-                                    sub,
-                                    picker_font(ctx, SUB_SIZE),
-                                    theme.picker.info,
-                                )
-                            });
+                            let mut sub = egui::text::LayoutJob::default();
+                            for (text, color) in
+                                [(author, theme.picker.info), (extra, EXTRA_COLOR)]
+                            {
+                                if !text.is_empty() {
+                                    let gap = if sub.is_empty() { 0.0 } else { EXTRA_GAP };
+                                    let font = picker_font(ctx, SUB_SIZE);
+                                    sub.append(&text, gap, egui::TextFormat::simple(font, color));
+                                }
+                            }
+                            let sub = (!sub.is_empty()).then_some(sub);
                             let images = render(&mut job, source.as_ref(), id);
                             let mut icons = source.get_icon(id);
                             if !self.right_icons {

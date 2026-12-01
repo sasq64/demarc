@@ -56,6 +56,11 @@ pub trait FuzzySource<T = ()>: Send + Sync + 'static {
         (self.get_text(id), String::new())
     }
 
+    /// Text after the author in phone mode: release year or compo place.
+    fn get_extra(&self, _id: usize) -> String {
+        String::new()
+    }
+
     fn get_all_strings(&self) -> Vec<String> {
         let mut result = vec![];
         for i in self.search("", usize::MAX) {
