@@ -95,3 +95,26 @@ fn downloads_are_counted_in_the_corner() {
     shown(&mut h, &hud, 0.0, 3 * 1024 * 1024 / 2);
     assert!(h.has("\u{f409} 1.5 MB"));
 }
+
+/// A long error wraps, shrinks and in the end is cut rather than leaving the
+/// screen.
+#[test]
+fn an_error_stays_on_screen() {
+    let space = egui::vec2(300.0, 200.0);
+    for (text, whole) in [
+        ("short".to_owned(), true),
+        ("could not load the thing ".repeat(10), true),
+        ("x".repeat(200), true),
+        ("line\n".repeat(500), false),
+    ] {
+        let mut h = Harness::new();
+        h.frame(vec![], |ctx| {
+            egui::Area::new(egui::Id::new("test")).show(ctx, |ui| {
+                let (galley, size) = fit_galley(ui, &text, 48.0, space);
+                let used = galley.size();
+                assert!(used.x <= space.x && used.y <= space.y, "{used:?} at {size}");
+                assert_eq!(galley.elided, !whole);
+            });
+        });
+    }
+}

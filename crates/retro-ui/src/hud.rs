@@ -35,6 +35,10 @@ struct HudText {
 pub struct Hud {
     current_texts: HashMap<HudLocation, HudText>,
     scale: f32,
+    /// On top of `scale`, for the error text.
+    pub error_scale: f32,
+    /// Instead of the theme's error colour.
+    pub error_color: Option<egui::Color32>,
     /// Where [`HudLocation::InfoText`] goes instead of the screen's bottom right.
     pub info_place: Option<(egui::Rect, egui::Align2)>,
 }
@@ -45,6 +49,7 @@ impl Default for Hud {
     }
 }
 
+const MIN_FIT_SIZE: f32 = 8.0;
 const ERROR_AREA: &str = "overlay_error";
 
 impl Hud {
@@ -58,6 +63,8 @@ impl Hud {
         Self {
             current_texts: HashMap::new(),
             scale,
+            error_scale: 1.0,
+            error_color: None,
             info_place: None,
         }
     }
@@ -196,21 +203,13 @@ impl Hud {
                 .interactable(false)
                 .show(ctx, |ui| {
                     ui.set_min_size(rect.size());
-                    let quad = egui::Rect::from_two_pos(rect.left_bottom(), rect.center());
-                    ui.scope_builder(
-                        egui::UiBuilder::new()
-                            .max_rect(quad)
-                            .layout(egui::Layout::bottom_up(egui::Align::Min)),
-                        |ui| {
-                            heading_with_shadow(
-                                ui,
-                                &error.text,
-                                HEADING_SIZE * BOTTOM_LEFT_SCALE * 0.75 * self.scale,
-                                theme.hud.error.linear_multiply(t),
-                                egui::Align::Min,
-                            );
-                        },
-                    );
+                    let size =
+                        HEADING_SIZE * BOTTOM_LEFT_SCALE * 0.75 * self.scale * self.error_scale;
+                    let (galley, size) = fit_galley(ui, &error.text, size, rect.size());
+                    let offset = size * theme.hud.shadow_offset;
+                    let pos = rect.left_bottom() - egui::vec2(0.0, galley.size().y + offset);
+                    let color = self.error_color.unwrap_or(theme.hud.error);
+                    paint_with_shadow(ui, pos, galley, size, color.linear_multiply(t));
                 });
         }
 
@@ -319,6 +318,37 @@ fn heading_with_shadow(
         .map(|row| row.rect_without_leading_space().translate(pos.to_vec2()));
     paint_with_shadow(ui, pos, galley, size, color);
     first_line
+}
+
+/// Lays out `text` wrapped to `space`, at `size` or as much smaller as it takes
+/// to fit. Returns the size used; text too long even for [`MIN_FIT_SIZE`] is cut.
+fn fit_galley(
+    ui: &Ui,
+    text: &str,
+    mut size: f32,
+    space: egui::Vec2,
+) -> (std::sync::Arc<egui::Galley>, f32) {
+    let text = text.trim_end();
+    loop {
+        let space = space - egui::Vec2::splat(size * theme(ui.ctx()).hud.shadow_offset);
+        let font = hud_font(ui.ctx(), size);
+        let mut job = egui::text::LayoutJob::simple(
+            text.to_owned(),
+            font,
+            egui::Color32::PLACEHOLDER,
+            space.x.max(1.0),
+        );
+        let galley = ui.painter().layout_job(job.clone());
+        if galley.size().y <= space.y {
+            return (galley, size);
+        }
+        if size <= MIN_FIT_SIZE {
+            let rows = galley.rows.len() as f32 * space.y / galley.size().y;
+            job.wrap.max_rows = (rows as usize).max(1);
+            return (ui.painter().layout_job(job), size);
+        }
+        size = (size * 0.9).max(MIN_FIT_SIZE);
+    }
 }
 
 fn paint_with_shadow(

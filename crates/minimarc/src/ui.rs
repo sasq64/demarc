@@ -168,6 +168,7 @@ const ARROW: &str = "\u{f061}";
 const ARROW_SIZE: f32 = 40.0;
 const KEY_SIZE: f32 = 26.0;
 const HUD_SCALE: f32 = 0.35;
+const ERROR_COLOR: egui::Color32 = egui::Color32::from_rgb(0xff, 0x80, 0x80);
 /// Physical pixels from the top and right edges to the info text.
 const INFO_MARGIN: f32 = 50.0;
 const INFO_TIME: Duration = Duration::from_secs(5);
@@ -260,7 +261,12 @@ impl Ui {
             lists: Pager::new(),
             pan_lists: false,
             pager: Pager::new(),
-            hud: Hud::scaled(HUD_SCALE),
+            hud: {
+                let mut hud = Hud::scaled(HUD_SCALE);
+                hud.error_scale = 2.0;
+                hud.error_color = Some(ERROR_COLOR);
+                hud
+            },
             navigator: Navigator::new(),
             start: Instant::now(),
             soft_keyboard: false,
