@@ -733,8 +733,9 @@ impl Ui {
             .with_min_y(ctx.content_rect().min.y + margin);
         self.hud.info_place = Some((place, egui::Align2::RIGHT_TOP));
         let show = self.bar_visible();
-        if show != self.info_shown {
-            self.set_info(show);
+        let show_info = show && !self.touch_input;
+        if show_info != self.info_shown {
+            self.set_info(show_info);
         }
         if self.message.show(ctx) {
             #[cfg(target_os = "android")]
