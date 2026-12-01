@@ -176,6 +176,69 @@ fn typed_char(key: &Key) -> Option<char> {
     chars.next().filter(|_| chars.next().is_none())
 }
 
+/// The bit of Android's meta state `code` holds.
+fn meta_bit(code: KeyCode) -> i32 {
+    match code {
+        KeyCode::AltLeft => 0x10,
+        KeyCode::AltRight => 0x20,
+        KeyCode::ShiftLeft => 0x40,
+        KeyCode::ShiftRight => 0x80,
+        _ => 0,
+    }
+}
+
+/// `meta` with the bits that say "either side" added.
+fn full_meta(meta: i32) -> i32 {
+    let alt = if meta & 0x30 != 0 { 0x02 } else { 0 };
+    let shift = if meta & 0xc0 != 0 { 0x01 } else { 0 };
+    meta | alt | shift
+}
+
+/// The Android keycode of a letter key, going by the letter winit fell back to.
+fn letter_keycode(key: &Key) -> Option<i32> {
+    let c = typed_char(key)?;
+    c.is_ascii_lowercase().then(|| 29 + (c as i32 - 'a' as i32))
+}
+
+/// What a built-in keyboard types. It can be device 0 (the Unihertz Titan 2
+/// Elite), which android-activity refuses a key map for.
+#[cfg(target_os = "android")]
+fn builtin_char(keycode: i32, meta: i32) -> Option<char> {
+    use jni::JavaVM;
+    use jni::objects::JValue;
+
+    let app = crate::web::app()?;
+    let result = (|| -> jni::errors::Result<i32> {
+        // SAFETY: the pointer stays valid for as long as the activity.
+        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast())? };
+        let mut env = vm.attach_current_thread()?;
+        let call = env.call_static_method(
+            "android/view/KeyCharacterMap",
+            "load",
+            "(I)Landroid/view/KeyCharacterMap;",
+            &[JValue::Int(0)],
+        );
+        if call.is_err() {
+            let _ = env.exception_clear();
+        }
+        let map = call?.l()?;
+        env.call_method(
+            &map,
+            "get",
+            "(II)I",
+            &[JValue::Int(keycode), JValue::Int(meta)],
+        )?
+        .i()
+    })();
+    let c = result.ok().filter(|&c| c > 0)?;
+    char::from_u32(c as u32)
+}
+
+#[cfg(not(target_os = "android"))]
+fn builtin_char(_keycode: i32, _meta: i32) -> Option<char> {
+    None
+}
+
 /// The keys a C64 needs that a compact keyboard does not have: Alt picks a
 /// digit, Shift+Alt the function key above it.
 fn alt_key(key: KeyCode, shift: bool) -> Option<libretro::retro_key> {
@@ -1142,6 +1205,8 @@ pub struct App {
     alt: bool,
     shift: bool,
     ctrl: bool,
+    /// Android's meta state, which winit does not pass on.
+    meta: i32,
     /// What each held physical key sent, so its release cancels that key even
     /// if the modifiers changed in between, and the shift it forced on the C64.
     pressed: HashMap<KeyCode, (libretro::retro_key, Option<bool>)>,
@@ -1216,6 +1281,7 @@ impl App {
             mouse_touch: false,
             picked: false,
             reveal: false,
+            meta: 0,
             touchpads: HashMap::new(),
             mouse: None,
             click: None,
@@ -2115,6 +2181,14 @@ impl App {
         } = event
         {
             let down = *state == ElementState::Pressed;
+            if let PhysicalKey::Code(code) = physical_key {
+                let bit = meta_bit(*code);
+                self.meta = if down {
+                    self.meta | bit
+                } else {
+                    self.meta & !bit
+                };
+            }
             if let Some(m) = media::from_key(logical_key) {
                 if down && !repeat {
                     self.media(m);
@@ -2199,8 +2273,22 @@ impl App {
                 | WindowEvent::ModifiersChanged(_)
                 | WindowEvent::Ime(_)
         );
+        let mut event = event.clone();
+        if let WindowEvent::KeyboardInput {
+            device_id,
+            event: key,
+            ..
+        } = &mut event
+            && *device_id == DeviceId::dummy()
+            && self.meta != 0
+            && let Some(code) = letter_keycode(&key.logical_key)
+            && let Some(c) = builtin_char(code, full_meta(self.meta))
+        {
+            key.logical_key = Key::Character(c.to_string().into());
+            key.text = key.text.take().map(|_| c.to_string().into());
+        }
         if let Some(gfx) = self.gfx.as_mut() {
-            let _ = gfx.egui_state.on_window_event(&gfx.window, event);
+            let _ = gfx.egui_state.on_window_event(&gfx.window, &event);
         }
         input
     }
@@ -2309,7 +2397,10 @@ impl ApplicationHandler for App {
                 self.key(code, Some(c), state == ElementState::Pressed);
             }
             WindowEvent::Touch(touch) => self.touch(touch),
-            WindowEvent::Focused(false) => self.cancel_touch(),
+            WindowEvent::Focused(false) => {
+                self.meta = 0;
+                self.cancel_touch();
+            }
             WindowEvent::RedrawRequested => {
                 if let Some(gfx) = self.gfx.as_mut() {
                     self.ui.key_held = self.mouse.map(|(_, b)| b).or(self.gesture.held());

@@ -2100,3 +2100,9 @@
   `is_mainthread()`/`cpu_worker` every colour clock, enough to hold Last Train To
   Danzig at 44 fps on a tablet. Core pinning and minimarc's own thread were
   suspected first; `simpleperf record --app` with the unstripped core showed it.
+
+- The Titan 2 Elite's built-in keyboard is Android input device 0, which
+  android-activity 0.6.1 takes for "no device" and refuses a key map, so winit
+  falls back to the bare letter: no Alt or Shift text. `logcat` says so
+  (`Failed to look up KeyCharacterMap for device 0`). `adb shell input` goes
+  through the virtual keyboard and shows none of this.

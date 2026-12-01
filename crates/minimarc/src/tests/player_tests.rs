@@ -447,3 +447,13 @@ fn an_atari_xl_gets_the_right_hand_modifiers() {
         ]
     );
 }
+
+#[test]
+fn letter_keys_and_modifiers_map_to_android_values() {
+    assert_eq!(letter_keycode(&Key::Character("a".into())), Some(29));
+    assert_eq!(letter_keycode(&Key::Character("w".into())), Some(51));
+    assert_eq!(letter_keycode(&Key::Character("1".into())), None);
+    assert_eq!(full_meta(meta_bit(KeyCode::AltLeft)), 0x12);
+    assert_eq!(full_meta(meta_bit(KeyCode::ShiftRight)), 0x81);
+    assert_eq!(full_meta(0), 0);
+}
