@@ -229,6 +229,12 @@ public class MiniActivity extends NativeActivity {
                 .putExtra(WebActivity.CSS, css));
     }
 
+    /** Called from native code. Unfinished, the task could be restarted once the process is gone. */
+    public void quit() {
+        finishAndRemoveTask();
+        android.os.Process.killProcess(android.os.Process.myPid());
+    }
+
     // Started while hidden so the process is not frozen and the demo keeps playing.
     @Override
     protected void onPause() {

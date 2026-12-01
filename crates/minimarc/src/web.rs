@@ -125,6 +125,27 @@ mod android {
         }
     }
 
+    /// `MiniActivity.quit()`.
+    pub fn quit() {
+        let Some(app) = APP.get() else {
+            return;
+        };
+        let result = (|| -> jni::errors::Result<()> {
+            // SAFETY: as in `open`.
+            let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast())? };
+            let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+            let mut env = vm.attach_current_thread()?;
+            let call = env.call_method(&activity, "quit", "()V", &[]);
+            if call.is_err() {
+                let _ = env.exception_clear();
+            }
+            call.map(|_| ())
+        })();
+        if let Err(e) = result {
+            tracing::warn!("Can't finish the activity: {e}");
+        }
+    }
+
     fn page_path(
         env: &mut JNIEnv,
         kind: &JString,
@@ -195,7 +216,7 @@ mod android {
 }
 
 #[cfg(target_os = "android")]
-pub use android::{app, open, set_app};
+pub use android::{app, open, quit, set_app};
 
 #[cfg(not(target_os = "android"))]
 pub fn open(_url: &str, _css: &str) {}

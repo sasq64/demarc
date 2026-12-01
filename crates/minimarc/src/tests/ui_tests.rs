@@ -283,12 +283,41 @@ fn a_finger_catches_a_scrolling_folder() {
 }
 
 #[test]
+fn dragging_right_at_the_root_quits() {
+    let mut ui = browse();
+    ui.navigator.to_depth(0);
+    ui.show_changed();
+    settle(&mut ui);
+    let power = |ui: &mut Ui| frame(ui, vec![]).into_iter().find(|t| t.0 == POWER);
+    for running in [false, true] {
+        assert!(power(&mut ui).is_none());
+        assert!(ui.pan_start(10.0, running));
+        ui.pan(40.0, SIZE.x as f64);
+        power(&mut ui);
+        assert!(power(&mut ui).is_some_and(|t| t.1 < 40.0));
+        assert!(!ui.quit_armed());
+        ui.pan(400.0, SIZE.x as f64);
+        assert!(power(&mut ui).is_some_and(|t| t.1 > 0.0));
+        assert!(ui.quit_armed() && !ui.next_armed());
+        // Back again, and no further.
+        ui.pan(-1000.0, SIZE.x as f64);
+        assert!(!ui.quit_armed());
+        assert_eq!(ui.pager.pos(), 0.0);
+        ui.pan(400.0, SIZE.x as f64);
+        ui.pan_end();
+        assert!(!ui.quit_armed());
+        settle(&mut ui);
+        assert!(ui.is_open());
+        assert_eq!(ui.pager.pos(), 0.0);
+    }
+}
+
+#[test]
 fn nothing_to_pan_to() {
     let mut ui = browse();
     ui.navigator.to_depth(0);
     ui.show_changed();
     settle(&mut ui);
-    assert!(!ui.pan_start(10.0, true));
     // Past the last folder with nothing running.
     enter(&mut ui, FAVORITES);
     settle(&mut ui);

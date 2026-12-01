@@ -35,7 +35,7 @@ const WINDOW_SIZE: (u32, u32) = (720, 576);
 /// How far a finger has to travel, in logical pixels, before it is a pan or a
 /// vertical drag. Past egui's `max_click_dist`, so a pan never clicks.
 const PAN_SLOP: f64 = 12.0;
-/// How far a finger travels to arm the next demo, in millimetres.
+/// How far a finger travels to arm the next demo, or quitting, in millimetres.
 const NEXT_DIST: f32 = 20.0;
 /// The finger the mouse is on the emulator.
 const MOUSE_FINGER: u64 = u64::MAX;
@@ -1225,6 +1225,8 @@ pub struct App {
     mouse_touch: bool,
     /// The release being loaded was picked, so scroll to it once it shows.
     picked: bool,
+    /// Letting go of the quit strip asked for it.
+    quit: bool,
     /// Scroll to the emulator at its first frame.
     reveal: bool,
     /// Whether each touch device seen is a touchpad, see [`is_touchpad`].
@@ -1280,6 +1282,7 @@ impl App {
             cursor: (0.0, 0.0),
             mouse_touch: false,
             picked: false,
+            quit: false,
             reveal: false,
             meta: 0,
             touchpads: HashMap::new(),
@@ -1960,7 +1963,11 @@ impl App {
                 Gesture::Pan { id, last_x, y } => self.pan(id, pos.0, last_x, y),
                 _ => {}
             },
-            TouchPhase::Ended | TouchPhase::Cancelled => self.set_gesture(Gesture::None),
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                let panned = matches!(self.gesture, Gesture::Pan { .. });
+                self.quit = panned && t.phase == TouchPhase::Ended && self.ui.quit_armed();
+                self.set_gesture(Gesture::None);
+            }
         }
     }
 
@@ -2302,6 +2309,16 @@ impl App {
     }
 }
 
+fn quit(event_loop: &ActiveEventLoop) {
+    #[cfg(target_os = "android")]
+    crate::web::quit();
+    // winit ignores an exit on iOS.
+    if cfg!(target_os = "ios") {
+        std::process::exit(0);
+    }
+    event_loop.exit();
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(gfx) = self.gfx.as_mut() {
@@ -2358,6 +2375,9 @@ impl ApplicationHandler for App {
             return;
         }
         if self.mouse_event(&event) || self.ui_event(&event) {
+            if std::mem::take(&mut self.quit) {
+                quit(event_loop);
+            }
             if let Some(gfx) = self.gfx.as_ref() {
                 gfx.window.request_redraw();
             }

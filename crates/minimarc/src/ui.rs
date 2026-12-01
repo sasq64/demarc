@@ -165,7 +165,9 @@ const HEART_OUTLINE: &str = "\u{f02d5}";
 /// The heart's size over the info text's.
 const HEART_SCALE: f32 = 2.0;
 const ARROW: &str = "\u{f061}";
-const ARROW_SIZE: f32 = 40.0;
+const POWER: &str = "󰈆";
+const STRIP_ICON_SIZE: f32 = 40.0;
+const QUIT_COLOR: egui::Color32 = egui::Color32::RED;
 const KEY_SIZE: f32 = 26.0;
 const HUD_SCALE: f32 = 0.35;
 const ERROR_COLOR: egui::Color32 = egui::Color32::from_rgb(0xff, 0x80, 0x80);
@@ -364,7 +366,7 @@ impl Ui {
 
     /// 0 with the picker scrolled in, 1 with it scrolled out.
     pub fn scroll_pos(&self) -> f32 {
-        self.pager.pos().min(1.0)
+        self.pager.pos().clamp(0.0, 1.0)
     }
 
     /// How far the emulator's page is from filling the screen, in pages:
@@ -378,7 +380,7 @@ impl Ui {
         (self.pager.pos() - 1.0).max(0.0)
     }
 
-    /// Make the next-demo strip `width` pages wide.
+    /// Make the next-demo and quit strips `width` pages wide.
     pub fn set_next_width(&mut self, width: f32) {
         self.pager.next_width = width;
     }
@@ -386,6 +388,11 @@ impl Ui {
     /// Whether letting go of the pan plays the next demo.
     pub fn next_armed(&self) -> bool {
         self.pager.armed()
+    }
+
+    /// Whether letting go of the pan quits.
+    pub fn quit_armed(&self) -> bool {
+        self.pager.quit_armed()
     }
 
     pub fn scrolling(&self) -> bool {
@@ -396,13 +403,17 @@ impl Ui {
     /// Whether there is anything that way.
     pub fn pan_start(&mut self, dx: f64, running: bool) -> bool {
         let now = Instant::now();
-        let on_picker = self.is_open() && self.pager.tick(now) == 0.0;
+        let on_picker = self.is_open() && self.pager.tick(now) <= 0.0;
         self.pan_lists = on_picker && (!self.lists.resting() || self.peek(dx));
         if self.pan_lists {
             self.lists.grab(now, false);
             return true;
         }
-        if on_picker && (dx > 0.0 || !running) {
+        if on_picker && dx > 0.0 {
+            self.pager.grab_quit(now);
+            return true;
+        }
+        if on_picker && !running {
             return false;
         }
         if !self.is_open() {
@@ -694,25 +705,36 @@ impl Ui {
             .push((Button::Favorite, rect.expand(size * 0.5)));
     }
 
-    /// The next-demo strip, coming in from the right.
-    fn draw_next(&self, ctx: &egui::Context) {
+    /// The next-demo strip coming in from the right, or the quit strip from
+    /// the left.
+    fn draw_strip(&self, ctx: &egui::Context) {
         let screen = ctx.viewport_rect();
-        let x = (1.0 - self.next_pos() + self.pager.next_width / 2.0) * screen.width();
-        let pos = egui::pos2(screen.min.x + x, screen.center().y);
-        let color = if self.next_armed() {
-            BACK_COLOR
+        let (pos, half) = (self.pager.pos(), self.pager.next_width / 2.0);
+        let (x, icon, armed, color) = if pos < 0.0 {
+            (-pos - half, POWER, self.quit_armed(), QUIT_COLOR)
+        } else {
+            (
+                1.0 - self.next_pos() + half,
+                ARROW,
+                self.next_armed(),
+                BACK_COLOR,
+            )
+        };
+        let pos = egui::pos2(screen.min.x + x * screen.width(), screen.center().y);
+        let color = if armed {
+            color
         } else {
             retro_ui::theme(ctx).hud.text.gamma_multiply(0.4)
         };
-        let font = retro_ui::picker_font(ctx, ARROW_SIZE);
-        egui::Area::new(egui::Id::new("next_strip"))
+        let font = retro_ui::picker_font(ctx, STRIP_ICON_SIZE);
+        egui::Area::new(egui::Id::new("strip"))
             .fixed_pos(egui::Pos2::ZERO)
             .constrain(false)
             .interactable(false)
             .show(ctx, |ui| {
                 let align = egui::Align2::CENTER_CENTER;
                 let painter = ui.painter().with_clip_rect(screen);
-                painter.text(pos, align, ARROW, font, color)
+                painter.text(pos, align, icon, font, color)
             });
     }
 
@@ -770,8 +792,8 @@ impl Ui {
                 self.draw_heart(ctx, info);
             }
         }
-        if pos > 1.0 {
-            self.draw_next(ctx);
+        if !(0.0..=1.0).contains(&pos) {
+            self.draw_strip(ctx);
         }
         if !self.has_list() || pos >= 1.0 {
             return None;

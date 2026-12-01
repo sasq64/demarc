@@ -8,7 +8,7 @@ const SNAP_TIME: Duration = Duration::from_millis(180);
 const FLICK_WINDOW: Duration = Duration::from_millis(80);
 /// Pages per second past which a release follows the finger's direction.
 const FLICK_SPEED: f32 = 0.6;
-/// Width of the next-demo strip until the screen's size is known, in pages.
+/// Width of the strips beyond the pages until the screen's size is known, in pages.
 const NEXT_WIDTH: f32 = 0.25;
 /// How much of the strip may be out of view when it arms.
 const NEXT_SLACK: f32 = 0.02;
@@ -39,14 +39,16 @@ enum Motion {
 }
 
 pub struct Pager {
-    /// 0 at the picker, 1 at the emulator, more with the strip in view.
+    /// 0 at the picker, 1 at the emulator, beyond with a strip in view.
     pos: f32,
     /// How far the drag reaches.
+    min: f32,
     max: f32,
     /// Where it rests or is heading; a drag leaves it until released.
     page: Page,
     motion: Motion,
-    /// Width of the next-demo strip right of the emulator, in pages.
+    /// Width of the next-demo strip right of the emulator, and the quit strip
+    /// left of the picker, in pages.
     pub next_width: f32,
 }
 
@@ -54,6 +56,7 @@ impl Pager {
     pub fn new() -> Self {
         Self {
             pos: 0.0,
+            min: 0.0,
             max: 1.0,
             page: Page::Picker,
             motion: Motion::Rest,
@@ -102,8 +105,16 @@ impl Pager {
         self.tick(now);
         let next = next && self.page == Page::Emulator;
         let max = if next { 1.0 + self.next_width } else { 1.0 };
+        self.min = self.pos.min(0.0);
         self.max = self.pos.max(max);
         self.motion = Motion::Drag(VecDeque::from([(now, self.pos)]));
+    }
+
+    /// A finger took hold of the picker, with nothing but quitting to its left.
+    pub fn grab_quit(&mut self, now: Instant) {
+        self.grab(now, false);
+        self.min = -self.next_width;
+        self.max = 0.0;
     }
 
     /// The finger moved `dx`, on a page `width` wide.
@@ -111,7 +122,7 @@ impl Pager {
         let Motion::Drag(samples) = &mut self.motion else {
             return;
         };
-        self.pos = (self.pos - dx / width).clamp(0.0, self.max);
+        self.pos = (self.pos - dx / width).clamp(self.min, self.max);
         samples.push_back((now, self.pos));
         samples.retain(|(at, _)| now - *at <= FLICK_WINDOW);
     }
@@ -119,6 +130,11 @@ impl Pager {
     /// Whether letting go now plays the next demo.
     pub fn armed(&self) -> bool {
         matches!(self.motion, Motion::Drag(_)) && self.pos >= 1.0 + self.next_width * (1.0 - NEXT_SLACK)
+    }
+
+    /// Whether letting go now quits.
+    pub fn quit_armed(&self) -> bool {
+        matches!(self.motion, Motion::Drag(_)) && self.pos <= -self.next_width * (1.0 - NEXT_SLACK)
     }
 
     /// The finger lifted: head for a page.

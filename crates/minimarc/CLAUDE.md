@@ -110,6 +110,8 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
 - Dragging left on the emulator slides in a strip with an arrow
   (`Ui::draw_next`); letting go with all of it in view (`Pager::armed`, the
   arrow lights up) plays the next release, else it snaps back.
+- Dragging right at the root of the picker does the same with a power icon on
+  the left (`Pager::quit_armed`, lit red), which quits the app.
 - `Ui::touch_input` (the key bar's lock, off again at the next load) makes a swipe
   during a demo a cursor key, and moves the mouse on an Amiga, instead of scrolling.
   Without it a swipe up shows the soft keyboard and one down hides it. A long press
