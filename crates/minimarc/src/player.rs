@@ -2413,7 +2413,7 @@ fn rom_message(missing: &MissingRoms) -> String {
 #[cfg(any(target_os = "android", target_os = "ios"))]
 const DB_ASSET: &str = "csdb.txt";
 
-/// The releases that are not for the C64, built by `scripts/run-android.sh` out of demozoo.txt.
+/// The Demozoo releases, cut out of demozoo.txt by `scripts/run-android.sh`.
 #[cfg(any(target_os = "android", target_os = "ios"))]
 const DEMOZOO_DB: &str = "demozoo-mini.txt";
 
