@@ -279,12 +279,18 @@ fn fit_rect(win: (f32, f32), aspect: f32) -> (f32, f32, f32, f32) {
     )
 }
 
-/// `rect` cut back to the window `win`, and the uv offset and scale of the
+/// `rect` on a page `dx` pixels right of the window `win`, cut back to what is
+/// inside both, and the uv offset and scale of the
 /// part of the picture left.
-fn clip_rect(win: (f32, f32), rect: (f32, f32, f32, f32)) -> ((f32, f32, f32, f32), [f32; 4]) {
+fn clip_rect(
+    win: (f32, f32),
+    rect: (f32, f32, f32, f32),
+    dx: f32,
+) -> ((f32, f32, f32, f32), [f32; 4]) {
     let (x, y, w, h) = rect;
-    let (x0, y0) = (x.max(0.0), y.max(0.0));
-    let (x1, y1) = ((x + w).min(win.0), (y + h).min(win.1));
+    let x = x + dx;
+    let (x0, y0) = (x.max(dx).max(0.0), y.max(0.0));
+    let (x1, y1) = ((x + w).min(win.0 + dx.min(0.0)), (y + h).min(win.1));
     let (cw, ch) = ((x1 - x0).max(1.0), (y1 - y0).max(1.0));
     let crop = [(x0 - x) / w, (y0 - y) / h, cw / w, ch / h];
     ((x0, y0, cw, ch), crop)
@@ -647,7 +653,7 @@ impl Gfx {
             let bottom = win.1 - self.safe_area().bottom - margin - bar;
             y = y.min((bottom - h).floor()).max(0.0);
         }
-        clip_rect(win, (x + dx, y, w, h))
+        clip_rect(win, (x, y, w, h), dx)
     }
 
     /// Physical pixels on each side covered by the camera cutout, rounded

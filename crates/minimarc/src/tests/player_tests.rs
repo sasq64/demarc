@@ -373,9 +373,23 @@ fn the_mouse_is_a_finger_on_the_emulator() {
 
 #[test]
 fn a_frame_moved_off_the_left_edge_is_cropped() {
-    let (rect, crop) = clip_rect((1000.0, 800.0), (-250.0, 0.0, 1000.0, 800.0));
+    let (rect, crop) = clip_rect((1000.0, 800.0), (0.0, 0.0, 1000.0, 800.0), -250.0);
     assert_eq!(rect, (0.0, 0.0, 750.0, 800.0));
     assert_eq!(crop, [0.25, 0.0, 0.75, 1.0]);
+}
+
+#[test]
+fn a_zoomed_frame_stays_on_its_page() {
+    let win = (1000.0, 800.0);
+    let zoomed = (-500.0, 0.0, 2000.0, 800.0);
+    let (rect, crop) = clip_rect(win, zoomed, 600.0);
+    assert_eq!(rect, (600.0, 0.0, 400.0, 800.0));
+    assert_eq!(crop, [0.25, 0.0, 0.2, 1.0]);
+    let (rect, crop) = clip_rect(win, zoomed, -200.0);
+    assert_eq!(rect, (0.0, 0.0, 800.0, 800.0));
+    assert_eq!(crop, [0.35, 0.0, 0.4, 1.0]);
+    // Nothing is left in view once the picker covers the window.
+    assert_eq!(clip_rect(win, zoomed, 1000.0).0.0, 1000.0);
 }
 
 #[test]
