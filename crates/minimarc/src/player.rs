@@ -923,14 +923,35 @@ fn create_bind_group(
 /// one the core runs ahead rather than let the ring run dry.
 const AUDIO_BUF: (usize, usize) = (3000, 18000);
 
-/// Frames the picture is held back, to meet the sound.
-const VIDEO_DELAY: usize = 12;
-/// The part of `VIDEO_DELAY` the core's thread may run ahead, its slack for
+/// How long the picture is held back, to meet the sound from a speaker.
+const VIDEO_DELAY: Duration = Duration::from_millis(240);
+/// The frames of `VIDEO_DELAY` the core's thread may run ahead, its slack for
 /// frames that take too long.
 const QUEUE: usize = 4;
 
 /// Frames per frame of delay added back once there is no input to show.
 const DELAY_RAMP: usize = 5;
+
+/// The output latency `VIDEO_DELAY` was tuned with: the phone's speaker.
+const SPEAKER_LATENCY: Duration = Duration::from_millis(220);
+const MAX_EXTRA_DELAY: Duration = Duration::from_secs(1);
+
+/// The video delay in frames of `frame_time`, with the output this late.
+fn delay_frames(frame_time: Duration, latency: Duration) -> usize {
+    let extra = latency.saturating_sub(SPEAKER_LATENCY).min(MAX_EXTRA_DELAY);
+    ((VIDEO_DELAY + extra).as_secs_f64() / frame_time.as_secs_f64()).round() as usize
+}
+
+/// How many frames are usually `queued` when one is taken: a slow core leaves
+/// fewer than it may. Stays at `waiting` until the average is clear of it.
+fn settle(waiting: usize, avg: &mut f64, queued: usize) -> usize {
+    *avg = *avg * 0.98 + queued as f64 * 0.02;
+    if (*avg - waiting as f64).abs() > 0.75 {
+        avg.round() as usize
+    } else {
+        waiting
+    }
+}
 
 // -------------------------------------------------------------------------
 // Touch
@@ -1144,6 +1165,7 @@ impl std::fmt::Display for Stat {
 /// Timings logged every few seconds when `MINIMARC_PERF` is set.
 #[derive(Default)]
 struct Perf {
+    latency: Duration,
     since: Option<Instant>,
     last_tick: Option<Instant>,
     ticks: u32,
@@ -1169,7 +1191,7 @@ impl Perf {
             let per_sec = |n: u32| n as f64 / secs;
             info!(
                 "perf: ticks {:.1}/s, core {:.1}/s {:.0}%, draws {:.1}/s ui {} render {}, \
-                 max gap {:.1}ms, audio min {:?}",
+                 max gap {:.1}ms, audio min {:?}, latency {:?}",
                 per_sec(self.ticks),
                 stepped.saturating_sub(self.stepped) as f64 / secs,
                 cpu * 100.0,
@@ -1177,7 +1199,8 @@ impl Perf {
                 self.ui,
                 self.render,
                 self.gap_max.as_secs_f64() * 1000.0,
-                self.audio_min
+                self.audio_min,
+                self.latency
             );
             *self = Perf {
                 since: Some(now),
@@ -1207,6 +1230,9 @@ pub struct App {
     frames: VecDeque<VideoFrame>,
     /// How many frames the core's thread may run ahead, see `QUEUE`.
     queue: usize,
+    /// What `settle` found of the queue.
+    waiting: usize,
+    queue_avg: f64,
     alt: bool,
     shift: bool,
     ctrl: bool,
@@ -1275,6 +1301,8 @@ impl App {
             audio_fill: 0.0,
             frames: VecDeque::new(),
             queue: 0,
+            waiting: QUEUE,
+            queue_avg: QUEUE as f64,
             alt: false,
             shift: false,
             ctrl: false,
@@ -1296,7 +1324,7 @@ impl App {
             pinch: None,
             gesture: Gesture::None,
             mouse_rest: (0.0, 0.0),
-            idle_frames: VIDEO_DELAY * DELAY_RAMP,
+            idle_frames: usize::MAX,
             frame_time: Duration::from_secs_f64(1.0 / 50.0),
             next_frame: Instant::now(),
             disk: 0,
@@ -1446,6 +1474,8 @@ impl App {
         self.audio_fill = 0.0;
         self.frames.clear();
         self.queue = 0;
+        self.waiting = QUEUE;
+        self.queue_avg = QUEUE as f64;
         self.disk = 0;
         self.core = Some(core);
         self.work = Some(work);
@@ -2091,6 +2121,11 @@ impl App {
             gfx.window.request_redraw();
             self.check_long_press();
         }
+        // On Android every change of output can close the stream.
+        if cfg!(target_os = "android") && self.audio.failed() {
+            self.audio.deactivate();
+            self.audio.activate();
+        }
         self.poll_loader();
         for m in media::take() {
             self.media(m);
@@ -2126,6 +2161,7 @@ impl App {
         self.audio_fill = smooth_fill(self.audio_fill, self.audio.occupied_len());
         if let Some(perf) = self.perf.as_mut() {
             let n = self.audio.occupied_len();
+            perf.latency = self.audio.latency();
             perf.audio_min = Some(perf.audio_min.map_or(n, |m| m.min(n)));
         }
         let adjust = rate_adjust(self.audio_fill, AUDIO_BUF.0, AUDIO_BUF.1);
@@ -2134,7 +2170,9 @@ impl App {
         self.idle_frames = if self.ui.touch_input || self.ui.soft_keyboard {
             0
         } else {
-            (self.idle_frames + 1).min(VIDEO_DELAY * DELAY_RAMP)
+            self.idle_frames
+                .saturating_add(1)
+                .min(delay_frames(self.frame_time, self.audio.latency()) * DELAY_RAMP)
         };
         let delay = self.idle_frames / DELAY_RAMP;
         self.pull(delay);
@@ -2162,6 +2200,7 @@ impl App {
         // A queue that may grow does so by a frame left in it.
         let grows = queue > std::mem::replace(&mut self.queue, queue);
         core.set_latency(queue);
+        let queued = core.queued_frames();
         let mut pulled = !grows && core.run();
         loop {
             if pulled {
@@ -2178,7 +2217,8 @@ impl App {
                 break;
             }
         }
-        while self.frames.len() > (delay - delay.min(queue)) + 1 {
+        self.waiting = settle(self.waiting, &mut self.queue_avg, queued).min(queue);
+        while self.frames.len() > delay.saturating_sub(self.waiting) + 1 {
             self.frames.pop_front();
         }
         // A DOS or ST program changes it with the video mode.

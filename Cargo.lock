@@ -6916,6 +6916,7 @@ dependencies = [
  "libc",
  "libloading 0.9.0",
  "mp3lame-encoder",
+ "ndk",
  "ringbuf",
  "rubato",
  "tempfile",

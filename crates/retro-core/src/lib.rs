@@ -5,6 +5,8 @@
 //! crates — so it cross-compiles to targets the rest of demarc cannot reach.
 //! See `docs/ANDROID.md`.
 
+#[cfg(target_os = "android")]
+mod aaudio;
 pub mod audio;
 pub mod audio_recorder;
 pub mod backend;

@@ -194,7 +194,12 @@ pub fn rate_adjust(fill: f64, buf_min: usize, buf_max: usize) -> f64 {
 /// cpal marks `Stream` as `!Send + !Sync` (`NotSendSyncAcrossAllPlatforms`)
 /// because a few backends require the handle to stay on its creating thread.
 /// We never call any functions on it so should be fine.
-pub struct SendStream(#[allow(dead_code)] cpal::Stream);
+pub struct SendStream(#[allow(dead_code)] OutputStream);
+
+#[cfg(not(target_os = "android"))]
+type OutputStream = cpal::Stream;
+#[cfg(target_os = "android")]
+type OutputStream = ndk::audio::AudioStream;
 
 // SAFETY: the ALSA stream handle is safe to move and drop across threads, and
 // it is never accessed after `init_audio_stream` returns it.
@@ -250,7 +255,7 @@ impl Default for Volume {
 /// those to `level` and silence whatever is left. The tail matters — cpal hands
 /// out the previous callback's buffer, so an underrun that left it alone would
 /// replay those samples, at full volume however quiet this sink is meant to be.
-fn finish_buffer(output: &mut [f32], count: usize, level: f32) {
+pub(crate) fn finish_buffer(output: &mut [f32], count: usize, level: f32) {
     if level < 1.0 {
         for sample in &mut output[..count] {
             *sample *= level;
@@ -262,7 +267,7 @@ fn finish_buffer(output: &mut [f32], count: usize, level: f32) {
 /// Errors in a row, with no data callback between them, after which a stream
 /// counts as dead. cpal's ALSA worker can loop on an error forever without
 /// asking for data again (e.g. after a PipeWire hiccup).
-const STREAM_DEAD_ERRORS: u32 = 100;
+pub(crate) const STREAM_DEAD_ERRORS: u32 = 100;
 
 pub fn init_audio_stream(
     mut consumer: HeapCons<f32>,
@@ -430,6 +435,8 @@ pub struct AudioSink {
     volume: Volume,
     state: Arc<Mutex<SinkState>>,
     errors: Arc<AtomicU32>,
+    /// Output latency in ms, see [`AudioSink::latency`].
+    latency: Arc<AtomicU32>,
 }
 
 impl AudioSink {
@@ -444,9 +451,13 @@ impl AudioSink {
     pub fn activate(&mut self) {
         let (producer, consumer) = ringbuf::HeapRb::<f32>::new(RING_SIZE).split();
         self.errors = Arc::default();
-        let Ok((sample_rate, stream)) =
-            init_audio_stream(consumer, self.volume.clone(), Arc::clone(&self.errors))
-        else {
+        self.latency = Arc::default();
+        let (volume, errors) = (self.volume.clone(), Arc::clone(&self.errors));
+        #[cfg(target_os = "android")]
+        let opened = crate::aaudio::open(consumer, volume, errors, Arc::clone(&self.latency));
+        #[cfg(not(target_os = "android"))]
+        let opened = init_audio_stream(consumer, volume, errors);
+        let Ok((sample_rate, stream)) = opened else {
             error!("Could not init audio");
             return;
         };
@@ -477,6 +488,12 @@ impl AudioSink {
     /// Whether the output stream has stopped asking for data.
     pub fn failed(&self) -> bool {
         self.stream.is_some() && self.errors.load(Ordering::Relaxed) >= STREAM_DEAD_ERRORS
+    }
+
+    /// How long what leaves the ring takes to be heard; only known on Android,
+    /// zero elsewhere.
+    pub fn latency(&self) -> Duration {
+        Duration::from_millis(self.latency.load(Ordering::Relaxed) as u64)
     }
 
     pub fn set_low_water(&self, samples: usize) {

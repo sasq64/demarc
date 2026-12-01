@@ -469,3 +469,27 @@ fn letter_keys_and_modifiers_map_to_android_values() {
     assert_eq!(full_meta(meta_bit(KeyCode::ShiftRight)), 0x81);
     assert_eq!(full_meta(0), 0);
 }
+
+#[test]
+fn video_delay_follows_the_output_latency() {
+    let delay = |latency| delay_frames(Duration::from_millis(20), latency);
+    assert_eq!(delay(Duration::ZERO), 12);
+    assert_eq!(delay(SPEAKER_LATENCY), 12);
+    assert_eq!(delay(SPEAKER_LATENCY + Duration::from_millis(200)), 22);
+    assert_eq!(delay(Duration::from_secs(9)), 62);
+}
+
+#[test]
+fn only_a_lasting_change_of_the_queue_settles() {
+    let mut avg = 4.0;
+    let mut waiting = settle(4, &mut avg, 0);
+    assert_eq!(waiting, 4, "one late frame");
+    for _ in 0..500 {
+        waiting = settle(waiting, &mut avg, 2);
+    }
+    assert_eq!(waiting, 2);
+    for _ in 0..500 {
+        waiting = settle(waiting, &mut avg, 4);
+    }
+    assert_eq!(waiting, 4);
+}

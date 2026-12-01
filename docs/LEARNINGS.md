@@ -2115,3 +2115,40 @@
 
 - `cargo fmt -p <crate>` also reformats files that were not rustfmt-clean in
   HEAD. Edit by hand or check `git diff` after, so unrelated files stay out.
+
+- Letters acting as arrows, Escape or Tab in minimarc on the Titan was the
+  Plektra keyboard app remapping them, not a stuck modifier of ours. Such keys
+  arrive with device id -1, ordinary ones with 0; compare with the scan codes
+  `A85ShortcutFunction` logs. In that state it also swallows every key release,
+  so anything tracking held keys sticks until the focus changes.
+
+- For a headless picker run: a positional `.txt` is a file, not a db (the lists
+  come up empty), so pass `--db demodb/demozoo.txt.gz`. Remote-control keys are
+  Bevy `KeyCode` names (`Key.Enter`, `Key.ArrowDown`); an unknown one is nil and
+  the script stops silently, leaving demarc running until a timeout.
+
+- minimarc's ProTracker lag: blaming the frame-counted `VIDEO_DELAY` (40 ms)
+  without asking how big the lag was cost a round trip. Logging a beep module's
+  onsets at the core, the ring push, the audio callback and the upload showed
+  the frontend is right (picture +232 ms, callback +90-170 ms). What nothing
+  accounts for is the output: over A2DP `dumpsys media.audio_flinger` gave the
+  track 410-450 ms, for demos as well (270 on the speaker, where sync was right). Check that
+  column, and whether a headset is connected, first. Metropolice is out of
+  sync in minimarc even on the speaker (not on YouTube, so maybe amiberry;
+  not looked into), so it is no reference for the delay.
+  cpal's playback timestamp is useless on AAudio, and so is the hidden
+  `AudioManager.getOutputLatency`: it gave 128 with and without a headset, and
+  shipping it untested on one cost a round trip. `aaudio.rs` opens the stream
+  itself for `AAudioStream_getTimestamp` (205-248 ms on the Titan's speaker).
+
+- Metropolice was late in minimarc beyond the output latency: amiberry left
+  only 2 frames in the core thread's queue where `pull` took 4 for granted, so
+  the picture was 40 ms early. A pause moved the sound ~100 ms the other way
+  (the ring restarts near its low mark and takes 15-20 s back to the middle),
+  which hid it. Log `queued`, `held` and the ring together.
+
+- Simulating CRT shader banding needs the mask and the clip at 1.0, and a white
+  test picture: a filter that fixed grey made white worse, because the beat
+  came back when the filtered result clipped. Measure in linear light.
+
+- `cat > /dev/null` in a tool call waits on stdin until the timeout.
