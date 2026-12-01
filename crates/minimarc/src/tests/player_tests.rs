@@ -136,6 +136,7 @@ fn show_picture(app: &mut App) {
         width: 1,
         height: 1,
         pixels: vec![0],
+        cycle: None,
     });
 }
 

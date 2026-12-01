@@ -153,7 +153,7 @@ fn image_emu_presents_zx_screen() {
 
     let mut emu = ImageEmu::new(&path).unwrap();
     assert_eq!(emu.get_frame_size(), (256, 192));
-    assert_eq!(emu.ranges.len(), 1, "expected one FLASH range");
+    assert_eq!(emu.cycle.as_ref().unwrap().ranges.len(), 1, "expected one FLASH range");
     // The two halves of a flash are well inside a second of each other, and
     // the first four pixels of a byte are ink where the next four are paper.
     emu.render(0.0);
@@ -185,7 +185,7 @@ fn zx_screen_sizes_do_not_capture_other_formats() {
             (48, 48),
             "{ext} decoded as something else"
         );
-        assert!(emu.palette.is_empty(), "{ext} took the indexed path");
+        assert!(emu.cycle.is_none(), "{ext} took the indexed path");
         let _ = std::fs::remove_file(&path);
     }
 }
@@ -269,7 +269,7 @@ fn tga_is_not_mistaken_for_a_degas_screen() {
 
     let emu = ImageEmu::new(&path).unwrap();
     assert_eq!(emu.get_frame_size(), (200, 100));
-    assert!(emu.palette.is_empty(), "TGA took the indexed path");
+    assert!(emu.cycle.is_none(), "TGA took the indexed path");
     emu.with_frame(&mut |_, _, frame| {
         let expected: Vec<u32> = src.pixels().map(|px| u32::from_ne_bytes(px.0)).collect();
         assert_eq!(frame, expected, "TGA pixels did not survive decoding");
@@ -304,7 +304,7 @@ fn color_cycling_changes_the_frame() {
     let mut emu = ImageEmu::new(&root("testdata/test.iff")).unwrap();
     // test.iff carries active CRNG chunks, so there is something to cycle.
     assert!(
-        !emu.ranges.is_empty(),
+        !emu.cycle.as_ref().unwrap().ranges.is_empty(),
         "expected active colour-cycling ranges"
     );
 

@@ -1317,6 +1317,8 @@ impl App {
             }
             self.platform = platform;
             self.picture = Some(picture);
+            self.ui.paused = true;
+            self.frame_time = Duration::from_secs_f64(1.0 / ilbm::CYCLE_FPS);
             self.work = Some(work);
             self.reveal = std::mem::take(&mut self.picked);
             self.ui.info(&info);
@@ -2002,9 +2004,9 @@ impl App {
             self.tap_at = None;
             self.toggle_pause();
         }
-        if let (Some(p), Some(gfx)) = (&self.picture, self.gfx.as_mut())
+        if let (Some(p), Some(gfx)) = (self.picture.as_mut(), self.gfx.as_mut())
             && visible
-            && !gfx.has_frame
+            && ((!self.ui.paused && p.advance()) || !gfx.has_frame)
         {
             gfx.picture = true;
             gfx.aspect = p.width as f32 / p.height as f32;

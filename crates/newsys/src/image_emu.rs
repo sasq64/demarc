@@ -27,18 +27,10 @@ use anyhow::{Result, bail};
 
 use crate::backend::{Backend, MediaKind, VideoFrame};
 use crate::degas;
-use crate::ilbm::{self, CycleRange};
+use crate::ilbm::{self, CYCLE_FPS, ColorCycle};
 use crate::tiff_pal;
 use crate::utils::get_ext;
 use crate::zx_scr;
-
-/// The CRNG `rate` value that corresponds to 60 cycle steps per second.
-const CRNG_RATE_60HZ: f64 = 16384.0;
-
-/// Frames per second the frontend is expected to call [`run`](RetroEmu::run)
-/// at. The colour-cycling animation advances one frame per call, so this is
-/// both the reported [`fps`](RetroEmu::fps) and the time base for cycling.
-const FRAME_RATE: f64 = 60.0;
 
 /// Largest colour count [`load_image`] reports in place of a bit depth; past
 /// this a truecolour image is described by its depth as before.
@@ -113,16 +105,8 @@ pub struct ImageEmu {
     height: usize,
     /// Current RGBA8 frame (alpha opaque), updated by `run` while cycling.
     frame: Arc<Vec<u32>>,
-    /// Base palette (RGB); empty when there is nothing to cycle.
-    palette: Vec<[u8; 3]>,
-    /// One palette index per pixel; empty when there is nothing to cycle.
-    indices: Vec<u8>,
-    /// Active, in-bounds cycling ranges. Empty means the frame is static.
-    ranges: Vec<CycleRange>,
-    /// Number of `run` calls so far; the cycling clock, one step per frame.
-    frames: u64,
-    /// Per-range step offset last rendered, used to skip redundant redraws.
-    last_offsets: Vec<i64>,
+    /// `None` for an image that is not paletted.
+    cycle: Option<ColorCycle>,
     /// What the file turned out to be, as shown by [`Backend::get_info`].
     info: String,
 }
@@ -181,35 +165,16 @@ impl ImageEmu {
             Ok((img, info)) => {
                 let width = img.width as usize;
                 let height = img.height as usize;
-                // Keep only ranges that actually animate and stay within the
-                // palette; anything else is left untouched (a fixed colour).
-                // With cycling disabled the list is empty and the frame stays
-                // static.
-                let ranges: Vec<CycleRange> = img
-                    .ranges
-                    .into_iter()
-                    .filter(|r| {
-                        r.active
-                            && r.rate > 0
-                            && r.high > r.low
-                            && (r.high as usize) < img.palette.len()
-                    })
-                    .collect();
                 let mut emu = Self {
                     width,
                     height,
                     frame: Arc::new(vec![0u32; width * height]),
-                    palette: img.palette,
-                    indices: img.indices,
-                    ranges,
-                    frames: 0,
-                    last_offsets: Vec::new(),
+                    cycle: Some(ColorCycle::new(img)),
                     info,
                 };
                 // Render the initial (unrotated) frame so the first presented
                 // frame is correct even before any time has elapsed.
                 emu.render(0.0);
-                emu.last_offsets = emu.cycle_offsets(0.0);
                 Ok(emu)
             }
             Err(_) => {
@@ -230,51 +195,18 @@ impl ImageEmu {
                             .map(|px| u32::from_ne_bytes([px[0], px[1], px[2], px[3]]))
                             .collect(),
                     ),
-                    palette: Vec::new(),
-                    indices: Vec::new(),
-                    ranges: Vec::new(),
-                    frames: 0,
-                    last_offsets: Vec::new(),
+                    cycle: None,
                     info,
                 })
             }
         }
     }
 
-    /// Cycle step offset for each range at `elapsed` seconds, reduced modulo the
-    /// range length (so equal vectors mean an identical-looking frame).
-    fn cycle_offsets(&self, elapsed: f64) -> Vec<i64> {
-        self.ranges
-            .iter()
-            .map(|r| {
-                let n = (r.high - r.low) as i64 + 1;
-                let steps_per_sec = r.rate as f64 * 60.0 / CRNG_RATE_60HZ;
-                ((elapsed * steps_per_sec).floor() as i64).rem_euclid(n)
-            })
-            .collect()
-    }
-
-    /// Rebuild `frame` from the base palette rotated by the cycle offsets at
-    /// `elapsed` seconds.
+    /// Rebuild `frame` as it is at `elapsed` seconds.
     fn render(&mut self, elapsed: f64) {
-        let mut palette = self.palette.clone();
-        for r in &self.ranges {
-            let n = (r.high - r.low) as i64 + 1;
-            let steps_per_sec = r.rate as f64 * 60.0 / CRNG_RATE_60HZ;
-            let offset = (elapsed * steps_per_sec).floor() as i64;
-            // Reverse just flips which way the colours travel through the range.
-            let shift = if r.reverse { -offset } else { offset };
-            for rel in 0..n {
-                let src = (rel - shift).rem_euclid(n) as usize;
-                palette[r.low as usize + rel as usize] = self.palette[r.low as usize + src];
-            }
-        }
-        let frame = Arc::make_mut(&mut self.frame);
-        for (i, &idx) in self.indices.iter().enumerate() {
-            let c = palette.get(idx as usize).copied().unwrap_or([0, 0, 0]);
-            // Packed so the pixel's bytes land in `[r, g, b, a]` memory order,
-            // matching what the frontend uploads (see `backend::frame_bytes`).
-            frame[i] = u32::from_ne_bytes([c[0], c[1], c[2], 255]);
+        if let Some(cycle) = &self.cycle {
+            let frame: &mut Vec<u32> = Arc::make_mut(&mut self.frame);
+            cycle.render(elapsed, frame);
         }
     }
 }
@@ -284,14 +216,8 @@ impl Backend for ImageEmu {
     // leaves the frame untouched; otherwise the frame is only rebuilt when the
     // rotation has actually moved.
     fn run(&mut self) -> bool {
-        // Time is derived from the frame count on the assumption that the
-        // frontend calls `run` at `FRAME_RATE`; no wall clock is consulted.
-        self.frames += 1;
-        let elapsed = self.frames as f64 / FRAME_RATE;
-        let offsets = self.cycle_offsets(elapsed);
-        if offsets != self.last_offsets {
+        if let Some(elapsed) = self.cycle.as_mut().and_then(ColorCycle::advance) {
             self.render(elapsed);
-            self.last_offsets = offsets;
         }
         true
     }
@@ -333,7 +259,7 @@ impl Backend for ImageEmu {
     // A nominal rate keeps the frontend's frame pacing happy; it also sets how
     // often `run` is called, i.e. the colour-cycling refresh rate.
     fn fps(&self) -> f64 {
-        FRAME_RATE
+        CYCLE_FPS
     }
 
     // Everything below is inapplicable to a still image.

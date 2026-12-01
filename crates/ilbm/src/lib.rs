@@ -1086,6 +1086,78 @@ pub fn load_indexed(path: impl AsRef<Path>) -> Result<IndexedImage> {
     load_indexed_from_memory(&fs::read(path.as_ref())?)
 }
 
+/// The CRNG `rate` value that corresponds to 60 cycle steps per second.
+const CRNG_RATE_60HZ: f64 = 16384.0;
+
+/// Frames per second [`ColorCycle::advance`] expects to be called at.
+pub const CYCLE_FPS: f64 = 60.0;
+
+/// Animates the cycling ranges of an [`IndexedImage`].
+pub struct ColorCycle {
+    pub palette: Vec<[u8; 3]>,
+    /// One palette index per pixel.
+    pub indices: Vec<u8>,
+    /// Active, in-bounds cycling ranges. Empty means the image is static.
+    pub ranges: Vec<CycleRange>,
+    /// The cycling clock, in `advance` calls.
+    frames: u64,
+    /// Per-range step offset last rendered, used to skip redundant redraws.
+    last_offsets: Vec<i64>,
+}
+
+impl ColorCycle {
+    pub fn new(img: IndexedImage) -> Self {
+        let colors = img.palette.len();
+        let mut ranges = img.ranges;
+        ranges.retain(|r| r.active && r.rate > 0 && r.high > r.low && (r.high as usize) < colors);
+        Self {
+            palette: img.palette,
+            indices: img.indices,
+            last_offsets: vec![0; ranges.len()],
+            ranges,
+            frames: 0,
+        }
+    }
+
+    /// Step the clock one frame. Returns the time to [`render`](Self::render)
+    /// when the colours have moved.
+    pub fn advance(&mut self) -> Option<f64> {
+        self.frames += 1;
+        let elapsed = self.frames as f64 / CYCLE_FPS;
+        let offsets: Vec<i64> = self.ranges.iter().map(|r| offset(r, elapsed)).collect();
+        (offsets != self.last_offsets).then(|| {
+            self.last_offsets = offsets;
+            elapsed
+        })
+    }
+
+    /// Draw the image into `frame` as RGBA bytes, with the palette rotated to
+    /// where it is at `elapsed` seconds.
+    pub fn render(&self, elapsed: f64, frame: &mut [u32]) {
+        let mut palette = self.palette.clone();
+        for r in &self.ranges {
+            let n = (r.high - r.low) as i64 + 1;
+            let offset = offset(r, elapsed);
+            let shift = if r.reverse { -offset } else { offset };
+            for rel in 0..n {
+                let src = (rel - shift).rem_euclid(n) as usize;
+                palette[r.low as usize + rel as usize] = self.palette[r.low as usize + src];
+            }
+        }
+        for (px, &idx) in frame.iter_mut().zip(&self.indices) {
+            let c = palette.get(idx as usize).copied().unwrap_or([0, 0, 0]);
+            *px = u32::from_ne_bytes([c[0], c[1], c[2], 255]);
+        }
+    }
+}
+
+/// Steps `r` has moved at `elapsed` seconds, modulo its length.
+fn offset(r: &CycleRange, elapsed: f64) -> i64 {
+    let n = (r.high - r.low) as i64 + 1;
+    let steps_per_sec = r.rate as f64 * 60.0 / CRNG_RATE_60HZ;
+    ((elapsed * steps_per_sec).floor() as i64).rem_euclid(n)
+}
+
 #[cfg(test)]
 #[path = "tests/lib_tests.rs"]
 mod tests;

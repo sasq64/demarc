@@ -229,6 +229,17 @@ fn amiga_graphics_are_decoded_into_a_picture() {
 }
 
 #[test]
+fn a_picture_cycles_its_colors() {
+    let mut pic = decode_picture(&root("testdata/test.iff")).unwrap();
+    let before = pic.pixels.clone();
+    assert!((0..60).any(|_| pic.advance()));
+    assert_ne!(pic.pixels, before);
+
+    let mut still = decode_picture(&root("testdata/iffILBM/24.iff")).unwrap();
+    assert!(!(0..60).any(|_| still.advance()));
+}
+
+#[test]
 fn c64_graphics_and_music_stay_with_vice() {
     for category in ["Graphics", "Music"] {
         let file = EmuFile {

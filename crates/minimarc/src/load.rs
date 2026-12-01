@@ -155,6 +155,22 @@ pub struct Picture {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u32>,
+    /// Set when the colors cycle.
+    pub cycle: Option<ilbm::ColorCycle>,
+}
+
+impl Picture {
+    /// Step the color cycling one frame. Whether the pixels changed.
+    pub fn advance(&mut self) -> bool {
+        let Some(cycle) = self.cycle.as_mut() else {
+            return false;
+        };
+        let Some(elapsed) = cycle.advance() else {
+            return false;
+        };
+        cycle.render(elapsed, &mut self.pixels);
+        true
+    }
 }
 
 fn decode_picture(path: &Path) -> Result<Picture> {
@@ -171,10 +187,15 @@ fn decode_picture(path: &Path) -> Result<Picture> {
         .chunks_exact(4)
         .map(|px| u32::from_ne_bytes([px[0], px[1], px[2], 255]))
         .collect();
+    let cycle = ilbm::load_indexed_from_memory(&bytes)
+        .ok()
+        .map(ilbm::ColorCycle::new)
+        .filter(|c| !c.ranges.is_empty());
     Ok(Picture {
         width,
         height,
         pixels,
+        cycle,
     })
 }
 
