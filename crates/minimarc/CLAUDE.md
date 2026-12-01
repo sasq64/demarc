@@ -25,7 +25,7 @@ crates/minimarc/src/web.rs      the release page: JNI call to MiniActivity.openW
 crates/minimarc/src/ui.rs       Ui: picker + HUD + Navigator; draw() returns the picked EmuFile
 crates/minimarc/src/load.rs     Loader threads: db parse (CATEGORIES filter), download + unpack,
                                 overrides.toml; `Platform` picks prepare and core
-crates/minimarc/src/roms.rs     user-supplied ROMs: the drop dirs, the Android picker
+crates/minimarc/src/roms.rs     user-supplied ROMs: the drop dirs, the Android file picker
 crates/minimarc/src/tos.rs      TOS images: recognising, importing, choosing one
 crates/minimarc/src/amiga.rs    Kickstarts out of Amiga Forever Essentials' APK, amiga.zip
 crates/retro-core/src/audio.rs  AudioSink (cpal, resampler, drift control), shared with demarc
@@ -185,7 +185,9 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   No TOS is shipped. The key bar and the mouse are the Amiga's, typing is as in DOS.
 - ROMs the user brings (`roms.rs`): Kickstarts and TOS go in `kickstarts/` and `tos/` of the
   app's external files dir, by hand or with the Import button of the message a pick without
-  them shows (`MissingRoms`, `MiniActivity.pickRoms`), and are told by their contents.
+  them shows (`MissingRoms`, `MiniActivity.pickFiles`), and are told by their contents.
+- The root's last line, Import (Android only), opens the same file picker and copies what is
+  picked to the Local folder (`local/` of the external files dir).
 - ZX Spectrum: an entry whose platform is "ZX Spectrum" runs in the buildbot's fuse
   (`release_io::spectrum`: a tape or a TR-DOS disk). Fuse switches from the 128K to a
   Scorpion for a disk, whose ROMs (`FUSE_ROMS`) go from the APK to `<data>/fuse`. The

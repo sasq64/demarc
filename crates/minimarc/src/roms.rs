@@ -1,5 +1,5 @@
-//! The machine ROMs the user has to bring: where they are dropped, picking
-//! them on Android, and finding them in what was picked.
+//! The files the user brings: where machine ROMs are dropped, picking ROMs and
+//! releases on Android, and finding the ROMs in what was picked.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -53,6 +53,14 @@ impl RomKind {
         };
         import(&self.user_dir(), &self.dest())
     }
+}
+
+/// What the user picks files for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Roms(RomKind),
+    /// Releases for the Local folder.
+    Local,
 }
 
 /// The ROMs a release could not start without.
@@ -114,46 +122,53 @@ pub fn for_each_rom(from: &Path, mut found: impl FnMut(&[u8], &Path) -> Result<(
 }
 
 /// What the user was last asked to pick.
-static PICKING: Mutex<Option<RomKind>> = Mutex::new(None);
-static PICKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PICKING: Mutex<Option<Pick>> = Mutex::new(None);
+/// How many files were copied, once they are.
+static PICKED: Mutex<Option<usize>> = Mutex::new(None);
 
-/// What the user has picked files for since the last call.
-pub fn take_picked() -> Option<RomKind> {
-    let picked = PICKED.swap(false, std::sync::atomic::Ordering::Relaxed);
-    picked.then(|| *PICKING.lock().unwrap()).flatten()
+/// What the user has picked files for since the last call, and how many.
+pub fn take_picked() -> Option<(Pick, usize)> {
+    let count = PICKED.lock().unwrap().take()?;
+    Some(((*PICKING.lock().unwrap())?, count))
 }
 
-/// `MiniActivity.nativeRomsPicked()`, once the picked files are copied.
+/// `MiniActivity.nativeFilesPicked()`, once the picked files are copied.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_demarc_c64_MiniActivity_nativeRomsPicked(
+pub extern "system" fn Java_com_demarc_c64_MiniActivity_nativeFilesPicked(
     _env: *mut std::ffi::c_void,
     _class: *mut std::ffi::c_void,
+    count: i32,
 ) {
-    PICKED.store(true, std::sync::atomic::Ordering::Relaxed);
+    *PICKED.lock().unwrap() = Some(count.max(0) as usize);
 }
 
-/// Let the user pick ROM files or zips to copy into their directory.
+/// Let the user pick files to copy into the directory for `what`.
 #[cfg(target_os = "android")]
-pub fn pick(kind: RomKind) {
+pub fn pick(what: Pick) {
     use jni::JavaVM;
     use jni::objects::JObject;
 
     let Some(app) = crate::web::app() else {
         return;
     };
-    *PICKING.lock().unwrap() = Some(kind);
+    // Zips of ROMs can be well over a ROM's size.
+    let (dir, max_size) = match what {
+        Pick::Roms(kind) => (kind.user_dir(), 16 << 20),
+        Pick::Local => (crate::ui::local_dir(), i64::MAX),
+    };
+    *PICKING.lock().unwrap() = Some(what);
     let result = (|| -> jni::errors::Result<()> {
         // SAFETY: both pointers stay valid for as long as the activity.
         let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast())? };
         let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
         let mut env = vm.attach_current_thread()?;
-        let dest = env.new_string(kind.user_dir().to_string_lossy())?;
+        let dest = env.new_string(dir.to_string_lossy())?;
         let call = env.call_method(
             &activity,
-            "pickRoms",
-            "(Ljava/lang/String;)V",
-            &[(&dest).into()],
+            "pickFiles",
+            "(Ljava/lang/String;J)V",
+            &[(&dest).into(), max_size.into()],
         );
         if call.is_err() {
             let _ = env.exception_clear();
@@ -161,7 +176,7 @@ pub fn pick(kind: RomKind) {
         call.map(|_| ())
     })();
     if let Err(e) = result {
-        tracing::warn!("Can't pick {}: {e}", kind.name());
+        tracing::warn!("Can't pick files for {what:?}: {e}");
     }
 }
 

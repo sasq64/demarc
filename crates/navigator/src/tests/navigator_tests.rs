@@ -168,6 +168,27 @@ fn local_lists_files_only_when_there_are_some() {
 }
 
 #[test]
+fn import_is_last_and_local_updates_while_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut navigator = Navigator::new();
+    navigator.show_import = true;
+    navigator.add_playlist(crate::FAVORITES, &[]);
+    navigator.go_root();
+    assert!(navigator.at_root());
+    assert_eq!(navigator.get_showing(), vec![crate::FAVORITES, crate::IMPORT]);
+
+    std::fs::write(dir.path().join("a.d64"), b"").unwrap();
+    navigator.add_local(dir.path());
+    assert_eq!(navigator.get_showing(), vec![crate::LOCAL, crate::FAVORITES, crate::IMPORT]);
+
+    navigator.goto(crate::LOCAL);
+    assert!(!navigator.at_root());
+    std::fs::write(dir.path().join("b.prg"), b"").unwrap();
+    navigator.add_local(dir.path());
+    assert_eq!(navigator.get_showing(), vec!["a.d64", "b.prg"]);
+}
+
+#[test]
 fn a_single_db_hides_the_root() {
     let dbs: IndexMap<String, &'static [EmuFile]> = [(
         "CSDb".to_string(),

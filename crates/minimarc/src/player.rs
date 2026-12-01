@@ -24,7 +24,7 @@ use retro_core::{dylib_name, find_core};
 
 use crate::load::{Demo, Loaded, Loader, Picture, Platform};
 use crate::media::{self, Media};
-use crate::roms::{MissingRoms, RomKind};
+use crate::roms::{MissingRoms, Pick, RomKind};
 use crate::stars::Stars;
 use crate::ui::{Button, Ui};
 use database::emu_file::EmuFile;
@@ -1312,15 +1312,23 @@ impl App {
 
     /// Act on what the loader threads have finished.
     fn poll_loader(&mut self) {
-        if let Some(kind) = crate::roms::take_picked() {
-            let name = kind.name();
-            match kind.import() {
-                Ok(0) => self
-                    .ui
-                    .message(format!("No new {name} found in the picked files")),
-                Ok(_) => self.ui.message(format!("{name} successfully imported")),
-                Err(e) => self.ui.error(&format!("Could not import {name}: {e:#}")),
+        match crate::roms::take_picked() {
+            Some((Pick::Roms(kind), _)) => {
+                let name = kind.name();
+                match kind.import() {
+                    Ok(0) => self
+                        .ui
+                        .message(format!("No new {name} found in the picked files")),
+                    Ok(_) => self.ui.message(format!("{name} successfully imported")),
+                    Err(e) => self.ui.error(&format!("Could not import {name}: {e:#}")),
+                }
             }
+            Some((Pick::Local, 0)) => self.ui.message("Could not copy the picked files"),
+            Some((Pick::Local, _)) => {
+                self.ui.reload_local();
+                self.ui.message("Successfully imported to Local");
+            }
+            None => {}
         }
         while let Some(loaded) = self.loader.poll() {
             let (demo, result) = match loaded {

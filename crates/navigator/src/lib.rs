@@ -23,6 +23,7 @@ pub type ListSource = Arc<dyn FuzzySource<EmuFile>>;
 pub use database::playlists::FAVORITES;
 
 pub const LOCAL: &str = "Local";
+pub const IMPORT: &str = "Import";
 
 /// A list to put on screen, as [`Navigator::take_show`] hands it out.
 pub struct ShowList {
@@ -42,6 +43,7 @@ const FAVORITES_ICON: ListIcon = ListIcon::Glyph('', 0xff4040);
 const PLAYLIST_ICON: ListIcon = ListIcon::Glyph('󰲹', 0x4080ff);
 const DATABASE_ICON: ListIcon = ListIcon::Glyph('󰆼', 0xa0d8ff);
 const LOCAL_ICON: ListIcon = ListIcon::Glyph('󰉋', 0xe0c060);
+const IMPORT_ICON: ListIcon = ListIcon::Glyph('\u{f02fa}', 0x80e080);
 const AUTHOR_ICON: ListIcon = ListIcon::Glyph('', 0x20a0a0);
 const SYSTEM_ICON: ListIcon = ListIcon::Glyph('󰒔', 0xa02020);
 const NEW_ICON: ListIcon = ListIcon::Glyph('󰎔', 0xe08040);
@@ -261,6 +263,8 @@ pub struct Navigator {
     pub files: IndexMap<String, &'static [EmuFile]>,
     mapping: Vec<(Option<String>, Vec<Seg>, DbCallback)>,
     pub playlists: HashSet<String>,
+    /// The root ends with an [`IMPORT`] row.
+    pub show_import: bool,
     pub current_launch: Option<Launch>,
 }
 
@@ -279,6 +283,7 @@ impl Navigator {
             stack: vec![],
             mapping: Vec::new(),
             playlists: HashSet::new(),
+            show_import: false,
             current_launch: None,
         }
     }
@@ -451,6 +456,10 @@ impl Navigator {
                     };
                     (name.clone(), icon)
                 })
+                .chain(
+                    self.show_import
+                        .then(|| (IMPORT.to_string(), IMPORT_ICON)),
+                )
                 .collect(),
         ))
     }
@@ -621,7 +630,13 @@ impl Navigator {
         self.files.insert(name.to_string(), files);
     }
 
-    /// Add the files in `dir` as the root's [`LOCAL`] folder, if it has any.
+    /// Whether the current list is the root.
+    pub fn at_root(&self) -> bool {
+        self.pos >= 0 && self.current_path().is_empty()
+    }
+
+    /// Add the files in `dir` as the root's [`LOCAL`] folder, if it has any,
+    /// or update it.
     pub fn add_local(&mut self, dir: &Path) {
         let mut paths: Vec<_> = std::fs::read_dir(dir)
             .into_iter()
@@ -646,17 +661,35 @@ impl Navigator {
             })
             .collect::<Vec<_>>()
             .leak();
-        self.add_db(LOCAL, files);
+        match self.files.get_index_of(FAVORITES) {
+            Some(i) if !self.files.contains_key(LOCAL) => {
+                self.files.shift_insert(i, LOCAL.to_string(), files);
+            }
+            _ => self.add_db(LOCAL, files),
+        }
+        self.update_root();
+        self.update_list(LOCAL, files);
     }
 
     /// Add a db whose top level is the list of its entries, or update one.
     pub fn add_playlist(&mut self, name: &str, files: &'static [EmuFile]) {
         let new = self.playlists.insert(name.to_string());
         self.add_db(name, files);
+        if new {
+            self.update_root();
+        }
+        self.update_list(name, files);
+    }
+
+    fn update_root(&mut self) {
         let root_source = self.root_source();
-        if new && let Some(root) = self.stack.first_mut() {
+        if let Some(root) = self.stack.first_mut() {
             root.source = OnceLock::from(root_source);
         }
+    }
+
+    /// Show `files` in the lists open at `name`.
+    fn update_list(&mut self, name: &str, files: &'static [EmuFile]) {
         for list in &mut self.stack {
             if list.id == 0 && list.path == [name] {
                 let source: ListSource = Arc::new(PickerSource::new(files, None, IconMode::All));

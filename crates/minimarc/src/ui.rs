@@ -7,7 +7,7 @@ use crate::roms::RomKind;
 use database::emu_file::{EmuFile, bytes_in_progress};
 use database::playlists::Playlists;
 use indexmap::IndexMap;
-use navigator::{FAVORITES, Navigator, setup_navigator, setup_phone};
+use navigator::{FAVORITES, IMPORT, Navigator, setup_navigator, setup_phone};
 use retro_core::libretro;
 use retro_ui::fuzzy_list::SortOrder;
 use retro_ui::message_box::MessageBox;
@@ -311,6 +311,7 @@ impl Ui {
         let dbs: IndexMap<String, &'static [EmuFile]> = dbs.into_iter().collect();
         setup_phone(&mut self.navigator)?;
         setup_navigator(&dbs, &mut self.navigator, &retro_core::system_dir())?;
+        self.navigator.show_import = cfg!(target_os = "android");
         self.navigator.add_local(&local_dir());
         let favorites = Playlists::load(&playlist_dir());
         self.navigator
@@ -323,6 +324,14 @@ impl Ui {
         self.status("");
         self.open();
         Ok(())
+    }
+
+    /// Show what is in the Local folder now.
+    pub fn reload_local(&mut self) {
+        self.navigator.add_local(&local_dir());
+        if self.has_list() {
+            self.refresh();
+        }
     }
 
     /// Whether the picker is there to be scrolled in.
@@ -742,7 +751,7 @@ impl Ui {
         }
         if self.message.show(ctx) {
             #[cfg(target_os = "android")]
-            crate::roms::pick(self.import_kind);
+            crate::roms::pick(crate::roms::Pick::Roms(self.import_kind));
         }
         let error_dx = match self.error_on_page {
             true => (self.emulator_pos() * ctx.viewport_rect().width()).round(),
@@ -834,6 +843,11 @@ impl Ui {
                 self.soft_keyboard = false;
                 Some(file)
             }
+            None if self.navigator.at_root() && picked.text == IMPORT => {
+                #[cfg(target_os = "android")]
+                crate::roms::pick(crate::roms::Pick::Local);
+                None
+            }
             None => {
                 self.navigator.enter(&[&picked.text]);
                 self.show_changed();
@@ -852,7 +866,7 @@ pub fn set_local_dir(dir: std::path::PathBuf) {
     let _ = LOCAL_DIR.set(dir);
 }
 
-fn local_dir() -> std::path::PathBuf {
+pub fn local_dir() -> std::path::PathBuf {
     LOCAL_DIR
         .get()
         .cloned()

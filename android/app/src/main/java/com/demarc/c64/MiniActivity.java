@@ -25,20 +25,22 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
 
 /** NativeActivity in immersive mode: the theme alone cannot hide the navigation bar. */
 public class MiniActivity extends NativeActivity {
-    private static final int PICK_ROMS = 1;
-    private static final long MAX_PICKED_SIZE = 16 << 20;
+    private static final int PICK_FILES = 1;
 
     private MediaSession session;
-    private String romDir;
+    private String pickDir;
+    private long maxPickedSize;
 
     /** Hands an Android keycode to minimarc's media handling; false if it is not a media key. */
     private static native boolean nativeMediaKey(int keyCode);
 
-    /** Tells minimarc the picked ROMs are copied and can be imported. */
-    private static native void nativeRomsPicked();
+    /** Tells minimarc how many of the picked files were copied. */
+    private static native void nativeFilesPicked(int count);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -142,36 +144,48 @@ public class MiniActivity extends NativeActivity {
         }
     }
 
-    /** Called from native code: let the user pick ROMs, or zips of them, to copy into dest. */
-    public void pickRoms(String dest) {
+    /** Called from native code: let the user pick files of at most maxSize to copy into dest. */
+    public void pickFiles(String dest, long maxSize) {
         runOnUiThread(() -> {
-            romDir = dest;
+            pickDir = dest;
+            maxPickedSize = maxSize;
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("*/*")
-                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), PICK_ROMS);
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), PICK_FILES);
         });
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != PICK_ROMS || resultCode != RESULT_OK || data == null
-                || romDir == null) {
+        if (requestCode != PICK_FILES || resultCode != RESULT_OK || data == null
+                || pickDir == null) {
             return;
         }
+        List<Uri> uris = new ArrayList<>();
         ClipData clip = data.getClipData();
         if (clip != null) {
             for (int i = 0; i < clip.getItemCount(); i++) {
-                copyPicked(clip.getItemAt(i).getUri());
+                uris.add(clip.getItemAt(i).getUri());
             }
         } else if (data.getData() != null) {
-            copyPicked(data.getData());
+            uris.add(data.getData());
         }
-        nativeRomsPicked();
+        File dir = new File(pickDir);
+        long maxSize = maxPickedSize;
+        new Thread(() -> {
+            int count = 0;
+            for (Uri uri : uris) {
+                if (copyPicked(uri, dir, maxSize)) {
+                    count++;
+                }
+            }
+            nativeFilesPicked(count);
+        }).start();
     }
 
-    private void copyPicked(Uri uri) {
+    private boolean copyPicked(Uri uri, File dir, long maxSize) {
         String name = "picked";
         long size = -1;
         try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
@@ -185,21 +199,27 @@ public class MiniActivity extends NativeActivity {
                     size = c.getLong(s);
                 }
             }
+        } catch (Exception e) {
+            Log.w("minimarc", "Can't query " + uri, e);
         }
-        if (size > MAX_PICKED_SIZE) {
-            return;
+        if (size > maxSize) {
+            return false;
         }
-        File dir = new File(romDir);
         dir.mkdirs();
+        // Hidden, so a partial copy is not listed.
+        File part = new File(dir, ".part");
         try (InputStream in = getContentResolver().openInputStream(uri);
-             OutputStream out = new FileOutputStream(new File(dir, name))) {
+             OutputStream out = new FileOutputStream(part)) {
             byte[] buf = new byte[65536];
             for (int r; (r = in.read(buf)) > 0; ) {
                 out.write(buf, 0, r);
             }
         } catch (Exception e) {
             Log.w("minimarc", "Can't copy " + uri, e);
+            part.delete();
+            return false;
         }
+        return part.renameTo(new File(dir, name));
     }
 
     /** Called from native code: show a release's page, styled by the asset `css`. */
