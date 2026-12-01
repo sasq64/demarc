@@ -137,7 +137,7 @@ impl SortOrder {
 
     pub fn icon(self) -> &'static str {
         match self {
-            SortOrder::Default => "󰒺 ",
+            SortOrder::Default => " 󰒺 ",
             SortOrder::Title => "\u{f15d} ",
             SortOrder::Date => "\u{f175}\u{e385} ",
             SortOrder::DateReversed => "\u{f176}\u{e385} ",

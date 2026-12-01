@@ -114,6 +114,7 @@ award_nominee = "#606080"
 # Mixed into the list icons by its alpha: "#ffffffff" makes them white,
 # "#00ff0080" tints them half way to green.
 icon_color = "#00000000"
+hide_list_border = false
 
 # Texts drawn straight over the picture.
 [hud]

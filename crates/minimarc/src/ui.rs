@@ -244,6 +244,9 @@ impl Ui {
     pub fn new() -> Self {
         let ctx = egui::Context::default();
         retro_ui::apply_style(&ctx, FONT.to_vec());
+        let mut theme = retro_ui::Theme::DEFAULT;
+        theme.picker.hide_list_border = true;
+        retro_ui::set_theme(&ctx, theme);
         let mut picker = Picker::default();
         let mut other = Picker::with_id("other");
         for picker in [&mut picker, &mut other] {

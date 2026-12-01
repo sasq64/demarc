@@ -33,6 +33,7 @@ fn list_heights(size: egui::Vec2, items: usize, frames: usize) -> Vec<f32> {
                         ROW_HEIGHT,
                         false,
                         true,
+                        crate::Theme::DEFAULT.panel.fill,
                         |_, _, _| {},
                     );
                     height = out.inner_rect.height();

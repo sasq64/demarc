@@ -179,6 +179,8 @@ pub struct Picker {
     /// Mixed into list icons by its alpha: opaque replaces their colour.
     #[serde(with = "hex")]
     pub icon_color: Color32,
+    /// Draws the list without the panel border and glow.
+    pub hide_list_border: bool,
 }
 
 /// The texts drawn straight over the picture.
@@ -296,6 +298,7 @@ impl Theme {
             award_winner: rgb(0x80, 0x60, 0x10),
             award_nominee: rgb(0x60, 0x60, 0x80),
             icon_color: Color32::TRANSPARENT,
+            hide_list_border: false,
         },
         hud: Hud {
             font: None,

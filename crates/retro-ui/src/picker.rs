@@ -774,6 +774,7 @@ impl<T: 'static> Picker<T> {
                     self.row_height(),
                     self.compact,
                     !phone,
+                    query_field.fill,
                     |ui, rect, &id| {
                         let row = self.rows.entry(id).or_insert_with(|| {
                             let ((text, author), extra) = if phone {
@@ -947,13 +948,19 @@ fn scroll_area<T>(
     row_height: f32,
     fill: bool,
     highlight: bool,
+    fill_color: egui::Color32,
     mut render: impl FnMut(&mut Ui, egui::Rect, &T),
 ) -> ScrollAreaOutput<Option<(usize, bool)>> {
     let view_height = visible_rows(ui.ctx(), extra, row_height, fill) * row_height;
     let id = ui.id();
     let theme = theme(ui.ctx());
-    theme
-        .panel
+    let mut panel = theme.panel.clone();
+    if theme.picker.hide_list_border {
+        panel.border = egui::Stroke::NONE;
+        panel.glow = None;
+    }
+    panel.fill = fill_color;
+    panel
         .show(ui, |ui| {
             // An anchored `Area` hands its content last frame's size as the
             // space available, so a scroll area that only caps its height
