@@ -156,13 +156,17 @@ impl FuzzySource<EmuFile> for PickerSource {
         let p = file.platforms.first().copied().unwrap_or("");
         let c = file.categories.first().copied().unwrap_or("");
         let category = category_list_icon(c);
-        let platform = ListIcon::Glyph(platform_icon(p), platform_color(p));
+        let platform = platform_list_icon(p);
         match self.mode {
             IconMode::Categories | IconMode::Platforms => (Some(category), Some(platform)),
             IconMode::CategoryOnly => (Some(category), None),
             IconMode::All => (None, None),
         }
     }
+}
+
+pub(crate) fn platform_list_icon(platform: &str) -> ListIcon {
+    ListIcon::Glyph(platform_icon(platform), platform_color(platform))
 }
 
 pub(crate) fn category_list_icon(category: &str) -> ListIcon {

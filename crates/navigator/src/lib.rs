@@ -931,13 +931,13 @@ pub fn setup_navigator(
         ))
     })?;
     navigator.register("Platforms", |_path: &[&str], files: &'static [EmuFile]| {
-        Some(AllWordsSource::new(
+        Some(WordsIconSource::new(
             files
                 .iter()
                 .flat_map(|f| f.platforms.iter().copied())
                 .collect::<IndexSet<_>>()
                 .into_iter()
-                .map(String::from)
+                .map(|p| (p.to_string(), picker_sources::platform_list_icon(p)))
                 .collect(),
         ))
     })?;
