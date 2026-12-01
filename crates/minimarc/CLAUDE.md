@@ -195,8 +195,9 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   pictures: a module plays in pt2clone or ft2clone by its type
   (`tracker_core`), a picture (IFF via the `ilbm` crate, else `image`) is
   shown without a core (`App::picture`), where any pinch toggles fit and
-  cover. `android_dbs.py` keeps only music whose
-  download is such a module, and Amiga graphics or bare IFF files.
+  cover. `android_dbs.py` keeps all Tracked
+  Music that is for the Amiga, MS-Dos or no platform, other music only when
+  its download is such a module, and Amiga graphics or bare IFF files.
 - The `[csdb.<id>]` and `[zoo.<id>]` entries of `overrides.toml` (an APK asset on Android, the
   system dir elsewhere) are applied in `load.rs`: download, meta, patches,
   boot file and key events. Other sections are skipped unparsed.

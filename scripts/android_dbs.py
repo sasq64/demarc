@@ -34,7 +34,6 @@ SPECTRUM_PLATFORM = "ZX Spectrum"
 # What an entry keeps of its platforms.
 PLATFORMS = AMIGA_PLATFORMS | ATARI_PLATFORMS | {DOS_PLATFORM, SPECTRUM_PLATFORM, "C64"}
 
-MUSIC_CATEGORIES = {"Music", "Tracked Music"}
 # What pt2-clone and ft2-clone load, as minimarc's `tracker_core` names them.
 MODULE = re.compile(
     r"(?i)(?:.*\.(?:mod|stk|nst|m15|xm|ft|s3m|stm|fst|digi|bem)|(?:mod|stk|xm)\.[^/]+)"
@@ -133,7 +132,10 @@ def demozoo(lines):
             yield line
         elif spectrum and any(c and DOS_CATEGORY.fullmatch(c) for c in cats):
             yield line
-        elif (amiga or not plats) and cats & MUSIC_CATEGORIES:
+        elif (amiga or dos or not plats) and "Tracked Music" in cats:
+            if names:
+                yield line
+        elif (amiga or not plats) and "Music" in cats:
             if names and MODULE.fullmatch(names[0]):
                 yield line
         elif "Graphics" in cats and (amiga or (not plats and any(map(IFF.fullmatch, names)))):
