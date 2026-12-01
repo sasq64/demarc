@@ -161,7 +161,13 @@ fn drag(app: &mut App, from: (f64, f64), to: (f64, f64)) {
     finger(app, 0, TouchPhase::Started, from.0, from.1);
     for i in 1..=10 {
         let at = |a: f64, b: f64| a + (b - a) * i as f64 / 10.0;
-        finger(app, 0, TouchPhase::Moved, at(from.0, to.0), at(from.1, to.1));
+        finger(
+            app,
+            0,
+            TouchPhase::Moved,
+            at(from.0, to.0),
+            at(from.1, to.1),
+        );
     }
     finger(app, 0, TouchPhase::Ended, to.0, to.1);
 }
@@ -330,7 +336,13 @@ fn mouse(app: &mut App, event: WindowEvent) {
 fn mouse_to(app: &mut App, (x, y): (f64, f64)) {
     let device_id = DeviceId::dummy();
     let position = (x, y).into();
-    mouse(app, WindowEvent::CursorMoved { device_id, position });
+    mouse(
+        app,
+        WindowEvent::CursorMoved {
+            device_id,
+            position,
+        },
+    );
 }
 
 fn mouse_button(app: &mut App, state: ElementState) {

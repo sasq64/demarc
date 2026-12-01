@@ -153,9 +153,14 @@ fn a_paused_worker_does_not_free_run_on_a_low_ring() {
 fn a_warping_worker_runs_unheard_with_its_queue_full() {
     let core_path = core("vice_x64sc");
     let game = root("testdata/c64/quantum.prg");
-    let mut emu =
-        RetroCoreThreaded::new(&core_path, &root("system"), Some(&game), HashMap::new(), false)
-            .unwrap();
+    let mut emu = RetroCoreThreaded::new(
+        &core_path,
+        &root("system"),
+        Some(&game),
+        HashMap::new(),
+        false,
+    )
+    .unwrap();
     emu.set_latency(1);
     emu.set_warp(true);
     std::thread::sleep(Duration::from_millis(300));
@@ -361,6 +366,9 @@ fn led_bits_keep_state_bits() {
     let state = std::sync::atomic::AtomicU64::new(crate::backend::STATE_SKIPPING);
     threaded::set_led_bits(&state, (3 << 48) | (0b101 << 32));
     let s = state.load(std::sync::atomic::Ordering::Relaxed);
-    assert_eq!(s & crate::backend::STATE_SKIPPING, crate::backend::STATE_SKIPPING);
+    assert_eq!(
+        s & crate::backend::STATE_SKIPPING,
+        crate::backend::STATE_SKIPPING
+    );
     assert_eq!(crate::backend::leds(s), (3, 0b101));
 }

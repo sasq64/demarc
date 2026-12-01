@@ -1,5 +1,11 @@
 # Learnings
 
+- `cargo fmt -p <crate>` reformats the whole crate, and the tree is not
+  fmt-clean: it touched six unrelated files. Format only what you wrote.
+
+- Two demarcs at once fetching the same release share a cache file, and one
+  reads it half written ("Could not find EOCD"). Compare settings in turn.
+
 - A new egui `Area` draws its first pass invisible and only asks for a repaint,
   not a discard, so a list scrolling in was blank for a frame. `Picker::show`
   asks for the discard itself in phone mode.
@@ -2106,3 +2112,6 @@
   falls back to the bare letter: no Alt or Shift text. `logcat` says so
   (`Failed to look up KeyCharacterMap for device 0`). `adb shell input` goes
   through the virtual keyboard and shows none of this.
+
+- `cargo fmt -p <crate>` also reformats files that were not rustfmt-clean in
+  HEAD. Edit by hand or check `git diff` after, so unrelated files stay out.

@@ -305,7 +305,13 @@ fn default_lines() -> u32 {
 impl Bridge {
     #[tool(
         description = "Cold start the Android dev build (se.minnberg.demarc.dev) on the connected device, stopping it first if it runs. Returns its pid and start time. Plays sound on the device.",
-        annotations(title = "Launch on Android", read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+        annotations(
+            title = "Launch on Android",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn android_launch(&self) -> ToolResult {
         text_result(
@@ -318,7 +324,13 @@ impl Bridge {
 
     #[tool(
         description = "Stop the Android dev build. Does not touch its data.",
-        annotations(title = "Stop on Android", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+        annotations(
+            title = "Stop on Android",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn android_stop(&self) -> ToolResult {
         let result = shell(&format!("am force-stop {PACKAGE}")).await;
@@ -327,7 +339,11 @@ impl Bridge {
 
     #[tool(
         description = "Measure the memory of the Android dev build: PSS by kind (dumpsys meminfo), RSS and its peak, native heap in use, threads and open files, all in kB, as JSON. `detail` adds a breakdown by mapping.",
-        annotations(title = "Android memory", read_only_hint = true, open_world_hint = false)
+        annotations(
+            title = "Android memory",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn android_memory(
         &self,
@@ -339,7 +355,13 @@ impl Bridge {
 
     #[tool(
         description = "Cold start the Android dev build under heapprofd and save a Perfetto trace with the call stacks of the native allocations still live after `seconds`. Other android_* calls can be made meanwhile, to bring the app into the state to profile. Returns the trace's path.",
-        annotations(title = "Android heap profile", read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+        annotations(
+            title = "Android heap profile",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn android_heap_profile(
         &self,
@@ -354,7 +376,11 @@ impl Bridge {
 
     #[tool(
         description = "Take a screenshot of the Android device and return it as a PNG image.",
-        annotations(title = "Android screenshot", read_only_hint = true, open_world_hint = false)
+        annotations(
+            title = "Android screenshot",
+            read_only_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn android_screenshot(&self) -> ToolResult {
         // The screen may be showing something of the user's.
@@ -376,7 +402,13 @@ impl Bridge {
 
     #[tool(
         description = "Press a key in the Android dev build. Fails if another app is in front.",
-        annotations(title = "Android key", read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+        annotations(
+            title = "Android key",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn android_key(
         &self,
@@ -390,7 +422,13 @@ impl Bridge {
 
     #[tool(
         description = "Tap the screen at a screenshot position in the Android dev build. Fails if another app is in front.",
-        annotations(title = "Android tap", read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+        annotations(
+            title = "Android tap",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn android_tap(
         &self,
@@ -401,7 +439,13 @@ impl Bridge {
 
     #[tool(
         description = "Type text in the Android dev build. Fails if another app is in front.",
-        annotations(title = "Android text", read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+        annotations(
+            title = "Android text",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn android_text(
         &self,

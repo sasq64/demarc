@@ -425,7 +425,6 @@ fn spawn_toast(
     mut reader: MessageReader<SetHudText>,
 ) {
     for msg in reader.read() {
-        info!("MSG: {}", msg.text);
         state.hud.set_text(
             msg.location,
             &msg.text,

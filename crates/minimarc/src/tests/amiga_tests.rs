@@ -98,7 +98,11 @@ fn roms_are_imported_out_of_a_zip() {
     let dest = tempfile::tempdir().unwrap();
     let mut zip = zip::ZipWriter::new(std::fs::File::create(from.path().join("roms.zip")).unwrap());
     let opts = zip::write::SimpleFileOptions::default();
-    for (name, data) in [("a.rom", b"alt a"), ("b.rom", b"rom b"), ("c.rom", b"junk!")] {
+    for (name, data) in [
+        ("a.rom", b"alt a"),
+        ("b.rom", b"rom b"),
+        ("c.rom", b"junk!"),
+    ] {
         zip.start_file(name, opts).unwrap();
         zip.write_all(data).unwrap();
     }

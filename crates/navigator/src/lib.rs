@@ -456,10 +456,7 @@ impl Navigator {
                     };
                     (name.clone(), icon)
                 })
-                .chain(
-                    self.show_import
-                        .then(|| (IMPORT.to_string(), IMPORT_ICON)),
-                )
+                .chain(self.show_import.then(|| (IMPORT.to_string(), IMPORT_ICON)))
                 .collect(),
         ))
     }

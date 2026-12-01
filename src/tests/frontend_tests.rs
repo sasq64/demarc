@@ -513,7 +513,10 @@ fn a_silent_core_is_shown_without_delay() {
     run(&mut world);
     core.lock().frame = solid_frame(4, 2, 2);
     run(&mut world);
-    assert_eq!(texture(&world, entity), crate::backend::frame_bytes(&[2; 8]));
+    assert_eq!(
+        texture(&world, entity),
+        crate::backend::frame_bytes(&[2; 8])
+    );
 }
 
 /// Shows colour `n`, then `n + 1`, which has to reach the texture exactly

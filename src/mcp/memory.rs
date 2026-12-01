@@ -165,7 +165,13 @@ impl Bridge {
 
     #[tool(
         description = "Save a profile of the live heap of a demarc launched with `heap_profile`, with call stacks, for `jeprof --text target/release-fast/demarc <path>`. Counts bytes requested.",
-        annotations(title = "Heap profile", read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+        annotations(
+            title = "Heap profile",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn heap_profile(
         &self,

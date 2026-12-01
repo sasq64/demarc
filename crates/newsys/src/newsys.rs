@@ -14,8 +14,8 @@ use crate::{SysOpts, cache, fetch, libloader};
 use crate::utils::get_ext;
 
 use amiga::AmigaSystem;
-use ascii::AsciiSystem;
 use amstrad::AmstradSystem;
+use ascii::AsciiSystem;
 use atari_2600::Atari2600System;
 use atari_st::AtariStSystem;
 use atari_xl::AtariXlSystem;

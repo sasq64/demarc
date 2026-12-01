@@ -32,6 +32,8 @@ cargo build --profile release-fast
 
 ## Testing changes
 
+Run tests before changes so you know which failures already existed.
+
 `cargo nextest run --workspace` runs everything but the slow frameconv and
 `crinkler::` tests in a few seconds; `-P full` adds them.
 

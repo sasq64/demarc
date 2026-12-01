@@ -277,7 +277,9 @@ impl Bridge {
             }
         }
         running.child.kill().await.map_err(|e| e.to_string())?;
-        Ok(format!("demarc was busy or hung and was killed.\nLog: {log}"))
+        Ok(format!(
+            "demarc was busy or hung and was killed.\nLog: {log}"
+        ))
     }
 
     async fn start(&self, params: LaunchParams) -> Result<String, String> {
@@ -381,7 +383,13 @@ impl Bridge {
 impl Bridge {
     #[tool(
         description = "Start demarc, replacing one that is already running. Always runs the binary as it is on disk now, so call this again after rebuilding. Returns once it renders frames, which is before the demo has loaded: follow with wait_frames and screenshot.",
-        annotations(title = "Launch demarc", read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+        annotations(
+            title = "Launch demarc",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn launch(&self, Parameters(params): Parameters<LaunchParams>) -> ToolResult {
         text_result(self.start(params).await)
@@ -389,7 +397,13 @@ impl Bridge {
 
     #[tool(
         description = "Quit demarc, killing it if it does not respond, and report its exit status and log file.",
-        annotations(title = "Stop demarc", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+        annotations(
+            title = "Stop demarc",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn stop(&self) -> ToolResult {
         text_result(self.stop_running().await)
@@ -397,7 +411,13 @@ impl Bridge {
 
     #[tool(
         description = "Press a key and keep it down until key_up. Use press_key for an ordinary key press.",
-        annotations(title = "Key down", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+        annotations(
+            title = "Key down",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn key_down(&self, Parameters(KeyParams { key }): Parameters<KeyParams>) -> ToolResult {
         let text = format!("{key} is down");
@@ -406,7 +426,13 @@ impl Bridge {
 
     #[tool(
         description = "Release a key held with key_down.",
-        annotations(title = "Key up", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+        annotations(
+            title = "Key up",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn key_up(&self, Parameters(KeyParams { key }): Parameters<KeyParams>) -> ToolResult {
         let text = format!("{key} is up");
@@ -415,7 +441,13 @@ impl Bridge {
 
     #[tool(
         description = "Press a key, hold it for a number of frames and release it. Returns after the release.",
-        annotations(title = "Press key", read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+        annotations(
+            title = "Press key",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn press_key(
         &self,
@@ -431,7 +463,13 @@ impl Bridge {
 
     #[tool(
         description = "Run one of demarc's hotkey commands, such as NextFile, Reset or PauseResume. Takes effect over the next few frames.",
-        annotations(title = "Send command", read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+        annotations(
+            title = "Send command",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn send_cmd(&self, Parameters(CmdParams { cmd }): Parameters<CmdParams>) -> ToolResult {
         let text = format!("Sent {cmd}");
@@ -455,7 +493,13 @@ impl Bridge {
 
     #[tool(
         description = "Take a screenshot of everything demarc shows and return it as a PNG image, optionally also saving it to a file.",
-        annotations(title = "Screenshot", read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+        annotations(
+            title = "Screenshot",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn screenshot(
         &self,
@@ -477,7 +521,13 @@ impl Bridge {
 
     #[tool(
         description = "Load a demo by its id in the database demarc was launched with. Returns before it has loaded: follow with wait_frames.",
-        annotations(title = "Load demo", read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+        annotations(
+            title = "Load demo",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn load_demo(
         &self,

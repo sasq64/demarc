@@ -175,11 +175,17 @@ fn import_is_last_and_local_updates_while_open() {
     navigator.add_playlist(crate::FAVORITES, &[]);
     navigator.go_root();
     assert!(navigator.at_root());
-    assert_eq!(navigator.get_showing(), vec![crate::FAVORITES, crate::IMPORT]);
+    assert_eq!(
+        navigator.get_showing(),
+        vec![crate::FAVORITES, crate::IMPORT]
+    );
 
     std::fs::write(dir.path().join("a.d64"), b"").unwrap();
     navigator.add_local(dir.path());
-    assert_eq!(navigator.get_showing(), vec![crate::LOCAL, crate::FAVORITES, crate::IMPORT]);
+    assert_eq!(
+        navigator.get_showing(),
+        vec![crate::LOCAL, crate::FAVORITES, crate::IMPORT]
+    );
 
     navigator.goto(crate::LOCAL);
     assert!(!navigator.at_root());

@@ -153,7 +153,11 @@ fn image_emu_presents_zx_screen() {
 
     let mut emu = ImageEmu::new(&path).unwrap();
     assert_eq!(emu.get_frame_size(), (256, 192));
-    assert_eq!(emu.cycle.as_ref().unwrap().ranges.len(), 1, "expected one FLASH range");
+    assert_eq!(
+        emu.cycle.as_ref().unwrap().ranges.len(),
+        1,
+        "expected one FLASH range"
+    );
     // The two halves of a flash are well inside a second of each other, and
     // the first four pixels of a byte are ink where the next four are paper.
     emu.render(0.0);

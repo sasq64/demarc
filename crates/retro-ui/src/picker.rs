@@ -792,8 +792,7 @@ impl<T: 'static> Picker<T> {
                                 ),
                             );
                             let mut sub = egui::text::LayoutJob::default();
-                            for (text, color) in
-                                [(author, theme.picker.info), (extra, EXTRA_COLOR)]
+                            for (text, color) in [(author, theme.picker.info), (extra, EXTRA_COLOR)]
                             {
                                 if !text.is_empty() {
                                     let gap = if sub.is_empty() { 0.0 } else { EXTRA_GAP };

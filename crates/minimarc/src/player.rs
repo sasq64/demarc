@@ -824,7 +824,12 @@ impl Gfx {
                 .forget_lifetime();
             let weight = |w: f32| {
                 let w = w as f64;
-                wgpu::Color { r: w, g: w, b: w, a: w }
+                wgpu::Color {
+                    r: w,
+                    g: w,
+                    b: w,
+                    a: w,
+                }
             };
             if ui.stars > 0.0 {
                 pass.set_blend_constant(weight(ui.stars));
@@ -1611,7 +1616,11 @@ impl App {
             if gap > start * PINCH || gap * PINCH < start {
                 self.pinch = None;
                 if let Some(gfx) = self.gfx.as_mut() {
-                    gfx.zoomed = if gfx.picture { !gfx.zoomed } else { gap > start };
+                    gfx.zoomed = if gfx.picture {
+                        !gfx.zoomed
+                    } else {
+                        gap > start
+                    };
                 }
             }
         }

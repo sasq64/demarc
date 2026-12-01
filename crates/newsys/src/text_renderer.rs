@@ -151,9 +151,13 @@ pub fn parse_ansi(bytes: &[u8]) -> Option<(Lines, Lines)> {
                     continue;
                 }
                 for param in bytes[start..end].split(|&b| b == b';') {
-                    let n = std::str::from_utf8(param)
-                        .ok()
-                        .and_then(|s| if s.is_empty() { Some(0) } else { s.parse().ok() });
+                    let n = std::str::from_utf8(param).ok().and_then(|s| {
+                        if s.is_empty() {
+                            Some(0)
+                        } else {
+                            s.parse().ok()
+                        }
+                    });
                     match n {
                         Some(0) => (fg, bg, bold, blink) = (7, 0, false, false),
                         Some(1) => bold = true,

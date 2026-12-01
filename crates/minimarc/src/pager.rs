@@ -129,7 +129,8 @@ impl Pager {
 
     /// Whether letting go now plays the next demo.
     pub fn armed(&self) -> bool {
-        matches!(self.motion, Motion::Drag(_)) && self.pos >= 1.0 + self.next_width * (1.0 - NEXT_SLACK)
+        matches!(self.motion, Motion::Drag(_))
+            && self.pos >= 1.0 + self.next_width * (1.0 - NEXT_SLACK)
     }
 
     /// Whether letting go now quits.
@@ -155,7 +156,11 @@ impl Pager {
         } else {
             self.pos >= 0.5
         };
-        let page = if forward { Page::Emulator } else { Page::Picker };
+        let page = if forward {
+            Page::Emulator
+        } else {
+            Page::Picker
+        };
         self.go(page, now);
     }
 

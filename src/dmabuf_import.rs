@@ -5,12 +5,12 @@
 use std::os::fd::{AsRawFd, BorrowedFd, IntoRawFd};
 use std::sync::Arc;
 
+use ::newsys::gpu::{Submitter, TexturePool, u32_bytes};
 use ash::vk;
 use bevy::prelude::*;
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use retro_core::backend::GpuFrame;
 use retro_core::frame_import::{DmabufSet, FrameImporter, set_frame_importer};
-use ::newsys::gpu::{Submitter, TexturePool, u32_bytes};
 use wgpu::hal::api::Vulkan;
 
 const SHADER: &str = r#"
