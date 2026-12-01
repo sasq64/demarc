@@ -22,6 +22,8 @@ fn vertex(@builtin(vertex_index) index: u32) -> VertexOutput {
 @group(0) @binding(1) var texture_sampler: sampler;
 
 const HARD_SCAN: f32 = -8.0;
+// Mean of the scanline profile over a line.
+const SCAN_MEAN: f32 = 0.576;
 const HARD_PIX: f32 = -3.0;
 const MASK_DARK: f32 = 0.5;
 const MASK_LIGHT: f32 = 1.5;
@@ -30,6 +32,11 @@ const MASK_LIGHT: f32 = 1.5;
 fn gaus(pos: f32, scale: f32) -> f32 {
     let a = abs(pos);
     return exp2(scale * a * sqrt(a));
+}
+
+fn scan(pos: vec4<f32>) -> vec4<f32> {
+    let a = abs(pos);
+    return exp2(HARD_SCAN * a * sqrt(a));
 }
 
 struct Block {
@@ -86,8 +93,21 @@ fn fragment_normal(in: VertexOutput) -> @location(0) vec4<f32> {
     let mid = h5(tap(b, -2.0, 0.0), tap(b, -1.0, 0.0), tap(b, 0.0, 0.0), tap(b, 1.0, 0.0),
         tap(b, 2.0, 0.0), b.d.x, HARD_PIX);
     let bot = h3(tap(b, -1.0, 1.0), tap(b, 0.0, 1.0), tap(b, 1.0, 1.0), b.d.x, HARD_PIX);
-    let color = top * gaus(b.d.y - 1.0, HARD_SCAN) + mid * gaus(b.d.y, HARD_SCAN)
-        + bot * gaus(b.d.y + 1.0, HARD_SCAN);
+    let fw = abs(dpdy(in.uv.y)) * b.size.y;
+    // Four heights within the pixel, or the scanlines beat with the pixel rows.
+    let y = b.d.y + fw * vec4<f32>(-0.375, -0.125, 0.125, 0.375);
+    let wt = scan(y - 1.0);
+    let wm = scan(y);
+    let wb = scan(y + 1.0);
+    // Too few pixels per line for scanlines: an even brightness instead.
+    let even = mix(vec4<f32>(1.0), SCAN_MEAN / (wt + wm + wb), smoothstep(0.4, 0.6, fw));
+    let m = mask(in.position.xy * 1.000001);
+    // Each is clipped on its own: clipping the average brings the beat back.
+    let one = vec3<f32>(1.0);
+    let color = min((top * wt.x + mid * wm.x + bot * wb.x) * even.x * m, one)
+        + min((top * wt.y + mid * wm.y + bot * wb.y) * even.y * m, one)
+        + min((top * wt.z + mid * wm.z + bot * wb.z) * even.z * m, one)
+        + min((top * wt.w + mid * wm.w + bot * wb.w) * even.w * m, one);
     // Linear out; the sRGB render target encodes on write.
-    return vec4<f32>(color * mask(in.position.xy * 1.000001), 1.0);
+    return vec4<f32>(color * 0.25, 1.0);
 }
