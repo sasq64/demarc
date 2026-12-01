@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build `minimarc` as an Android cdylib, package it into an APK with the VICE,
-# amiberry, dosbox-pure, hatari, fuse and tracker cores, the csdb database and the fast-load cartridge, install and launch it.
+# amiberry, dosbox-pure, hatari, fuse, atari800 and tracker cores, the csdb database and the fast-load cartridge, install and launch it.
 # See docs/ANDROID.md.
 #
 #   scripts/run-android.sh            dev build: se.minnberg.demarc.dev, debug
@@ -29,7 +29,7 @@ ABI="${ABI:-arm64-v8a}"
 API=26
 PKG=se.minnberg.demarc
 ACTIVITY=com.demarc.c64.MiniActivity
-CORES=(vice_x64sc fuse)
+CORES=(vice_x64sc fuse atari800)
 JNILIBS=android/app/src/main/jniLibs/$ABI
 ASSETS=android/app/src/main/assets
 

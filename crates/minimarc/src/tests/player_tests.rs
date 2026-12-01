@@ -428,3 +428,22 @@ fn a_message_on_the_emulators_page_gets_the_touches() {
     app.ui.message("hello");
     assert!(finger(&mut app, 1, TouchPhase::Started, 10.0, 10.0));
 }
+
+#[test]
+fn an_atari_xl_gets_the_right_hand_modifiers() {
+    let mut app = app_with_picker();
+    app.ui.close();
+    app.platform = Platform::AtariXl;
+    app.key(KeyCode::KeyA, Some('!'), true);
+    app.key(KeyCode::KeyA, None, false);
+    let keys: Vec<_> = app.key_queue.drain(..).map(|k| (k.0, k.1)).collect();
+    assert_eq!(
+        keys,
+        [
+            (libretro::RETROK_RSHIFT, true),
+            (libretro::RETROK_1, true),
+            (libretro::RETROK_1, false),
+            (libretro::RETROK_RSHIFT, false),
+        ]
+    );
+}

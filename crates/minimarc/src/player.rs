@@ -1232,6 +1232,14 @@ impl App {
     }
 
     fn press(&mut self, key: libretro::retro_key, down: bool, mods: u16) {
+        // atari800 only looks at the right hand ones.
+        let key = match key {
+            libretro::RETROK_LSHIFT if self.platform == Platform::AtariXl => {
+                libretro::RETROK_RSHIFT
+            }
+            libretro::RETROK_LCTRL if self.platform == Platform::AtariXl => libretro::RETROK_RCTRL,
+            key => key,
+        };
         self.key_queue.push_back((key, down, mods));
         self.flush_keys();
     }
@@ -1333,10 +1341,15 @@ impl App {
         self.ui.amiga = matches!(platform, Platform::Amiga | Platform::AtariSt);
         self.ui.dos = platform == Platform::Dos;
         self.ui.spectrum = platform == Platform::Spectrum;
+        self.ui.atari_xl = platform == Platform::AtariXl;
         if let Some(gfx) = self.gfx.as_mut() {
             let plain_zoom = matches!(
                 platform,
-                Platform::Amiga | Platform::Dos | Platform::AtariSt | Platform::Spectrum
+                Platform::Amiga
+                    | Platform::Dos
+                    | Platform::AtariSt
+                    | Platform::AtariXl
+                    | Platform::Spectrum
             );
             gfx.zoomed &= gfx.plain_zoom == plain_zoom && !gfx.picture;
             gfx.plain_zoom = plain_zoom;
@@ -1398,7 +1411,7 @@ impl App {
             return Some((libretro::RETROK_LCTRL, None));
         }
         let char_key = match self.platform {
-            Platform::Dos | Platform::AtariSt => release_io::dos::char_key,
+            Platform::Dos | Platform::AtariSt | Platform::AtariXl => release_io::dos::char_key,
             Platform::Spectrum => release_io::spectrum::char_key,
             _ => release_io::c64::char_key,
         };

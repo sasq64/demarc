@@ -6,6 +6,7 @@ pub mod adf;
 pub mod amiga;
 pub mod amiga_config;
 pub mod atari_st;
+pub mod atari_xl;
 pub mod c64;
 pub mod cache;
 pub mod cbmconvert;

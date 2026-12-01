@@ -191,6 +191,10 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   Scorpion for a disk, whose ROMs (`FUSE_ROMS`) go from the APK to `<data>/fuse`. The
   key bar is `ui::SPECTRUM_ROWS`; Ctrl (right shift) is symbol shift, and only letters
   and digits are typed as such (`spectrum::char_key`).
+- Atari 8-bit: an entry whose platform is "Atari XL" runs in the buildbot's atari800
+  (`release_io::atari_xl`) on its built-in AltirraOS; no ROM is shipped. The key bar
+  (`ui::ATARI_XL_ROWS`) has Option, Select and Start (F2-F4). The core only sees the right
+  shift and Ctrl, so `App::press` sends those; typing is as in DOS.
 - Music and Graphics that are not C64 (`Platform::of`) are modules and
   pictures: a module plays in pt2clone or ft2clone by its type
   (`tracker_core`), a picture (IFF via the `ilbm` crate, else `image`) is

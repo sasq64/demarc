@@ -339,6 +339,26 @@ fn a_spectrum_tape_is_prepared_for_fuse() {
 }
 
 #[test]
+fn an_atari_8_bit_program_is_prepared_for_atari800() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("DEMO.XEX"),
+        [0xff, 0xff, 0, 0x20, 1, 0x20, 0],
+    )
+    .unwrap();
+    let mut file = demozoo_file(
+        "id:5\ttitle:Xl\tauthor:A\tplatform:Atari XL\tcategory:Demo\tdownload:https://x.org/a.zip",
+    );
+    file.path = FileSource::Path(dir.path().to_owned());
+    let demo = prepare_with(file, None).unwrap();
+    assert_eq!(demo.platform, Platform::AtariXl);
+    assert_eq!(demo.platform.core(), "atari800");
+    assert!(demo.work.path.ends_with("DEMO.XEX"), "{:?}", demo.work.path);
+    assert_eq!(demo.work.get_meta_or("atari800_ntscpal", ""), "PAL");
+    assert!(demo.info.ends_with("Atari XL Demo"), "{}", demo.info);
+}
+
+#[test]
 fn a_zx_next_release_is_not_a_spectrum_one() {
     let file = EmuFile {
         platforms: vec!["ZX Next"].into(),

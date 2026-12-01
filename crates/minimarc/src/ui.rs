@@ -18,6 +18,9 @@ const FONT: &[u8] = include_bytes!("../../../system/font.ttf");
 /// What a key bar button does.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Button {
+    Option,
+    Select,
+    Start,
     F1,
     F3,
     F5,
@@ -72,6 +75,14 @@ const DOS_ROWS: [&[Button]; 2] = {
     [&[Esc, Tab, F1, F3, Space, Return, InputLock, Csdb], ROWS[1]]
 };
 
+const ATARI_XL_ROWS: [&[Button]; 2] = {
+    use Button::*;
+    [
+        &[Option, Select, Start, Esc, Space, Return, InputLock, Csdb],
+        ROWS[1],
+    ]
+};
+
 const SPECTRUM_ROWS: [&[Button]; 2] = {
     use Button::*;
     [
@@ -95,6 +106,9 @@ impl Button {
     pub fn key(self) -> Option<libretro::retro_key> {
         use libretro::*;
         Some(match self {
+            Button::Option => RETROK_F2,
+            Button::Select => RETROK_F3,
+            Button::Start => RETROK_F4,
             Button::F1 => RETROK_F1,
             Button::F3 => RETROK_F3,
             Button::F5 => RETROK_F5,
@@ -113,6 +127,9 @@ impl Button {
 
     fn label(self, paused: bool, amiga: bool) -> &'static str {
         match self {
+            Button::Option => "Op",
+            Button::Select => "Se",
+            Button::Start => "St",
             Button::F1 => "F1",
             Button::F3 => "F3",
             Button::F5 => "F5",
@@ -188,6 +205,7 @@ pub struct Ui {
     pub amiga: bool,
     pub dos: bool,
     pub spectrum: bool,
+    pub atari_xl: bool,
     /// Shuffle was chosen in the picker; see [`Ui::shuffle`].
     pub shuffle_requested: bool,
     info_text: String,
@@ -255,6 +273,7 @@ impl Ui {
             amiga: false,
             dos: false,
             spectrum: false,
+            atari_xl: false,
             shuffle_requested: false,
             info_text: String::new(),
             info_shown: false,
@@ -605,6 +624,7 @@ impl Ui {
                 _ if self.amiga => AMIGA_ROWS,
                 _ if self.dos => DOS_ROWS,
                 _ if self.spectrum => SPECTRUM_ROWS,
+                _ if self.atari_xl => ATARI_XL_ROWS,
                 _ => ROWS,
             };
             for row in rows {
