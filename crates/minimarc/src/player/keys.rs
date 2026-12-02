@@ -1,0 +1,391 @@
+use super::*;
+
+/// Core frames a key is held at least, see `App::flush_keys`; also what makes
+/// a tap shorter than a frame land.
+pub(super) const MIN_KEY_FRAMES: u64 = 4;
+
+/// winit physical key → libretro keycode, for the keys a C64 has (or that VICE
+/// maps onto one).
+pub(super) fn key_table() -> &'static [(KeyCode, libretro::retro_key)] {
+    use KeyCode::*;
+    use libretro::*;
+    &[
+        (Backspace, RETROK_BACKSPACE),
+        (Tab, RETROK_TAB),
+        (Enter, RETROK_RETURN),
+        (NumpadEnter, RETROK_RETURN),
+        (Escape, RETROK_ESCAPE),
+        (Space, RETROK_SPACE),
+        (Quote, RETROK_QUOTE),
+        (Comma, RETROK_COMMA),
+        (Minus, RETROK_MINUS),
+        (Period, RETROK_PERIOD),
+        (Slash, RETROK_SLASH),
+        (Digit0, RETROK_0),
+        (Digit1, RETROK_1),
+        (Digit2, RETROK_2),
+        (Digit3, RETROK_3),
+        (Digit4, RETROK_4),
+        (Digit5, RETROK_5),
+        (Digit6, RETROK_6),
+        (Digit7, RETROK_7),
+        (Digit8, RETROK_8),
+        (Digit9, RETROK_9),
+        (Semicolon, RETROK_SEMICOLON),
+        (Equal, RETROK_EQUALS),
+        (BracketLeft, RETROK_LEFTBRACKET),
+        (Backslash, RETROK_BACKSLASH),
+        (BracketRight, RETROK_RIGHTBRACKET),
+        (Backquote, RETROK_BACKQUOTE),
+        (KeyA, RETROK_a),
+        (KeyB, RETROK_b),
+        (KeyC, RETROK_c),
+        (KeyD, RETROK_d),
+        (KeyE, RETROK_e),
+        (KeyF, RETROK_f),
+        (KeyG, RETROK_g),
+        (KeyH, RETROK_h),
+        (KeyI, RETROK_i),
+        (KeyJ, RETROK_j),
+        (KeyK, RETROK_k),
+        (KeyL, RETROK_l),
+        (KeyM, RETROK_m),
+        (KeyN, RETROK_n),
+        (KeyO, RETROK_o),
+        (KeyP, RETROK_p),
+        (KeyQ, RETROK_q),
+        (KeyR, RETROK_r),
+        (KeyS, RETROK_s),
+        (KeyT, RETROK_t),
+        (KeyU, RETROK_u),
+        (KeyV, RETROK_v),
+        (KeyW, RETROK_w),
+        (KeyX, RETROK_x),
+        (KeyY, RETROK_y),
+        (KeyZ, RETROK_z),
+        (Delete, RETROK_DELETE),
+        (Insert, RETROK_INSERT),
+        (Home, RETROK_HOME),
+        (End, RETROK_END),
+        (PageUp, RETROK_PAGEUP),
+        (PageDown, RETROK_PAGEDOWN),
+        (ArrowUp, RETROK_UP),
+        (ArrowDown, RETROK_DOWN),
+        (ArrowLeft, RETROK_LEFT),
+        (ArrowRight, RETROK_RIGHT),
+        (F1, RETROK_F1),
+        (F2, RETROK_F2),
+        (F3, RETROK_F3),
+        (F4, RETROK_F4),
+        (F5, RETROK_F5),
+        (F6, RETROK_F6),
+        (F7, RETROK_F7),
+        (F8, RETROK_F8),
+        (F9, RETROK_F9),
+        (F10, RETROK_F10),
+        (F11, RETROK_F11),
+        (F12, RETROK_F12),
+        (ShiftLeft, RETROK_LSHIFT),
+        (ShiftRight, RETROK_RSHIFT),
+        (ControlLeft, RETROK_LCTRL),
+        (ControlRight, RETROK_RCTRL),
+        (AltLeft, RETROK_LALT),
+        (AltRight, RETROK_RALT),
+        (SuperLeft, RETROK_LSUPER),
+        (SuperRight, RETROK_RSUPER),
+        (CapsLock, RETROK_CAPSLOCK),
+    ]
+}
+
+pub(super) fn retro_key(key: KeyCode) -> Option<libretro::retro_key> {
+    let (_, code) = key_table().iter().find(|(k, _)| *k == key)?;
+    Some(*code)
+}
+
+/// A key as `overrides.toml` names it: a `KeyCode` name, or a lone letter or digit.
+pub(crate) fn key_by_name(key: &str) -> Option<libretro::retro_key> {
+    let name = match key {
+        c if c.len() == 1 && c.as_bytes()[0].is_ascii_digit() => format!("Digit{c}"),
+        c if c.len() == 1 && c.as_bytes()[0].is_ascii_alphabetic() => {
+            format!("Key{}", c.to_ascii_uppercase())
+        }
+        name => name.to_string(),
+    };
+    let (_, code) = key_table().iter().find(|(k, _)| format!("{k:?}") == name)?;
+    Some(*code)
+}
+
+/// The character a key types, if it types exactly one.
+pub(super) fn typed_char(key: &Key) -> Option<char> {
+    let Key::Character(s) = key else { return None };
+    let mut chars = s.chars();
+    chars.next().filter(|_| chars.next().is_none())
+}
+
+/// The bit of Android's meta state `code` holds.
+pub(super) fn meta_bit(code: KeyCode) -> i32 {
+    match code {
+        KeyCode::AltLeft => 0x10,
+        KeyCode::AltRight => 0x20,
+        KeyCode::ShiftLeft => 0x40,
+        KeyCode::ShiftRight => 0x80,
+        _ => 0,
+    }
+}
+
+/// `meta` with the bits that say "either side" added.
+pub(super) fn full_meta(meta: i32) -> i32 {
+    let alt = if meta & 0x30 != 0 { 0x02 } else { 0 };
+    let shift = if meta & 0xc0 != 0 { 0x01 } else { 0 };
+    meta | alt | shift
+}
+
+/// The Android keycode of a letter key, going by the letter winit fell back to.
+pub(super) fn letter_keycode(key: &Key) -> Option<i32> {
+    let c = typed_char(key)?;
+    c.is_ascii_lowercase().then(|| 29 + (c as i32 - 'a' as i32))
+}
+
+/// What a built-in keyboard types. It can be device 0 (the Unihertz Titan 2
+/// Elite), which android-activity refuses a key map for.
+#[cfg(target_os = "android")]
+pub(super) fn builtin_char(keycode: i32, meta: i32) -> Option<char> {
+    use jni::JavaVM;
+    use jni::objects::JValue;
+
+    let app = crate::web::app()?;
+    let result = (|| -> jni::errors::Result<i32> {
+        // SAFETY: the pointer stays valid for as long as the activity.
+        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast())? };
+        let mut env = vm.attach_current_thread()?;
+        let call = env.call_static_method(
+            "android/view/KeyCharacterMap",
+            "load",
+            "(I)Landroid/view/KeyCharacterMap;",
+            &[JValue::Int(0)],
+        );
+        if call.is_err() {
+            let _ = env.exception_clear();
+        }
+        let map = call?.l()?;
+        env.call_method(
+            &map,
+            "get",
+            "(II)I",
+            &[JValue::Int(keycode), JValue::Int(meta)],
+        )?
+        .i()
+    })();
+    let c = result.ok().filter(|&c| c > 0)?;
+    char::from_u32(c as u32)
+}
+
+#[cfg(not(target_os = "android"))]
+pub(super) fn builtin_char(_keycode: i32, _meta: i32) -> Option<char> {
+    None
+}
+
+/// The keys a C64 needs that a compact keyboard does not have: Alt picks a
+/// digit, Shift+Alt the function key above it.
+pub(super) fn alt_key(key: KeyCode, shift: bool) -> Option<libretro::retro_key> {
+    use KeyCode::*;
+    use libretro::*;
+    let i = match key {
+        KeyQ => 0,
+        KeyW => 1,
+        KeyE => 2,
+        KeyR => 3,
+        KeyS => 4,
+        KeyD => 5,
+        KeyF => 6,
+        KeyZ => 7,
+        KeyX => 8,
+        KeyC => 9,
+        _ => return None,
+    };
+    let fkeys = [
+        RETROK_ESCAPE,
+        RETROK_F1,
+        RETROK_F2,
+        RETROK_F3,
+        RETROK_F4,
+        RETROK_F5,
+        RETROK_F6,
+        RETROK_F7,
+    ];
+    if shift {
+        fkeys.get(i).copied()
+    } else {
+        Some(RETROK_0 + i as retro_key)
+    }
+}
+
+/// The punctuation the other Alt combos reach, as the C64 key at that place
+/// plus whether shift is part of the symbol. VICE's default keymap is
+/// positional and has no entry for RETROK_DOLLAR and friends, so a shifted
+/// symbol has to arrive as a genuine shifted keypress.
+pub(super) fn alt_symbol(key: KeyCode) -> Option<(libretro::retro_key, bool)> {
+    use KeyCode::*;
+    use libretro::*;
+    Some(match key {
+        KeyP => (RETROK_4, true),          // $
+        KeyJ => (RETROK_3, true),          // #
+        KeyL => (RETROK_2, true),          // "
+        KeyN => (RETROK_COMMA, false),     // ,
+        KeyM => (RETROK_PERIOD, false),    // .
+        KeyO => (RETROK_MINUS, false),     // +
+        KeyI => (RETROK_EQUALS, false),    // -
+        KeyH => (RETROK_SEMICOLON, false), // :
+        KeyK => (RETROK_QUOTE, false),     // ;
+        KeyU => (RETROK_BACKQUOTE, false), // the C64's own left-arrow key
+        _ => return None,
+    })
+}
+
+impl App {
+    pub(super) fn press(&mut self, key: libretro::retro_key, down: bool, mods: u16) {
+        // atari800 only looks at the right hand ones.
+        let key = match key {
+            libretro::RETROK_LSHIFT if self.platform == Platform::AtariXl => {
+                libretro::RETROK_RSHIFT
+            }
+            libretro::RETROK_LCTRL if self.platform == Platform::AtariXl => libretro::RETROK_RCTRL,
+            key => key,
+        };
+        self.key_queue.push_back((key, down, mods));
+        self.flush_keys();
+    }
+
+    pub(super) fn mods(&self) -> u16 {
+        use libretro::*;
+        let mut out = RETROKMOD_NONE;
+        // Alt only selects a key here, and a shift held with it picks a
+        // function key, so neither reaches the core as a modifier.
+        if self.shift && !self.alt {
+            out |= RETROKMOD_SHIFT;
+        }
+        if self.ctrl {
+            out |= RETROKMOD_CTRL;
+        }
+        out as u16
+    }
+
+    pub(super) fn mods_with(&self, shift: Option<bool>) -> u16 {
+        let bit = libretro::RETROKMOD_SHIFT as u16;
+        match shift {
+            Some(true) => self.mods() | bit,
+            Some(false) => self.mods() & !bit,
+            None => self.mods(),
+        }
+    }
+
+    /// The key to send for `code`, typing `text`, and the shift it needs.
+    pub(super) fn key_for(
+        &self,
+        code: KeyCode,
+        text: Option<char>,
+    ) -> Option<(libretro::retro_key, Option<bool>)> {
+        if self.alt {
+            return alt_key(code, self.shift)
+                .map(|key| (key, None))
+                .or_else(|| alt_symbol(code).map(|(key, shifted)| (key, shifted.then_some(true))));
+        }
+        // A C64 has one Ctrl and no right shift.
+        if code == KeyCode::ShiftRight {
+            return Some((libretro::RETROK_LCTRL, None));
+        }
+        let char_key = match self.platform {
+            Platform::Dos | Platform::AtariSt | Platform::AtariXl => release_io::dos::char_key,
+            Platform::Spectrum => release_io::spectrum::char_key,
+            _ => release_io::c64::char_key,
+        };
+        if !self.ctrl
+            && let Some((key, shifted)) = text.and_then(char_key)
+        {
+            return Some((key, Some(shifted)));
+        }
+        retro_key(code).map(|key| (key, None))
+    }
+
+    /// Modifiers are tracked here rather than taken from `ModifiersChanged`,
+    /// which never arrives.
+    pub(super) fn key(&mut self, code: KeyCode, text: Option<char>, down: bool) {
+        // The touchpad is over the keyboard, so typing drags fingers across it
+        // and the lift of such a finger may never arrive. Drop the gesture and
+        // everything it was waiting for rather than leave a cursor key down.
+        self.cancel_touch();
+        match code {
+            KeyCode::AltLeft | KeyCode::AltRight => {
+                self.alt = down;
+                // Alt is a prefix, not a key, so a shift held across it has to
+                // be lifted and put back.
+                if down {
+                    self.send(KeyCode::ShiftLeft, None, false);
+                } else if self.shift {
+                    self.send(KeyCode::ShiftLeft, None, true);
+                }
+                return;
+            }
+            KeyCode::ShiftLeft => self.shift = down,
+            KeyCode::ShiftRight => self.ctrl = down,
+            KeyCode::Backspace if down && self.alt && self.shift => {
+                if let Some(core) = self.core.as_mut() {
+                    core.reset();
+                }
+                return;
+            }
+            _ => {}
+        }
+        self.send(code, text, down);
+    }
+
+    pub(super) fn send(&mut self, code: KeyCode, text: Option<char>, down: bool) {
+        let held = self.shift && !self.alt;
+        if !down {
+            if let Some((key, shift)) = self.pressed.remove(&code) {
+                self.press(key, false, self.mods_with(shift));
+                if shift.is_some_and(|want| want != held) {
+                    self.press(libretro::RETROK_LSHIFT, held, self.mods());
+                }
+            }
+        } else if !self.pressed.contains_key(&code)
+            && let Some((key, shift)) = self.key_for(code, text)
+        {
+            let shift = shift.filter(|&want| want != held);
+            self.pressed.insert(code, (key, shift));
+            let mods = self.mods_with(shift);
+            if let Some(want) = shift {
+                self.press(libretro::RETROK_LSHIFT, want, mods);
+            }
+            self.press(key, true, mods);
+        }
+    }
+
+    /// Hand queued key changes to the core, a frame apart: VICE only sees a
+    /// shift that was down before the key, and the soft keyboard sends shift,
+    /// key and both releases at once. A release also waits until its key has
+    /// been down for `MIN_KEY_FRAMES`, or the C64 never scans it.
+    pub(super) fn flush_keys(&mut self) {
+        let Some(core) = self.core.as_mut() else {
+            return;
+        };
+        let now = self.core_frames;
+        while let Some(&(key, down, mods)) = self.key_queue.front() {
+            // The core may be in the middle of the frame counted.
+            if self.last_key_frame.is_some_and(|at| now < at + 2) {
+                break;
+            }
+            if down {
+                self.keys_down.insert(key, now);
+            } else if let Some(&at) = self.keys_down.get(&key) {
+                if at + MIN_KEY_FRAMES > now {
+                    break;
+                }
+                self.keys_down.remove(&key);
+            }
+            self.key_queue.pop_front();
+            core.press_key(key, down, mods);
+            self.last_key_frame = Some(now);
+        }
+    }
+}

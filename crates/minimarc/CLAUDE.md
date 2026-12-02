@@ -16,8 +16,10 @@ The crate also runs on iOS: `scripts/run-ios.sh` on a Mac, see `docs/iOS.md`.
 ## Where things are
 
 ```
-crates/minimarc/src/player.rs   window, wgpu 30, CRT pass, egui pass, keys, touch,
-                                android_main, asset unpacking
+crates/minimarc/src/player.rs   App: loading, stepping the core, window events
+crates/minimarc/src/player/     gfx.rs (wgpu 30, CRT pass, egui pass), keys.rs, touch.rs
+                                (gestures), timing.rs (A/V delay, perf), startup.rs
+                                (android_main, iOS setup, asset unpacking)
 crates/minimarc/src/crt.wgsl    minimarc's own cut-down lottes: one fragment entry point
 crates/minimarc/src/pager.rs    scroll position between the picker and the emulator
 crates/minimarc/src/stars.rs    star field behind the picker, with stars.wgsl; `Camera::advance` steers it
@@ -97,7 +99,7 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
 - Picker open: all input goes to egui. Closed: keys go to the core.
 - The picker and the emulator are two pages side by side (`pager.rs`): a
   sideways drag scrolls between them and snaps on release
-  (`player::Gesture::Pan`). `Ui::draw` moves the picker's egui layer and
+  (`touch::Gesture::Pan`). `Ui::draw` moves the picker's egui layer and
   `Gfx::frame_rect` the emulator; the stars fade by the scroll position. A picked demo is scrolled to at
   its first frame (`App::reveal`), a skip does not scroll.
   A failed load shows its error there too (`Ui::load_error`), until the next load. A finger belongs to
@@ -125,7 +127,7 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   says which buttons close the bar: C and all of row two.
   With the lock on nothing closes it, and a tap is a left click on an Amiga, Space
   on the C64, else Return (`App::tap`). One touch gesture
-  at a time (`player::Gesture`).
+  at a time (`touch::Gesture`).
 - C opens the release's page in `WebActivity`, a WebView: the db header's
   `release_url` (with `{id}`) and `release_css`, an APK asset from
   `system/web/` injected on load (`web.rs` calls `MiniActivity.openWeb` over
