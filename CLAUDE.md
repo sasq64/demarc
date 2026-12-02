@@ -67,6 +67,8 @@ built for Android (`docs/ANDROID.md`):
 - `minimarc`: the app over those, on winit, wgpu 30 and egui. Its own
   `crates/minimarc/CLAUDE.md` covers the Android work.
 - `ilbm`: the Amiga picture decoder, shared by `newsys` and `minimarc`.
+- `psid64`: a port of `external/psid64`, turning a `.sid` into a C64 `.prg`;
+  not used by demarc yet.
 - `newsys`, `retroarc`, `frameconv`, `rife`, `flash-emu`: desktop only.
 
 Dependencies point one way only. `demarc/src/main.rs` re-exports the moved

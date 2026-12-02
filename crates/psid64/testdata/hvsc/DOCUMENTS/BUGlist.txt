@@ -1,0 +1,7 @@
+### /MUSICIANS/T/Test/ ###
+/MUSICIANS/T/Test/Simple.sid
+BUG: Plays slightly wrong.
+
+/MUSICIANS/T/Test/V1.sid
+BUG: Only a bug.
+

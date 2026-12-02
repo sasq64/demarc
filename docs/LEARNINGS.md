@@ -2152,3 +2152,7 @@
   came back when the filtered result clipped. Measure in linear light.
 
 - `cat > /dev/null` in a tool call waits on stdin until the timeout.
+
+- The C++ `external/psid64` only builds with `-Werror` stripped from the
+  generated Makefiles (newer GCC warns in `stil.cpp`). Its output is the
+  reference that `crates/psid64/testdata/expected.txt` was made from.

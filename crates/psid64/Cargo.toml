@@ -1,0 +1,12 @@
+[package]
+name = "psid64"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license = "GPL-2.0-or-later"
+description = "Port of PSID64: turns a PSID/RSID file into a self-running C64 program"
+
+[dependencies]
+clap = { version = "4.6.1", features = ["derive", "env"] }
+md-5 = "0.10"
+thiserror = "2"

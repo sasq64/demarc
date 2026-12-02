@@ -1,0 +1,61 @@
+#  STIL v84 - test
+
+### /MUSICIANS/T/Test/ ###
+/MUSICIANS/T/Test/
+COMMENT: A directory   comment with
+         a continuation line.
+
+/MUSICIANS/T/Test/Simple.sid
+  TITLE: Simple Thing
+ ARTIST: Someone ä
+COMMENT: Made for	testing.
+
+/MUSICIANS/T/Test/Many_Songs.sid
+(#1)
+  TITLE: First
+(#2)
+  TITLE: Second
+
+/MUSICIANS/T/Test/Big.sid
+COMMENT: Long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+         Long text, long text, long text, long text, long text.
+
