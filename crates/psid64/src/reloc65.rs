@@ -7,30 +7,69 @@ pub type Globals = HashMap<String, i32>;
 
 const HEADER_LEN: usize = 9 * 2 + 8;
 
-struct File<'a> {
+struct Relocator<'a> {
     undef: Vec<String>,
     globals: &'a Globals,
     tdiff: i32,
 }
 
-impl File<'_> {
-    fn reldiff(&self, seg: u8) -> i32 {
-        if seg == 2 { self.tdiff } else { 0 }
+impl Relocator<'_> {
+    /// The value to add to a reference into segment `seg`, or for `seg` 0 to
+    /// the undefined label whose index is at `pos`.
+    fn diff(&self, seg: u8, buf: &[u8], pos: usize) -> Option<i32> {
+        match seg {
+            0 => {
+                let index = usize::from(word(buf, pos));
+                self.globals.get(self.undef.get(index)?).copied()
+            }
+            2 => Some(self.tdiff),
+            _ => Some(0),
+        }
     }
 
-    fn find_global(&self, buf: &[u8], pos: usize) -> i32 {
-        let index = buf[pos] as usize + 256 * buf[pos + 1] as usize;
-        let name = &self.undef[index];
-        if let Some(value) = self.globals.get(name) {
-            return *value;
+    /// Applies the relocation table at `rtab` to the segment at `seg_start`,
+    /// returning the position after the table.
+    fn reloc_seg(&self, buf: &mut [u8], seg_start: usize, mut rtab: usize) -> Option<usize> {
+        let mut adr: isize = -1;
+        while buf[rtab] != 0 {
+            if buf[rtab] == 255 {
+                adr += 254;
+                rtab += 1;
+                continue;
+            }
+            adr += buf[rtab] as isize;
+            rtab += 1;
+            let kind = buf[rtab] & 0xe0;
+            let seg = buf[rtab] & 0x07;
+            rtab += 1;
+            let a = (seg_start as isize + adr) as usize;
+            let diff = self.diff(seg, buf, rtab)?;
+            match kind {
+                0x80 => {
+                    let new = i32::from(word(buf, a)) + diff;
+                    buf[a] = new as u8;
+                    buf[a + 1] = (new >> 8) as u8;
+                }
+                0x40 => {
+                    // As in the original, the low byte is read before the
+                    // label index of an undefined reference.
+                    let new = i32::from(buf[a]) * 256 + i32::from(buf[rtab]) + diff;
+                    buf[a] = (new >> 8) as u8;
+                    rtab += 1;
+                }
+                0x20 => buf[a] = (i32::from(buf[a]) + diff) as u8,
+                _ => return None,
+            }
+            if seg == 0 {
+                rtab += 2;
+            }
         }
-        eprintln!("Warning: undefined label '{name}'");
-        0
+        Some(rtab + 1)
     }
 }
 
 /// Returns the text segment of `obj` relocated to `addr`, or `None` if `obj`
-/// is not a 16-bit o65 object.
+/// is not a 16-bit o65 object or uses a label missing from `globals`.
 pub fn reloc65(obj: &[u8], addr: u16, globals: &Globals) -> Option<Vec<u8>> {
     let mut buf = obj.to_vec();
     if buf.len() < HEADER_LEN || buf[..5] != [1, 0, b'o', b'6', b'5'] {
@@ -59,20 +98,20 @@ pub fn reloc65(obj: &[u8], addr: u16, globals: &Globals) -> Option<Vec<u8>> {
         pos = end + 1;
     }
 
-    let file = File {
+    let relocator = Relocator {
         undef,
         globals,
-        tdiff: addr as i32 - tbase,
+        tdiff: i32::from(addr) - tbase,
     };
-    let rdtab = reloc_seg(&mut buf, segt, pos, &file);
-    reloc_seg(&mut buf, segd, rdtab, &file);
+    let rdtab = relocator.reloc_seg(&mut buf, segt, pos)?;
+    relocator.reloc_seg(&mut buf, segd, rdtab)?;
 
     buf.truncate(segt + tlen);
     Some(buf.split_off(segt))
 }
 
 fn word(buf: &[u8], pos: usize) -> u16 {
-    buf[pos] as u16 | (buf[pos + 1] as u16) << 8
+    u16::from_le_bytes([buf[pos], buf[pos + 1]])
 }
 
 fn read_options(buf: &[u8]) -> usize {
@@ -83,66 +122,6 @@ fn read_options(buf: &[u8]) -> usize {
         c = buf[l] as usize;
     }
     l + 1
-}
-
-/// Applies the relocation table at `rtab` to the segment at `seg_start`,
-/// returning the position after the table.
-fn reloc_seg(buf: &mut [u8], seg_start: usize, mut rtab: usize, fp: &File) -> usize {
-    let mut adr: isize = -1;
-    while buf[rtab] != 0 {
-        if buf[rtab] == 255 {
-            adr += 254;
-            rtab += 1;
-            continue;
-        }
-        adr += buf[rtab] as isize;
-        rtab += 1;
-        let kind = buf[rtab] & 0xe0;
-        let seg = buf[rtab] & 0x07;
-        rtab += 1;
-        let a = (seg_start as isize + adr) as usize;
-        match kind {
-            0x80 => {
-                let old = buf[a] as i32 + 256 * buf[a + 1] as i32;
-                let new = old
-                    + if seg != 0 {
-                        fp.reldiff(seg)
-                    } else {
-                        fp.find_global(buf, rtab)
-                    };
-                buf[a] = new as u8;
-                buf[a + 1] = (new >> 8) as u8;
-            }
-            0x40 => {
-                // As in the original, the low byte is read before the label
-                // index of an undefined reference.
-                let old = buf[a] as i32 * 256 + buf[rtab] as i32;
-                let new = old
-                    + if seg != 0 {
-                        fp.reldiff(seg)
-                    } else {
-                        fp.find_global(buf, rtab)
-                    };
-                buf[a] = (new >> 8) as u8;
-                rtab += 1;
-            }
-            0x20 => {
-                let old = buf[a] as i32;
-                let new = old
-                    + if seg != 0 {
-                        fp.reldiff(seg)
-                    } else {
-                        fp.find_global(buf, rtab)
-                    };
-                buf[a] = new as u8;
-            }
-            _ => {}
-        }
-        if seg == 0 {
-            rtab += 2;
-        }
-    }
-    rtab + 1
 }
 
 #[cfg(test)]

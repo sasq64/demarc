@@ -11,7 +11,7 @@ pub mod stil;
 mod theme;
 
 pub use convert::{Conversion, Error, MapEntry, Psid64};
-pub use sidfile::{SidError, SidFile};
+pub use sidfile::{Clock, Compatibility, SidError, SidFile, SidModel};
 pub use sidid::SidId;
 pub use songlengths::SongLengths;
 pub use stil::Stil;

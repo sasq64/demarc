@@ -26,3 +26,8 @@ fn looks_up_by_md5() {
     assert_eq!(db.length("123", 1), None);
     assert_eq!(db.length("ffff", 1), None);
 }
+
+#[test]
+fn huge_minutes_saturate() {
+    assert_eq!(parse_time_stamp("99999999:"), u32::MAX);
+}

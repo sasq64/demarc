@@ -14,11 +14,63 @@ pub enum Compatibility {
     Basic,
 }
 
-pub const CLOCK_PAL: u8 = 1;
-pub const CLOCK_NTSC: u8 = 2;
-pub const MODEL_6581: u8 = 1;
-pub const MODEL_8580: u8 = 2;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clock {
+    Unknown,
+    Pal,
+    Ntsc,
+    Any,
+}
 
+impl Clock {
+    fn from_bits(bits: u16) -> Clock {
+        match bits & 3 {
+            0 => Clock::Unknown,
+            1 => Clock::Pal,
+            2 => Clock::Ntsc,
+            _ => Clock::Any,
+        }
+    }
+
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Clock::Unknown => None,
+            Clock::Pal => Some("PAL"),
+            Clock::Ntsc => Some("NTSC"),
+            Clock::Any => Some("PAL/NTSC"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SidModel {
+    Unknown,
+    Mos6581,
+    Mos8580,
+    Any,
+}
+
+impl SidModel {
+    fn from_bits(bits: u16) -> SidModel {
+        match bits & 3 {
+            0 => SidModel::Unknown,
+            1 => SidModel::Mos6581,
+            2 => SidModel::Mos8580,
+            _ => SidModel::Any,
+        }
+    }
+
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            SidModel::Unknown => None,
+            SidModel::Mos6581 => Some("6581"),
+            SidModel::Mos8580 => Some("8580"),
+            SidModel::Any => Some("6581/8580"),
+        }
+    }
+}
+
+#[derive(Debug)]
 pub struct SidFile {
     data: Vec<u8>,
     file_offset: usize,
@@ -28,17 +80,20 @@ pub struct SidFile {
     pub songs: u16,
     pub start_song: u16,
     speed: u32,
-    pub clock: u8,
-    pub sid_model: u8,
-    pub sid2_model: u8,
-    pub sid3_model: u8,
+    pub clock: Clock,
+    pub sid_model: SidModel,
+    pub sid2_model: SidModel,
+    pub sid3_model: SidModel,
     pub compatibility: Compatibility,
     pub reloc_start_page: u8,
     pub reloc_pages: u8,
     pub second_sid_address: u8,
     pub third_sid_address: u8,
-    /// Name, author and released, as raw (ISO-8859-1) bytes.
-    pub info: [Vec<u8>; 3],
+    /// The info strings, as raw (ISO-8859-1) bytes.
+    pub name: Vec<u8>,
+    pub author: Vec<u8>,
+    pub released: Vec<u8>,
+    /// Length of the C64 data, which may run past the end of memory.
     pub c64_data_len: usize,
 }
 
@@ -69,7 +124,13 @@ pub enum SidError {
 }
 
 fn be16(d: &[u8], pos: usize) -> u16 {
-    (d[pos] as u16) << 8 | d[pos + 1] as u16
+    u16::from_be_bytes([d[pos], d[pos + 1]])
+}
+
+/// Pages that relocated code may not use: zero page, stack and vectors, BASIC
+/// ROM, I/O and KERNAL ROM.
+pub(crate) fn is_reserved_page(page: u8) -> bool {
+    page < 0x04 || (0xa0..=0xbf).contains(&page) || page >= 0xd0
 }
 
 impl SidFile {
@@ -103,8 +164,8 @@ impl SidFile {
         let mut start_song = be16(data, 16);
         let mut speed = u32::from_be_bytes(data[18..22].try_into().unwrap());
 
-        let mut clock = 0;
-        let mut models = [0u8; 3];
+        let mut clock = Clock::Unknown;
+        let mut models = [SidModel::Unknown; 3];
         let mut reloc_start_page = 0;
         let mut reloc_pages = 0;
         let mut second_sid_address = 0;
@@ -120,9 +181,9 @@ impl SidFile {
                 Compatibility::R64 if flags & 2 != 0 => compatibility = Compatibility::Basic,
                 _ => {}
             }
-            clock = ((flags >> 2) & 3) as u8;
+            clock = Clock::from_bits(flags >> 2);
             for (i, model) in models.iter_mut().enumerate() {
-                *model = ((flags >> (4 + 2 * i)) & 3) as u8;
+                *model = SidModel::from_bits(flags >> (4 + 2 * i));
             }
             reloc_start_page = data[0x78];
             reloc_pages = data[0x79];
@@ -141,7 +202,7 @@ impl SidFile {
             speed = !0;
         }
 
-        let info = [0x16, 0x36, 0x56].map(|start| {
+        let [name, author, released] = [0x16, 0x36, 0x56].map(|start| {
             let field = &data[start..start + 31];
             let s = &field[..field.iter().position(|&c| c == 0).unwrap_or(31)];
             if s.is_empty() {
@@ -170,7 +231,7 @@ impl SidFile {
             if c64_data_len < 2 {
                 return Err(SidError::Corrupt);
             }
-            load_addr = data[file_offset] as u16 | (data[file_offset + 1] as u16) << 8;
+            load_addr = u16::from_le_bytes([data[file_offset], data[file_offset + 1]]);
             file_offset += 2;
             c64_data_len -= 2;
         }
@@ -182,12 +243,8 @@ impl SidFile {
             init_addr = load_addr;
         }
 
-        check_reloc_info(
-            &mut reloc_start_page,
-            &mut reloc_pages,
-            load_addr,
-            c64_data_len,
-        )?;
+        let (reloc_start_page, reloc_pages) =
+            check_reloc_info(reloc_start_page, reloc_pages, load_addr, c64_data_len)?;
 
         if compatibility == Compatibility::R64 {
             let end = load_addr as usize + c64_data_len;
@@ -229,7 +286,9 @@ impl SidFile {
             reloc_pages,
             second_sid_address,
             third_sid_address,
-            info,
+            name,
+            author,
+            released,
             c64_data_len,
         })
     }
@@ -240,11 +299,22 @@ impl SidFile {
         &self.data[self.file_offset..self.file_offset + len]
     }
 
+    /// The address just past the C64 data, wrapping at the end of memory.
+    pub fn end_addr(&self) -> u16 {
+        self.load_addr.wrapping_add(self.c64_data_len as u16)
+    }
+
     /// True if `song` (1-based) is timed by CIA 1 timer A rather than the
     /// vertical blank. Songs past 32 share the setting of song 32.
     pub fn uses_cia(&self, song: u16) -> bool {
         let bit = (song.max(1) - 1).min(31);
         self.speed >> bit & 1 != 0
+    }
+
+    /// The CIA flags of the songs the tune has, one bit per song.
+    pub fn speed_bits(&self) -> u32 {
+        let songs = u32::from(self.songs.min(32));
+        self.speed & u32::MAX >> (32 - songs)
     }
 
     /// MD5 of the whole file, as used by `Songlengths.md5`.
@@ -256,35 +326,34 @@ impl SidFile {
     }
 }
 
+/// The validated relocation start page and page count.
 fn check_reloc_info(
-    start: &mut u8,
-    pages: &mut u8,
+    start: u8,
+    pages: u8,
     load_addr: u16,
     len: usize,
-) -> Result<(), SidError> {
-    if *start == 0xff {
-        *pages = 0;
-        return Ok(());
+) -> Result<(u8, u8), SidError> {
+    if start == 0xff {
+        return Ok((start, 0));
     }
-    if *pages == 0 {
-        *start = 0;
-        return Ok(());
+    if pages == 0 {
+        return Ok((0, pages));
     }
-    let startp = *start;
-    let endp = startp.wrapping_add(*pages).wrapping_sub(1);
-    if endp < startp {
+    let end = start.wrapping_add(pages).wrapping_sub(1);
+    if end < start {
         return Err(SidError::BadReloc);
     }
-    let startlp = (load_addr >> 8) as u8;
-    let endlp = startlp.wrapping_add((len.wrapping_sub(1) >> 8) as u8);
-    if (startp <= startlp && endp >= startlp) || (startp <= endlp && endp >= endlp) {
+    let load_start = (load_addr >> 8) as u8;
+    let load_end = load_start.wrapping_add((len.wrapping_sub(1) >> 8) as u8);
+    let overlaps = |page: u8| (start..=end).contains(&page);
+    if overlaps(load_start)
+        || overlaps(load_end)
+        || is_reserved_page(start)
+        || is_reserved_page(end)
+    {
         return Err(SidError::BadReloc);
     }
-    let bad = |p: u8| p < 0x04 || (0xa0..=0xbf).contains(&p) || p >= 0xd0;
-    if bad(startp) || (0xa0..=0xbf).contains(&endp) || endp >= 0xd0 {
-        return Err(SidError::BadReloc);
-    }
-    Ok(())
+    Ok((start, pages))
 }
 
 #[cfg(test)]

@@ -26,9 +26,9 @@ fn psid_v1_defaults() {
     assert_eq!(sid.compatibility, Compatibility::Psid);
     assert_eq!(sid.load_addr, 0x1000);
     assert_eq!(sid.init_addr, 0x1000);
-    assert_eq!(sid.clock, 0);
-    assert_eq!(sid.info[0], b"<?>");
-    assert_eq!(sid.info[2], b"\xe4\xf6\xfc");
+    assert_eq!(sid.clock, Clock::Unknown);
+    assert_eq!(sid.name, b"<?>");
+    assert_eq!(sid.released, b"\xe4\xf6\xfc");
 }
 
 #[test]

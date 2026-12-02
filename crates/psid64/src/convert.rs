@@ -2,9 +2,7 @@
 
 use crate::reloc65::{Globals, reloc65};
 use crate::screen::{Screen, iso2scr};
-use crate::sidfile::{
-    CLOCK_NTSC, CLOCK_PAL, Compatibility, MODEL_6581, MODEL_8580, SidError, SidFile,
-};
+use crate::sidfile::{Compatibility, SidError, SidFile, SidModel, is_reserved_page};
 use crate::sidid::SidId;
 use crate::songlengths::SongLengths;
 use crate::stil::Stil;
@@ -30,6 +28,10 @@ const STIL_EOT_SPACES: usize = 10;
 const BAR_X: usize = 15;
 const BAR_WIDTH: usize = 19;
 const BAR_SPRITE_SCREEN_OFFSET: usize = 0x300;
+/// Where the boot loader's parameters start, after its jump.
+const BOOT_PARAMS: usize = 5;
+/// Where the driver's parameters start, after its jump table.
+const DRIVER_PARAMS: usize = 6;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -66,6 +68,7 @@ pub struct MapEntry {
     pub description: &'static str,
 }
 
+#[derive(Debug)]
 pub struct Conversion {
     /// The program, starting with its load address.
     pub prg: Vec<u8>,
@@ -78,41 +81,57 @@ struct Block<'a> {
     description: &'static str,
 }
 
-#[derive(Default)]
+/// The memory pages chosen for each part of the program. Without `chars`,
+/// the screen uses the character ROM.
 struct Layout {
     driver: u8,
-    screen: u8,
-    chars: u8,
-    stil: u8,
-    songlengths: u8,
+    screen: Option<u8>,
+    chars: Option<u8>,
+    stil: Option<u8>,
+    songlengths: Option<u8>,
+}
+
+/// The address of `page`, or 0 for none, as the drivers expect.
+fn page_addr(page: Option<u8>) -> i32 {
+    page.map_or(0, |p| i32::from(p) << 8)
+}
+
+fn add_globals<const N: usize>(globals: &mut Globals, values: [(&str, i32); N]) {
+    globals.extend(values.map(|(name, value)| (name.to_owned(), value)));
 }
 
 impl Psid64 {
     /// Converts the SID file in `sid`. `hvsc_path` is its path inside HVSC,
     /// such as `/MUSICIANS/H/Hubbard_Rob/Commando.sid`, for the STIL lookup.
     pub fn convert(&self, sid: &[u8], hvsc_path: Option<&str>) -> Result<Conversion, Error> {
-        let tune = SidFile::parse(sid)?;
+        self.convert_tune(&SidFile::parse(sid)?, hvsc_path)
+    }
+
+    /// Like [`Psid64::convert`], for a tune that is already parsed.
+    pub fn convert_tune(
+        &self,
+        tune: &SidFile,
+        hvsc_path: Option<&str>,
+    ) -> Result<Conversion, Error> {
         if self.no_driver {
-            return Ok(plain_program(&tune, "Music data"));
+            return Ok(plain_program(tune, "Music data"));
         }
         if tune.compatibility == Compatibility::Basic {
-            return Ok(plain_program(&tune, "BASIC program"));
+            return Ok(plain_program(tune, "BASIC program"));
         }
 
         let stil_text = self.stil_text(hvsc_path);
-        let songlengths = self.songlengths_data(&tune);
+        let songlengths = self.songlengths_data(tune);
 
-        let mut layout = find_free_space(&tune, stil_text.len(), songlengths.len());
-        if layout.driver == 0 {
-            return Err(Error::NotEnoughC64Memory);
-        }
+        let mut layout = find_free_space(tune, stil_text.len(), songlengths.len())
+            .ok_or(Error::NotEnoughC64Memory)?;
         if self.blank_screen {
-            layout.screen = 0;
-            layout.chars = 0;
-            layout.stil = 0;
+            layout.screen = None;
+            layout.chars = None;
+            layout.stil = None;
         }
 
-        let driver = self.init_driver(&tune, &layout)?;
+        let driver = self.init_driver(tune, &layout)?;
 
         let c64_data = tune.c64_data();
         let player_id = self
@@ -120,10 +139,11 @@ impl Psid64 {
             .as_ref()
             .and_then(|id| id.identify(c64_data))
             .unwrap_or("");
+        let screen = layout.screen.map(|_| draw_screen(tune, &layout, player_id));
 
         let mut blocks = vec![
             Block {
-                load: (layout.driver as u16) << 8,
+                load: u16::from(layout.driver) << 8,
                 data: &driver,
                 description: "Driver code",
             },
@@ -133,35 +153,33 @@ impl Psid64 {
                 description: "Music data",
             },
         ];
-        let screen;
-        if layout.screen != 0 {
-            screen = draw_screen(&tune, &layout, player_id);
-            blocks.push(Block {
-                load: (layout.screen as u16) << 8,
-                data: screen.data(),
-                description: "Screen",
-            });
-        }
-        if layout.stil != 0 {
-            blocks.push(Block {
-                load: (layout.stil as u16) << 8,
-                data: &stil_text,
-                description: "STIL text",
-            });
-        }
-        if layout.songlengths != 0 {
-            blocks.push(Block {
-                load: (layout.songlengths as u16) << 8,
-                data: &songlengths,
-                description: "Song length data",
-            });
-        }
+        let optional_blocks = [
+            (
+                layout.screen,
+                screen.as_ref().map_or(&[][..], Screen::data),
+                "Screen",
+            ),
+            (layout.stil, &stil_text[..], "STIL text"),
+            (layout.songlengths, &songlengths[..], "Song length data"),
+        ];
+        blocks.extend(
+            optional_blocks
+                .into_iter()
+                .filter_map(|(page, data, description)| {
+                    Some(Block {
+                        load: u16::from(page?) << 8,
+                        data,
+                        description,
+                    })
+                }),
+        );
         blocks.sort_by_key(|b| b.load);
 
         let memory_map = memory_map(&blocks, layout.chars);
         let size = blocks
             .iter()
-            .fold(0u16, |s, b| s.wrapping_add(b.data.len() as u16));
+            .map(|b| b.data.len() as u16)
+            .fold(0, u16::wrapping_add);
 
         let initial_song = if (1..=tune.songs).contains(&self.initial_song) {
             self.initial_song
@@ -170,40 +188,38 @@ impl Psid64 {
         };
 
         let line_number: u16 = match tune.sid_model {
-            MODEL_6581 => 6581,
-            MODEL_8580 => 8580,
+            SidModel::Mos6581 => 6581,
+            SidModel::Mos8580 => 8580,
             _ => 1103,
         };
 
-        let boot_obj = if layout.screen == 0 {
+        let boot_obj = if layout.screen.is_none() {
             PSID_BOOT
         } else {
             PSID_EXTBOOT
         };
 
-        let mut globals = Globals::new();
-        self.theme.add_globals(&mut globals);
-        let jmp_addr = (layout.driver as i32) << 8;
-        let screen_addr = (layout.screen as i32) << 8;
-        globals.insert("song".into(), (initial_song as i32 - 1) & 0xff);
-        globals.insert("player".into(), jmp_addr);
-        globals.insert("stopvec".into(), jmp_addr + 3);
-        globals.insert("screen".into(), screen_addr);
-        globals.insert(
-            "barsprptr".into(),
-            ((screen_addr + BAR_SPRITE_SCREEN_OFFSET as i32) & 0x3fc0) >> 6,
+        let jmp_addr = i32::from(layout.driver) << 8;
+        let screen_page = layout.screen.unwrap_or(0);
+        let screen_addr = page_addr(layout.screen);
+        let vsa = (screen_page & 0x3c) << 2;
+        let cba = layout.chars.map_or(0x06, |c| (c >> 2) & 0x0e);
+        let mut globals = self.theme.globals();
+        add_globals(
+            &mut globals,
+            [
+                ("song", (i32::from(initial_song) - 1) & 0xff),
+                ("player", jmp_addr),
+                ("stopvec", jmp_addr + 3),
+                ("screen", screen_addr),
+                (
+                    "barsprptr",
+                    ((screen_addr + BAR_SPRITE_SCREEN_OFFSET as i32) & 0x3fc0) >> 6,
+                ),
+                ("dd00", i32::from((((screen_page & 0xc0) >> 6) ^ 3) | 0x04)),
+                ("d018", i32::from(vsa | cba)),
+            ],
         );
-        globals.insert(
-            "dd00".into(),
-            ((((layout.screen & 0xc0) >> 6) ^ 3) | 0x04) as i32,
-        );
-        let vsa = (layout.screen & 0x3c) << 2;
-        let cba = if layout.chars != 0 {
-            (layout.chars >> 2) & 0x0e
-        } else {
-            0x06
-        };
-        globals.insert("d018".into(), (vsa | cba) as i32);
 
         const LOAD_ADDR: u16 = 0x0801;
         const BASIC_SIZE: u16 = 12;
@@ -214,31 +230,26 @@ impl Psid64 {
             .wrapping_add(boot.len() as u16)
             .wrapping_add(size);
         let eof = LOAD_ADDR.wrapping_add(file_size);
-        let end_of_blocks = 0x10000u32.wrapping_sub(size as u32) as u16;
+        let end_of_blocks = 0x10000u32.wrapping_sub(u32::from(size)) as u16;
 
-        let mut addr = 5;
-        let mut put = |value: u8| {
-            boot[addr] = value;
-            addr += 1;
-        };
-        if layout.screen != 0 {
-            put(layout.chars);
+        let mut params = Vec::new();
+        if layout.screen.is_some() {
+            params.push(layout.chars.unwrap_or(0));
         }
-        put(eof as u8);
-        put((eof >> 8) as u8);
-        put(0x00);
-        put(0x00);
-        put(((size as u32 + 0xff) >> 8) as u8);
-        put(end_of_blocks as u8);
-        put((end_of_blocks >> 8) as u8);
-        put((blocks.len() - 1) as u8);
-        for (index, block) in blocks.iter().enumerate() {
-            let offs = addr + blocks.len() - 1 - index;
-            let len = block.data.len() as u16;
-            boot[offs] = block.load as u8;
-            boot[offs + MAX_BLOCKS] = (block.load >> 8) as u8;
-            boot[offs + 2 * MAX_BLOCKS] = len as u8;
-            boot[offs + 3 * MAX_BLOCKS] = (len >> 8) as u8;
+        params.extend(eof.to_le_bytes());
+        params.extend([0x00, 0x00, ((u32::from(size) + 0xff) >> 8) as u8]);
+        params.extend(end_of_blocks.to_le_bytes());
+        params.push((blocks.len() - 1) as u8);
+        boot[BOOT_PARAMS..BOOT_PARAMS + params.len()].copy_from_slice(&params);
+        // Then the blocks' load addresses and lengths, last block first, in
+        // four tables: address low and high bytes, length low and high bytes.
+        let table = BOOT_PARAMS + params.len();
+        for (i, block) in blocks.iter().rev().enumerate() {
+            let [load_lo, load_hi] = block.load.to_le_bytes();
+            let [len_lo, len_hi] = (block.data.len() as u16).to_le_bytes();
+            for (row, byte) in [load_lo, load_hi, len_lo, len_hi].into_iter().enumerate() {
+                boot[table + row * MAX_BLOCKS + i] = byte;
+            }
         }
 
         let mut prg = Vec::with_capacity(2 + file_size as usize);
@@ -273,22 +284,14 @@ impl Psid64 {
             s.extend_from_slice(bug);
         }
 
+        // C's isspace, which unlike is_ascii_whitespace includes \x0b.
+        let is_space = |c: &u8| matches!(c, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r');
         let mut text = vec![iso2scr(b' '); STIL_EOT_SPACES - 1];
-        let mut space = true;
-        let mut real_text = false;
-        for &c in &s {
-            if matches!(c, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r') {
-                space = true;
-            } else {
-                if space {
-                    text.push(iso2scr(b' '));
-                    space = false;
-                }
-                text.push(iso2scr(c));
-                real_text = true;
-            }
+        for word in s.split(is_space).filter(|w| !w.is_empty()) {
+            text.push(iso2scr(b' '));
+            text.extend(word.iter().map(|&c| iso2scr(c)));
         }
-        if !real_text {
+        if text.len() < STIL_EOT_SPACES {
             return Vec::new();
         }
         text.push(0xff);
@@ -301,6 +304,7 @@ impl Psid64 {
         let Some(db) = &self.songlengths else {
             return Vec::new();
         };
+        let bcd = |n: u32| (((n / 10) << 4) | (n % 10)) as u8;
         let md5 = tune.md5();
         let songs = tune.songs as usize;
         let mut data = vec![0u8; 4 * songs];
@@ -310,10 +314,8 @@ impl Psid64 {
                 continue;
             };
             let length = length.min(5999);
-            let minutes = length / 60;
-            let sec = length % 60;
-            data[i] = (((minutes / 10) << 4) | (minutes % 10)) as u8;
-            data[i + songs] = (((sec / 10) << 4) | (sec % 10)) as u8;
+            data[i] = bcd(length / 60);
+            data[i + songs] = bcd(length % 60);
             let bar_pixels = (BAR_WIDTH * 8) as u32;
             let ticks_per_sec = 300;
             let bartpi = (length * ticks_per_sec + bar_pixels / 2) / bar_pixels;
@@ -325,121 +327,102 @@ impl Psid64 {
     }
 
     fn init_driver(&self, tune: &SidFile, layout: &Layout) -> Result<Vec<u8>, Error> {
-        let driver = if layout.screen == 0 {
+        let driver = if layout.screen.is_none() {
             PSID_DRIVER
         } else {
             PSID_EXTDRIVER
         };
 
-        let mut globals = Globals::new();
-        self.theme.add_globals(&mut globals);
-        let screen = (layout.screen as i32) << 8;
-        globals.insert("screen".into(), screen);
-        let mut screen_songnum = 0;
-        if tune.songs > 1 {
-            screen_songnum = screen + 10 * 40 + 24;
-            if tune.songs >= 100 {
-                screen_songnum += 1;
-            }
-            if tune.songs >= 10 {
-                screen_songnum += 1;
-            }
-        }
-        globals.insert("screen_songnum".into(), screen_songnum);
-        let (sid2, sid3) = extra_sid_bases(tune);
-        globals.insert("sid2base".into(), sid2.unwrap_or(0xd400) as i32);
-        globals.insert("sid3base".into(), sid3.unwrap_or(0xd400) as i32);
-        let stil = layout.stil as i32 * 0x100;
-        globals.insert("stil".into(), stil);
-        let songs = tune.songs as i32;
-        let lengths = layout.songlengths as i32 * 0x100;
-        let (min, sec, lo, hi) = if layout.songlengths != 0 {
-            (
-                lengths,
-                lengths + songs,
-                lengths + 2 * songs,
-                lengths + 3 * songs,
-            )
-        } else {
-            (0, 0, 0, 0)
+        let screen = page_addr(layout.screen);
+        // Where the number of the playing song goes, right-aligned with the
+        // song count.
+        let screen_songnum = match tune.songs {
+            0..=1 => 0,
+            2..=9 => screen + 10 * 40 + 24,
+            10..=99 => screen + 10 * 40 + 25,
+            _ => screen + 10 * 40 + 26,
         };
-        globals.insert("songlengths_min".into(), min);
-        globals.insert("songlengths_sec".into(), sec);
-        globals.insert("songtpi_lo".into(), lo);
-        globals.insert("songtpi_hi".into(), hi);
+        let (sid2, sid3) = extra_sid_bases(tune);
+        let songs = i32::from(tune.songs);
+        let (min, sec, lo, hi) = match layout.songlengths {
+            Some(page) => {
+                let base = i32::from(page) << 8;
+                (base, base + songs, base + 2 * songs, base + 3 * songs)
+            }
+            None => (0, 0, 0, 0),
+        };
+        let mut globals = self.theme.globals();
+        add_globals(
+            &mut globals,
+            [
+                ("screen", screen),
+                ("screen_songnum", screen_songnum),
+                ("sid2base", i32::from(sid2.unwrap_or(0xd400))),
+                ("sid3base", i32::from(sid3.unwrap_or(0xd400))),
+                ("stil", page_addr(layout.stil)),
+                ("songlengths_min", min),
+                ("songlengths_sec", sec),
+                ("songtpi_lo", lo),
+                ("songtpi_hi", hi),
+            ],
+        );
 
         let mut reloc =
-            reloc65(driver, (layout.driver as u16) << 8, &globals).ok_or(Error::Relocation)?;
+            reloc65(driver, u16::from(layout.driver) << 8, &globals).ok_or(Error::Relocation)?;
 
-        let mut speed = 0u32;
-        for i in 0..tune.songs.min(32) {
-            if tune.uses_cia(i + 1) {
-                speed |= 1 << i;
-            }
-        }
         let jmp_or_rts = |addr: u16| if addr != 0 { 0x4c } else { 0x60 };
+        // The memory configuration ($01) to call `addr` with.
         let iomap = |addr: u16| -> u8 {
-            if tune.compatibility == Compatibility::R64 || addr == 0 {
-                0
-            } else if addr < 0xa000 {
-                0x37
-            } else if addr < 0xd000 {
-                0x36
-            } else if addr >= 0xe000 {
-                0x35
-            } else {
-                0x34
+            if tune.compatibility == Compatibility::R64 {
+                return 0;
+            }
+            match addr {
+                0 => 0,
+                1..0xa000 => 0x37,
+                0xa000..0xd000 => 0x36,
+                0xd000..0xe000 => 0x34,
+                _ => 0x35,
             }
         };
-        let params = [
-            jmp_or_rts(tune.init_addr),
-            tune.init_addr as u8,
-            (tune.init_addr >> 8) as u8,
-            jmp_or_rts(tune.play_addr),
-            tune.play_addr as u8,
-            (tune.play_addr >> 8) as u8,
-            tune.songs as u8,
-            speed as u8,
-            (speed >> 8) as u8,
-            (speed >> 16) as u8,
-            (speed >> 24) as u8,
-            if tune.load_addr < 0x31a { 0xff } else { 0x05 },
-            iomap(tune.init_addr),
-            iomap(tune.play_addr),
-        ];
-        reloc[6..6 + params.len()].copy_from_slice(&params);
+        let mut params = vec![jmp_or_rts(tune.init_addr)];
+        params.extend(tune.init_addr.to_le_bytes());
+        params.push(jmp_or_rts(tune.play_addr));
+        params.extend(tune.play_addr.to_le_bytes());
+        params.push(tune.songs as u8);
+        params.extend(tune.speed_bits().to_le_bytes());
+        params.push(if tune.load_addr < 0x31a { 0xff } else { 0x05 });
+        params.push(iomap(tune.init_addr));
+        params.push(iomap(tune.play_addr));
+        reloc[DRIVER_PARAMS..DRIVER_PARAMS + params.len()].copy_from_slice(&params);
         Ok(reloc)
     }
 }
 
 /// The SID data as a program file of its own, loading where the SID says.
 fn plain_program(tune: &SidFile, description: &'static str) -> Conversion {
-    let data = tune.c64_data();
     let mut prg = tune.load_addr.to_le_bytes().to_vec();
-    prg.extend_from_slice(data);
-    let end = tune.load_addr.wrapping_add(tune.c64_data_len as u16);
+    prg.extend_from_slice(tune.c64_data());
     Conversion {
         prg,
         memory_map: vec![MapEntry {
             start: tune.load_addr,
-            end,
+            end: tune.end_addr(),
             description,
         }],
     }
 }
 
-fn memory_map(blocks: &[Block], char_page: u8) -> Vec<MapEntry> {
-    let mut map = Vec::new();
-    let mut charset = (char_page as u16) << 8;
+fn memory_map(blocks: &[Block], char_page: Option<u8>) -> Vec<MapEntry> {
     let charset_entry = |start: u16| MapEntry {
         start,
         end: start.wrapping_add((256 * NUM_CHAR_PAGES) as u16),
         description: "Character set",
     };
+    let mut charset = char_page.map(|p| u16::from(p) << 8);
+    let mut map = Vec::new();
     for block in blocks {
-        if charset != 0 && block.load > charset {
-            map.push(charset_entry(charset));
-            charset = 0;
+        if let Some(start) = charset.take_if(|start| block.load > *start) {
+            map.push(charset_entry(start));
         }
         map.push(MapEntry {
             start: block.load,
@@ -447,16 +430,14 @@ fn memory_map(blocks: &[Block], char_page: u8) -> Vec<MapEntry> {
             description: block.description,
         });
     }
-    if charset != 0 {
-        map.push(charset_entry(charset));
-    }
+    map.extend(charset.map(charset_entry));
     map
 }
 
 /// The addresses of the second and third SID, if the header gives valid ones.
 fn extra_sid_bases(tune: &SidFile) -> (Option<u16>, Option<u16>) {
     let valid = |a: u8| a & 1 == 0 && ((0x42..=0x7e).contains(&a) || (0xe0..=0xfe).contains(&a));
-    let base = |a: u8| a as u16 * 0x10 + 0xd000;
+    let base = |a: u8| u16::from(a) * 0x10 + 0xd000;
     let second = tune.second_sid_address;
     let third = tune.third_sid_address;
     let sid2 = valid(second).then(|| base(second));
@@ -464,111 +445,119 @@ fn extra_sid_bases(tune: &SidFile) -> (Option<u16>, Option<u16>) {
     (sid2, sid3)
 }
 
-fn find_space(pages: &[bool; MAX_PAGES], used: &[(u8, usize)], size: usize) -> u8 {
+/// The first page of the first run of `size` pages that are free both in
+/// `pages` and of the `(start, count)` ranges in `used`.
+fn find_space(pages: &[bool; MAX_PAGES], used: &[(u8, usize)], size: usize) -> Option<u8> {
     let mut first_page = 0;
     for (i, &page) in pages.iter().enumerate() {
         let taken = page
             || used
                 .iter()
-                .any(|&(start, n)| start != 0 && (start as usize..start as usize + n).contains(&i));
+                .any(|&(start, n)| (usize::from(start)..usize::from(start) + n).contains(&i));
         if taken {
             if i - first_page >= size {
-                return first_page as u8;
+                return Some(first_page as u8);
             }
             first_page = i + 1;
         }
     }
-    0
+    None
+}
+
+/// The pages the tune and the system leave no room in, or `None` if the
+/// tune's relocation info allows no driver at all.
+fn used_pages(tune: &SidFile) -> Option<[bool; MAX_PAGES]> {
+    let start = usize::from(tune.reloc_start_page);
+    let count = usize::from(tune.reloc_pages);
+    let mut pages = [false; MAX_PAGES];
+    if start == 0 {
+        let load = usize::from(tune.load_addr);
+        let last = (load + tune.c64_data_len - 1) >> 8;
+        for (first, last) in [(0x00, 0x03), (0xa0, 0xbf), (0xd0, 0xff), (load >> 8, last)] {
+            pages[first..=last.min(MAX_PAGES - 1)].fill(true);
+        }
+    } else if start != 0xff && count != 0 {
+        let end = (start + count).min(MAX_PAGES);
+        if is_reserved_page(start as u8) || is_reserved_page((end - 1) as u8) {
+            return None;
+        }
+        pages.fill(true);
+        pages[start..end].fill(false);
+    } else {
+        return None;
+    }
+    Some(pages)
 }
 
 /// Finds room for the driver and, if possible, the screen, character set,
 /// STIL text and song lengths. The driver takes priority over the screen.
-fn find_free_space(tune: &SidFile, stil_len: usize, songlengths_len: usize) -> Layout {
-    let mut layout = Layout::default();
+fn find_free_space(tune: &SidFile, stil_len: usize, songlengths_len: usize) -> Option<Layout> {
     let stil_size = stil_len.div_ceil(256);
     let songlengths_size = songlengths_len.div_ceil(256);
+    let pages = used_pages(tune)?;
+    let free4 = |p: usize| !pages[p..p + 4].contains(&true);
 
-    let startp = tune.reloc_start_page as usize;
-    let maxp = tune.reloc_pages as usize;
-    let mut pages = [false; MAX_PAGES];
-    if startp == 0 {
-        let load = tune.load_addr as usize;
-        let last = (load + tune.c64_data_len - 1) >> 8;
-        let used = [(0x00, 0x03), (0xa0, 0xbf), (0xd0, 0xff), (load >> 8, last)];
-        for (start, end) in used {
-            for page in pages
-                .iter_mut()
-                .take(end.min(MAX_PAGES - 1) + 1)
-                .skip(start)
-            {
-                *page = true;
-            }
-        }
-    } else if startp != 0xff && maxp != 0 {
-        let endp = (startp + maxp).min(MAX_PAGES);
-        let bad = |p: usize| p < 0x04 || (0xa0..=0xbf).contains(&p) || p >= 0xd0;
-        if bad(startp) || bad(endp - 1) {
-            return layout;
-        }
-        for (i, page) in pages.iter_mut().enumerate() {
-            *page = !(startp..endp).contains(&i);
-        }
-    } else {
-        return layout;
-    }
-
-    let free4 = |p: usize| !(pages[p] || pages[p + 1] || pages[p + 2] || pages[p + 3]);
-
-    for i in 0..4usize {
-        // Banks 1 and 3 need the character ROM copied to RAM, so try banks 0
-        // and 2 first.
-        let bank = (if ((i & 1) ^ (i >> 1)) != 0 { i ^ 3 } else { i }) << 6;
+    // Banks 1 and 3 need the character ROM copied to RAM, so try banks 0 and
+    // 2 first.
+    for bank in [0x00, 0x80, 0x40, 0xc0] {
         for j in (0..0x40).step_by(4) {
             // The screen may not be in the character ROM mirrors.
             if bank & 0x40 == 0 && (0x10..0x20).contains(&j) {
                 continue;
             }
-            let scr = bank + j;
-            if !free4(scr) {
+            let screen = bank + j;
+            if !free4(screen) {
                 continue;
             }
-            let char_candidates: Vec<usize> = if bank & 0x40 != 0 {
+            let char_candidates: Vec<Option<u8>> = if bank & 0x40 != 0 {
                 (0..0x40)
                     .step_by(8)
                     .filter(|&k| k != (j & 0x38) && free4(bank + k))
-                    .map(|k| bank + k)
+                    .map(|k| Some((bank + k) as u8))
                     .collect()
             } else {
-                vec![0]
+                vec![None]
             };
             for chars in char_candidates {
-                let used = [(scr as u8, NUM_SCREEN_PAGES), (chars as u8, NUM_CHAR_PAGES)];
-                let driver = find_space(&pages, &used, NUM_EXTDRV_PAGES);
-                if driver == 0 {
+                let mut used = vec![(screen as u8, NUM_SCREEN_PAGES)];
+                used.extend(chars.map(|c| (c, NUM_CHAR_PAGES)));
+                let Some(driver) = find_space(&pages, &used, NUM_EXTDRV_PAGES) else {
                     continue;
-                }
-                layout.driver = driver;
-                layout.screen = scr as u8;
-                layout.chars = chars as u8;
-                let mut used = vec![used[0], used[1], (driver, NUM_EXTDRV_PAGES)];
-                if stil_size != 0 {
-                    layout.stil = find_space(&pages, &used, stil_size);
-                }
-                if songlengths_size != 0 {
-                    used.push((layout.stil, stil_size));
-                    layout.songlengths = find_space(&pages, &used, songlengths_size);
-                }
-                return layout;
+                };
+                used.push((driver, NUM_EXTDRV_PAGES));
+                let stil = if stil_size != 0 {
+                    find_space(&pages, &used, stil_size)
+                } else {
+                    None
+                };
+                used.extend(stil.map(|p| (p, stil_size)));
+                let songlengths = if songlengths_size != 0 {
+                    find_space(&pages, &used, songlengths_size)
+                } else {
+                    None
+                };
+                return Some(Layout {
+                    driver,
+                    screen: Some(screen as u8),
+                    chars,
+                    stil,
+                    songlengths,
+                });
             }
         }
     }
 
-    layout.driver = find_space(&pages, &[], NUM_MINDRV_PAGES);
-    layout
+    Some(Layout {
+        driver: find_space(&pages, &[], NUM_MINDRV_PAGES)?,
+        screen: None,
+        chars: None,
+        stil: None,
+        songlengths: None,
+    })
 }
 
 fn draw_screen(tune: &SidFile, layout: &Layout, player_id: &str) -> Screen {
-    let mut s = Screen::new();
+    let mut s = Screen::default();
 
     s.move_to(5, 1);
     s.write(format!("PSID64 v{PSID64_VERSION} by Roland Hermans!"));
@@ -587,15 +576,15 @@ fn draw_screen(tune: &SidFile, layout: &Layout, player_id: &str) -> Screen {
     let hex = |v: u16| format!("{v:04X}");
     s.move_to(0, 4);
     s.write("Name   : ");
-    s.write(&tune.info[0]);
+    s.write(&tune.name);
     s.write("\nAuthor : ");
-    s.write(&tune.info[1]);
+    s.write(&tune.author);
     s.write("\nRelease: ");
-    s.write(&tune.info[2]);
+    s.write(&tune.released);
     s.write("\nLoad   : $");
     s.write(hex(tune.load_addr));
     s.write("-$");
-    s.write(hex(tune.load_addr.wrapping_add(tune.c64_data_len as u16)));
+    s.write(hex(tune.end_addr()));
     s.write("\nInit   : $");
     s.write(hex(tune.init_addr));
     s.write("\nPlay   : ");
@@ -615,26 +604,10 @@ fn draw_screen(tune: &SidFile, layout: &Layout, player_id: &str) -> Screen {
     if tune.compatibility == Compatibility::Psid {
         flags.push("PlaySID".into());
     }
-    match tune.clock {
-        CLOCK_PAL => flags.push("PAL".into()),
-        CLOCK_NTSC => flags.push("NTSC".into()),
-        3 => flags.push("PAL/NTSC".into()),
-        _ => {}
-    }
-    let model_name = |model: u8| match model {
-        MODEL_6581 => "6581",
-        MODEL_8580 => "8580",
-        3 => "6581/8580",
-        _ => "",
-    };
-    if !model_name(tune.sid_model).is_empty() {
-        flags.push(model_name(tune.sid_model).into());
-    }
+    flags.extend(tune.clock.name().map(String::from));
+    flags.extend(tune.sid_model.name().map(String::from));
     let (sid2, sid3) = extra_sid_bases(tune);
-    let extra_name = |model: u8| match model_name(model) {
-        "" => "SID",
-        name => name,
-    };
+    let extra_name = |model: SidModel| model.name().unwrap_or("SID");
     if let Some(base) = sid2 {
         let at = if sid3.is_none() { " at $" } else { "@" };
         flags.push(format!("{}{at}{}", extra_name(tune.sid2_model), hex(base)));
@@ -657,8 +630,8 @@ fn draw_screen(tune: &SidFile, layout: &Layout, player_id: &str) -> Screen {
     }
 
     s.write("\nClock  :   :");
-    if layout.songlengths != 0 {
-        let bar_char = if layout.chars == 0 { 0xa0 } else { 0x7f };
+    if layout.songlengths.is_some() {
+        let bar_char = if layout.chars.is_none() { 0xa0 } else { 0x7f };
         for i in 0..BAR_WIDTH {
             s.poke_xy(BAR_X + i, 13, bar_char);
         }
@@ -672,7 +645,7 @@ fn draw_screen(tune: &SidFile, layout: &Layout, player_id: &str) -> Screen {
     } else if songs <= 10 {
         s.write("  [1-");
         s.putchar(b'0' + (songs % 10) as u8);
-    } else if songs <= 11 {
+    } else if songs == 11 {
         s.write(" [1-0, A");
     } else {
         s.write("[1-0, A-");
@@ -693,7 +666,7 @@ fn draw_screen(tune: &SidFile, layout: &Layout, player_id: &str) -> Screen {
     s.write(format!("Website: {PSID64_URL}"));
 
     for i in 0..8 {
-        let value = if layout.songlengths != 0 {
+        let value = if layout.songlengths.is_some() {
             (0xff00u16 >> i) as u8
         } else {
             0

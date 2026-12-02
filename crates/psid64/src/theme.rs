@@ -55,31 +55,36 @@ impl Theme {
         Self::ALL.iter().find(|(n, _)| *n == name).map(|(_, t)| *t)
     }
 
-    pub(crate) fn add_globals(self, globals: &mut Globals) {
+    /// The theme's colours, as the labels the driver objects use.
+    pub(crate) fn globals(self) -> Globals {
         let c = self.colors();
-        let mut set = |name: String, value: i32| {
-            globals.insert(name, value);
+        let named = [
+            ("COL_BORDER", c.border),
+            ("COL_BACKGROUND", c.background),
+            ("COL_RASTER_TIME", c.raster_time),
+            ("COL_TITLE", c.title),
+            ("COL_PARAMETER", c.field_name),
+            ("COL_COLON", c.field_colon),
+            ("COL_VALUE", c.field_value),
+            ("COL_LEGEND", c.legend),
+            ("COL_BAR_FG", c.bar_fill),
+            ("COL_BAR_BG", c.bar_background),
+            ("COL_SCROLLER", c.scroller),
+        ];
+        let indexed = |prefix: &'static str, values: &[i32]| {
+            values
+                .iter()
+                .enumerate()
+                .map(move |(i, &v)| (format!("{prefix}_{i}"), v))
+                .collect::<Vec<_>>()
         };
-        set("COL_BORDER".into(), c.border);
-        set("COL_BACKGROUND".into(), c.background);
-        set("COL_RASTER_TIME".into(), c.raster_time);
-        set("COL_TITLE".into(), c.title);
-        for (i, v) in c.lines.iter().enumerate() {
-            set(format!("COL_LINE_{i}"), *v);
-        }
-        set("COL_PARAMETER".into(), c.field_name);
-        set("COL_COLON".into(), c.field_colon);
-        set("COL_VALUE".into(), c.field_value);
-        set("COL_LEGEND".into(), c.legend);
-        set("COL_BAR_FG".into(), c.bar_fill);
-        set("COL_BAR_BG".into(), c.bar_background);
-        set("COL_SCROLLER".into(), c.scroller);
-        for (i, v) in c.scrollers.iter().enumerate() {
-            set(format!("COL_SCROLLER_{i}"), *v);
-        }
-        for (i, v) in c.footer.iter().enumerate() {
-            set(format!("COL_FOOTER_{i}"), *v);
-        }
+        named
+            .map(|(name, v)| (name.to_owned(), v))
+            .into_iter()
+            .chain(indexed("COL_LINE", &c.lines))
+            .chain(indexed("COL_SCROLLER", &c.scrollers))
+            .chain(indexed("COL_FOOTER", &c.footer))
+            .collect()
     }
 
     #[rustfmt::skip]

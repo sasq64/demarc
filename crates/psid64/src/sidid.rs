@@ -1,13 +1,25 @@
 //! Identifies the music player routine from the byte patterns in a
 //! `sidid.cfg` file.
 
-const WILDCARD_ONE: u16 = 0x100;
-const WILDCARD_MULTIPLE: u16 = 0x101;
-const END: u16 = 0x102;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Token {
+    Byte(u8),
+    /// `??`: any one byte.
+    Any,
+    /// `AND`: the rest of the pattern may follow anywhere later.
+    Gap,
+    End,
+}
+
+impl Token {
+    fn accepts(self, byte: u8) -> bool {
+        self == Token::Any || self == Token::Byte(byte)
+    }
+}
 
 struct Player {
     name: String,
-    patterns: Vec<Vec<u16>>,
+    patterns: Vec<Vec<Token>>,
 }
 
 #[derive(Default)]
@@ -24,17 +36,17 @@ impl SidId {
             let mut pattern = Vec::new();
             for token in line.split_ascii_whitespace() {
                 match token {
-                    "??" => pattern.push(WILDCARD_ONE),
-                    "AND" => pattern.push(WILDCARD_MULTIPLE),
+                    "??" => pattern.push(Token::Any),
+                    "AND" => pattern.push(Token::Gap),
                     "END" => {
-                        pattern.push(END);
+                        pattern.push(Token::End);
                         players
                             .last_mut()?
                             .patterns
                             .push(std::mem::take(&mut pattern));
                     }
                     t if t.len() == 2 && t.bytes().all(|b| b.is_ascii_hexdigit()) => {
-                        pattern.push(u16::from_str_radix(t, 16).unwrap());
+                        pattern.push(Token::Byte(u8::from_str_radix(t, 16).unwrap()));
                     }
                     name => players.push(Player {
                         name: name.to_string(),
@@ -55,31 +67,31 @@ impl SidId {
     }
 }
 
-fn matches(values: &[u16], buffer: &[u8]) -> bool {
+fn matches(pattern: &[Token], buffer: &[u8]) -> bool {
     let mut i = 0;
     let mut j = 0;
     loop {
-        while i < buffer.len() && buffer[i] as u16 != values[j] {
+        while i < buffer.len() && pattern[j] != Token::Byte(buffer[i]) {
             i += 1;
         }
         if i == buffer.len() {
             break;
         }
         let (saved_i, saved_j) = (i, j);
-        while i < buffer.len() && (buffer[i] as u16 == values[j] || values[j] == WILDCARD_ONE) {
+        while i < buffer.len() && pattern[j].accepts(buffer[i]) {
             i += 1;
             j += 1;
         }
-        match values[j] {
-            END => break,
-            WILDCARD_MULTIPLE => j += 1,
+        match pattern[j] {
+            Token::End => break,
+            Token::Gap => j += 1,
             _ => {
                 i = saved_i + 1;
                 j = saved_j;
             }
         }
     }
-    values[j] == END
+    pattern[j] == Token::End
 }
 
 #[cfg(test)]

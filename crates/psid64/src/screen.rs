@@ -51,15 +51,17 @@ pub struct Screen {
     y: usize,
 }
 
-impl Screen {
-    pub fn new() -> Self {
+impl Default for Screen {
+    fn default() -> Self {
         Screen {
             data: [iso2scr(b' '); SIZE],
             x: 0,
             y: 0,
         }
     }
+}
 
+impl Screen {
     pub fn data(&self) -> &[u8] {
         &self.data
     }
