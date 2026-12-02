@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Install demarc
+Icon=applications-games
+Terminal=true
+Exec=bash -c "bash \\"\\$(dirname \\"\\$1\\")/demarc/card-setup.sh\\"; read -rp 'Press Enter to close '" _ %k
