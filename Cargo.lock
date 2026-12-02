@@ -5208,6 +5208,7 @@ dependencies = [
  "navigator",
  "objc2 0.6.4",
  "pollster",
+ "psid64",
  "regex",
  "release-io",
  "retro-core",

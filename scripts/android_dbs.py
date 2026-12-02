@@ -132,7 +132,7 @@ def demozoo(lines):
             for u in f[len("download:") :].split(";")
         ]
         party = any(f.startswith("party:") for f in fs)
-        if "C64" in plats and party and names:
+        if "C64" in plats and names and (party or "Music" in cats):
             yield line
         elif amiga and any(c and AMIGA_CATEGORY.fullmatch(c) for c in cats):
             yield line

@@ -150,6 +150,18 @@ fn a_release_with_nothing_for_a_c64_is_an_error() {
 }
 
 #[test]
+fn a_sid_tune_is_turned_into_a_prg() {
+    let file = EmuFile {
+        path: FileSource::Path(root("crates/psid64/testdata/hvsc/MUSICIANS/T/Test/Simple.sid")),
+        ..Default::default()
+    };
+    let demo = prepare(file).unwrap();
+    assert_eq!(demo.platform, Platform::C64);
+    assert_eq!(demo.work.path.file_name().unwrap(), "Simple.prg");
+    assert!(demo.work.path.starts_with(demo.work.temp_dir.as_ref().unwrap().path()));
+}
+
+#[test]
 fn the_repo_overrides_parse_for_both_dbs() {
     let text = std::fs::read_to_string(root("system/overrides.toml")).unwrap();
     for db in ["csdb", "zoo"] {

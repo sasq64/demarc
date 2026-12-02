@@ -30,12 +30,11 @@ tracing-subscriber.workspace = true
 zip.workspace = true
 crc32fast = "1"
 ilbm = { path = "../ilbm" }
+psid64 = { path = "../psid64" }
+tempfile.workspace = true
 image.workspace = true
 wgpu = "30"
 winit.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { workspace = true, features = ["android-native-activity"] }

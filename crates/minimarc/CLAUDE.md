@@ -210,8 +210,9 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   cover. `android_dbs.py` keeps all Tracked
   Music that is for the Amiga, MS-Dos or no platform, other music only when
   its download is such a module, and Amiga graphics or bare IFF files.
-- From Demozoo, `android_dbs.py` keeps every C64 release with a party and a
-  download, whatever its category; csdb.txt is the rest of the C64.
+- From Demozoo, `android_dbs.py` keeps every C64 release with a download and
+  either a party or the Music category; csdb.txt is the rest of the C64. A C64
+  release with nothing else to run plays its SID through `psid64`.
 - The `[csdb.<id>]` and `[zoo.<id>]` entries of `overrides.toml` (an APK asset on Android, the
   system dir elsewhere) are applied in `load.rs`: download, meta, patches,
   boot file and key events. Other sections are skipped unparsed.

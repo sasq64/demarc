@@ -451,7 +451,7 @@ fn unpack_for(
     }
     match platform {
         Platform::C64 => {
-            if !release_io::c64::prepare(&mut work, false)? {
+            if !release_io::c64::prepare(&mut work, false)? && !sid_to_prg(&mut work)? {
                 bail!("Nothing in this release runs on a C64");
             }
         }
@@ -502,6 +502,32 @@ fn unpack_for(
         }
     }
     Ok((work, platform))
+}
+
+/// Turn the first SID tune in `work` into a program that plays it.
+fn sid_to_prg(work: &mut WorkFile) -> Result<bool> {
+    let is_sid = |p: &Path| {
+        p.extension().is_some_and(|e| e.eq_ignore_ascii_case("sid"))
+            || release_io::utils::read_header(p, 4)
+                .is_ok_and(|h| h == b"PSID" || h == b"RSID")
+    };
+    let Some(sid) = files_in(&work.path).into_iter().find(|p| is_sid(p)) else {
+        return Ok(false);
+    };
+    let data = std::fs::read(&sid)?;
+    let tune = psid64::SidFile::parse(&data)?;
+    let prg = psid64::Psid64::default().convert_tune(&tune, None)?.prg;
+    if work.temp_dir.is_none() {
+        work.temp_dir = Some(tempfile::Builder::new().prefix("minimarc-").tempdir()?);
+    }
+    let name = Path::new(sid.file_name().unwrap_or_default()).with_extension("prg");
+    let path = work.temp_dir.as_ref().unwrap().path().join(name);
+    std::fs::write(&path, prg)?;
+    work.path = path;
+    if tune.sid_model == psid64::SidModel::Mos6581 {
+        work.set_meta("vice_sid_model", "6581");
+    }
+    Ok(true)
 }
 
 fn info_text(file: &EmuFile) -> String {
