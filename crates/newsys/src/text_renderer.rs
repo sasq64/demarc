@@ -126,6 +126,21 @@ fn latin1(bytes: &[u8]) -> Vec<u8> {
     }
 }
 
+/// Appends a cell, wrapping at [`ANSI_COLS`]; true if it wrapped.
+fn put(lines: &mut Lines, attrs: &mut Lines, b: u8, attr: u8) -> bool {
+    let (Some(line), Some(line_attrs)) = (lines.last_mut(), attrs.last_mut()) else {
+        return false;
+    };
+    line.push(b);
+    line_attrs.push(attr);
+    let wrap = line.len() == ANSI_COLS;
+    if wrap {
+        lines.push(vec![]);
+        attrs.push(vec![]);
+    }
+    wrap
+}
+
 /// Lines of characters and their attributes (foreground in the low nibble,
 /// background in the high), or `None` if the text has no ANSI escapes.
 pub fn parse_ansi(bytes: &[u8]) -> Option<(Lines, Lines)> {
@@ -135,6 +150,7 @@ pub fn parse_ansi(bytes: &[u8]) -> Option<(Lines, Lines)> {
     }
     let (mut lines, mut attrs) = (vec![vec![]], vec![vec![]]);
     let (mut fg, mut bg, mut bold, mut blink) = (7u8, 0u8, false, false);
+    let mut wrapped = false;
     let mut i = 0;
     while i < bytes.len() {
         let b = bytes[i];
@@ -147,6 +163,16 @@ pub fn parse_ansi(bytes: &[u8]) -> Option<(Lines, Lines)> {
                     .position(|b| (0x40..=0x7e).contains(b))
                     .map_or(bytes.len(), |n| start + n);
                 i = end + 1;
+                if bytes.get(end) == Some(&b'C') {
+                    let n = std::str::from_utf8(&bytes[start..end])
+                        .ok()
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(1usize);
+                    for _ in 0..n {
+                        wrapped = put(&mut lines, &mut attrs, b' ', ANSI_ATTR);
+                    }
+                    continue;
+                }
                 if bytes.get(end) != Some(&b'm') {
                     continue;
                 }
@@ -172,6 +198,7 @@ pub fn parse_ansi(bytes: &[u8]) -> Option<(Lines, Lines)> {
                     }
                 }
             }
+            b'\n' if wrapped => wrapped = false,
             b'\n' => {
                 lines.push(vec![]);
                 attrs.push(vec![]);
@@ -186,12 +213,7 @@ pub fn parse_ansi(bytes: &[u8]) -> Option<(Lines, Lines)> {
                     1
                 };
                 for _ in 0..n {
-                    lines.last_mut()?.push(if tab { b' ' } else { b });
-                    attrs.last_mut()?.push(attr);
-                    if lines.last().map_or(0, Vec::len) == ANSI_COLS {
-                        lines.push(vec![]);
-                        attrs.push(vec![]);
-                    }
+                    wrapped = put(&mut lines, &mut attrs, if tab { b' ' } else { b }, attr);
                 }
             }
         }

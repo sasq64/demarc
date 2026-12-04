@@ -230,9 +230,15 @@ fn ansi_colors_and_wraps_at_80() {
     assert_eq!(lines[0], b"abc");
     assert_eq!(attrs[0], [0x09, 0xc7, 0x07]);
     assert_eq!(lines[1].len(), 80);
-    assert_eq!(lines[2], b"");
-    assert_eq!(lines[3], b"d");
+    assert_eq!(lines[2], b"d");
     assert!(parse_ansi(b"plain").is_none());
+}
+
+#[test]
+fn ansi_cursor_forward_inserts_blanks() {
+    let (lines, attrs) = parse_ansi(b"a\x1b[3Cb\x1b[Cc").unwrap();
+    assert_eq!(lines[0], b"a   b c");
+    assert_eq!(attrs[0][1], 0x07);
 }
 
 #[test]
