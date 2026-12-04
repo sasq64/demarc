@@ -5,7 +5,7 @@ use tracing::warn;
 
 use crate::{
     backend::Backend,
-    newsys::walk_dir,
+    newsys::{get_ext, walk_dir},
     text_renderer::{TextEmu, TextStyle},
     workfile::WorkFile,
 };
@@ -31,6 +31,9 @@ impl System for AsciiSystem {
     }
 
     fn load(&self, file: &mut WorkFile) -> Result<bool> {
+        if file.is_file() {
+            return Ok(rank(&get_ext(file)).is_some());
+        }
         if !file.get_meta_or("category", "").contains(CATEGORY) {
             return Ok(false);
         }
