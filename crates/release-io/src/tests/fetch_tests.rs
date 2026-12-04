@@ -307,3 +307,11 @@ fn refuses_a_web_page_for_an_archive() {
     }
     assert!(download(&format!("http://{}/a.zip", serve(b"PK\x03\x04"))).is_ok());
 }
+
+#[test]
+fn encodes_spaces_but_not_escapes() {
+    assert_eq!(
+        encoded("https://csdb.dk/getinternalfile.php/1/Like We%20Left.prg"),
+        "https://csdb.dk/getinternalfile.php/1/Like%20We%20Left.prg"
+    );
+}

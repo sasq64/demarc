@@ -552,6 +552,11 @@ fn is_html(head: &[u8]) -> bool {
 /// page in front of it.
 const MIRROR_BANNER: &[u8] = b"<h2>Welcome to the <a href=\"https://www.netcologne.de/\">";
 
+/// `url` with characters `ureq` refuses, like spaces, percent-encoded.
+fn encoded(url: &str) -> String {
+    Url::parse(url).map_or_else(|_| url.to_string(), String::from)
+}
+
 /// Download `url` (`http`, `https` or `ftp`) into `out`.
 ///
 /// HTTP redirects are followed manually rather than by `ureq` so that a
@@ -568,7 +573,7 @@ fn download(url: &str, out: &mut impl Write, on_progress: OnProgress<'_>) -> any
         return fetch_ftp(url, out, on_progress);
     }
 
-    let mut current = url.to_string();
+    let mut current = encoded(url);
     for _ in 0..MAX_REDIRECTS {
         let response = ureq::get(&current)
             .config()
