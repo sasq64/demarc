@@ -10,7 +10,9 @@ use anyhow::Result;
 use indexmap::{IndexMap, IndexSet};
 use tracing::{debug, warn};
 
-use database::emu_file::{Award, CompactDate, EmuFile, FileSource, UrlList, viable_downloads};
+use database::emu_file::{
+    Award, CompactDate, EmuFile, FileSource, UrlList, cache_key, viable_downloads,
+};
 use database::{csdb_latest, demozoo_latest};
 use retro_ui::fuzzy_list::{AllWordsSource, FuzzySource, ListIcon, SortOrder, WordsIconSource};
 
@@ -279,7 +281,7 @@ impl Dl {
     /// The file on disk, if it is there yet.
     fn path(&self) -> Option<PathBuf> {
         match self {
-            Dl::Url(url) => release_io::fetch::cached_download(url),
+            Dl::Url(url) => release_io::fetch::cached_download(&cache_key(url)),
             Dl::Local(path) => Some(path.clone()),
         }
     }
@@ -335,7 +337,9 @@ impl OpenTarget {
     /// The download that has to be fetched before this can be listed.
     fn missing(&self) -> Option<&'static str> {
         match &self.download {
-            Some(dl @ Dl::Url(url)) if dl.path().is_none() => Some(url),
+            Some(dl @ Dl::Url(url)) if dl.path().is_none() => {
+                Some(database::files::leak(cache_key(url)))
+            }
             _ => None,
         }
     }

@@ -2163,3 +2163,8 @@
   `python3 -m http.server` on 127.0.0.1 gives a release real meta. And
   `--select` starts at the root, with the db as a row of its own, so a key
   script needs one Enter more than the list it means to reach.
+
+- The download cache is keyed on the *normalized* URL
+  (`database::emu_file::cache_key`), not the db's text. Open... looked
+  downloads up by the raw text, so a URL with a space or upper-case host was
+  fetched once to list the zip and again when the pick was loaded.

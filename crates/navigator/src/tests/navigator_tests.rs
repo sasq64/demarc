@@ -621,4 +621,17 @@ mod open {
         assert!(matches!(navigator.open(path(&["Test", "Parties"])), OpenStep::Shown));
         assert_eq!(navigator.current_path(), ["Test", "Parties"]);
     }
+
+    #[test]
+    fn a_download_is_fetched_under_the_url_the_load_caches_it_by() {
+        let text = "id:1\ttitle:A\tplatform:C64\tdownload:http://Example.invalid/a b.zip\n";
+        let dbs: IndexMap<String, &'static [EmuFile]> = [("Test".to_string(), db(text))].into();
+        let mut navigator = Navigator::new();
+        setup_navigator(&dbs, &mut navigator, &system_dir()).unwrap();
+        navigator.go_root();
+        assert!(matches!(
+            navigator.open(path(&["Test", "All", "0"])),
+            OpenStep::Fetch("http://example.invalid/a%20b.zip")
+        ));
+    }
 }
