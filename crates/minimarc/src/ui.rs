@@ -161,8 +161,26 @@ impl Button {
         }
     }
 }
+const ADD_FAVORITE: &str = "\u{f02d1} Add Favorite";
 const DELETE: &str = "\u{f1f8} Delete";
 const CANCEL: &str = "\u{f073a} Cancel";
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum MenuAction {
+    AddFavorite,
+    Delete,
+    Cancel,
+}
+
+impl MenuAction {
+    fn label(self) -> &'static str {
+        match self {
+            MenuAction::AddFavorite => ADD_FAVORITE,
+            MenuAction::Delete => DELETE,
+            MenuAction::Cancel => CANCEL,
+        }
+    }
+}
+
 const HEART: &str = "\u{f02d1}";
 const HEART_OUTLINE: &str = "\u{f02d5}";
 /// The heart's size over the info text's.
@@ -223,6 +241,7 @@ pub struct Ui {
     menu: PopupMenu,
     /// The entry `menu` is for, and the list it is in.
     menu_target: Option<(String, EmuFile)>,
+    menu_actions: Vec<MenuAction>,
     /// What the message's button imports.
     import_kind: RomKind,
     /// The emulator's page shows why a load failed.
@@ -299,6 +318,7 @@ impl Ui {
             message: MessageBox::default(),
             menu: PopupMenu::default(),
             menu_target: None,
+            menu_actions: vec![],
             import_kind: RomKind::Kickstart,
             load_failed: false,
             error_on_page: false,
@@ -380,17 +400,39 @@ impl Ui {
         self.menu.close();
     }
 
-    /// Open the menu of a long pressed row, if its list has one.
+    /// Open the menu of a long pressed row, if there is anything to do with it.
     fn open_menu(&mut self, ctx: &egui::Context, file: EmuFile) {
-        let [list] = self.navigator.current_path() else {
-            return;
+        let list = match self.navigator.current_path() {
+            [list] => list.clone(),
+            _ => String::new(),
         };
-        if list != FAVORITES && list != LOCAL {
+        let mut actions = vec![];
+        if self.favorites.as_ref().is_some_and(|f| !f.is_favorite(&file)) {
+            actions.push(MenuAction::AddFavorite);
+        }
+        if list == FAVORITES || list == LOCAL {
+            actions.push(MenuAction::Delete);
+        }
+        if actions.is_empty() {
             return;
         }
-        self.menu_target = Some((list.clone(), file));
+        actions.push(MenuAction::Cancel);
+        let rows = actions.iter().map(|a| a.label().into()).collect();
+        self.menu_target = Some((list, file));
+        self.menu_actions = actions;
         let pos = ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default();
-        self.menu.open(pos, vec![DELETE.into(), CANCEL.into()]);
+        self.menu.open(pos, rows);
+    }
+
+    fn add_favorite(&mut self, file: &EmuFile) {
+        let Some(favorites) = self.favorites.as_mut() else {
+            return;
+        };
+        if !favorites.is_favorite(file) {
+            favorites.toggle(0, file, "");
+            self.navigator
+                .add_playlist(FAVORITES, favorites.lists[0].files);
+        }
     }
 
     /// Take `file` out of the favorites, or delete it from the Local folder.
@@ -824,10 +866,14 @@ impl Ui {
             #[cfg(target_os = "android")]
             crate::roms::pick(crate::roms::Pick::Roms(self.import_kind));
         }
-        if self.menu.show(ctx) == Some(0)
+        if let Some(row) = self.menu.show(ctx)
             && let Some((list, file)) = self.menu_target.take()
         {
-            self.delete(&list, &file);
+            match self.menu_actions.get(row) {
+                Some(MenuAction::AddFavorite) => self.add_favorite(&file),
+                Some(MenuAction::Delete) => self.delete(&list, &file),
+                _ => {}
+            }
         }
         let error_dx = match self.error_on_page {
             true => (self.emulator_pos() * ctx.viewport_rect().width()).round(),

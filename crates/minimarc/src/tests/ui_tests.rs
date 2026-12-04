@@ -37,7 +37,7 @@ fn heart_left_of(info: &str) {
     }
     let heart = ui.key_rects.iter().find(|(b, _)| *b == Button::Favorite);
     let (_, rect) = heart.expect("no heart");
-    assert!(rect.max.x < 538.0 && rect.min.y >= 0.0);
+    assert!(rect.min.x >= 0.0 && rect.max.x < 538.0 && rect.min.y >= 0.0);
 }
 
 #[test]
@@ -367,14 +367,27 @@ fn long_press(ui: &mut Ui, pos: egui::Pos2) {
 }
 
 #[test]
-fn a_long_press_opens_the_menu_only_where_entries_can_be_deleted() {
+fn a_long_press_offers_to_add_a_favorite_outside_the_deletable_lists() {
     let mut ui = browse();
+    let dir = tempfile::tempdir().unwrap();
+    ui.favorites = Some(Playlists::load(dir.path()));
     enter(&mut ui, "All");
     settle(&mut ui);
-    let pos = egui::pos2(200.0, 250.0);
-    long_press(&mut ui, pos);
-    assert!(!ui.has_menu());
+    long_press(&mut ui, egui::pos2(200.0, 250.0));
+    assert!(ui.has_menu());
+    let texts = frame(&mut ui, vec![]);
+    assert!(!texts.iter().any(|t| t.0 == DELETE), "{texts:?}");
+    assert_eq!(ui.menu_actions, [MenuAction::AddFavorite, MenuAction::Cancel]);
+    let (_, file) = ui.menu_target.take().unwrap();
+    ui.close_menu();
+    ui.add_favorite(&file);
+    assert!(Playlists::load(dir.path()).is_favorite(&file));
+}
 
+#[test]
+fn a_long_press_in_favorites_offers_delete() {
+    let mut ui = browse();
+    let pos = egui::pos2(200.0, 250.0);
     let (dir, mut files) = (tempfile::tempdir().unwrap(), vec![]);
     database::files::collect_db_text(
         "id:1\ttitle:A\tdownload:http://x/a.zip\nid:2\ttitle:B\tdownload:http://x/b.zip\n",
