@@ -23,6 +23,8 @@ pub enum Loaded {
     Db(Result<Vec<(String, &'static [EmuFile])>>),
     /// A release ready to start, tagged with the load it answers.
     Demo(u32, Result<Demo>),
+    /// A download asked for with [`Loader::fetch`] is in the cache.
+    Fetched(Result<()>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -279,6 +281,14 @@ impl Loader {
         });
     }
 
+    pub fn fetch(&self, url: &'static str) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = release_io::fetch::fetch_url_with_progress(url, &|_, _| {});
+            let _ = tx.send(Loaded::Fetched(result.map(|_| ())));
+        });
+    }
+
     pub fn poll(&mut self) -> Option<Loaded> {
         loop {
             match self.rx.try_recv().ok()? {
@@ -341,9 +351,11 @@ fn prepare_with(mut file: EmuFile, over: Option<&Override>) -> Result<Demo> {
     if over.is_some_and(|o| o.sfx) {
         meta.insert(release_io::SFX.into(), "true".into());
     }
-    if let Some(url) = over.and_then(|o| o.download_url) {
+    // Open... picked the download already.
+    let over_dl = over.filter(|_| !meta.contains_key(release_io::ARCHIVE_FILE));
+    if let Some(url) = over_dl.and_then(|o| o.download_url) {
         file.path = FileSource::Url(UrlList::one(url));
-    } else if let Some(name) = over.and_then(|o| o.download) {
+    } else if let Some(name) = over_dl.and_then(|o| o.download) {
         file.path.pick_download(name);
     }
     let mut platform = Platform::of(&file);

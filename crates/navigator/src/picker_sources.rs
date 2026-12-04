@@ -348,6 +348,47 @@ impl FuzzySource<EmuFile> for DownloadSource {
     }
 }
 
+/// A level of Open...: rows that are folders (`None`) or entries to start.
+pub struct ReleaseFileSource {
+    names: IndexedSource,
+    rows: Vec<Option<EmuFile>>,
+    entry: EmuFile,
+}
+
+impl ReleaseFileSource {
+    pub fn new(entry: EmuFile, rows: Vec<(String, Option<EmuFile>)>) -> Self {
+        let (names, rows) = rows.into_iter().unzip();
+        Self {
+            names: IndexedSource::new(names),
+            rows,
+            entry,
+        }
+    }
+}
+
+impl FuzzySource<EmuFile> for ReleaseFileSource {
+    fn search(&self, query: &str, limit: usize) -> Vec<usize> {
+        self.names.search(query, limit)
+    }
+
+    fn get_text(&self, id: usize) -> String {
+        self.names.get_text(id)
+    }
+
+    fn get_info(&self, id: usize) -> String {
+        let file = self.rows.get(id).and_then(Option::as_ref);
+        entry_info(file.unwrap_or(&self.entry), 72)
+    }
+
+    fn get_data(&self, id: usize) -> Option<EmuFile> {
+        self.rows.get(id)?.clone()
+    }
+
+    fn get_item(&self, id: usize) -> usize {
+        id
+    }
+}
+
 /// Shorten `url` to at most `max` characters by dropping path components from
 /// the left, keeping the two parts that identify it — the host it came from and
 /// the file name at the end. Everything dropped is replaced by a single `...`:

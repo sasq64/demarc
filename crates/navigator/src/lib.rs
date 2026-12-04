@@ -3,20 +3,20 @@
 
 use std::collections::{BTreeSet, HashSet};
 use std::hash::{BuildHasher, DefaultHasher, Hash, Hasher, RandomState};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 use indexmap::{IndexMap, IndexSet};
 use tracing::{debug, warn};
 
-use database::emu_file::{Award, CompactDate, EmuFile};
+use database::emu_file::{Award, CompactDate, EmuFile, FileSource, UrlList, viable_downloads};
 use database::{csdb_latest, demozoo_latest};
 use retro_ui::fuzzy_list::{AllWordsSource, FuzzySource, ListIcon, SortOrder, WordsIconSource};
 
 pub mod picker_sources;
 
-pub use picker_sources::{DownloadSource, IconMode, PickerSource};
+pub use picker_sources::{DownloadSource, IconMode, PickerSource, ReleaseFileSource};
 
 pub type ListSource = Arc<dyn FuzzySource<EmuFile>>;
 
@@ -253,6 +253,131 @@ fn match_segs<'a>(segs: &[Seg], path: &'a [String], out: &mut Vec<&'a str>) -> b
             }
             match_segs(rest, path, out)
         }
+    }
+}
+
+/// What [`Navigator::open`] did, or needs done before it can go on.
+#[derive(Debug)]
+pub enum OpenStep {
+    /// A list is up.
+    Shown,
+    /// Download this, then call `open` again with the same path.
+    Fetch(&'static str),
+    /// The only choice left: start it.
+    Launch(EmuFile),
+    Nothing,
+}
+
+/// Where one of an entry's downloads is.
+#[derive(Clone)]
+enum Dl {
+    Url(&'static str),
+    Local(PathBuf),
+}
+
+impl Dl {
+    /// The file on disk, if it is there yet.
+    fn path(&self) -> Option<PathBuf> {
+        match self {
+            Dl::Url(url) => release_io::fetch::cached_download(url),
+            Dl::Local(path) => Some(path.clone()),
+        }
+    }
+}
+
+/// The downloads Open... offers for `file`, by name.
+fn open_downloads(file: &EmuFile) -> Vec<(String, Dl)> {
+    match &file.path {
+        FileSource::Path(path) => {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            vec![(name.into_owned(), Dl::Local(path.clone()))]
+        }
+        FileSource::Url(urls) => viable_downloads(urls.as_slice())
+            .into_iter()
+            .map(|url| {
+                let name = url.rsplit('/').next().unwrap_or(url).to_string();
+                (name, Dl::Url(url))
+            })
+            .collect(),
+    }
+}
+
+fn is_d64(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".d64")
+}
+
+/// `file` started from download `dl`, narrowed to `rel` in it and to program
+/// `prg` on that disk.
+fn open_entry(file: &EmuFile, dl: &Dl, rel: &str, prg: Option<&str>) -> EmuFile {
+    let mut file = file.clone();
+    if let Dl::Url(url) = dl {
+        file.path = FileSource::Url(UrlList::one(url));
+        file.meta.insert("download", url);
+    }
+    let leak = |s: &str| database::files::leak(s.to_string());
+    file.meta.insert(release_io::ARCHIVE_FILE, leak(rel));
+    if let Some(prg) = prg {
+        file.meta
+            .insert(release_io::release_override::BOOT_NAME, leak(prg));
+    }
+    file
+}
+
+/// A path below an entry: its downloads, one download's files, or the
+/// programs on a disk in it.
+struct OpenTarget {
+    file: EmuFile,
+    download: Option<Dl>,
+    disk: Option<String>,
+}
+
+impl OpenTarget {
+    /// The download that has to be fetched before this can be listed.
+    fn missing(&self) -> Option<&'static str> {
+        match &self.download {
+            Some(dl @ Dl::Url(url)) if dl.path().is_none() => Some(url),
+            _ => None,
+        }
+    }
+
+    fn source(&self) -> Option<ListSource> {
+        let file = &self.file;
+        let rows = match (&self.download, &self.disk) {
+            (None, _) => open_downloads(file)
+                .into_iter()
+                .map(|(name, _)| (name, None))
+                .collect(),
+            (Some(dl), None) => {
+                let c64 = file.platforms.contains(&"C64");
+                release_io::release_files(&dl.path()?, c64)
+                    .inspect_err(|e| warn!("{e:#}"))
+                    .ok()?
+                    .into_iter()
+                    .map(|rel| {
+                        let entry = (!is_d64(&rel)).then(|| open_entry(file, dl, &rel, None));
+                        (rel, entry)
+                    })
+                    .collect()
+            }
+            (Some(dl), Some(disk)) => {
+                let meta = [(release_io::ARCHIVE_FILE.to_string(), disk.clone())].into();
+                let work = release_io::unpack_release(&dl.path()?, &meta)
+                    .inspect_err(|e| warn!("{e:#}"))
+                    .ok()?;
+                let prgs = release_io::d64::prg_names(&work.path)
+                    .inspect_err(|e| warn!("{e:#}"))
+                    .ok()?;
+                // A lone program is what the disk boots anyway.
+                let named = prgs.len() > 1;
+                prgs.into_iter()
+                    .map(|prg| {
+                        let entry = open_entry(file, dl, disk, named.then_some(prg.as_str()));
+                        (prg, Some(entry))
+                    })
+                    .collect()
+            }
+        };
+        Some(Arc::new(ReleaseFileSource::new(file.clone(), rows)))
     }
 }
 
@@ -505,6 +630,10 @@ impl Navigator {
         let Some(source) = self.source_for(&path) else {
             return self;
         };
+        self.goto_with(path, source)
+    }
+
+    fn goto_with(&mut self, path: Vec<String>, source: ListSource) -> &mut Self {
         // Keep the lists leading here, and stand in for the missing ones.
         let keep = (0..path.len())
             .take_while(|&i| {
@@ -543,7 +672,79 @@ impl Navigator {
                 return Some(source);
             }
         }
+        self.open_target(path)?.source()
+    }
+
+    /// `path` as a place below an entry of a list (see [`Navigator::open`]).
+    fn open_target(&self, path: &[String]) -> Option<OpenTarget> {
+        let len = path.len();
+        for i in (len.saturating_sub(3).max(1)..len).rev() {
+            let Ok(item) = path[i].parse::<usize>() else {
+                continue;
+            };
+            let Some(file) = self.entry_at(&path[..i], item) else {
+                continue;
+            };
+            let rest = &path[i + 1..];
+            let download = match rest.first() {
+                Some(name) => match open_downloads(&file).into_iter().find(|(n, _)| n == name) {
+                    Some((_, dl)) => Some(dl),
+                    None => continue,
+                },
+                None => None,
+            };
+            let disk = rest.get(1).cloned();
+            if disk.as_deref().is_some_and(|d| !is_d64(d)) {
+                continue;
+            }
+            return Some(OpenTarget {
+                file,
+                download,
+                disk,
+            });
+        }
         None
+    }
+
+    /// The entry with `item` in the list at `list`.
+    fn entry_at(&self, list: &[String], item: usize) -> Option<EmuFile> {
+        let source = match self.stack.iter().find(|l| l.path == list) {
+            Some(open) => self.base_source(open),
+            None => self.source_for(list)?,
+        };
+        let ids = source.search("", usize::MAX);
+        let id = ids.into_iter().find(|&id| source.get_item(id) == item)?;
+        source.get_data(id)
+    }
+
+    /// Go to `path`. Below an entry, `<list>/<item>` lists its downloads,
+    /// `.../<download>` the files in it and `.../<disk.d64>` the programs on
+    /// that disk; a level with one choice is skipped, and a lone entry to
+    /// start is returned instead of shown.
+    pub fn open(&mut self, mut path: Vec<String>) -> OpenStep {
+        loop {
+            let Some(target) = self.open_target(&path) else {
+                self.goto_path(path);
+                return OpenStep::Shown;
+            };
+            if let Some(url) = target.missing() {
+                return OpenStep::Fetch(url);
+            }
+            let Some(source) = target.source() else {
+                return OpenStep::Nothing;
+            };
+            match source.search("", usize::MAX).as_slice() {
+                [] => return OpenStep::Nothing,
+                &[one] => match source.get_data(one) {
+                    Some(file) => return OpenStep::Launch(file),
+                    None => path.push(source.get_text(one)),
+                },
+                _ => {
+                    self.goto_with(path, source);
+                    return OpenStep::Shown;
+                }
+            }
+        }
     }
 
     /// The entries listed at `path`, in the order shown. A path that lists
@@ -723,13 +924,12 @@ impl Navigator {
         ))
     }
 
-    /// Shift+Enter on entry `id` of a playlist: remove it, or go on to its
-    /// downloads.
+    /// Shift+Enter on entry `id` of a playlist: remove it, or Open... it.
     pub fn open_playlist_menu(&mut self, id: usize) -> &mut Self {
         let list = self.current_path().join("/");
         let source: ListSource = Arc::new(AllWordsSource::new(vec![
             format!("󰅖 Remove from {list}"),
-            "Run...".into(),
+            "Open...".into(),
         ]));
         self.push(NavList::new(
             PLAYLIST_MENU,

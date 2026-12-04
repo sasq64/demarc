@@ -1,3 +1,6 @@
+use std::path::PathBuf;
+use std::time::Duration;
+
 use bevy::prelude::*;
 
 use crate::AppState;
@@ -5,10 +8,11 @@ use crate::config::AppSettings;
 use crate::egui_ui::HudState;
 use crate::emulator::Emulator;
 use crate::frontend::EmuView;
+use crate::jobs::Job;
 use crate::loading::LoadFile;
 use crate::playlists::{FAVORITES, Playlists};
-use crate::ui::{FuzzyListSelect, ShowFuzzyList};
-use ::navigator::{PLAYLIST_MENU, PLAYLIST_ROOT_MENU, ShowList, setup_navigator};
+use crate::ui::{FuzzyListSelect, HudLocation, SetHudText, ShowFuzzyList};
+use ::navigator::{OpenStep, PLAYLIST_MENU, PLAYLIST_ROOT_MENU, ShowList, setup_navigator};
 use retro_ui::TitleClick;
 use retro_ui::fuzzy_list::SortOrder;
 
@@ -50,6 +54,77 @@ impl Navigator {
         if let Some(query) = hud.list_query(id) {
             let selected = hud.list_selected_item(id);
             self.remember_state(query, selected);
+        }
+    }
+}
+
+/// An Open... waiting for its download, and where it goes on from.
+#[derive(Resource, Default)]
+struct PendingOpen(Option<(Vec<String>, Job<PathBuf>)>);
+
+/// Go to `path`, or start what is there, through [`::navigator::Navigator::open`].
+fn open(
+    path: Vec<String>,
+    navigator: &mut Navigator,
+    pending: &mut PendingOpen,
+    hud: &mut HudState,
+    list_writer: &mut MessageWriter<ShowFuzzyList>,
+    load_writer: &mut MessageWriter<LoadFile>,
+) {
+    match navigator.0.open(path.clone()) {
+        OpenStep::Shown => navigator.show(list_writer),
+        OpenStep::Fetch(url) => {
+            let job = Job::spawn(url, move |progress| {
+                crate::fetch::fetch_url_with_progress(url, &|done, total| {
+                    progress.set_done(done);
+                    progress.set_total(total.unwrap_or(0));
+                })
+            });
+            pending.0 = Some((path, job));
+        }
+        OpenStep::Launch(emu_file) => {
+            hud.close_list();
+            load_writer.write(LoadFile {
+                emu_file,
+                target_emulator: None,
+                choose: false,
+            });
+        }
+        OpenStep::Nothing => {}
+    }
+}
+
+fn poll_open(
+    mut pending: ResMut<PendingOpen>,
+    mut navigator: ResMut<Navigator>,
+    mut hud: ResMut<HudState>,
+    mut list_writer: MessageWriter<ShowFuzzyList>,
+    mut load_writer: MessageWriter<LoadFile>,
+    mut hud_writer: MessageWriter<SetHudText>,
+) {
+    let Some(result) = pending.0.as_mut().and_then(|(_, job)| job.poll()) else {
+        return;
+    };
+    let Some((path, _)) = pending.0.take() else {
+        return;
+    };
+    match result {
+        Ok(_) => open(
+            path,
+            &mut navigator,
+            &mut pending,
+            &mut hud,
+            &mut list_writer,
+            &mut load_writer,
+        ),
+        Err(e) => {
+            error!("{e:#}");
+            hud_writer.write(SetHudText {
+                text: format!("{e:#}"),
+                delay: Duration::ZERO,
+                duration: Duration::from_secs(4),
+                location: HudLocation::Error,
+            });
         }
     }
 }
@@ -108,6 +183,7 @@ fn handle_selection(
     mut settings: ResMut<AppSettings>,
     mut playlists: ResMut<Playlists>,
     mut hud: ResMut<HudState>,
+    mut pending: ResMut<PendingOpen>,
 ) {
     let current = &navigator.stack[navigator.pos as usize];
     let id = current.id;
@@ -138,8 +214,14 @@ fn handle_selection(
                 navigator.back();
                 navigator.show(&mut list_writer);
             } else {
-                navigator.enter(&["dls"]);
-                navigator.show(&mut list_writer);
+                open(
+                    path.clone(),
+                    &mut navigator,
+                    &mut pending,
+                    &mut hud,
+                    &mut list_writer,
+                    &mut load_writer,
+                );
             }
         } else if msg.id == id {
             debug!("Selected {:?}", msg);
@@ -150,9 +232,16 @@ fn handle_selection(
                     continue;
                 }
                 if msg.alt && path.last().is_none_or(|p| p != "dls") {
-                    let id = msg.item;
-                    navigator.enter(&[&id.to_string(), "dls"]);
-                    navigator.show(&mut list_writer);
+                    let mut path = path.clone();
+                    path.push(msg.item.to_string());
+                    open(
+                        path,
+                        &mut navigator,
+                        &mut pending,
+                        &mut hud,
+                        &mut list_writer,
+                        &mut load_writer,
+                    );
                     continue;
                 }
                 if let Some(file_index) = navigator.launch(msg.item) {
@@ -172,8 +261,16 @@ fn handle_selection(
                 navigator.open_playlist_root_menu(&msg.text);
                 navigator.show(&mut list_writer);
             } else {
-                navigator.enter(&[&msg.text]);
-                navigator.show(&mut list_writer);
+                let mut path = path.clone();
+                path.push(msg.text.clone());
+                open(
+                    path,
+                    &mut navigator,
+                    &mut pending,
+                    &mut hud,
+                    &mut list_writer,
+                    &mut load_writer,
+                );
             }
         }
     }
@@ -234,6 +331,7 @@ pub struct NavigatorPlugin;
 impl Plugin for NavigatorPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(Navigator::new())
+            .init_resource::<PendingOpen>()
             .add_systems(Startup, setup_navigator_bevy)
             .add_systems(OnEnter(AppState::Running), open_select_menu)
             .add_systems(
@@ -241,6 +339,7 @@ impl Plugin for NavigatorPlugin {
                 (
                     update_navigator,
                     order_list,
+                    poll_open,
                     handle_selection.run_if(on_message::<FuzzyListSelect>),
                 ),
             );

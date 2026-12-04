@@ -7,6 +7,7 @@ description = "The tree of lists the picker browses a demo database through"
 
 [dependencies]
 database = { path = "../database", default-features = false }
+release-io = { path = "../release-io" }
 retro-ui = { path = "../retro-ui" }
 
 anyhow.workspace = true
@@ -16,3 +17,4 @@ tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+zip.workspace = true

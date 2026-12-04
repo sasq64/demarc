@@ -233,7 +233,7 @@ fn playlist_menu_and_refresh() {
     navigator.goto("Broken");
     navigator.open_playlist_menu(0);
     assert_eq!(navigator.current_path(), ["Broken", "0"]);
-    assert_eq!(navigator.get_showing()[1], "Run...");
+    assert_eq!(navigator.get_showing()[1], "Open...");
     navigator.enter(&["dls"]);
     assert_eq!(navigator.get_showing(), vec!["a.zip"]);
 
@@ -523,4 +523,102 @@ fn tracked_music_is_listed_under_music() {
     assert_eq!(nav.get_showing(), vec!["Music", "Streaming Music"]);
     nav.goto("Demozoo/Categories/Music");
     assert_eq!(nav.get_showing(), vec!["A / G", "B / G"]);
+}
+
+mod open {
+    use super::*;
+    use crate::OpenStep;
+    use std::io::Write;
+
+    const PRG: &[u8] = &[0x01, 0x08, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+    fn d64(names: &[&str]) -> Vec<u8> {
+        let mut data = vec![0u8; 683 * 256];
+        let dir = 358 * 256;
+        for (i, name) in names.iter().enumerate() {
+            let entry = &mut data[dir + i * 32..][..32];
+            entry[2] = 0x82;
+            entry[30] = 1;
+            entry[5..21].fill(0xa0);
+            entry[5..5 + name.len()].copy_from_slice(name.as_bytes());
+        }
+        data
+    }
+
+    fn zip(path: &std::path::Path, entries: &[(&str, &[u8])]) {
+        let mut zw = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for (name, data) in entries {
+            zw.start_file(*name, opts).unwrap();
+            zw.write_all(data).unwrap();
+        }
+        zw.finish().unwrap();
+    }
+
+    fn path(p: &[&str]) -> Vec<String> {
+        p.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn local(entries: &[(&str, &[u8])]) -> (Navigator, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        zip(&dir.path().join("demo.zip"), entries);
+        let mut navigator = Navigator::new();
+        navigator.add_local(dir.path());
+        navigator.go_root();
+        (navigator, dir)
+    }
+
+    #[test]
+    fn lists_the_files_then_the_programs_on_a_disk() {
+        let disk = d64(&["ONE", "TWO"]);
+        let (mut navigator, _dir) = local(&[
+            ("a.prg", PRG),
+            ("b.prg", PRG),
+            ("disk.d64", &disk),
+        ]);
+        // One download: straight to its files.
+        assert!(matches!(navigator.open(path(&["Local", "0"])), OpenStep::Shown));
+        assert_eq!(navigator.current_path(), ["Local", "0", "demo.zip"]);
+        assert_eq!(navigator.get_showing(), ["a.prg", "b.prg", "disk.d64"]);
+        let file = navigator.files_at("Local/0/demo.zip").unwrap();
+        assert_eq!(file.len(), 2);
+        assert_eq!(file[1].get_meta(release_io::ARCHIVE_FILE), "b.prg");
+
+        let disk = path(&["Local", "0", "demo.zip", "disk.d64"]);
+        assert!(matches!(navigator.open(disk), OpenStep::Shown));
+        assert_eq!(navigator.get_showing(), ["ONE", "TWO"]);
+        let files = navigator.files_at("Local/0/demo.zip/disk.d64").unwrap();
+        assert_eq!(files[1].get_meta("boot_name"), "TWO");
+        assert_eq!(files[1].get_meta(release_io::ARCHIVE_FILE), "disk.d64");
+    }
+
+    #[test]
+    fn a_lone_program_on_a_lone_disk_is_launched() {
+        let disk = d64(&["ONLY"]);
+        let (mut navigator, _dir) = local(&[("disk.d64", &disk)]);
+        let OpenStep::Launch(file) = navigator.open(path(&["Local", "0"])) else {
+            panic!("not launched");
+        };
+        assert_eq!(file.get_meta(release_io::ARCHIVE_FILE), "disk.d64");
+        assert_eq!(file.get_meta("boot_name"), "");
+        assert!(navigator.current_path().is_empty());
+    }
+
+    #[test]
+    fn a_download_not_yet_fetched_is_asked_for() {
+        let text = "id:1\ttitle:A\tplatform:C64\tdownload:http://example.invalid/a.zip;http://example.invalid/b.zip;http://example.invalid/a.sid\n";
+        let dbs: IndexMap<String, &'static [EmuFile]> = [("Test".to_string(), db(text))].into();
+        let mut navigator = Navigator::new();
+        setup_navigator(&dbs, &mut navigator, &system_dir()).unwrap();
+        navigator.go_root();
+        assert!(matches!(navigator.open(path(&["Test", "All", "0"])), OpenStep::Shown));
+        assert_eq!(navigator.get_showing(), ["a.zip", "b.zip"]);
+        assert!(matches!(
+            navigator.open(path(&["Test", "All", "0", "b.zip"])),
+            OpenStep::Fetch("http://example.invalid/b.zip")
+        ));
+        assert!(matches!(navigator.open(path(&["Test", "Parties"])), OpenStep::Shown));
+        assert_eq!(navigator.current_path(), ["Test", "Parties"]);
+    }
 }

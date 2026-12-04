@@ -10,6 +10,7 @@ pub mod atari_xl;
 pub mod c64;
 pub mod cache;
 pub mod cbmconvert;
+pub mod d64;
 pub mod dms;
 pub mod dos;
 pub mod fetch;
@@ -23,7 +24,8 @@ pub mod workfile;
 
 pub use cache::set_cache_dir;
 pub use release::{
-    ARCHIVE_NAME, DISK_SET, SFX, collect_disk_images, unpack_release, walk_dir, walk_dir_find,
+    ARCHIVE_FILE, ARCHIVE_NAME, DISK_SET, SFX, collect_disk_images, release_files, unpack_release,
+    walk_dir, walk_dir_find,
 };
 pub use release_override::{Override, Patch, apply_override, apply_patches, leak};
 pub use song_name::SongName;

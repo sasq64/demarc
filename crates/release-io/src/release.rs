@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use tracing::{debug, info, trace};
 
 use crate::m3u::M3u;
+use crate::release_override::RELEASE_DIR;
 use crate::utils::{
     has_archive_filename, has_extension, is_archive, read_at, sort_disks, unpack_into, unpack_sfx,
 };
@@ -156,7 +157,41 @@ pub fn unpack_release(path: &Path, meta: &HashMap<String, String>) -> Result<Wor
             }
         }
     }
+    if let Some(rel) = meta.get(ARCHIVE_FILE)
+        && wf.path.is_dir()
+    {
+        let path = wf.path.join(rel);
+        if path.is_file() {
+            let dir = wf.path.to_string_lossy().into_owned();
+            wf.set_meta(RELEASE_DIR, dir);
+            wf.path = path;
+        }
+    }
     Ok(wf)
+}
+
+/// The files in the download at `path` worth starting, relative to where it
+/// unpacks: the ones [`crate::c64::bootable_files`] finds for a C64, else all.
+pub fn release_files(path: &Path, c64: bool) -> Result<Vec<String>> {
+    let wf = unpack_release(path, &HashMap::new())?;
+    let files = if c64 {
+        crate::c64::bootable_files(&wf.path)?
+    } else {
+        let mut files = vec![];
+        walk_dir(&wf.path, 0, |p, _, _| {
+            files.push(p.to_owned());
+            Ok(())
+        })?;
+        files.sort();
+        files
+    };
+    Ok(files
+        .iter()
+        .filter_map(|p| match p.strip_prefix(&wf.path) {
+            Ok(rel) if !rel.as_os_str().is_empty() => Some(rel.to_string_lossy().into_owned()),
+            _ => Some(p.file_name()?.to_string_lossy().into_owned()),
+        })
+        .collect())
 }
 
 /// Meta key set by an override's `sfx`: the release is a self-extracting RAR.
@@ -169,3 +204,11 @@ pub const DISK_SET: &str = "disk_set";
 /// Meta key holding the name of the archive a release was unpacked from, which
 /// the temp dir it now sits in no longer carries.
 pub const ARCHIVE_NAME: &str = "archive_name";
+
+/// Meta key naming the one file of the unpacked release to start, relative
+/// to the archive's top.
+pub const ARCHIVE_FILE: &str = "archive_file";
+
+#[cfg(test)]
+#[path = "tests/release_tests.rs"]
+mod tests;

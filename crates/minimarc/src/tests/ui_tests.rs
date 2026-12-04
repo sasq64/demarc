@@ -377,8 +377,11 @@ fn a_long_press_offers_to_add_a_favorite_outside_the_deletable_lists() {
     assert!(ui.has_menu());
     let texts = frame(&mut ui, vec![]);
     assert!(!texts.iter().any(|t| t.0 == DELETE), "{texts:?}");
-    assert_eq!(ui.menu_actions, [MenuAction::AddFavorite, MenuAction::Cancel]);
-    let (_, file) = ui.menu_target.take().unwrap();
+    assert_eq!(
+        ui.menu_actions,
+        [MenuAction::Open, MenuAction::AddFavorite, MenuAction::Cancel]
+    );
+    let (_, _, file) = ui.menu_target.take().unwrap();
     ui.close_menu();
     ui.add_favorite(&file);
     assert!(Playlists::load(dir.path()).is_favorite(&file));
@@ -406,11 +409,16 @@ fn a_long_press_in_favorites_offers_delete() {
     long_press(&mut ui, pos);
     assert!(ui.has_menu());
     let texts = frame(&mut ui, vec![]);
-    for row in [DELETE, CANCEL] {
+    for row in [OPEN, DELETE, CANCEL] {
         assert!(texts.iter().any(|t| t.0 == row), "{texts:?}");
     }
-    let (list, file) = ui.menu_target.take().unwrap();
+    let (list, item, file) = ui.menu_target.take().unwrap();
     ui.close_menu();
+    ui.open_path(vec![list.clone(), item.to_string()]);
+    let url = file.get_meta("download");
+    assert_eq!(ui.fetch_request.take(), Some(url));
+    ui.fetched(Err(anyhow::anyhow!("gone")));
+    assert!(ui.pending_open.is_none());
     ui.delete(&list, &file);
     let left = Playlists::load(dir.path());
     assert_eq!(left.lists[0].files.len(), 1);

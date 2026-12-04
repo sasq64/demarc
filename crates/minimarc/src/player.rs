@@ -202,6 +202,11 @@ impl App {
             let (demo, result) = match loaded {
                 Loaded::Db(dbs) => (false, dbs.and_then(|dbs| self.ui.set_db(dbs))),
                 Loaded::Demo(_, demo) => (true, demo.and_then(|demo| self.start(demo))),
+                Loaded::Fetched(result) => {
+                    self.ui.fetched(result);
+                    self.redraw();
+                    continue;
+                }
             };
             if let Err(e) = result {
                 tracing::error!("{e:#}");
@@ -794,6 +799,9 @@ impl ApplicationHandler for App {
                             self.picked = true;
                             self.load(file);
                         }
+                    }
+                    if let Some(url) = self.ui.fetch_request.take() {
+                        self.loader.fetch(url);
                     }
                 }
             }

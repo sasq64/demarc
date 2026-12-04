@@ -7,7 +7,7 @@ use crate::roms::RomKind;
 use database::emu_file::{EmuFile, FileSource, bytes_in_progress};
 use database::playlists::Playlists;
 use indexmap::IndexMap;
-use navigator::{FAVORITES, IMPORT, LOCAL, Navigator, setup_navigator, setup_phone};
+use navigator::{FAVORITES, IMPORT, LOCAL, Navigator, OpenStep, setup_navigator, setup_phone};
 use retro_core::libretro;
 use retro_ui::fuzzy_list::SortOrder;
 use retro_ui::message_box::MessageBox;
@@ -161,11 +161,13 @@ impl Button {
         }
     }
 }
+const OPEN: &str = "\u{f0770} Open...";
 const ADD_FAVORITE: &str = "\u{f02d1} Add Favorite";
 const DELETE: &str = "\u{f1f8} Delete";
 const CANCEL: &str = "\u{f073a} Cancel";
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum MenuAction {
+    Open,
     AddFavorite,
     Delete,
     Cancel,
@@ -174,6 +176,7 @@ enum MenuAction {
 impl MenuAction {
     fn label(self) -> &'static str {
         match self {
+            MenuAction::Open => OPEN,
             MenuAction::AddFavorite => ADD_FAVORITE,
             MenuAction::Delete => DELETE,
             MenuAction::Cancel => CANCEL,
@@ -239,9 +242,15 @@ pub struct Ui {
     pub playing: Option<EmuFile>,
     message: MessageBox,
     menu: PopupMenu,
-    /// The entry `menu` is for, and the list it is in.
-    menu_target: Option<(String, EmuFile)>,
+    /// The entry `menu` is for, its item and the list it is in.
+    menu_target: Option<(String, usize, EmuFile)>,
     menu_actions: Vec<MenuAction>,
+    /// Where Open... goes once [`Ui::fetch_request`] is downloaded.
+    pending_open: Option<Vec<String>>,
+    /// A download Open... needs.
+    pub fetch_request: Option<&'static str>,
+    /// What Open... found to start.
+    launch: Option<EmuFile>,
     /// What the message's button imports.
     import_kind: RomKind,
     /// The emulator's page shows why a load failed.
@@ -319,6 +328,9 @@ impl Ui {
             menu: PopupMenu::default(),
             menu_target: None,
             menu_actions: vec![],
+            pending_open: None,
+            fetch_request: None,
+            launch: None,
             import_kind: RomKind::Kickstart,
             load_failed: false,
             error_on_page: false,
@@ -401,12 +413,12 @@ impl Ui {
     }
 
     /// Open the menu of a long pressed row, if there is anything to do with it.
-    fn open_menu(&mut self, ctx: &egui::Context, file: EmuFile) {
+    fn open_menu(&mut self, ctx: &egui::Context, item: usize, file: EmuFile) {
         let list = match self.navigator.current_path() {
             [list] => list.clone(),
             _ => String::new(),
         };
-        let mut actions = vec![];
+        let mut actions = vec![MenuAction::Open];
         if self.favorites.as_ref().is_some_and(|f| !f.is_favorite(&file)) {
             actions.push(MenuAction::AddFavorite);
         }
@@ -418,10 +430,37 @@ impl Ui {
         }
         actions.push(MenuAction::Cancel);
         let rows = actions.iter().map(|a| a.label().into()).collect();
-        self.menu_target = Some((list, file));
+        self.menu_target = Some((list, item, file));
         self.menu_actions = actions;
         let pos = ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default();
         self.menu.open(pos, rows);
+    }
+
+    /// Go to `path`, or start what is there, through [`Navigator::open`].
+    fn open_path(&mut self, path: Vec<String>) {
+        match self.navigator.open(path.clone()) {
+            OpenStep::Shown => self.show_changed(),
+            OpenStep::Fetch(url) => {
+                self.pending_open = Some(path);
+                self.fetch_request = Some(url);
+            }
+            OpenStep::Launch(file) => {
+                self.soft_keyboard = false;
+                self.launch = Some(file);
+            }
+            OpenStep::Nothing => {}
+        }
+    }
+
+    /// The download Open... asked for is in, or failed.
+    pub fn fetched(&mut self, result: anyhow::Result<()>) {
+        let Some(path) = self.pending_open.take() else {
+            return;
+        };
+        match result {
+            Ok(()) => self.open_path(path),
+            Err(e) => self.error(&format!("{e:#}")),
+        }
     }
 
     fn add_favorite(&mut self, file: &EmuFile) {
@@ -849,6 +888,11 @@ impl Ui {
 
     /// Draw one frame, and return the release the user picked.
     pub fn draw(&mut self, ctx: &egui::Context) -> Option<EmuFile> {
+        let picked = self.draw_frame(ctx);
+        picked.or_else(|| self.launch.take())
+    }
+
+    fn draw_frame(&mut self, ctx: &egui::Context) -> Option<EmuFile> {
         let pos = self.pager.tick(Instant::now());
         let lists_pos = self.lists.tick(Instant::now());
         let margin = INFO_MARGIN / ctx.pixels_per_point();
@@ -867,9 +911,14 @@ impl Ui {
             crate::roms::pick(crate::roms::Pick::Roms(self.import_kind));
         }
         if let Some(row) = self.menu.show(ctx)
-            && let Some((list, file)) = self.menu_target.take()
+            && let Some((list, item, file)) = self.menu_target.take()
         {
             match self.menu_actions.get(row) {
+                Some(MenuAction::Open) => {
+                    let mut path = self.navigator.current_path().to_vec();
+                    path.push(item.to_string());
+                    self.open_path(path);
+                }
                 Some(MenuAction::AddFavorite) => self.add_favorite(&file),
                 Some(MenuAction::Delete) => self.delete(&list, &file),
                 _ => {}
@@ -950,8 +999,11 @@ impl Ui {
             }
         }
         let menu_request = self.picker.take_menu_request();
-        if open && let Some(file) = menu_request.and_then(|row| row.data) {
-            self.open_menu(ctx, file);
+        if open
+            && let Some(row) = menu_request
+            && let Some(file) = row.data
+        {
+            self.open_menu(ctx, row.item, file);
         }
         if !open {
             self.picker.take_query_click();
@@ -975,8 +1027,9 @@ impl Ui {
                 None
             }
             None => {
-                self.navigator.enter(&[&picked.text]);
-                self.show_changed();
+                let mut path = self.navigator.current_path().to_vec();
+                path.push(picked.text);
+                self.open_path(path);
                 None
             }
         }

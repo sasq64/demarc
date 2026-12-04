@@ -5451,9 +5451,11 @@ dependencies = [
  "database",
  "indexmap",
  "regex",
+ "release-io",
  "retro-ui",
  "tempfile",
  "tracing",
+ "zip",
 ]
 
 [[package]]

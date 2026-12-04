@@ -320,6 +320,24 @@ pub fn release_downloads<'a>(urls: &[&'a str]) -> Vec<Download<'a>> {
     downloads
 }
 
+/// The URLs of [`release_downloads`] one by one, best first, without the
+/// extras that are never the release.
+pub fn viable_downloads<'a>(urls: &[&'a str]) -> Vec<&'a str> {
+    let mut out: Vec<&'a str> = vec![];
+    for download in release_downloads(urls) {
+        let found = match download {
+            Download::File(url) => vec![url],
+            Download::Disks(disks) => disks.into_iter().flatten().collect(),
+        };
+        for url in found {
+            if !out.contains(&url) {
+                out.push(url);
+            }
+        }
+    }
+    out
+}
+
 /// Download the first of `urls` that succeeds, using `fetch` for each attempt.
 ///
 /// The URLs grouped together here are alternatives — a mirror, a reupload, the

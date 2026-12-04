@@ -352,3 +352,18 @@ fn meta_later_keys_replace_earlier() {
     );
     assert!(!meta.contains_key("d"));
 }
+
+#[test]
+fn viable_downloads_drop_extras_and_keep_each_url_once() {
+    let urls = [
+        "http://x/demo.d64",
+        "http://x/demo.zip",
+        "http://x/tune.sid",
+        "http://x/info.pdf",
+        "http://x/other.d64",
+    ];
+    assert_eq!(
+        viable_downloads(&urls),
+        ["http://x/demo.d64", "http://x/other.d64", "http://x/demo.zip"]
+    );
+}
