@@ -73,6 +73,13 @@ fn url_host(url: &str) -> Option<&str> {
     url.split_once("://")?.1.split(['/', '?']).next()
 }
 
+/// Open the page `template` (a db's `release_url`) gives for release `id`.
+pub fn open_release(template: &str, id: &str, css: &str) {
+    if !template.is_empty() {
+        open(&template.replace("{id}", id), css);
+    }
+}
+
 pub fn take() -> Option<Request> {
     PENDING.lock().unwrap().take()
 }

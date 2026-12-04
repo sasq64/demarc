@@ -163,12 +163,14 @@ impl Button {
 }
 const OPEN: &str = "\u{f0770} Open...";
 const ADD_FAVORITE: &str = "\u{f02d1} Add Favorite";
+const WEBPAGE: &str = "\u{f059f} Goto Webpage";
 const DELETE: &str = "\u{f1f8} Delete";
 const CANCEL: &str = "\u{f073a} Cancel";
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum MenuAction {
     Open,
     AddFavorite,
+    Webpage,
     Delete,
     Cancel,
 }
@@ -178,6 +180,7 @@ impl MenuAction {
         match self {
             MenuAction::Open => OPEN,
             MenuAction::AddFavorite => ADD_FAVORITE,
+            MenuAction::Webpage => WEBPAGE,
             MenuAction::Delete => DELETE,
             MenuAction::Cancel => CANCEL,
         }
@@ -279,6 +282,7 @@ fn open_list(picker: &mut Picker<EmuFile>, list: navigator::ShowList) {
 impl Ui {
     pub fn new() -> Self {
         let ctx = egui::Context::default();
+        ctx.options_mut(|o| o.input_options.max_click_duration = 0.4);
         retro_ui::apply_style(&ctx, FONT.to_vec());
         let mut theme = retro_ui::Theme::DEFAULT;
         theme.picker.hide_list_border = true;
@@ -419,8 +423,15 @@ impl Ui {
             _ => String::new(),
         };
         let mut actions = vec![MenuAction::Open];
-        if self.favorites.as_ref().is_some_and(|f| !f.is_favorite(&file)) {
+        if self
+            .favorites
+            .as_ref()
+            .is_some_and(|f| !f.is_favorite(&file))
+        {
             actions.push(MenuAction::AddFavorite);
+        }
+        if !file.get_meta("release_url").is_empty() {
+            actions.push(MenuAction::Webpage);
         }
         if list == FAVORITES || list == LOCAL {
             actions.push(MenuAction::Delete);
@@ -920,6 +931,11 @@ impl Ui {
                     self.open_path(path);
                 }
                 Some(MenuAction::AddFavorite) => self.add_favorite(&file),
+                Some(MenuAction::Webpage) => crate::web::open_release(
+                    file.get_meta("release_url"),
+                    file.get_meta("id"),
+                    file.get_meta("release_css"),
+                ),
                 Some(MenuAction::Delete) => self.delete(&list, &file),
                 _ => {}
             }

@@ -330,12 +330,11 @@ impl App {
         let Some(work) = self.work.as_ref() else {
             return;
         };
-        let template = work.get_meta_or("release_url", "");
-        if template.is_empty() {
-            return;
-        }
-        let url = template.replace("{id}", &work.get_meta_or("id", ""));
-        crate::web::open(&url, &work.get_meta_or("release_css", ""));
+        crate::web::open_release(
+            &work.get_meta_or("release_url", ""),
+            &work.get_meta_or("id", ""),
+            &work.get_meta_or("release_css", ""),
+        );
     }
 
     /// Unload the running release and go back to the picker.
