@@ -77,12 +77,39 @@ fn boot_events_follow_the_cartridge_and_boot_name() {
             (50, InputEvent::KeyState(RETROK_LSHIFT, true)),
             (51, InputEvent::Key(RETROK_5)),
             (54, InputEvent::KeyState(RETROK_LSHIFT, false)),
-            (56, InputEvent::Key(RETROK_0)),
-            (60, InputEvent::Key(RETROK_SEMICOLON)),
-            (64, InputEvent::Key(RETROK_a)),
-            (68, InputEvent::Key(RETROK_b)),
-            (72, InputEvent::Key(RETROK_RIGHTBRACKET)),
-            (76, InputEvent::Key(RETROK_RETURN)),
+            (56, InputEvent::Key(RETROK_SPACE)),
+            (60, InputEvent::KeyState(RETROK_LSHIFT, true)),
+            (61, InputEvent::Key(RETROK_2)),
+            (64, InputEvent::KeyState(RETROK_LSHIFT, false)),
+            (66, InputEvent::Key(RETROK_a)),
+            (70, InputEvent::Key(RETROK_b)),
+            (74, InputEvent::Key(RETROK_RIGHTBRACKET)),
+            (78, InputEvent::KeyState(RETROK_LSHIFT, true)),
+            (79, InputEvent::Key(RETROK_2)),
+            (82, InputEvent::KeyState(RETROK_LSHIFT, false)),
+            (84, InputEvent::Key(RETROK_RETURN)),
+        ]
+    );
+}
+
+#[test]
+fn boot_events_type_a_name_with_a_space() {
+    let (_dir, mut file) = prg_release("");
+    file.set_meta("vice_cartridge", "rr38ppal-auto.crt");
+    file.set_meta(BOOT_NAME, "A B");
+    use retro_core::libretro::*;
+    let keys: Vec<_> = boot_events(&file)
+        .into_iter()
+        .filter_map(|(_, e)| match e {
+            InputEvent::Key(k) => Some(k),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            RETROK_5, RETROK_SPACE, RETROK_2, RETROK_a, RETROK_SPACE, RETROK_b, RETROK_2,
+            RETROK_RETURN,
         ]
     );
 }

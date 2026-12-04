@@ -2156,3 +2156,10 @@
 - The C++ `external/psid64` only builds with `-Werror` stripped from the
   generated Makefiles (newer GCC warns in `stil.cpp`). Its output is the
   reference that `crates/psid64/testdata/expected.txt` was made from.
+
+- `-x key=value` sets core options, not the release's meta, so it cannot stand
+  in for a db field such as `boot_name`: two headless runs with different names
+  "worked" identically. A one-line `--db` whose download points at
+  `python3 -m http.server` on 127.0.0.1 gives a release real meta. And
+  `--select` starts at the root, with the db as a row of its own, so a key
+  script needs one Enter more than the list it means to reach.

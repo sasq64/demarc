@@ -19,7 +19,7 @@ pub const FAST_LOAD_EVENTS: [(u32, InputEvent); 2] = [
 ];
 
 /// The keys that start a release once VICE is up: through the fast-load
-/// cartridge's menu, typing `%0:<name>` when an override names the file.
+/// cartridge's menu, typing `% "<name>"` when an override names the file.
 pub fn boot_events(file: &WorkFile) -> Vec<(u32, InputEvent)> {
     if !file.has_meta("vice_cartridge") {
         return vec![];
@@ -30,7 +30,7 @@ pub fn boot_events(file: &WorkFile) -> Vec<(u32, InputEvent)> {
     }
     let mut events = vec![];
     let mut at = FAST_LOAD_EVENTS[0].0;
-    for c in format!("%0:{name}").chars() {
+    for c in format!("% \"{name}\"").chars() {
         let Some((key, shifted)) = char_key(c.to_ascii_lowercase()) else {
             warn!("Can not type {c:?} on a C64");
             continue;
@@ -203,7 +203,7 @@ pub fn prepare(file: &mut WorkFile, reu: bool) -> Result<bool> {
 pub fn char_key(c: char) -> Option<(retro_key, bool)> {
     use retro_core::libretro::*;
     Some(match c {
-        'a'..='z' | '0'..='9' => (c as retro_key, false),
+        'a'..='z' | '0'..='9' | ' ' => (c as retro_key, false),
         'A'..='Z' => (c.to_ascii_lowercase() as retro_key, true),
         '!' => (RETROK_1, true),
         '"' => (RETROK_2, true),
