@@ -17,3 +17,7 @@ required-features = ["cli"]
 clap = { version = "4.6.1", features = ["derive", "env"], optional = true }
 md-5 = "0.10"
 thiserror = "2"
+
+# A library for demarc; its CLI is not released.
+[package.metadata.dist]
+dist = false
