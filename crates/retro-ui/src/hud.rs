@@ -141,9 +141,11 @@ impl Hud {
                 ] {
                     let (info, t) = self.fade(ctx, text, now);
                     if t > 0.0 {
-                        let (rect, corner) = match self.info_place {
-                            Some(place) if text == HudLocation::InfoText => place,
-                            _ => (rect, corner),
+                        let (rect, corner, wrap) = match self.info_place {
+                            Some((place, corner)) if text == HudLocation::InfoText => {
+                                (place, corner, place.width() / 2.0)
+                            }
+                            _ => (rect, corner, f32::INFINITY),
                         };
                         let quad =
                             egui::Rect::from_two_pos(corner.pos_in_rect(&rect), rect.center());
@@ -164,6 +166,7 @@ impl Hud {
                                     HEADING_SIZE * scale * self.scale,
                                     color,
                                     corner.x(),
+                                    wrap,
                                 );
                                 if text == HudLocation::InfoText {
                                     info_line = line;
@@ -260,6 +263,7 @@ fn render_downloads(ctx: &egui::Context, pos: egui::Pos2, bytes: u64) {
                 DOWNLOAD_SIZE,
                 theme(ctx).hud.download.linear_multiply((t - 0.5) * 2.0),
                 egui::Align::Min,
+                f32::INFINITY,
             );
         });
 }
@@ -274,8 +278,8 @@ fn render_recording(ctx: &egui::Context, pos: egui::Pos2, time: Duration) {
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                heading_with_shadow(ui, "\u{f044a}", DOWNLOAD_SIZE, hud.record, egui::Align::Min);
-                heading_with_shadow(ui, &text, DOWNLOAD_SIZE, hud.download, egui::Align::Min);
+                heading_with_shadow(ui, "\u{f044a}", DOWNLOAD_SIZE, hud.record, egui::Align::Min, f32::INFINITY);
+                heading_with_shadow(ui, &text, DOWNLOAD_SIZE, hud.download, egui::Align::Min, f32::INFINITY);
             });
         });
 }
@@ -294,6 +298,7 @@ fn heading_with_shadow(
     size: f32,
     color: egui::Color32,
     align: egui::Align,
+    wrap: f32,
 ) -> Option<egui::Rect> {
     // Laid out uncoloured so the one galley can be painted twice, with
     // `Painter::galley` filling in a colour each time. A job rather than
@@ -303,6 +308,7 @@ fn heading_with_shadow(
         egui::TextFormat::simple(hud_font(ui.ctx(), size), egui::Color32::PLACEHOLDER),
     );
     job.halign = align;
+    job.wrap.max_width = wrap;
     let galley = ui.painter().layout_job(job);
     let offset = egui::Vec2::splat(size * theme(ui.ctx()).hud.shadow_offset);
     // The shadow is part of the text as far as the layout is concerned, so the

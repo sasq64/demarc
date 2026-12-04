@@ -2,6 +2,15 @@ use super::*;
 
 #[test]
 fn the_heart_shows_left_of_the_info_text() {
+    heart_left_of("\"A\"\nG (2025)\nC64 Demo");
+}
+
+#[test]
+fn long_info_wraps_and_keeps_the_heart_on_screen() {
+    heart_left_of("\"A Very Long Demo Title That Goes On And On\"\nG (2025)\nC64 Demo");
+}
+
+fn heart_left_of(info: &str) {
     let mut ui = Ui::new();
     let mut files = vec![];
     database::files::collect_db_text(
@@ -10,7 +19,7 @@ fn the_heart_shows_left_of_the_info_text() {
         &mut files,
     );
     ui.playing = files.pop();
-    ui.info("\"A\"\nG (2025)\nC64 Demo");
+    ui.info(info);
     ui.keys_open = true;
     let ctx = ui.ctx.clone();
     for _ in 0..20 {
