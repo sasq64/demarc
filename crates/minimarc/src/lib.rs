@@ -4,6 +4,7 @@
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod amiga;
+mod dbsync;
 mod load;
 mod media;
 pub mod pager;

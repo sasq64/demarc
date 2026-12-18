@@ -129,14 +129,28 @@ pub struct App {
     /// Autoplay already asked for the next release.
     autoplayed: bool,
     perf: Option<Perf>,
+    /// Where the databases are downloaded to, when they are.
+    db_dir: Option<PathBuf>,
+    db_paths: Vec<PathBuf>,
 }
 
 impl App {
     /// An app browsing the databases at `dbs`; only the first must exist.
     pub fn new(dbs: Vec<PathBuf>) -> Self {
-        let ui = Ui::new();
+        Self::with_db_dir(dbs, None)
+    }
+
+    /// [`App::new`], first downloading newer databases into `db_dir`.
+    pub fn with_db_dir(dbs: Vec<PathBuf>, db_dir: Option<PathBuf>) -> Self {
+        let mut ui = Ui::new();
         let loader = Loader::new();
-        loader.load_db(dbs);
+        match &db_dir {
+            Some(dir) => {
+                ui.db_updated = Some(crate::dbsync::last_updated(dir));
+                loader.sync_db(dir.clone(), dbs.clone(), false);
+            }
+            None => loader.load_db(dbs.clone()),
+        }
         Self {
             core: None,
             picture: None,
@@ -180,6 +194,8 @@ impl App {
             tap_at: None,
             autoplayed: false,
             perf: std::env::var_os("MINIMARC_PERF").map(|_| Perf::default()),
+            db_dir,
+            db_paths: dbs,
         }
     }
 
@@ -205,7 +221,21 @@ impl App {
         }
         while let Some(loaded) = self.loader.poll() {
             let (demo, result) = match loaded {
-                Loaded::Db(dbs) => (false, dbs.and_then(|dbs| self.ui.set_db(dbs))),
+                Loaded::Db(dbs) => {
+                    self.refresh_db_date();
+                    (false, dbs.and_then(|dbs| self.ui.set_db(dbs)))
+                }
+                Loaded::DbSynced(result) => {
+                    self.ui.db_updating = false;
+                    self.refresh_db_date();
+                    match result {
+                        Ok(true) => self.ui.message("Databases updated"),
+                        Ok(false) => self.ui.message("Databases are up to date"),
+                        Err(e) => self.ui.error(&format!("{e:#}")),
+                    }
+                    self.redraw();
+                    continue;
+                }
                 Loaded::Demo(_, demo) => (true, demo.and_then(|demo| self.start(demo))),
                 Loaded::Fetched(result) => {
                     self.ui.fetched(result);
@@ -233,6 +263,12 @@ impl App {
                     None => {}
                 }
             }
+        }
+    }
+
+    fn refresh_db_date(&mut self) {
+        if let Some(dir) = &self.db_dir {
+            self.ui.db_updated = Some(crate::dbsync::last_updated(dir));
         }
     }
 
@@ -829,6 +865,12 @@ impl ApplicationHandler for App {
                     }
                     if let Some(url) = self.ui.fetch_request.take() {
                         self.loader.fetch(url);
+                    }
+                    if std::mem::take(&mut self.ui.db_update_requested)
+                        && let Some(dir) = &self.db_dir
+                    {
+                        self.ui.db_updating = true;
+                        self.loader.sync_db(dir.clone(), self.db_paths.clone(), true);
                     }
                 }
             }

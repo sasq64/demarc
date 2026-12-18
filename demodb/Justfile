@@ -24,5 +24,11 @@ db-gzip: db
 
 
 manifest:
-    ./manifest.py --previous manifest.json csdb demozoo > manifest.json.tmp
+    ./manifest.py --previous manifest.json csdb demozoo android-csdb android-demozoo > manifest.json.tmp
     mv manifest.json.tmp manifest.json
+
+# The cut-down dbs minimarc downloads on Android
+android-dbs: db
+    ../scripts/android_dbs.py csdb csdb.txt android-csdb.txt
+    ../scripts/android_dbs.py demozoo demozoo.txt android-demozoo.txt
+    gzip -k -f android-csdb.txt android-demozoo.txt

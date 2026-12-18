@@ -25,6 +25,8 @@ pub enum Loaded {
     Demo(u32, Result<Demo>),
     /// A download asked for with [`Loader::fetch`] is in the cache.
     Fetched(Result<()>),
+    /// Whether [`Loader::sync_db`] downloaded anything.
+    DbSynced(Result<bool>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -273,13 +275,32 @@ impl Loader {
     pub fn load_db(&self, paths: Vec<PathBuf>) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let dbs = paths
-                .iter()
-                .enumerate()
-                .filter(|(i, path)| *i == 0 || path.is_file())
-                .map(|(_, path)| read_db(path))
-                .collect();
-            let _ = tx.send(Loaded::Db(dbs));
+            let _ = tx.send(Loaded::Db(read_dbs(&paths)));
+        });
+    }
+
+    /// Download what the release has newer into `dir`, then [`Loader::load_db`].
+    /// `asked` (the Settings button) reports how the download went and loads
+    /// only if something changed.
+    pub fn sync_db(&self, dir: PathBuf, paths: Vec<PathBuf>, asked: bool) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let synced = crate::dbsync::sync(&dir);
+            if asked {
+                let changed = matches!(synced, Ok(true));
+                let _ = tx.send(Loaded::DbSynced(synced));
+                if !changed {
+                    return;
+                }
+            } else if let Err(e) = synced {
+                tracing::warn!("{e:#}");
+                if !paths[0].is_file() {
+                    let e = e.context("Could not download the databases");
+                    let _ = tx.send(Loaded::Db(Err(e)));
+                    return;
+                }
+            }
+            let _ = tx.send(Loaded::Db(read_dbs(&paths)));
         });
     }
 
@@ -307,6 +328,15 @@ impl Loader {
             }
         }
     }
+}
+
+fn read_dbs(paths: &[PathBuf]) -> Result<Vec<(String, &'static [EmuFile])>> {
+    paths
+        .iter()
+        .enumerate()
+        .filter(|(i, path)| *i == 0 || path.is_file())
+        .map(|(_, path)| read_db(path))
+        .collect()
 }
 
 fn read_db(path: &std::path::Path) -> Result<(String, &'static [EmuFile])> {

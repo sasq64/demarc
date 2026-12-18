@@ -34,7 +34,7 @@ jobs:
           restore-keys: demodb-
       # Refetch CSDb's toplists so ratings stay current.
       - run: rm -f .csdb_cache/toplist_*.html
-      - run: just db-gzip
+      - run: just db-gzip android-dbs
       - name: Manifest
         env:
           GH_TOKEN: ${{ github.token }}
@@ -43,13 +43,13 @@ jobs:
             gh release create demodb --prerelease --title "demodb (daily)" \
               --notes "Daily rebuild of csdb.txt.gz and demozoo.txt.gz. Check manifest.json for changes."
           gh release download demodb -p manifest.json -O old.json 2>/dev/null || echo '{}' > old.json
-          ./manifest.py --previous old.json csdb demozoo > manifest.json
+          ./manifest.py --previous old.json csdb demozoo android-csdb android-demozoo > manifest.json
           cat manifest.json
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for db in csdb demozoo; do
+          for db in csdb demozoo android-csdb android-demozoo; do
             new=$(jq -r ".files[\"$db.txt.gz\"].sha256" manifest.json)
             old=$(jq -r ".files[\"$db.txt.gz\"].sha256 // empty" old.json)
             [ "$new" = "$old" ] || gh release upload demodb "$db.txt.gz" --clobber

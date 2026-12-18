@@ -85,11 +85,9 @@ awk '
     { pend = "" }
 ' system/overrides.toml > "$ASSETS/overrides.toml"
 
-# The csdb releases, and Amiga and DOS demos worth watching.
-scripts/android_dbs.py csdb demodb/csdb.txt "$ASSETS/csdb.txt"
-scripts/android_dbs.py demozoo demodb/demozoo.txt "$ASSETS/demozoo-mini.txt"
-# Its name before the DOS demos; gradle packages everything in assets.
-rm -f "$ASSETS/demozoo-amiga.txt"
+# The dbs are downloaded at startup (crates/minimarc/src/dbsync.rs); gradle
+# packages everything in assets, so drop the copies once shipped.
+rm -f "$ASSETS/csdb.txt" "$ASSETS/demozoo-mini.txt" "$ASSETS/demozoo-amiga.txt"
 # The drives amiberry boots a release from, and WHDLoad.
 rm -f "$ASSETS/amiga.zip"
 (cd system && zip -qr "../$ASSETS/amiga.zip" ami13 amihdd amiga/WHDBoot amiga/floppy_sounds)

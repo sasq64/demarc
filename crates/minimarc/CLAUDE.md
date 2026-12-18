@@ -173,8 +173,12 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   when the zoom leaves no room (`CHROME_HEIGHT`).
 - The C64 load path: fast-load cartridge `rr38ppal-auto.crt`, then F1 at core
   frame 50 and Return at 55 (`release_io::c64::FAST_LOAD_EVENTS`).
-- Amiga: an entry whose platform starts with "Amiga" (demozoo-mini.txt, cut
-  out of demozoo.txt by `run-android.sh`) runs in amiberry, with
+- On Android `csdb.txt` and `demozoo-mini.txt` are not in the APK: `dbsync.rs`
+  downloads them at startup from the `demodb` release (`android-*.txt.gz`, cut
+  down by `scripts/android_dbs.py` in `.github/workflows/demodb.yml`), only those
+  whose sha256 in its `manifest.json` differs from the local `dbs.json`.
+  Settings' Update databases does the same and reloads the dbs if one changed.
+- Amiga: an entry whose platform starts with "Amiga" (demozoo-mini.txt) runs in amiberry, with
   `<data>/amiga` as its system dir. The buildbot has no Android amiberry:
   `scripts/build-amiberry-android.sh` cross-compiles `external/amiberry` in a
   copy under `target/`, and `run-android.sh` runs it when the .so is missing,

@@ -5,22 +5,21 @@ use super::*;
 /// the APK, and VICE looks for cartridge images in `<system dir>/vice/<machine>`.
 /// iOS copies the same files out of its app bundle.
 #[cfg(any(target_os = "android", target_os = "ios"))]
-pub(super) const ASSETS: [(&str, &str); 5] = [
+pub(super) const ASSETS: [(&str, &str); 4] = [
     ("rr38ppal-auto.crt", "vice/C64/rr38ppal-auto.crt"),
     ("rr38ppal.crt", "vice/C64/rr38ppal.crt"),
     ("tar_v2_pal.crt", "vice/C64/tar_v2_pal.crt"),
-    (DB_ASSET, DB_ASSET),
     (
         database::overrides::FILE_NAME,
         database::overrides::FILE_NAME,
     ),
 ];
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(target_os = "ios")]
 pub(super) const DB_ASSET: &str = "csdb.txt";
 
-/// The Demozoo releases, cut out of demozoo.txt by `scripts/run-android.sh`.
-#[cfg(any(target_os = "android", target_os = "ios"))]
+/// The Demozoo releases, cut out of demozoo.txt by `scripts/android_dbs.py`.
+#[cfg(target_os = "ios")]
 pub(super) const DEMOZOO_DB: &str = "demozoo-mini.txt";
 
 /// What Fuse does not have built in: the Scorpion, which it runs TR-DOS disks
@@ -135,7 +134,6 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
         install_assets(
             &data,
             [
-                (DEMOZOO_DB, DEMOZOO_DB),
                 ("dos4gw.exe", "dos/dos4gw.exe"),
                 // The empty floppy of hatari's hard drive boot.
                 ("BOOT.ST", "hatari/BOOT.ST"),
@@ -162,10 +160,8 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
         }
 
         let event_loop = EventLoop::builder().with_android_app(app).build()?;
-        event_loop.run_app(&mut App::new(vec![
-            data.join(DB_ASSET),
-            data.join(DEMOZOO_DB),
-        ]))?;
+        let dbs = crate::dbsync::DBS.map(|(_, name)| data.join(name)).to_vec();
+        event_loop.run_app(&mut App::with_db_dir(dbs, Some(data.clone())))?;
         Ok(())
     };
     // The panic hook has logged a panic already.
@@ -192,8 +188,7 @@ pub fn ios_setup() -> Result<Vec<std::path::PathBuf>> {
     release_io::set_cache_dir(home.join("Library/Caches/releases"));
     retro_core::set_system_dir(data.clone());
     // The database is read in place.
-    let assets = ASSETS.into_iter().filter(|(name, _)| *name != DB_ASSET);
-    install_assets(&data, assets, |name| {
+    install_assets(&data, ASSETS, |name| {
         std::fs::read(bundle.join(name)).with_context(|| format!("no {name} in the app bundle"))
     })?;
     play_audio();

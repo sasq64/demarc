@@ -271,6 +271,11 @@ pub struct Ui {
     pan_settings: bool,
     /// New Releases is reloaded once the settings page is gone.
     new_releases_dirty: bool,
+    /// The day the downloaded databases last changed; None where they are
+    /// not downloaded, which hides Update databases.
+    pub db_updated: Option<Option<String>>,
+    pub db_updating: bool,
+    pub db_update_requested: bool,
 }
 
 /// The pages of [`Ui::lists`].
@@ -348,6 +353,9 @@ impl Ui {
             menu_actions: vec![],
             pending_open: None,
             fetch_request: None,
+            db_updated: None,
+            db_updating: false,
+            db_update_requested: false,
             launch: None,
             import_kind: RomKind::Kickstart,
             load_failed: false,
@@ -527,6 +535,37 @@ impl Ui {
                                 });
                             }) {
                                 *value = !*value;
+                            }
+                        }
+                        if let Some(updated) = &self.db_updated {
+                            let label = "Update databases";
+                            let sub = match updated {
+                                _ if self.db_updating => "Updating...".to_owned(),
+                                Some(day) => format!("Last updated {day}"),
+                                None => "Not downloaded".to_owned(),
+                            };
+                            let clicked = row(ui, label, &mut |ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(label)
+                                            .font(retro_ui::picker_font(
+                                                ui.ctx(),
+                                                SETTINGS_ROW_SIZE,
+                                            ))
+                                            .color(theme.picker.text),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(&sub)
+                                            .font(retro_ui::picker_font(
+                                                ui.ctx(),
+                                                SETTINGS_SUB_SIZE,
+                                            ))
+                                            .color(theme.picker.info),
+                                    );
+                                });
+                            });
+                            if clicked && !self.db_updating {
+                                self.db_update_requested = true;
                             }
                         }
                     });
