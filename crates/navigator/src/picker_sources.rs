@@ -272,7 +272,8 @@ fn platform_icon(platform: &str) -> char {
         "Atari 2600" | "SNES" | "Neo Geo" => '',
         "ZX Spectrum" => '󰨛',
         "Gameboy" | "GBA" | "Lynx" => '󱎓',
-        "Amiga" | "Amiga AGA" | "Atari ST" => '󰉉',
+        "Amiga" | "Amiga AGA" | "Atari ST" | "Atari Falcon" => '󰉉',
+        "Tic-80" => '',
         "C16" | "Amstrad CPC" | "C64" | "Atari XL" => '󰧯',
         "PlayStation" | "PSP" | "Megadrive" => '󰊖',
         _ => ' ',
@@ -289,6 +290,8 @@ fn platform_color(platform: &str) -> u32 {
         "Atari ST" | "Atari XL" => 0xe08080,
         "C16" => 0x906060,
         "Amstrad CPC" => 0x40a070,
+        "Atari Falcon" => 0x40c040,
+        "Tic-80" => 0x80c0f0,
         "PlayStation" | "PSP" | "Megadrive" => 0x20df30,
         _ => 0xff00ff00,
     }
