@@ -909,6 +909,22 @@ impl Navigator {
         }
     }
 
+    /// Build the list at `path` again when next shown, and close the lists
+    /// opened from it.
+    pub fn reload(&mut self, path: &[&str]) {
+        let Some(i) = self.stack.iter().position(|l| l.id == 0 && l.path == path) else {
+            return;
+        };
+        self.stack.truncate(i + 1);
+        self.pos = self.pos.min(i as isize);
+        self.showing = self.showing.min(self.pos);
+        let list = &mut self.stack[i];
+        list.source = OnceLock::new();
+        list.ordered = None;
+        list.selected = None;
+        list.scroll = 0.0;
+    }
+
     pub fn remove_playlist(&mut self, name: &str) {
         self.playlists.remove(name);
         self.files.shift_remove(name);

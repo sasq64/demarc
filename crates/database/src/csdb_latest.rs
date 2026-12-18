@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -41,26 +42,37 @@ pub const CATEGORIES: &[&str] = &[
     "Music Collection",
 ];
 
-static PARSED: Mutex<Option<(Instant, &'static [EmuFile])>> = Mutex::new(None);
+static PARSED: Mutex<Option<(Instant, bool, &'static [EmuFile])>> = Mutex::new(None);
+static HIDE_AI: AtomicBool = AtomicBool::new(false);
+
+/// Leave out releases with AI content, as CSDb's own "AI: Hide all" does.
+pub fn set_hide_ai(hide: bool) {
+    HIDE_AI.store(hide, Ordering::Relaxed);
+}
 
 /// The latest watchable CSDb releases that have a download link, newest first.
 /// Fetched at most once an hour; a failed refresh keeps the last list.
 pub fn new_releases() -> Result<&'static [EmuFile]> {
+    let hide_ai = HIDE_AI.load(Ordering::Relaxed);
     let mut parsed = PARSED.lock().unwrap();
-    if let Some((when, files)) = *parsed
+    if let Some((when, hid_ai, files)) = *parsed
         && when.elapsed() < MAX_AGE
+        && hid_ai == hide_ai
     {
         return Ok(files);
     }
+    // 0 hides all, 1 all but tools, 2 shows all.
+    let ai_mode = if hide_ai { 0 } else { 2 };
     let html = match ureq::get(URL)
+        .header("Cookie", format!("csdb_aimode={ai_mode}"))
         .call()
         .and_then(|r| r.into_body().read_to_string())
     {
         Ok(html) => html,
-        Err(e) => return parsed.map(|(_, files)| files).ok_or(e.into()),
+        Err(e) => return parsed.map(|(_, _, files)| files).ok_or(e.into()),
     };
     let files: &'static [EmuFile] = Box::leak(parse(&html).into_boxed_slice());
-    *parsed = Some((Instant::now(), files));
+    *parsed = Some((Instant::now(), hide_ai, files));
     Ok(files)
 }
 

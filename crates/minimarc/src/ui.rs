@@ -269,6 +269,8 @@ pub struct Ui {
     /// The settings page, scrolled in over the picker.
     settings: Pager,
     pan_settings: bool,
+    /// New Releases is reloaded once the settings page is gone.
+    new_releases_dirty: bool,
 }
 
 /// The pages of [`Ui::lists`].
@@ -352,6 +354,7 @@ impl Ui {
             error_on_page: false,
             settings: Pager::new(),
             pan_settings: false,
+            new_releases_dirty: false,
         }
     }
 
@@ -496,7 +499,7 @@ impl Ui {
                             (
                                 &mut new.hide_ai,
                                 "Hide AI",
-                                "Content made with AI will not be shown",
+                                "New releases with AI content will not be shown",
                             ),
                             (
                                 &mut new.autoplay,
@@ -530,6 +533,9 @@ impl Ui {
             });
         if new != old {
             crate::settings::set(new);
+        }
+        if new.hide_ai != old.hide_ai {
+            self.new_releases_dirty = true;
         }
     }
 
@@ -1035,6 +1041,13 @@ impl Ui {
         let pos = self.pager.tick(Instant::now());
         let lists_pos = self.lists.tick(Instant::now());
         let settings_pos = self.settings.tick(Instant::now());
+        if settings_pos <= 0.0 && !self.pan_settings && self.new_releases_dirty {
+            self.new_releases_dirty = false;
+            self.navigator.reload(&["CSDb", "New Releases"]);
+            if self.has_list() {
+                self.refresh();
+            }
+        }
         let margin = INFO_MARGIN / ctx.pixels_per_point();
         let place = ctx.viewport_rect();
         let place = place

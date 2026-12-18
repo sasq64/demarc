@@ -36,6 +36,7 @@ pub fn get() -> Settings {
 
 pub fn set(settings: Settings) {
     *CURRENT.lock().unwrap() = settings;
+    database::csdb_latest::set_hide_ai(settings.hide_ai);
     #[cfg(target_os = "android")]
     android::save(settings);
 }
@@ -43,7 +44,9 @@ pub fn set(settings: Settings) {
 /// Reads the stored settings; call once the activity is known.
 #[cfg(target_os = "android")]
 pub fn load() {
-    *CURRENT.lock().unwrap() = android::load();
+    let settings = android::load();
+    *CURRENT.lock().unwrap() = settings;
+    database::csdb_latest::set_hide_ai(settings.hide_ai);
 }
 
 #[cfg(target_os = "android")]

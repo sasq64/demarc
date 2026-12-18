@@ -635,3 +635,31 @@ mod open {
         ));
     }
 }
+
+#[test]
+fn a_reloaded_list_is_built_again_and_its_sublists_closed() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static BUILT: AtomicUsize = AtomicUsize::new(0);
+    let mut navigator = Navigator::new();
+    navigator.add_db(
+        "CSDb",
+        db("id:1\ttitle:A\tdownload:http://x/a.zip\tdownload:http://x/b.zip\n"),
+    );
+    navigator
+        .register_db("CSDb", "Latest", |_, files| {
+            BUILT.fetch_add(1, Ordering::Relaxed);
+            Some(crate::PickerSource::new(files, None, crate::IconMode::All))
+        })
+        .unwrap();
+    navigator.goto("CSDb/Latest");
+    assert_eq!(navigator.get_showing(), vec!["A"]);
+    navigator.goto("CSDb/Latest/0");
+    assert_eq!(navigator.current_path(), ["CSDb", "Latest", "0"]);
+    let built = BUILT.load(Ordering::Relaxed);
+
+    navigator.reload(&["CSDb", "Latest"]);
+    assert_eq!(navigator.current_path(), ["CSDb", "Latest"]);
+    assert_eq!(navigator.stack.len(), 3);
+    assert_eq!(navigator.get_showing(), vec!["A"]);
+    assert_eq!(BUILT.load(Ordering::Relaxed), built + 1);
+}
