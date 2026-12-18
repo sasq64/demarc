@@ -139,7 +139,7 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   in that host's db, a Run button finishes it and loads the release instead.
 - The cog at the right of the picker's title opens the settings page (`Ui::draw_settings`):
   CRT Filter picks `Gfx::plain_pipeline`, Fast Load off sets `c64_fast_load = disabled`;
-  Disk Sound sets VICE's and amiberry's drive sound; Hide AI is stored
+  Disk Sound sets VICE's, amiberry's and cap32's drive sound; Hide AI is stored
   only. Autoplay skips to the next release after 10 s of silence (once sound was heard)
   or when the core shuts down, which pt2clone/ft2clone do at song end (`*_song_end`). Each row is one tap target. It is a page of its own (`Ui::settings`, a `Pager`):
   it scrolls in over the picker, and Back or a drag right scrolls it out.

@@ -369,8 +369,14 @@ fn prepare_with(mut file: EmuFile, over: Option<&Override>) -> Result<Demo> {
     if settings.disk_sound {
         meta.entry("vice_drive_sound_emulation".into())
             .or_insert_with(|| "20%".into());
+        meta.entry("cap32_floppy_sound".into())
+            .or_insert_with(|| "enabled".into());
     } else {
-        for key in ["vice_drive_sound_emulation", "amiberry_floppy_sound"] {
+        for key in [
+            "vice_drive_sound_emulation",
+            "amiberry_floppy_sound",
+            "cap32_floppy_sound",
+        ] {
             meta.insert(key.into(), "disabled".into());
         }
     }
