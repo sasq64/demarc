@@ -33,6 +33,6 @@ make -C "$BUILD/libretro" -j"$(nproc)" -f Makefile -f "$PWD/scripts/amiberry-and
     ANDROID_STUB=android_stub.o \
     platform=unix ARCH=$ARCH \
     CC="$TC/$TRIPLE$API-clang" CXX="$TC/$TRIPLE$API-clang++" \
-    ZLIB_CFLAGS= ZLIB_LIBS=-lz
+    ZLIB_CFLAGS= ZLIB_LIBS=-lz CPPFLAGS=-DMAX_INPUT_DEVICES=4
 "$TC/llvm-strip" -o "$OUT" "$BUILD/libretro/amiberry_libretro.so"
 echo "==> $OUT"
