@@ -46,3 +46,18 @@ fn decodes_entities() {
         "a & b ! A öÅ &bogus c&"
     );
 }
+
+#[test]
+fn marks_entries_from_the_list() {
+    assert_eq!(sample()[0].get_meta(FROM_LATEST), "1");
+}
+
+#[test]
+fn ntsc_only_comes_from_the_release_page() {
+    let path = concat!(env!("DEMARC_ROOT"), "/testdata/csdb_release_ntsc.html");
+    let html = std::fs::read_to_string(path).unwrap();
+    assert_eq!(page_tags(&html), ["ntsc"]);
+    let pal = html.replace("NTSC only", "PAL/NTSC");
+    assert!(page_tags(&pal).is_empty());
+    assert!(page_tags("<b>Type :</b> C64 Demo").is_empty());
+}

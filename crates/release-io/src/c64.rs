@@ -103,12 +103,16 @@ fn three_sids(file: &mut WorkFile) -> Result<()> {
 
 /// Pick the file VICE should start out of `file` and set the options the
 /// release needs. `false` when there is nothing for a C64 in it.
-pub fn prepare(file: &mut WorkFile, reu: bool) -> Result<bool> {
+pub fn prepare(file: &mut WorkFile, reu: bool, ntsc: bool) -> Result<bool> {
     let mut images = vec![];
     let mut prgs = vec![];
 
     if reu || file.has_tag("reu") || file.get_meta_or("category", "").contains("REU") {
         file.set_meta("vice_ram_expansion_unit", "16384kB");
+    }
+
+    if (ntsc || file.has_tag("ntsc")) && !file.has_meta("vice_c64_model") {
+        file.set_meta("vice_c64_model", "C64 NTSC");
     }
 
     // VICE's default reset autostarts the release again.
@@ -174,7 +178,9 @@ pub fn prepare(file: &mut WorkFile, reu: bool) -> Result<bool> {
     })?;
 
     if !images.is_empty() {
-        if !file.is_disabled("c64_fast_load") {
+        // The PAL Retro Replay stalls at its loader prompt on NTSC.
+        let ntsc = file.get_meta_or("vice_c64_model", "").contains("NTSC");
+        if !ntsc && !file.is_disabled("c64_fast_load") {
             file.set_meta("vice_cartridge", "rr38ppal-auto.crt");
             file.set_meta("vice_autostart", "disabled");
         }

@@ -41,6 +41,8 @@ pub struct SysOpts {
     pub proc: bool,
     /// C64: add the 16MB RAM expansion unit.
     pub reu: bool,
+    /// C64: run as an NTSC machine.
+    pub ntsc: bool,
     /// Amiga/C64/Amstrad: no disk loading sound.
     pub silent_drive: bool,
     /// Amiga: unpack a single-disk AmigaDOS demo out of its ADF and boot it as

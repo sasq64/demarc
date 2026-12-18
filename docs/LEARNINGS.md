@@ -2168,3 +2168,9 @@
   (`database::emu_file::cache_key`), not the db's text. Open... looked
   downloads up by the raw text, so a URL with a space or upper-case host was
   fetched once to list the zip and again when the pick was loaded.
+
+- A db line's `c64_fast_load:false` does nothing in demarc: the global
+  settings meta is chained in after the entry's and wins. Use
+  `--c64-fast-load=false` to compare a C64 load with and without the cart.
+  That comparison showed the PAL Retro Replay stalling at its `%0:*` prompt on
+  an NTSC machine, so `prepare` leaves the cart out there.

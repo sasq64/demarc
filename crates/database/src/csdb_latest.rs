@@ -1,5 +1,6 @@
 //! The latest releases on CSDb, scraped from its `latestreleases.php` page.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,9 @@ const BASE: &str = "https://csdb.dk";
 /// The `release_url` and `release_css` csdb.txt's header gives its entries.
 pub const RELEASE_URL: &str = "https://csdb.dk/release/?id={id}";
 pub const RELEASE_CSS: &str = "csdb.css";
+
+/// Meta that marks an entry as one of these, whose release page has more tags.
+pub const FROM_LATEST: &str = "csdb_latest";
 
 const MAX_AGE: Duration = Duration::from_secs(3600);
 
@@ -88,11 +92,11 @@ fn parse_row(row: &str) -> Option<EmuFile> {
         .filter(|a| !a.is_empty())
         .collect();
     let title = text(name);
-    let tags = if title.to_lowercase().contains("2sid") {
-        "2sid"
-    } else {
-        ""
-    };
+    let lower = title.to_lowercase();
+    let tags: Vec<_> = ["2sid", "ntsc"]
+        .into_iter()
+        .filter(|t| lower.contains(t))
+        .collect();
     let meta: Meta = [
         ("id", leak(id.to_string())),
         ("title", leak(title)),
@@ -101,7 +105,8 @@ fn parse_row(row: &str) -> Option<EmuFile> {
         ("db", "CSDb"),
         ("release_url", RELEASE_URL),
         ("release_css", RELEASE_CSS),
-        ("tags", tags),
+        ("tags", leak(tags.join(";"))),
+        (FROM_LATEST, "1"),
     ]
     .into_iter()
     .filter(|(_, v)| !v.is_empty())
@@ -114,6 +119,49 @@ fn parse_row(row: &str) -> Option<EmuFile> {
         platforms: Box::new(["C64"]),
         categories,
     })
+}
+
+/// The tags only a release page tells: `ntsc` for an NTSC-only release.
+pub fn page_tags(html: &str) -> Vec<&'static str> {
+    let Some(start) = html.find("<b>Videosystem:</b>") else {
+        return vec![];
+    };
+    let rest = &html[start + 19..];
+    let rest = &rest[..rest.find("</font>").unwrap_or(rest.len())];
+    let video = text(&format!(">{rest}"));
+    if video.contains("NTSC") && !video.contains("PAL") {
+        vec!["ntsc"]
+    } else {
+        vec![]
+    }
+}
+
+/// Add the release page's tags to `meta` of an entry from [`new_releases`].
+pub fn add_page_tags(meta: &mut HashMap<String, String>) {
+    if !meta.contains_key(FROM_LATEST) {
+        return;
+    }
+    let Some(id) = meta.get("id") else { return };
+    let url = RELEASE_URL.replace("{id}", id);
+    let html = match ureq::get(&url)
+        .call()
+        .and_then(|r| r.into_body().read_to_string())
+    {
+        Ok(html) => html,
+        Err(e) => {
+            tracing::warn!("CSDb release page {url}: {e}");
+            return;
+        }
+    };
+    let tags = meta.entry("tags".into()).or_default();
+    for tag in page_tags(&html) {
+        if !tags.split(';').any(|t| t == tag) {
+            if !tags.is_empty() {
+                tags.push(';');
+            }
+            tags.push_str(tag);
+        }
+    }
 }
 
 /// The first link target in `cell`.

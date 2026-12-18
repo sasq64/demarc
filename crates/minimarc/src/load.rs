@@ -358,6 +358,7 @@ fn prepare_with(mut file: EmuFile, over: Option<&Override>) -> Result<Demo> {
     } else if let Some(name) = over_dl.and_then(|o| o.download) {
         file.path.pick_download(name);
     }
+    csdb_latest::add_page_tags(&mut meta);
     let mut platform = Platform::of(&file);
     match platform {
         Platform::Amiga => check_kickstarts()?,
@@ -463,7 +464,7 @@ fn unpack_for(
     }
     match platform {
         Platform::C64 => {
-            if !release_io::c64::prepare(&mut work, false)? && !sid_to_prg(&mut work)? {
+            if !release_io::c64::prepare(&mut work, false, false)? && !sid_to_prg(&mut work)? {
                 bail!("Nothing in this release runs on a C64");
             }
         }

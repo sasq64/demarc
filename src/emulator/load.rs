@@ -131,6 +131,7 @@ pub fn load_async(
         };
         let mut meta = meta;
         meta.insert("fetched".into(), fetched.join(";"));
+        database::csdb_latest::add_page_tags(&mut meta);
         // Unpacking has no useful byte count; flip back to indeterminate so
         // a progress bar doesn't sit at 100% for the rest of the job.
         progress.set_total(0);

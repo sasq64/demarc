@@ -13,11 +13,15 @@ const CORE_NAME_VICE_64SC: &str = "vice_x64sc";
 
 pub struct C64System {
     reu: bool,
+    ntsc: bool,
 }
 
 impl C64System {
     pub fn new(args: &SysOpts) -> Self {
-        Self { reu: args.reu }
+        Self {
+            reu: args.reu,
+            ntsc: args.ntsc,
+        }
     }
 }
 
@@ -31,7 +35,7 @@ impl System for C64System {
     }
 
     fn load(&self, file: &mut WorkFile) -> Result<bool> {
-        release_io::c64::prepare(file, self.reu)
+        release_io::c64::prepare(file, self.reu, self.ntsc)
     }
 
     fn create(&self, path: &WorkFile) -> Result<Box<dyn Backend + Send + Sync>> {

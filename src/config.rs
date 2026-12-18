@@ -294,6 +294,10 @@ pub struct Args {
     #[arg(long)]
     pub reu: bool,
 
+    /// C64: Run as an NTSC machine
+    #[arg(long)]
+    pub ntsc: bool,
+
     /// ILBM: Animate colour-cycling (CRNG) ranges. Off by default.
     #[arg(short = 'C', long)]
     pub color_cycle: bool,
@@ -502,6 +506,7 @@ impl From<&Args> for SysOpts {
             lua: a.lua.clone(),
             proc: a.proc,
             reu: a.reu,
+            ntsc: a.ntsc,
             silent_drive: a.silent_drive,
             unadf: a.unadf,
             xmem: a.xmem,

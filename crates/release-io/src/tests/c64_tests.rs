@@ -19,7 +19,7 @@ fn prg_release(tags: &str) -> (tempfile::TempDir, WorkFile) {
 #[test]
 fn two_sids_set_the_extra_sid_option() {
     let (_dir, mut file) = prg_release("2sid");
-    assert!(prepare(&mut file, false).unwrap());
+    assert!(prepare(&mut file, false, false).unwrap());
     assert_eq!(file.get_meta_or("vice_sid_extra", ""), "0xd420");
     assert!(!file.has_meta("save_dir"));
     assert_eq!(file.get_meta_or("vice_reset", ""), "hard");
@@ -28,7 +28,7 @@ fn two_sids_set_the_extra_sid_option() {
 #[test]
 fn three_sids_go_in_a_vicerc_in_the_save_dir() {
     let (_dir, mut file) = prg_release("3sid");
-    assert!(prepare(&mut file, false).unwrap());
+    assert!(prepare(&mut file, false, false).unwrap());
     assert!(!file.has_meta("vice_sid_extra"));
     let saves = PathBuf::from(file.get_meta_or("save_dir", ""));
     let rc = fs::read_to_string(saves.join("vicerc")).unwrap();
@@ -112,4 +112,29 @@ fn boot_events_type_a_name_with_a_space() {
             RETROK_RETURN,
         ]
     );
+}
+
+#[test]
+fn ntsc_tag_sets_the_c64_model() {
+    let (_dir, mut file) = prg_release("ntsc");
+    assert!(prepare(&mut file, false, false).unwrap());
+    assert_eq!(file.get_meta_or("vice_c64_model", ""), "C64 NTSC");
+
+    let (_dir, mut file) = prg_release("ntsc");
+    file.set_meta("vice_c64_model", "C64C PAL");
+    assert!(prepare(&mut file, false, false).unwrap());
+    assert_eq!(file.get_meta_or("vice_c64_model", ""), "C64C PAL");
+}
+
+#[test]
+fn ntsc_disks_boot_without_the_pal_fast_load_cart() {
+    let (dir, mut file) = prg_release("ntsc");
+    fs::write(dir.path().join("release/demo.d64"), vec![0; 174848]).unwrap();
+    assert!(prepare(&mut file, false, false).unwrap());
+    assert!(!file.has_meta("vice_cartridge"));
+
+    let (dir, mut file) = prg_release("");
+    fs::write(dir.path().join("release/demo.d64"), vec![0; 174848]).unwrap();
+    assert!(prepare(&mut file, false, false).unwrap());
+    assert_eq!(file.get_meta_or("vice_cartridge", ""), "rr38ppal-auto.crt");
 }
