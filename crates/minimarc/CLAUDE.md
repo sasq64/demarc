@@ -204,6 +204,9 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   (`release_io::atari_xl`) on its built-in AltirraOS; no ROM is shipped. The key bar
   (`ui::ATARI_XL_ROWS`) has Option, Select and Start (F2-F4). The core only sees the right
   shift and Ctrl, so `App::press` sends those; typing is as in DOS.
+- Amstrad CPC and TIC-80: entries with those platforms run in the buildbot's cap32
+  (`release_io::amstrad`, `.dsk` only) and tic80 (`release_io::tic80`, a `.tic`). Both
+  use the DOS key bar and typing.
 - Music and Graphics that are not C64 (`Platform::of`) are modules and
   pictures: a module plays in pt2clone or ft2clone by its type
   (`tracker_core`), a picture (IFF via the `ilbm` crate, else `image`) is

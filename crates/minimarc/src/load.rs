@@ -14,7 +14,7 @@ use database::overrides;
 use regex::Regex;
 use release_io::release_override::apply_override_meta;
 use release_io::workfile::WorkFile;
-use release_io::{amiga, atari_st, atari_xl, dos, spectrum};
+use release_io::{amiga, amstrad, atari_st, atari_xl, dos, spectrum, tic80};
 use retro_core::backend::InputEvent;
 
 use crate::roms::{MissingRoms, RomKind};
@@ -35,6 +35,8 @@ pub enum Platform {
     AtariSt,
     AtariXl,
     Spectrum,
+    Cpc,
+    Tic80,
     /// A picture, shown without a core.
     Picture,
     /// A module, played by the tracker core named.
@@ -46,6 +48,8 @@ const FALCON_PLATFORM: &str = "Atari Falcon";
 const ATARI_PLATFORMS: [&str; 2] = ["Atari ST", FALCON_PLATFORM];
 const ATARI_XL_PLATFORM: &str = "Atari XL";
 const SPECTRUM_PLATFORM: &str = "ZX Spectrum";
+const CPC_PLATFORM: &str = "Amstrad CPC";
+const TIC80_PLATFORM: &str = "Tic-80";
 const ADAPTIVE_CYCLES: u32 = 50_000;
 const PROTRACKER_CORE: &str = "pt2clone";
 const FASTTRACKER_CORE: &str = "ft2clone";
@@ -70,6 +74,10 @@ impl Platform {
             Platform::Spectrum
         } else if file.platforms.contains(&ATARI_XL_PLATFORM) {
             Platform::AtariXl
+        } else if file.platforms.contains(&CPC_PLATFORM) {
+            Platform::Cpc
+        } else if file.platforms.contains(&TIC80_PLATFORM) {
+            Platform::Tic80
         } else {
             Platform::C64
         }
@@ -83,6 +91,8 @@ impl Platform {
             Platform::AtariSt => atari_st::CORE_NAME_HATARI,
             Platform::AtariXl => atari_xl::CORE_NAME_ATARIXL,
             Platform::Spectrum => spectrum::CORE_NAME_FUSE,
+            Platform::Cpc => amstrad::CORE_NAME_CAP32,
+            Platform::Tic80 => tic80::CORE_NAME_TIC80,
             Platform::Tracker(core) => core,
         }
     }
@@ -400,6 +410,7 @@ fn prepare_with(mut file: EmuFile, over: Option<&Override>) -> Result<Demo> {
         Platform::AtariSt => atari_st::default_meta(),
         Platform::AtariXl => atari_xl::default_meta(),
         Platform::Spectrum => spectrum::default_meta(),
+        Platform::Cpc => amstrad::default_meta(),
         _ => HashMap::new(),
     };
     for (key, val) in defaults {
@@ -493,6 +504,16 @@ fn unpack_for(
                 bail!("Nothing in this release runs on a ZX Spectrum");
             }
         }
+        Platform::Cpc => {
+            if !amstrad::prepare(&mut work)? {
+                bail!("No Amstrad CPC disk in this release");
+            }
+        }
+        Platform::Tic80 => {
+            if !tic80::prepare(&mut work)? {
+                bail!("No TIC-80 cartridge in this release");
+            }
+        }
         Platform::Picture => {
             let Some(found) = files_in(&work.path)
                 .into_iter()
@@ -563,6 +584,8 @@ fn info_text(file: &EmuFile) -> String {
         Platform::AtariSt => atari_platform(file).unwrap_or(""),
         Platform::AtariXl => ATARI_XL_PLATFORM,
         Platform::Spectrum => SPECTRUM_PLATFORM,
+        Platform::Cpc => CPC_PLATFORM,
+        Platform::Tic80 => "TIC-80",
         _ => amiga_platform(file).unwrap_or(""),
     };
     let format = format!("{platform} {category}");

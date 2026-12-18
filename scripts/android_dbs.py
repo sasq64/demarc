@@ -31,12 +31,16 @@ DOS_CATEGORY = re.compile(
 ATARI_PLATFORMS = {"Atari ST", "Atari Falcon"}
 SPECTRUM_PLATFORM = "ZX Spectrum"
 ATARI_XL_PLATFORM = "Atari XL"
+CPC_PLATFORM = "Amstrad CPC"
+TIC80_PLATFORM = "Tic-80"
 
 # What an entry keeps of its platforms.
 PLATFORMS = AMIGA_PLATFORMS | ATARI_PLATFORMS | {
     DOS_PLATFORM,
     SPECTRUM_PLATFORM,
     ATARI_XL_PLATFORM,
+    CPC_PLATFORM,
+    TIC80_PLATFORM,
     "C64",
 }
 
@@ -124,6 +128,7 @@ def demozoo(lines):
         atari = bool(plats & ATARI_PLATFORMS)
         spectrum = SPECTRUM_PLATFORM in plats
         atari_xl = ATARI_XL_PLATFORM in plats
+        cpc_or_tic = bool(plats & {CPC_PLATFORM, TIC80_PLATFORM})
         line = keep_platforms(line, {c for c, name in platforms.items() if name in PLATFORMS})
         names = [
             u.rsplit("/", 1)[-1]
@@ -143,6 +148,8 @@ def demozoo(lines):
         elif spectrum and any(c and DOS_CATEGORY.fullmatch(c) for c in cats):
             yield line
         elif atari_xl and any(c and DOS_CATEGORY.fullmatch(c) for c in cats):
+            yield line
+        elif cpc_or_tic and any(c and DOS_CATEGORY.fullmatch(c) for c in cats):
             yield line
         elif (amiga or dos or not plats) and "Tracked Music" in cats:
             if names:

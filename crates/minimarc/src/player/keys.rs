@@ -295,7 +295,11 @@ impl App {
             return Some((libretro::RETROK_LCTRL, None));
         }
         let char_key = match self.platform {
-            Platform::Dos | Platform::AtariSt | Platform::AtariXl => release_io::dos::char_key,
+            Platform::Dos
+            | Platform::AtariSt
+            | Platform::AtariXl
+            | Platform::Cpc
+            | Platform::Tic80 => release_io::dos::char_key,
             Platform::Spectrum => release_io::spectrum::char_key,
             _ => release_io::c64::char_key,
         };

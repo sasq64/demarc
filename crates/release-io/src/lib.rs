@@ -5,6 +5,7 @@
 pub mod adf;
 pub mod amiga;
 pub mod amiga_config;
+pub mod amstrad;
 pub mod atari_st;
 pub mod atari_xl;
 pub mod c64;
@@ -19,6 +20,7 @@ pub mod release;
 pub mod release_override;
 pub mod song_name;
 pub mod spectrum;
+pub mod tic80;
 pub mod utils;
 pub mod workfile;
 

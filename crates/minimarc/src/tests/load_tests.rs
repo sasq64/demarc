@@ -371,6 +371,36 @@ fn an_atari_8_bit_program_is_prepared_for_atari800() {
 }
 
 #[test]
+fn an_amstrad_disk_is_prepared_for_cap32() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("DEMO.DSK"), "MV - CPCEMU Disk-File").unwrap();
+    let mut file = demozoo_file(
+        "id:6\ttitle:Cpc\tauthor:A\tplatform:Amstrad CPC\tcategory:Demo\tdownload:https://x.org/a.zip",
+    );
+    file.path = FileSource::Path(dir.path().to_owned());
+    let demo = prepare_with(file, None).unwrap();
+    assert_eq!(demo.platform, Platform::Cpc);
+    assert_eq!(demo.platform.core(), "cap32");
+    assert!(demo.work.path.ends_with("DEMO.DSK"), "{:?}", demo.work.path);
+    assert!(demo.info.ends_with("Amstrad CPC Demo"), "{}", demo.info);
+}
+
+#[test]
+fn a_tic80_cartridge_is_prepared_for_tic80() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("demo.tic"), "cart").unwrap();
+    let mut file = demozoo_file(
+        "id:7\ttitle:Tic\tauthor:A\tplatform:Tic-80\tcategory:Demo\tdownload:https://x.org/a.zip",
+    );
+    file.path = FileSource::Path(dir.path().to_owned());
+    let demo = prepare_with(file, None).unwrap();
+    assert_eq!(demo.platform, Platform::Tic80);
+    assert_eq!(demo.platform.core(), "tic80");
+    assert!(demo.work.path.ends_with("demo.tic"), "{:?}", demo.work.path);
+    assert!(demo.info.ends_with("TIC-80 Demo"), "{}", demo.info);
+}
+
+#[test]
 fn a_zx_next_release_is_not_a_spectrum_one() {
     let file = EmuFile {
         platforms: vec!["ZX Next"].into(),

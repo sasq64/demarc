@@ -286,7 +286,7 @@ impl App {
         }
         self.platform = platform;
         self.ui.amiga = matches!(platform, Platform::Amiga | Platform::AtariSt);
-        self.ui.dos = platform == Platform::Dos;
+        self.ui.dos = matches!(platform, Platform::Dos | Platform::Cpc | Platform::Tic80);
         self.ui.spectrum = platform == Platform::Spectrum;
         self.ui.atari_xl = platform == Platform::AtariXl;
         if let Some(gfx) = self.gfx.as_mut() {
@@ -297,6 +297,8 @@ impl App {
                     | Platform::AtariSt
                     | Platform::AtariXl
                     | Platform::Spectrum
+                    | Platform::Cpc
+                    | Platform::Tic80
             );
             gfx.zoomed &= gfx.plain_zoom == plain_zoom && !gfx.picture;
             gfx.plain_zoom = plain_zoom;
