@@ -544,16 +544,24 @@ impl Ui {
                                 Some(day) => format!("Last updated {day}"),
                                 None => "Not downloaded".to_owned(),
                             };
-                            let clicked = row(ui, label, &mut |ui| {
-                                ui.vertical(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(label)
-                                            .font(retro_ui::picker_font(
-                                                ui.ctx(),
-                                                SETTINGS_ROW_SIZE,
-                                            ))
-                                            .color(theme.picker.text),
-                                    );
+                            let size = egui::vec2(ui.available_width(), SETTINGS_ROW_HEIGHT);
+                            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                            let layout = egui::Layout::left_to_right(egui::Align::Center);
+                            ui.scope_builder(
+                                egui::UiBuilder::new().max_rect(rect).layout(layout),
+                                |ui| {
+                                    let text = egui::RichText::new(label)
+                                        .font(retro_ui::picker_font(ui.ctx(), SETTINGS_ROW_SIZE))
+                                        .color(theme.picker.text);
+                                    let button = egui::Button::new(text)
+                                        .fill(egui::Color32::BLACK)
+                                        .stroke(egui::Stroke::new(2.0, egui::Color32::WHITE))
+                                        .corner_radius(6.0)
+                                        .min_size(egui::vec2(0.0, SETTINGS_ROW_SIZE * 1.8));
+                                    if ui.add_enabled(!self.db_updating, button).clicked() {
+                                        self.db_update_requested = true;
+                                    }
+                                    ui.add_space(12.0);
                                     ui.label(
                                         egui::RichText::new(&sub)
                                             .font(retro_ui::picker_font(
@@ -562,11 +570,8 @@ impl Ui {
                                             ))
                                             .color(theme.picker.info),
                                     );
-                                });
-                            });
-                            if clicked && !self.db_updating {
-                                self.db_update_requested = true;
-                            }
+                                },
+                            );
                         }
                     });
             });
