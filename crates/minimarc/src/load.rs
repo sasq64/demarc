@@ -361,6 +361,24 @@ fn prepare_with(mut file: EmuFile, over: Option<&Override>) -> Result<Demo> {
     if over.is_some_and(|o| o.sfx) {
         meta.insert(release_io::SFX.into(), "true".into());
     }
+    let settings = crate::settings::get();
+    if !settings.fast_load {
+        meta.entry("c64_fast_load".into())
+            .or_insert_with(|| "disabled".into());
+    }
+    if settings.disk_sound {
+        meta.entry("vice_drive_sound_emulation".into())
+            .or_insert_with(|| "20%".into());
+    } else {
+        for key in ["vice_drive_sound_emulation", "amiberry_floppy_sound"] {
+            meta.insert(key.into(), "disabled".into());
+        }
+    }
+    if settings.autoplay {
+        for key in ["pt2clone_song_end", "ft2clone_song_end"] {
+            meta.insert(key.into(), "shutdown".into());
+        }
+    }
     // Open... picked the download already.
     let over_dl = over.filter(|_| !meta.contains_key(release_io::ARCHIVE_FILE));
     if let Some(url) = over_dl.and_then(|o| o.download_url) {

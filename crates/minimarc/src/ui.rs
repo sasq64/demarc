@@ -202,6 +202,12 @@ const ERROR_COLOR: egui::Color32 = egui::Color32::from_rgb(0xff, 0x80, 0x80);
 const INFO_MARGIN: f32 = 50.0;
 const INFO_TIME: Duration = Duration::from_secs(5);
 const FOREVER: Duration = Duration::from_secs(3600 * 24 * 365);
+const BACK_ARROW: &str = "\u{f060}";
+const SETTINGS_TEXT_SIZE: f32 = 36.0;
+const SETTINGS_ROW_SIZE: f32 = 28.0;
+const SETTINGS_SUB_SIZE: f32 = 20.0;
+const SETTINGS_ROW_HEIGHT: f32 = (SETTINGS_ROW_SIZE + SETTINGS_SUB_SIZE) * 1.3 + 16.0;
+const SETTINGS_FILL: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(28, 23, 34, 242);
 
 pub struct Ui {
     pub ctx: egui::Context,
@@ -260,11 +266,16 @@ pub struct Ui {
     pub load_failed: bool,
     /// The error text scrolls with the emulator's page.
     error_on_page: bool,
+    /// The settings page, scrolled in over the picker.
+    settings: Pager,
+    pan_settings: bool,
 }
 
 /// The pages of [`Ui::lists`].
 const LEFT: Page = Page::Picker;
 const RIGHT: Page = Page::Emulator;
+/// The page of [`Ui::settings`] with the settings in view.
+const SETTINGS: Page = Page::Emulator;
 
 fn open_list(picker: &mut Picker<EmuFile>, list: navigator::ShowList) {
     picker.open(
@@ -293,6 +304,7 @@ impl Ui {
             picker.right_icons = false;
             picker.compact = true;
             picker.phone = true;
+            picker.settings_button = true;
         }
         navigator::picker_sources::SHOW_URL.store(false, std::sync::atomic::Ordering::Relaxed);
         Self {
@@ -338,6 +350,8 @@ impl Ui {
             import_kind: RomKind::Kickstart,
             load_failed: false,
             error_on_page: false,
+            settings: Pager::new(),
+            pan_settings: false,
         }
     }
 
@@ -414,6 +428,109 @@ impl Ui {
 
     pub fn close_menu(&mut self) {
         self.menu.close();
+    }
+
+    pub fn has_settings(&self) -> bool {
+        self.settings.page() == SETTINGS
+    }
+
+    pub fn close_settings(&mut self) {
+        self.settings.go(Page::Picker, Instant::now());
+    }
+
+    fn draw_settings(&mut self, ctx: &egui::Context, dx: f32) {
+        let id = egui::Id::new("settings");
+        ctx.set_transform_layer(
+            egui::LayerId::new(egui::Order::Foreground, id),
+            egui::emath::TSTransform::from_translation(egui::vec2(dx, 0.0)),
+        );
+        let font = retro_ui::picker_font(ctx, SETTINGS_TEXT_SIZE);
+        let theme = retro_ui::theme::theme(ctx);
+        let rect = ctx.content_rect();
+        let old = crate::settings::get();
+        let mut new = old;
+        egui::Area::new(id)
+            .order(egui::Order::Foreground)
+            .fixed_pos(rect.min)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(SETTINGS_FILL)
+                    .inner_margin(16.0)
+                    .show(ui, |ui| {
+                        ui.set_width(rect.width() - 32.0);
+                        ui.set_min_height(rect.height() - 32.0);
+                        let widgets = &mut ui.visuals_mut().widgets;
+                        for w in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active]
+                        {
+                            w.bg_fill = egui::Color32::BLACK;
+                            w.bg_stroke = egui::Stroke::new(2.0, egui::Color32::WHITE);
+                            w.fg_stroke = egui::Stroke::new(3.0, egui::Color32::WHITE);
+                        }
+                        let spacing = ui.spacing_mut();
+                        spacing.icon_width = SETTINGS_ROW_SIZE;
+                        spacing.icon_width_inner = SETTINGS_ROW_SIZE * 0.6;
+                        spacing.item_spacing.y = 0.0;
+                        // The whole row is the target, drawn widgets included.
+                        let row =
+                            |ui: &mut egui::Ui, id: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
+                                let size = egui::vec2(ui.available_width(), SETTINGS_ROW_HEIGHT);
+                                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                                let layout = egui::Layout::left_to_right(egui::Align::Center);
+                                ui.scope_builder(
+                                    egui::UiBuilder::new().max_rect(rect).layout(layout),
+                                    add,
+                                );
+                                ui.interact(rect, ui.id().with(id), egui::Sense::click())
+                                    .clicked()
+                            };
+                        let back = row(ui, "back", &mut |ui| {
+                            ui.label(
+                                egui::RichText::new(format!("{BACK_ARROW}  Settings"))
+                                    .font(font.clone()),
+                            );
+                        });
+                        if back {
+                            self.close_settings();
+                        }
+                        for (value, label, sub) in [
+                            (
+                                &mut new.hide_ai,
+                                "Hide AI",
+                                "Content made with AI will not be shown",
+                            ),
+                            (
+                                &mut new.autoplay,
+                                "Autoplay",
+                                "Go to next demo on song end or silence",
+                            ),
+                            (&mut new.crt, "CRT Filter", "Use Lottes CRT shader"),
+                            (&mut new.fast_load, "Fast Load", "Use Retro Replay for loading"),
+                            (&mut new.disk_sound, "Disk Sound", "Emulate disk loading sounds"),
+                        ] {
+                            let mut shown = *value;
+                            if row(ui, label, &mut |ui| {
+                                ui.checkbox(&mut shown, "");
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(label)
+                                            .font(retro_ui::picker_font(ui.ctx(), SETTINGS_ROW_SIZE))
+                                            .color(theme.picker.text),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(sub)
+                                            .font(retro_ui::picker_font(ui.ctx(), SETTINGS_SUB_SIZE))
+                                            .color(theme.picker.info),
+                                    );
+                                });
+                            }) {
+                                *value = !*value;
+                            }
+                        }
+                    });
+            });
+        if new != old {
+            crate::settings::set(new);
+        }
     }
 
     /// Open the menu of a long pressed row, if there is anything to do with it.
@@ -537,7 +654,7 @@ impl Ui {
     }
 
     pub fn scrolling(&self) -> bool {
-        self.pager.moving() || self.lists.moving()
+        self.pager.moving() || self.lists.moving() || self.settings.moving()
     }
 
     /// A drag began towards `dx`; `running`: there is an emulator page.
@@ -545,6 +662,11 @@ impl Ui {
     pub fn pan_start(&mut self, dx: f64, running: bool) -> bool {
         let now = Instant::now();
         let on_picker = self.is_open() && self.pager.tick(now) <= 0.0;
+        self.pan_settings = on_picker && self.settings.tick(now) > 0.0;
+        if self.pan_settings {
+            self.settings.grab(now, false);
+            return true;
+        }
         self.pan_lists = on_picker && (!self.lists.resting() || self.peek(dx));
         if self.pan_lists {
             self.lists.grab(now, false);
@@ -588,7 +710,9 @@ impl Ui {
     }
 
     pub fn pan(&mut self, dx: f64, width: f64) {
-        let pager = if self.pan_lists {
+        let pager = if self.pan_settings {
+            &mut self.settings
+        } else if self.pan_lists {
             &mut self.lists
         } else {
             &mut self.pager
@@ -597,6 +721,10 @@ impl Ui {
     }
 
     pub fn pan_end(&mut self) {
+        if std::mem::take(&mut self.pan_settings) {
+            self.settings.release(Instant::now());
+            return;
+        }
         if std::mem::take(&mut self.pan_lists) {
             let page = self.lists.page();
             self.lists.release(Instant::now());
@@ -906,6 +1034,7 @@ impl Ui {
     fn draw_frame(&mut self, ctx: &egui::Context) -> Option<EmuFile> {
         let pos = self.pager.tick(Instant::now());
         let lists_pos = self.lists.tick(Instant::now());
+        let settings_pos = self.settings.tick(Instant::now());
         let margin = INFO_MARGIN / ctx.pixels_per_point();
         let place = ctx.viewport_rect();
         let place = place
@@ -970,7 +1099,10 @@ impl Ui {
         for picker in [&self.picker, &self.other] {
             ctx.set_transform_layer(
                 picker.layer_id(),
-                egui::emath::TSTransform::from_translation(egui::vec2(pixels(-pos), 0.0)),
+                egui::emath::TSTransform::from_translation(egui::vec2(
+                    pixels(-pos - settings_pos),
+                    0.0,
+                )),
             );
         }
         let (left, right) = match self.lists.page() {
@@ -997,8 +1129,18 @@ impl Ui {
                 TitleClick::Depth(depth) => self.navigator.to_depth(depth),
                 TitleClick::Back => self.navigator.back(),
                 TitleClick::Forward => self.navigator.forward(),
+                TitleClick::Settings => {
+                    self.settings.go(SETTINGS, Instant::now());
+                    return None;
+                }
             };
             self.show_changed();
+        }
+        if settings_pos > 0.0 {
+            self.draw_settings(ctx, pixels(1.0 - settings_pos - pos));
+            if settings_pos >= 1.0 {
+                return None;
+            }
         }
         let picked = self.picker.show(ctx, |_, _, _| vec![]);
         if !self.lists.resting() {

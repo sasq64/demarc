@@ -3,6 +3,7 @@ use super::*;
 pub(super) const CRT_WGSL: &str = include_str!("../crt.wgsl");
 
 pub(super) const FRAGMENT: &str = "fragment_normal";
+pub(super) const FRAGMENT_PLAIN: &str = "fragment_plain";
 
 /// Gap, in points, between the key bar and the soft keyboard.
 pub(super) const KEYBOARD_MARGIN: f32 = 16.0;
@@ -68,6 +69,8 @@ pub(super) struct Gfx {
     pub(super) queue: wgpu::Queue,
     pub(super) config: wgpu::SurfaceConfiguration,
     pub(super) pipeline: wgpu::RenderPipeline,
+    /// Without the CRT filter.
+    pub(super) plain_pipeline: wgpu::RenderPipeline,
     pub(super) bind_layout: wgpu::BindGroupLayout,
     pub(super) sampler: wgpu::Sampler,
     pub(super) texture: wgpu::Texture,
@@ -183,31 +186,35 @@ impl Gfx {
             bind_group_layouts: &[Some(&bind_layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(FRAGMENT),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vertex"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some(FRAGMENT),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let make_pipeline = |entry: &str| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vertex"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(entry),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let pipeline = make_pipeline(FRAGMENT);
+        let plain_pipeline = make_pipeline(FRAGMENT_PLAIN);
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("frame"),
@@ -244,6 +251,7 @@ impl Gfx {
             queue,
             config,
             pipeline,
+            plain_pipeline,
             bind_layout,
             sampler,
             texture,
@@ -538,7 +546,11 @@ impl Gfx {
             if ui.show_frame {
                 let (x, y, w, h) = ui.frame_rect;
                 pass.set_viewport(x, y, w, h, 0.0, 1.0);
-                pass.set_pipeline(&self.pipeline);
+                pass.set_pipeline(if crate::settings::get().crt {
+                    &self.pipeline
+                } else {
+                    &self.plain_pipeline
+                });
                 pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.draw(0..3, 0..1);
             }

@@ -35,3 +35,4 @@ demarc -x use_tracker=true tune.xm
 - `chdir` is disabled on Windows as well, since the config lookup there
   would otherwise create an `FT2 clone` directory in the frontend's working
   directory.
+- `ft2clone_song_end` is the same song-end option as `pt2clone_song_end`.

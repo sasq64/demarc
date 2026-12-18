@@ -87,6 +87,14 @@ fn mask(pos: vec2<f32>) -> vec3<f32> {
 }
 
 @fragment
+fn fragment_plain(in: VertexOutput) -> @location(0) vec4<f32> {
+    // Nearest texel, unfiltered.
+    let size = textureDimensions(screen_texture);
+    let p = min(vec2<u32>(max(in.uv * vec2<f32>(size), vec2<f32>(0.0))), size - 1u);
+    return vec4<f32>(textureLoad(screen_texture, p, 0).rgb, 1.0);
+}
+
+@fragment
 fn fragment_normal(in: VertexOutput) -> @location(0) vec4<f32> {
     let b = block(in.uv);
     let top = h3(tap(b, -1.0, -1.0), tap(b, 0.0, -1.0), tap(b, 1.0, -1.0), b.d.x, HARD_PIX);

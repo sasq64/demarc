@@ -68,8 +68,7 @@ done
 # The buildbot has no amiberry for Android; scripts/build-amiberry-android.sh
 # again picks up changes in external/amiberry.
 [[ -f "$JNILIBS/libamiberry_libretro.so" ]] || ABI=$ABI scripts/build-amiberry-android.sh
-[[ -f "$JNILIBS/libpt2clone_libretro.so" && -f "$JNILIBS/libft2clone_libretro.so" ]] \
-    || ABI=$ABI scripts/build-trackers-android.sh
+ABI=$ABI scripts/build-trackers-android.sh
 [[ -f "$JNILIBS/libdosbox_pure_libretro.so" ]] || ABI=$ABI scripts/build-dosbox-android.sh
 [[ -f "$JNILIBS/libhatari_libretro.so" ]] || ABI=$ABI scripts/build-hatari-android.sh
 

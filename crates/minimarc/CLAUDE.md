@@ -20,9 +20,10 @@ crates/minimarc/src/player.rs   App: loading, stepping the core, window events
 crates/minimarc/src/player/     gfx.rs (wgpu 30, CRT pass, egui pass), keys.rs, touch.rs
                                 (gestures), timing.rs (A/V delay, perf), startup.rs
                                 (android_main, iOS setup, asset unpacking)
-crates/minimarc/src/crt.wgsl    minimarc's own cut-down lottes: one fragment entry point
+crates/minimarc/src/crt.wgsl    minimarc's own cut-down lottes, and a plain entry point
 crates/minimarc/src/pager.rs    scroll position between the picker and the emulator
 crates/minimarc/src/stars.rs    star field behind the picker, with stars.wgsl; `Camera::advance` steers it
+crates/minimarc/src/settings.rs the settings page's toggles, in SharedPreferences (MiniActivity.getSetting)
 crates/minimarc/src/web.rs      the release page: JNI call to MiniActivity.openWeb, its Open button
 crates/minimarc/src/ui.rs       Ui: picker + HUD + Navigator; draw() returns the picked EmuFile
 crates/minimarc/src/load.rs     Loader threads: db parse (CATEGORIES filter), download + unpack,
@@ -136,6 +137,12 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   button in the header (a JS bridge to `nativeHasPath`/`nativeOpenPath` in
   `web.rs`) finishes it and opens Parties/<name> or Authors/<name>. On a release's page whose id is
   in that host's db, a Run button finishes it and loads the release instead.
+- The cog at the right of the picker's title opens the settings page (`Ui::draw_settings`):
+  CRT Filter picks `Gfx::plain_pipeline`, Fast Load off sets `c64_fast_load = disabled`;
+  Disk Sound sets VICE's and amiberry's drive sound; Hide AI is stored
+  only. Autoplay skips to the next release after 10 s of silence (once sound was heard)
+  or when the core shuts down, which pt2clone/ft2clone do at song end (`*_song_end`). Each row is one tap target. It is a page of its own (`Ui::settings`, a `Pager`):
+  it scrolls in over the picker, and Back or a drag right scrolls it out.
 - Escape or Back toggles the picker;
   Left/Right keys go back and forward in the tree.
 - The picker has a button column left of the info box: back closes the

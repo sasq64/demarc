@@ -124,3 +124,6 @@ gamescope use. That release is where `libloader::ALT_SOURCES` fetches
   320x255 screen, and the left and right Amiga keys are the super/meta keys.
 - Nothing is written anywhere. There is no config file to load and none to
   save.
+- `pt2clone_song_end=shutdown` makes the core send `RETRO_ENVIRONMENT_SHUTDOWN`
+  when the song stops or returns to a position it has played (a loop);
+  minimarc sets it for Autoplay. The default, `loop`, plays on.

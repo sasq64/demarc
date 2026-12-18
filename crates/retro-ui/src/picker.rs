@@ -64,6 +64,10 @@ const ICON_GAP: f32 = 8.0;
 const TITLE_SIZE: f32 = 30.0;
 /// Extra room under the title, so a panel glow doesn't run into it.
 const TITLE_GAP: f32 = 12.0;
+const SETTINGS_ICON: &str = "\u{f0493}";
+const SETTINGS_ICON_SIZE: f32 = 44.0;
+/// Extra touch area around the cogwheel.
+const SETTINGS_HIT_MARGIN: f32 = 40.0;
 
 const BUTTON_SIZE: f32 = 26.0;
 const BUTTON_HEIGHT: f32 = BUTTON_SIZE * 2.0;
@@ -211,6 +215,7 @@ pub enum TitleClick {
     Depth(usize),
     Back,
     Forward,
+    Settings,
 }
 
 pub struct Picker<T> {
@@ -274,6 +279,8 @@ pub struct Picker<T> {
     pub compact: bool,
     /// Two-line rows, title over author, and a single tap picks.
     pub phone: bool,
+    /// A cogwheel at the right end of the title line.
+    pub settings_button: bool,
     button_click: Option<usize>,
     /// The button a pointer was pressed on last frame.
     button_down: Option<usize>,
@@ -319,6 +326,7 @@ impl<T> Default for Picker<T> {
             right_icons: true,
             compact: false,
             phone: false,
+            settings_button: false,
             button_click: None,
             button_down: None,
             pick_requested: false,
@@ -667,42 +675,77 @@ impl<T: 'static> Picker<T> {
                         self.list_title_depth
                     };
                     let parent = lefts[current.saturating_sub(1).min(lefts.len() - 1)];
-                    let offset = (right - gap - ui.available_width()).min(parent).max(0.0);
-                    egui::ScrollArea::horizontal()
-                        .id_salt("title")
-                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                        .scroll_source(egui::scroll_area::ScrollSource::NONE)
-                        .horizontal_scroll_offset(offset)
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.add_space(10.0);
-                                for (i, part) in title.iter().enumerate() {
-                                    let bg = if (i as i32) == (*index + 1) {
-                                        theme.picker.title_selected_fill
-                                    } else {
-                                        egui::Color32::TRANSPARENT
-                                    };
-                                    let response = ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new(part)
-                                                .font(picker_font(ctx, TITLE_SIZE))
-                                                .background_color(bg)
-                                                .color(theme.picker.title),
-                                        )
-                                        .selectable(false)
-                                        .sense(egui::Sense::click()),
-                                    );
-                                    if response.clicked() {
-                                        let depth = self.list_title_depth;
-                                        self.title_click = Some(match i {
-                                            i if i <= depth => TitleClick::Depth(i),
-                                            i if i == depth + 1 => TitleClick::Back,
-                                            _ => TitleClick::Forward,
-                                        });
-                                    }
-                                }
-                            });
+                    let cog = self.settings_button.then(|| {
+                        ui.painter()
+                            .layout_no_wrap(
+                                SETTINGS_ICON.into(),
+                                picker_font(ctx, SETTINGS_ICON_SIZE),
+                                egui::Color32::WHITE,
+                            )
+                            .size()
+                            .x
+                            + 2.0 * gap
+                    });
+                    let title_width = ui.available_width() - cog.unwrap_or(0.0);
+                    let offset = (right - gap - title_width).min(parent).max(0.0);
+                    ui.horizontal(|ui| {
+                        ui.scope(|ui| {
+                            ui.set_max_width(title_width);
+                            egui::ScrollArea::horizontal()
+                                .auto_shrink([cog.is_none(), true])
+                                .id_salt("title")
+                                .scroll_bar_visibility(
+                                    egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                                )
+                                .scroll_source(egui::scroll_area::ScrollSource::NONE)
+                                .horizontal_scroll_offset(offset)
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(10.0);
+                                        for (i, part) in title.iter().enumerate() {
+                                            let bg = if (i as i32) == (*index + 1) {
+                                                theme.picker.title_selected_fill
+                                            } else {
+                                                egui::Color32::TRANSPARENT
+                                            };
+                                            let response = ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(part)
+                                                        .font(picker_font(ctx, TITLE_SIZE))
+                                                        .background_color(bg)
+                                                        .color(theme.picker.title),
+                                                )
+                                                .selectable(false)
+                                                .sense(egui::Sense::click()),
+                                            );
+                                            if response.clicked() {
+                                                let depth = self.list_title_depth;
+                                                self.title_click = Some(match i {
+                                                    i if i <= depth => TitleClick::Depth(i),
+                                                    i if i == depth + 1 => TitleClick::Back,
+                                                    _ => TitleClick::Forward,
+                                                });
+                                            }
+                                        }
+                                    });
+                                });
                         });
+                        if cog.is_some() {
+                            let response = ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(SETTINGS_ICON)
+                                        .font(picker_font(ctx, SETTINGS_ICON_SIZE))
+                                        .color(theme.picker.title),
+                                )
+                                .selectable(false),
+                            );
+                            let hit = response.rect.expand(SETTINGS_HIT_MARGIN);
+                            let id = ui.id().with("settings");
+                            if ui.interact(hit, id, egui::Sense::click()).clicked() {
+                                self.title_click = Some(TitleClick::Settings);
+                            }
+                        }
+                    });
                     ui.add_space(TITLE_GAP);
                 }
                 let mut query_field = field.clone();

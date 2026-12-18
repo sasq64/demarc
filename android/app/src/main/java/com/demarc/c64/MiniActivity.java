@@ -229,6 +229,16 @@ public class MiniActivity extends NativeActivity {
                 .putExtra(WebActivity.CSS, css));
     }
 
+    /** Called from native code: a stored setting of the settings page. */
+    public boolean getSetting(String key, boolean def) {
+        return getPreferences(MODE_PRIVATE).getBoolean(key, def);
+    }
+
+    /** Called from native code. */
+    public void putSetting(String key, boolean value) {
+        getPreferences(MODE_PRIVATE).edit().putBoolean(key, value).apply();
+    }
+
     /** Called from native code. Unfinished, the task could be restarted once the process is gone. */
     public void quit() {
         finishAndRemoveTask();

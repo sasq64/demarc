@@ -159,6 +159,7 @@ fn update_navigator(
             TitleClick::Depth(depth) => navigator.to_depth(depth),
             TitleClick::Back => navigator.back(),
             TitleClick::Forward => navigator.forward(),
+            TitleClick::Settings => return,
         };
         navigator.show(&mut list_writer);
     } else if input.just_pressed(KeyCode::ArrowLeft) {

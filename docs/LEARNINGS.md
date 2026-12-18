@@ -2174,3 +2174,8 @@
   `--c64-fast-load=false` to compare a C64 load with and without the cart.
   That comparison showed the PAL Retro Replay stalling at its `%0:*` prompt on
   an NTSC machine, so `prepare` leaves the cart out there.
+
+- `run-android.sh` built the pt2/ft2 cores into `jniLibs` only when missing,
+  so a change pushed to the forks never reached the APK and Autoplay's song end
+  looked broken on the device. It now runs the (incremental) tracker build
+  every time.

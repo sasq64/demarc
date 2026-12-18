@@ -56,6 +56,8 @@ const UI_ZOOM: f32 = if MOBILE { 2.0 } else { 1.0 };
 const UI_MAX_HEIGHT: f32 = if MOBILE { 600.0 } else { f32::INFINITY };
 /// A second headset tap within this skips to the next release.
 const DOUBLE_TAP: Duration = Duration::from_millis(400);
+/// Autoplay moves on after this long without sound.
+const AUTOPLAY_SILENCE: Duration = Duration::from_secs(10);
 
 pub struct App {
     core: Option<RetroCoreThreaded>,
@@ -124,6 +126,8 @@ pub struct App {
     disk: u32,
     /// A headset tap waiting to see if a second one follows.
     tap_at: Option<Instant>,
+    /// Autoplay already asked for the next release.
+    autoplayed: bool,
     perf: Option<Perf>,
 }
 
@@ -174,6 +178,7 @@ impl App {
             next_frame: Instant::now(),
             disk: 0,
             tap_at: None,
+            autoplayed: false,
             perf: std::env::var_os("MINIMARC_PERF").map(|_| Perf::default()),
         }
     }
@@ -243,6 +248,8 @@ impl App {
         self.core = None;
         self.picture = None;
         self.work = None;
+        self.autoplayed = false;
+        self.audio.reset_silence();
         self.ui.clear_load_error();
         self.ui.paused = false;
         self.ui.touch_input = false;
@@ -370,6 +377,18 @@ impl App {
         self.loader.load_demo(file);
     }
 
+    /// Whether autoplay should move on: the release ended or went quiet.
+    fn autoplay_done(&self) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        crate::settings::get().autoplay
+            && !self.autoplayed
+            && !self.ui.paused
+            && (core.has_exited()
+                || self.audio.silent_for().is_some_and(|t| t >= AUTOPLAY_SILENCE))
+    }
+
     /// Whether there is anything on the emulator's page.
     fn has_page(&self) -> bool {
         self.core.is_some() || self.picture.is_some() || self.ui.load_failed
@@ -425,6 +444,10 @@ impl App {
                 self.load(file);
             }
             None => {}
+        }
+        if self.autoplay_done() {
+            self.autoplayed = true;
+            self.skip(1);
         }
         if self.tap_at.is_some_and(|t| t.elapsed() >= DOUBLE_TAP) {
             self.tap_at = None;
@@ -554,6 +577,9 @@ impl App {
                 if down && !repeat {
                     if self.ui.has_menu() {
                         self.ui.close_menu();
+                        self.redraw();
+                    } else if self.ui.has_settings() {
+                        self.ui.close_settings();
                         self.redraw();
                     } else if !self.ui.is_open() {
                         self.cancel_touch();

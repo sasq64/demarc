@@ -100,6 +100,7 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
 
     retro_core::android::init_logging();
     crate::web::set_app(app.clone());
+    crate::settings::load();
     // A dimmed screen throttles the CPU, and the demo with it.
     {
         use winit::platform::android::activity::WindowManagerFlags;

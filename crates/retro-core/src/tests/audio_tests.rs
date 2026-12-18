@@ -105,3 +105,21 @@ fn the_fill_starts_at_the_first_reading_and_then_follows_slowly() {
     assert_eq!(smooth_fill(0.0, 4000), 4000.0);
     assert_eq!(smooth_fill(4000.0, 8000), 4200.0);
 }
+
+#[test]
+fn silence_counts_only_after_sound() {
+    let mut sink = AudioSink::default();
+    let quiet = vec![0.0f32; 2 * 48000];
+    sink.push_audio(48000.0, &quiet);
+    assert_eq!(sink.silent_for(), None);
+    sink.push_audio(48000.0, &[0.5, 0.5]);
+    assert_eq!(sink.silent_for(), Some(Duration::ZERO));
+    for _ in 0..10 {
+        sink.push_audio(48000.0, &quiet);
+    }
+    assert_eq!(sink.silent_for(), Some(Duration::from_secs(10)));
+    sink.push_audio(48000.0, &[0.5, 0.5]);
+    assert_eq!(sink.silent_for(), Some(Duration::ZERO));
+    sink.reset_silence();
+    assert_eq!(sink.silent_for(), None);
+}

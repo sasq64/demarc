@@ -355,12 +355,24 @@ struct SinkState {
     resampler: Option<AudioResampler>,
     recorder: Option<AudioRecorder>,
     silence_stop: bool,
+    /// Audio above `SILENCE_LEVEL` has been pushed since the last reset.
+    heard: bool,
+    /// Stereo frames of silence since the last sound, at `quiet_rate`.
+    quiet: u64,
+    quiet_rate: f32,
     /// Fill under which a worker steps on its own rather than let the ring run dry.
     low_water: usize,
 }
 
 impl SinkState {
     fn push_audio(&mut self, from: f32, samples: &[f32]) {
+        if is_silent(samples) {
+            self.quiet += samples.len() as u64 / 2;
+        } else {
+            self.heard = true;
+            self.quiet = 0;
+        }
+        self.quiet_rate = from;
         let mut recorder = self.recorder.as_mut();
         if let Some(rec) = &mut recorder {
             rec.push(from as u32, samples);
@@ -553,6 +565,19 @@ impl AudioSink {
 
     pub fn push_audio(&mut self, from: f32, samples: &[f32]) {
         self.state().push_audio(from, samples);
+    }
+
+    /// How long the pushed audio has been silent, or `None` if it never had sound.
+    pub fn silent_for(&self) -> Option<Duration> {
+        let state = self.state();
+        (state.heard && state.quiet_rate > 0.0)
+            .then(|| Duration::from_secs_f64(state.quiet as f64 / state.quiet_rate as f64))
+    }
+
+    pub fn reset_silence(&self) {
+        let mut state = self.state();
+        state.heard = false;
+        state.quiet = 0;
     }
 
     pub fn set_adjust(&mut self, audio_rate_adjust: f64) {

@@ -9,6 +9,7 @@ mod media;
 pub mod pager;
 pub mod player;
 mod roms;
+mod settings;
 mod stars;
 mod tos;
 mod ui;
