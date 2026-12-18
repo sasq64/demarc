@@ -9,3 +9,4 @@ demozoo.sqlite
 pouetdatadump-prods-*.json
 __pycache__/
 .*.checked
+/manifest.json

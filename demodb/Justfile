@@ -22,3 +22,7 @@ db-gzip: db
     gzip -k -f csdb.txt
     gzip -k -f demozoo.txt
 
+
+manifest:
+    ./manifest.py --previous manifest.json csdb demozoo > manifest.json.tmp
+    mv manifest.json.tmp manifest.json

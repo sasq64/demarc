@@ -1,0 +1,57 @@
+name: demodb
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: demodb
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: demodb
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install beautifulsoup4
+      - uses: extractions/setup-just@v2
+      - uses: actions/cache@v4
+        with:
+          path: |
+            demodb/.csdb_cache
+            demodb/.pouetcache
+            demodb/.pouet_cache
+          key: demodb-${{ github.run_id }}
+          restore-keys: demodb-
+      # Refetch CSDb's toplists so ratings stay current.
+      - run: rm -f .csdb_cache/toplist_*.html
+      - run: just db-gzip
+      - name: Manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view demodb >/dev/null 2>&1 || \
+            gh release create demodb --prerelease --title "demodb (daily)" \
+              --notes "Daily rebuild of csdb.txt.gz and demozoo.txt.gz. Check manifest.json for changes."
+          gh release download demodb -p manifest.json -O old.json 2>/dev/null || echo '{}' > old.json
+          ./manifest.py --previous old.json csdb demozoo > manifest.json
+          cat manifest.json
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for db in csdb demozoo; do
+            new=$(jq -r ".files[\"$db.txt.gz\"].sha256" manifest.json)
+            old=$(jq -r ".files[\"$db.txt.gz\"].sha256 // empty" old.json)
+            [ "$new" = "$old" ] || gh release upload demodb "$db.txt.gz" --clobber
+          done
+          gh release upload demodb manifest.json --clobber
