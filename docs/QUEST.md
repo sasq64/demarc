@@ -109,7 +109,8 @@ hangs to its right.
   bounces, is baked at launch (0.35 s for 20k vertices); a frame's light is then
   a weighted sum on the CPU. `SCREEN_GAIN` and `CEILING` set the levels.
 - `player/xr/render.rs` and `scene.wgsl`: draws it for each eye, 4x MSAA, and
-  cuts the hole with its round corners.
+  cuts the hole with its round corners. The picture's layer is a little larger
+  than the hole (`OVERSCAN`) and has the black bars of a picture that is not 4:3.
 - C64 demo: 72/72 fps, GPU at 25%, render 1.3 ms.
 - **Models** (`crates/minimarc/models`): `monitor.blend` is the source, and
   `blender -b monitor.blend --python export.py -- monitor.bin` writes what the app

@@ -19,6 +19,8 @@ mod input;
 mod render;
 
 const EMULATOR_PIXELS: (u32, u32) = (960, 720);
+/// The picture goes on behind the monitor's frame, or the room shows between.
+const OVERSCAN: f32 = 1.02;
 
 const UI_PIXELS: (u32, u32) = (1536, 960);
 const UI_SCALE: f64 = 1.5;
@@ -143,13 +145,14 @@ struct Room {
     mixed: bool,
     /// Where the scene and the panels are, once the head has been found.
     place: Option<Pose>,
+    /// The part of the screen with the picture on it.
     emulator: Panel,
     ui: Panel,
     emulator_target: Target,
     ui_target: Target,
     dot_target: Target,
-    /// The part of `emulator_target` with the picture on it.
-    picture: Option<(f32, f32, f32, f32)>,
+    /// `emulator_target` has a picture.
+    picture: bool,
     renderer: Renderer,
 }
 
@@ -197,7 +200,7 @@ impl Room {
             emulator_target: Target::new(xr, EMULATOR_PIXELS)?,
             ui_target: Target::new(xr, UI_PIXELS)?,
             dot_target,
-            picture: None,
+            picture: false,
             renderer: Renderer::new(xr, mixed)?,
         })
     }
@@ -341,7 +344,7 @@ impl App {
                 gfx.queue
                     .submit(extra.into_iter().chain([encoder.finish()]));
             })?;
-            room.picture = None;
+            room.picture = false;
             let mut patches = scene::Patches::default();
             if gfx.has_frame {
                 let (rect, crop) = gfx.frame_rect(room.emulator_target.size, 0.0, 0.0);
@@ -355,8 +358,8 @@ impl App {
                 })?;
                 let size = room.emulator_target.size;
                 let part = Vec2::new(rect.2 / size.0 as f32, rect.3 / size.1 as f32);
-                room.emulator.size = scene::SCREEN_SIZE * part;
-                room.picture = Some(rect);
+                room.emulator.size = scene::SCREEN_SIZE * OVERSCAN * part;
+                room.picture = true;
                 if let Some(colors) = &gfx.colors {
                     patches = colors.patches(size, rect, crop);
                 }
@@ -496,7 +499,7 @@ impl App {
             Some(screen) => hit(screen),
             None => [
                 hit(Screen::Ui),
-                hit(Screen::Emulator).filter(|_| room.picture.is_some()),
+                hit(Screen::Emulator).filter(|_| room.picture),
             ]
             .into_iter()
             .flatten()
@@ -630,7 +633,7 @@ pub(super) fn run(android: &AndroidApp, app: &mut App) -> Result<()> {
         let seen = flags.contains(xr::ViewStateFlags::ORIENTATION_VALID);
         let place = room.place.filter(|_| seen);
         if let Some(place) = &place {
-            let picture = room.picture.is_some();
+            let picture = room.picture;
             room.renderer.draw(&xr, &views, place, picture)?;
         }
         let projections = room.renderer.projections(&views);
@@ -640,11 +643,15 @@ pub(super) fn run(android: &AndroidApp, app: &mut App) -> Result<()> {
             .views(&projections);
 
         let mut layers = Vec::new();
-        let picture = room.picture.filter(|_| place.is_some());
+        let picture = room.picture && place.is_some();
         let shown = place.unwrap_or(Pose::IDENTITY);
-        if let Some(rect) = picture {
-            let panel = room.panel(&shown, Screen::Emulator);
-            layers.push(room.layer(&panel, &room.emulator_target, rect));
+        if picture {
+            let panel = Panel {
+                size: scene::SCREEN_SIZE * OVERSCAN,
+                ..room.panel(&shown, Screen::Emulator)
+            };
+            let target = &room.emulator_target;
+            layers.push(room.layer(&panel, target, full(target)));
         }
         if place.is_some() {
             let panel = room.panel(&shown, Screen::Ui);
@@ -671,7 +678,7 @@ pub(super) fn run(android: &AndroidApp, app: &mut App) -> Result<()> {
         let mut layers: Vec<&xr::CompositionLayerBase<_>> = layers.iter().map(|l| &**l).collect();
         if place.is_some() {
             // Over the picture, under the rest.
-            layers.insert(picture.is_some() as usize, &projection);
+            layers.insert(picture as usize, &projection);
         }
         let real = xr.passthrough.as_ref().filter(|_| room.mixed).map(|p| {
             xr::sys::CompositionLayerPassthroughFB {
