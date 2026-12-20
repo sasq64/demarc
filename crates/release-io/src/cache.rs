@@ -227,6 +227,9 @@ impl FileCache {
     {
         let dir = self.root.join(hash_key(key));
         let path = dir.join(filename);
+        // Not the entry's: the UI asks `is_cached` while this downloads.
+        let lock = entry_lock(&path);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         // A stale entry is not a hit, but it is still a fallback: it stays on
         // disk while the replacement is produced, and is returned unchanged if
         // producing one fails.

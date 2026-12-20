@@ -2197,3 +2197,11 @@
   looks like a crash without a trace (signal 9 from itself). A Bluetooth
   keyboard with arrow keys that comes or goes is a `navigation` change. The log shows it as
   `Config changes=70`, the hex of the `ActivityInfo.CONFIG_*` flags.
+
+- `os error 2` from a minimarc download was not a missing file on the server:
+  the release was picked again while it downloaded, and the threads shared one
+  `.part` file. `FileCache::get_file` had no lock, where `get_dir` did. It can
+  also leave an empty file in the cache, which then counts as a hit.
+- Grep for a helper before adding one: `entry_lock` was already in `cache.rs`, and
+  the UI thread calls `is_cached`, which takes it, so it must not be held
+  during a download.

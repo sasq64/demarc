@@ -199,6 +199,32 @@ fn an_expired_file_is_produced_again() {
     cache.get_file("k", "a.zip", |_| unreachable!()).unwrap();
 }
 
+/// Picking a release again while it downloads used to pull the staging file
+/// out from under the other download.
+#[test]
+fn two_threads_wanting_a_file_produce_it_once() {
+    let (_tmp, cache) = temp_cache();
+    let produced = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let get = || {
+            cache.get_file("k", "a.zip", |dest| {
+                produced.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                std::fs::write(dest, b"one")?;
+                // Would hang if it waited for the download.
+                assert!(!cache.is_cached("k", "a.zip"));
+                std::thread::sleep(Duration::from_millis(50));
+                Ok(std::fs::metadata(dest).map(|_| ())?)
+            })
+        };
+        let threads: Vec<_> = (0..4).map(|_| scope.spawn(get)).collect();
+        for thread in threads {
+            let path = thread.join().unwrap().unwrap();
+            assert_eq!(std::fs::read(path).unwrap(), b"one");
+        }
+    });
+    assert_eq!(produced.into_inner(), 1);
+}
+
 /// Expiry is not deletion: if the replacement can't be produced — offline,
 /// mirror down — the old copy is still the best there is.
 #[test]
