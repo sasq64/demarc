@@ -58,3 +58,53 @@ fn a_beam_joins_its_ends_and_faces_the_eye() {
     let normal = beam.rotation * Vec3::Z;
     assert!(normal.dot(-beam.center) > 0.0);
 }
+
+#[test]
+fn what_is_held_follows_the_hand_upright() {
+    let held = Pose {
+        position: Vec3::new(0.5, 1.2, -0.3),
+        rotation: Quat::from_rotation_y(0.4),
+    };
+    let pivot = Vec3::new(0.0, -0.2, -0.8);
+    let hand = Pose {
+        position: Vec3::new(0.2, 1.0, 0.1),
+        rotation: Quat::from_rotation_y(0.3) * Quat::from_rotation_x(-0.5),
+    };
+    let grab = Grab::new(&hand, &held, pivot);
+    let same = grab.follow(&hand);
+    assert!(near(same.position, held.position));
+    assert!(same.rotation.angle_between(held.rotation) < 1e-3);
+
+    let turn = Quat::from_rotation_y(0.7);
+    let turned = grab.follow(&Pose {
+        position: hand.position + Vec3::X,
+        rotation: turn * hand.rotation,
+    });
+    let expected = hand.position + Vec3::X + turn * (held.at(pivot) - hand.position);
+    assert!(near(turned.at(pivot), expected));
+    assert!(turned.rotation.angle_between(turn * held.rotation) < 1e-3);
+
+    let tilted = grab.follow(&Pose {
+        rotation: Quat::from_rotation_z(0.6) * hand.rotation,
+        ..hand
+    });
+    assert!(near(tilted.rotation * Vec3::Y, Vec3::Y));
+}
+
+#[test]
+fn what_is_held_goes_further_along_the_ray() {
+    let held = Pose {
+        position: Vec3::NEG_Z,
+        ..Pose::IDENTITY
+    };
+    let mut grab = Grab::new(&Pose::IDENTITY, &held, Vec3::ZERO);
+    grab.adjust(0.0, 2.0);
+    assert!(near(
+        grab.follow(&Pose::IDENTITY).position,
+        held.position * 2.0
+    ));
+    grab.adjust(0.5, 1000.0);
+    let moved = grab.follow(&Pose::IDENTITY);
+    assert!(near(moved.position, held.position * 8.0));
+    assert!(moved.rotation.angle_between(Quat::from_rotation_y(0.5)) < 1e-3);
+}

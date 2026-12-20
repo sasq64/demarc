@@ -1,12 +1,14 @@
-//! The app in VR: a room with a hole for the screen, over a layer with the
-//! emulator's picture, which the compositor samples at the display's rate. The
-//! UI is a layer on top. See `docs/QUEST.md`.
+//! The app in VR: a monitor, in the real room or a drawn one, with a hole for
+//! the screen, over a layer with the emulator's picture, which the compositor
+//! samples at the display's rate. The UI is a layer on top. See
+//! `docs/QUEST.md`.
 
 use glam::{Quat, Vec2, Vec3};
 use openxr as xr;
 use winit::platform::android::activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
+use xr::sys::Handle;
 
-use super::panel::{Panel, beam, inside};
+use super::panel::{Grab, Panel, Pose, beam, inside};
 use super::*;
 use device::{Device, FORMAT, Target};
 use input::Input;
@@ -16,12 +18,12 @@ mod device;
 mod input;
 mod render;
 
-const EMULATOR_PIXELS: (u32, u32) = (1280, 960);
+const EMULATOR_PIXELS: (u32, u32) = (960, 720);
 
 const UI_PIXELS: (u32, u32) = (1536, 960);
 const UI_SCALE: f64 = 1.5;
 /// Beside the monitor, above the table.
-const UI_CENTER: Vec3 = Vec3::new(0.82, -0.05, -0.85);
+const UI_CENTER: Vec3 = Vec3::new(0.62, -0.12, -0.8);
 const UI_SIZE: Vec2 = Vec2::new(0.8, 0.5);
 
 const DOT_PIXELS: (u32, u32) = (64, 64);
@@ -29,6 +31,12 @@ const DOT_SIZE: f32 = 0.02;
 const BEAM_WIDTH: f32 = 0.006;
 /// How long the beam is when it points at nothing.
 const BEAM_LENGTH: f32 = 1.0;
+
+/// What the stick does to a held monitor in a second: radians, and how many
+/// times further away as a power of e.
+const TURN_SPEED: f32 = 1.5;
+const PUSH_SPEED: f32 = 1.2;
+const DEAD_ZONE: f32 = 0.2;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Screen {
@@ -41,17 +49,26 @@ struct Hand {
     aim: xr::Space,
     /// The trigger was down last time.
     down: bool,
+    /// So was the grip.
+    gripping: bool,
 }
 
 struct Controls {
     set: xr::ActionSet,
     select: xr::Action<bool>,
     back: xr::Action<bool>,
+    grip: xr::Action<bool>,
+    stick: xr::Action<xr::Vector2f>,
+    /// Put the monitor in front of the eyes again.
+    summon: xr::Action<bool>,
     hands: [Hand; 2],
-    /// Which of `hands` points: the one whose trigger was last pulled.
+    /// Which of `hands` points: the one whose trigger or grip was last
+    /// pulled.
     active: usize,
     /// The panel the trigger was pulled on, until it is let go.
     held: Option<Screen>,
+    /// The monitor, in the active hand.
+    grab: Option<Grab>,
     /// Where that finger is, in the UI's pixels.
     pos: (f64, f64),
 }
@@ -72,6 +89,9 @@ impl Controls {
         let aim = set.create_action::<xr::Posef>("aim", "Point", &[left, right])?;
         let select = set.create_action::<bool>("select", "Select", &[left, right])?;
         let back = set.create_action::<bool>("back", "Back", &[])?;
+        let grip = set.create_action::<bool>("grip", "Pick up", &[left, right])?;
+        let stick = set.create_action::<xr::Vector2f>("stick", "Turn and push", &[left, right])?;
+        let summon = set.create_action::<bool>("summon", "Bring here", &[])?;
         let path = |path| instance.string_to_path(path);
         instance.suggest_interaction_profile_bindings(
             path("/interaction_profiles/oculus/touch_controller")?,
@@ -82,6 +102,12 @@ impl Controls {
                 xr::Binding::new(&select, path("/user/hand/right/input/trigger/value")?),
                 xr::Binding::new(&back, path("/user/hand/left/input/y/click")?),
                 xr::Binding::new(&back, path("/user/hand/right/input/b/click")?),
+                xr::Binding::new(&grip, path("/user/hand/left/input/squeeze/value")?),
+                xr::Binding::new(&grip, path("/user/hand/right/input/squeeze/value")?),
+                xr::Binding::new(&stick, path("/user/hand/left/input/thumbstick")?),
+                xr::Binding::new(&stick, path("/user/hand/right/input/thumbstick")?),
+                xr::Binding::new(&summon, path("/user/hand/left/input/thumbstick/click")?),
+                xr::Binding::new(&summon, path("/user/hand/right/input/thumbstick/click")?),
             ],
         )?;
         xr.session.attach_action_sets(&[&set])?;
@@ -90,6 +116,7 @@ impl Controls {
                 path,
                 aim: aim.create_space(&xr.session, path, xr::Posef::IDENTITY)?,
                 down: false,
+                gripping: false,
             })
         };
         Ok(Self {
@@ -97,17 +124,25 @@ impl Controls {
             set,
             select,
             back,
+            grip,
+            stick,
+            summon,
             active: 0,
             held: None,
+            grab: None,
             pos: (0.0, 0.0),
         })
     }
 }
 
 struct Room {
-    /// What the panels are placed in.
+    /// What everything is located in.
     space: xr::Space,
     head: xr::Space,
+    /// The real room shows around the monitor, which can be moved.
+    mixed: bool,
+    /// Where the scene and the panels are, once the head has been found.
+    place: Option<Pose>,
     emulator: Panel,
     ui: Panel,
     emulator_target: Target,
@@ -121,21 +156,38 @@ struct Room {
 impl Room {
     fn new(xr: &Device) -> Result<Self> {
         // `adb shell setprop debug.minimarc.headlock 1` keeps the panels in
-        // front of a headset that lies on the desk.
-        let headlock = std::process::Command::new("getprop")
-            .arg("debug.minimarc.headlock")
-            .output()
-            .is_ok_and(|out| out.stdout.starts_with(b"1"));
+        // front of a headset that lies on the desk, and `room` draws the room
+        // instead of showing the real one.
+        let property = |name: &str| {
+            std::process::Command::new("getprop")
+                .arg(format!("debug.minimarc.{name}"))
+                .output()
+                .is_ok_and(|out| out.stdout.starts_with(b"1"))
+        };
+        let headlock = property("headlock");
+        let mixed = xr.passthrough.is_some() && !property("room");
+        // Unlike LOCAL, STAGE stays where it is in the real room when the
+        // view is reset.
+        let stage = mixed
+            && xr
+                .session
+                .enumerate_reference_spaces()?
+                .contains(&xr::ReferenceSpaceType::STAGE);
+        info!("mixed reality: {mixed}, stage: {stage}");
         let space = |kind| xr.session.create_reference_space(kind, xr::Posef::IDENTITY);
         let mut dot_target = Target::new(xr, DOT_PIXELS)?;
         draw_dot(xr, &mut dot_target)?;
         Ok(Self {
             space: space(if headlock {
                 xr::ReferenceSpaceType::VIEW
+            } else if stage {
+                xr::ReferenceSpaceType::STAGE
             } else {
                 xr::ReferenceSpaceType::LOCAL
             })?,
             head: space(xr::ReferenceSpaceType::VIEW)?,
+            mixed,
+            place: (headlock || !mixed).then_some(Pose::IDENTITY),
             emulator: Panel {
                 center: scene::SCREEN_CENTER,
                 rotation: Quat::IDENTITY,
@@ -146,28 +198,26 @@ impl Room {
             ui_target: Target::new(xr, UI_PIXELS)?,
             dot_target,
             picture: None,
-            renderer: Renderer::new(xr)?,
+            renderer: Renderer::new(xr, mixed)?,
         })
     }
 
-    fn locate(&self, space: &xr::Space, time: xr::Time) -> Result<Option<(Vec3, Quat)>> {
+    fn locate(&self, space: &xr::Space, time: xr::Time) -> Result<Option<Pose>> {
         let location = space.locate(&self.space, time)?;
         let valid =
             xr::SpaceLocationFlags::POSITION_VALID | xr::SpaceLocationFlags::ORIENTATION_VALID;
         let (p, q) = (location.pose.position, location.pose.orientation);
-        Ok(location.location_flags.contains(valid).then(|| {
-            (
-                Vec3::new(p.x, p.y, p.z),
-                Quat::from_xyzw(q.x, q.y, q.z, q.w),
-            )
+        Ok(location.location_flags.contains(valid).then(|| Pose {
+            position: Vec3::new(p.x, p.y, p.z),
+            rotation: Quat::from_xyzw(q.x, q.y, q.z, q.w),
         }))
     }
 
-    fn panel(&self, screen: Screen) -> &Panel {
-        match screen {
+    fn panel(&self, place: &Pose, screen: Screen) -> Panel {
+        place.panel(match screen {
             Screen::Emulator => &self.emulator,
             Screen::Ui => &self.ui,
-        }
+        })
     }
 
     fn layer<'a>(
@@ -359,35 +409,87 @@ impl App {
     fn controls(
         &mut self,
         xr: &Device,
-        room: &Room,
+        room: &mut Room,
         controls: &mut Controls,
         input: &mut Input,
-        time: xr::Time,
+        state: &xr::FrameState,
     ) -> Result<Option<Pointer>> {
         xr.session.sync_actions(&[(&controls.set).into()])?;
         let back = controls.back.state(&xr.session, xr::Path::NULL)?;
         if back.changed_since_last_sync && back.current_state {
             self.xr_back();
         }
+        let time = state.predicted_display_time;
+        let summon = controls.summon.state(&xr.session, xr::Path::NULL)?;
+        if room.mixed
+            && controls.grab.is_none()
+            && summon.changed_since_last_sync
+            && summon.current_state
+            && let Some(head) = room.locate(&room.head, time)?
+        {
+            room.place = Some(head.upright());
+        }
+        let Some(mut place) = room.place else {
+            return Ok(None);
+        };
         let mut pulled = false;
+        let mut gripped = false;
         for (i, hand) in controls.hands.iter_mut().enumerate() {
             let down = controls.select.state(&xr.session, hand.path)?.current_state;
-            if down && !hand.down && controls.held.is_none() && !pulled {
-                controls.active = i;
-                pulled = true;
+            let gripping = controls.grip.state(&xr.session, hand.path)?.current_state;
+            if controls.held.is_none() && controls.grab.is_none() && !pulled && !gripped {
+                pulled = down && !hand.down;
+                gripped = room.mixed && gripping && !hand.gripping && !pulled;
+                if pulled || gripped {
+                    controls.active = i;
+                }
             }
             hand.down = down;
+            hand.gripping = gripping;
         }
         let hand = &controls.hands[controls.active];
-        let Some((from, rotation)) = room.locate(&hand.aim, time)? else {
+        let Some(aim) = room.locate(&hand.aim, time)? else {
+            controls.grab = None;
             if controls.held.take().is_some() {
                 self.xr_touch(input, TouchPhase::Cancelled, controls.pos);
             }
             return Ok(None);
         };
-        let dir = rotation * Vec3::NEG_Z;
+        let from = aim.position;
+        let dir = aim.rotation * Vec3::NEG_Z;
+        let monitor = |place: &Pose| {
+            let inverse = place.rotation.inverse();
+            scene::hit_monitor(inverse * (from - place.position), inverse * dir)
+        };
+        if !hand.gripping {
+            controls.grab = None;
+        } else if gripped && monitor(&place).is_some() {
+            controls.grab = Some(Grab::new(&aim, &place, scene::SCREEN_CENTER));
+        }
+        if let Some(grab) = &mut controls.grab {
+            let stick = controls.stick.state(&xr.session, hand.path)?.current_state;
+            let seconds = state.predicted_display_period.as_nanos() as f32 / 1e9;
+            let push = |v: f32| {
+                if v.abs() < DEAD_ZONE {
+                    0.0
+                } else {
+                    v * seconds
+                }
+            };
+            grab.adjust(
+                push(stick.x) * TURN_SPEED,
+                (push(stick.y) * PUSH_SPEED).exp(),
+            );
+            place = grab.follow(&aim);
+            room.place = Some(place);
+            return Ok(Some(Pointer {
+                from,
+                to: place.at(scene::SCREEN_CENTER),
+                on: None,
+            }));
+        }
         let hit = |screen| {
-            let (distance, uv) = room.panel(screen).hit(from, dir)?;
+            let (distance, uv) = room.panel(&place, screen).hit(from, dir)?;
             Some((screen, distance, uv))
         };
         let on = match controls.held {
@@ -420,9 +522,12 @@ impl App {
             }
         }
         controls.pos = pos;
+        let distance = on
+            .map(|(_, distance, _)| distance)
+            .or_else(|| monitor(&place).filter(|_| room.mixed));
         Ok(Some(Pointer {
             from,
-            to: from + dir * on.map_or(BEAM_LENGTH, |(_, distance, _)| distance),
+            to: from + dir * distance.unwrap_or(BEAM_LENGTH),
             on: on.map(|(screen, _, uv)| (screen, uv)),
         }))
     }
@@ -482,6 +587,7 @@ pub(super) fn run(android: &AndroidApp, app: &mut App) -> Result<()> {
                     xr.session.end()?;
                     running = false;
                     controls.held = None;
+                    controls.grab = None;
                     app.cancel_touch();
                 }
                 xr::SessionState::EXITING | xr::SessionState::LOSS_PENDING => closed = true,
@@ -508,7 +614,10 @@ pub(super) fn run(android: &AndroidApp, app: &mut App) -> Result<()> {
             xr.stream.end(time, xr::EnvironmentBlendMode::OPAQUE, &[])?;
             continue;
         }
-        let pointer = app.controls(&xr, &room, &mut controls, &mut input, time)?;
+        if room.place.is_none() {
+            room.place = room.locate(&room.head, time)?.map(Pose::upright);
+        }
+        let pointer = app.controls(&xr, &mut room, &mut controls, &mut input, &state)?;
         if std::mem::take(&mut app.redraw) {
             app.draw_room(&mut room, &mut input)?;
         }
@@ -519,8 +628,10 @@ pub(super) fn run(android: &AndroidApp, app: &mut App) -> Result<()> {
             &room.space,
         )?;
         let seen = flags.contains(xr::ViewStateFlags::ORIENTATION_VALID);
-        if seen {
-            room.renderer.draw(&xr, &views, room.picture.is_some())?;
+        let place = room.place.filter(|_| seen);
+        if let Some(place) = &place {
+            let picture = room.picture.is_some();
+            room.renderer.draw(&xr, &views, place, picture)?;
         }
         let projections = room.renderer.projections(&views);
         let projection = xr::CompositionLayerProjection::new()
@@ -529,30 +640,53 @@ pub(super) fn run(android: &AndroidApp, app: &mut App) -> Result<()> {
             .views(&projections);
 
         let mut layers = Vec::new();
-        if let Some(rect) = room.picture {
-            layers.push(room.layer(&room.emulator, &room.emulator_target, rect));
+        let picture = room.picture.filter(|_| place.is_some());
+        let shown = place.unwrap_or(Pose::IDENTITY);
+        if let Some(rect) = picture {
+            let panel = room.panel(&shown, Screen::Emulator);
+            layers.push(room.layer(&panel, &room.emulator_target, rect));
         }
-        layers.push(room.layer(&room.ui, &room.ui_target, full(&room.ui_target)));
+        if place.is_some() {
+            let panel = room.panel(&shown, Screen::Ui);
+            layers.push(room.layer(&panel, &room.ui_target, full(&room.ui_target)));
+        }
         if let Some(Pointer { from, to, on }) = pointer {
             let dot = full(&room.dot_target);
-            let eye = room.locate(&room.head, time)?.map_or(Vec3::ZERO, |h| h.0);
+            let eye = room
+                .locate(&room.head, time)?
+                .map_or(Vec3::ZERO, |h| h.position);
             if let Some(beam) = beam(from, to, BEAM_WIDTH, eye) {
                 layers.push(room.layer(&beam, &room.dot_target, dot));
             }
             if let Some((screen, uv)) = on {
-                let panel = room.panel(screen);
+                let panel = room.panel(&shown, screen);
                 let panel = Panel {
                     center: panel.at(uv),
                     size: Vec2::splat(DOT_SIZE),
-                    ..*panel
+                    ..panel
                 };
                 layers.push(room.layer(&panel, &room.dot_target, dot));
             }
         }
         let mut layers: Vec<&xr::CompositionLayerBase<_>> = layers.iter().map(|l| &**l).collect();
-        if seen {
+        if place.is_some() {
             // Over the picture, under the rest.
-            layers.insert(room.picture.is_some() as usize, &projection);
+            layers.insert(picture.is_some() as usize, &projection);
+        }
+        let real = xr.passthrough.as_ref().filter(|_| room.mixed).map(|p| {
+            xr::sys::CompositionLayerPassthroughFB {
+                ty: xr::sys::CompositionLayerPassthroughFB::TYPE,
+                next: std::ptr::null(),
+                flags: xr::CompositionLayerFlags::BLEND_TEXTURE_SOURCE_ALPHA,
+                space: xr::sys::Space::NULL,
+                layer_handle: *p.layer.inner(),
+            }
+        });
+        if let Some(real) = &real {
+            // SAFETY: a transparent wrapper over the header that every layer
+            // starts with. The crate does not export its own for this one.
+            let real = unsafe { &*(&raw const *real).cast::<xr::CompositionLayerBase<_>>() };
+            layers.insert(0, real);
         }
         xr.stream
             .end(time, xr::EnvironmentBlendMode::OPAQUE, &layers)?;

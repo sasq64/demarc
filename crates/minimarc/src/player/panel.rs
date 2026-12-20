@@ -2,6 +2,92 @@
 
 use glam::{Mat3, Quat, Vec2, Vec3};
 
+/// Where something is and how it is turned.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Pose {
+    pub(super) position: Vec3,
+    pub(super) rotation: Quat,
+}
+
+impl Pose {
+    pub(super) const IDENTITY: Self = Self {
+        position: Vec3::ZERO,
+        rotation: Quat::IDENTITY,
+    };
+
+    pub(super) fn at(&self, point: Vec3) -> Vec3 {
+        self.position + self.rotation * point
+    }
+
+    pub(super) fn panel(&self, panel: &Panel) -> Panel {
+        Panel {
+            center: self.at(panel.center),
+            rotation: self.rotation * panel.rotation,
+            size: panel.size,
+        }
+    }
+
+    /// The same without pitch and roll.
+    pub(super) fn upright(self) -> Self {
+        Self {
+            rotation: upright(self.rotation),
+            ..self
+        }
+    }
+}
+
+/// The part of `q` that turns around y.
+fn upright(q: Quat) -> Quat {
+    let twist = Quat::from_xyzw(0.0, q.y, 0.0, q.w);
+    if twist.length_squared() < 1e-6 {
+        Quat::IDENTITY
+    } else {
+        twist.normalize()
+    }
+}
+
+/// Something upright in a hand.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Grab {
+    /// The point held, in what is held.
+    pivot: Vec3,
+    /// And as the hand sees it.
+    offset: Vec3,
+    hand: Quat,
+    rotation: Quat,
+}
+
+impl Grab {
+    const REACH: (f32, f32) = (0.3, 8.0);
+
+    pub(super) fn new(hand: &Pose, held: &Pose, pivot: Vec3) -> Self {
+        Self {
+            pivot,
+            offset: hand.rotation.inverse() * (held.at(pivot) - hand.position),
+            hand: hand.rotation,
+            rotation: held.rotation,
+        }
+    }
+
+    /// Turn it around, and have it `factor` times as far away.
+    pub(super) fn adjust(&mut self, angle: f32, factor: f32) {
+        self.rotation = Quat::from_rotation_y(angle) * self.rotation;
+        let distance = self.offset.length();
+        let (near, far) = Self::REACH;
+        let to = (distance * factor).clamp(near.min(distance), far.max(distance));
+        self.offset *= to / distance.max(1e-3);
+    }
+
+    /// Where what is held is now.
+    pub(super) fn follow(&self, hand: &Pose) -> Pose {
+        let rotation = upright(hand.rotation * self.hand.inverse()) * self.rotation;
+        Pose {
+            position: hand.at(self.offset) - rotation * self.pivot,
+            rotation,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Panel {
     pub(super) center: Vec3,

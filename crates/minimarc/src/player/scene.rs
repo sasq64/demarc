@@ -1,5 +1,6 @@
-//! The VR room: a computer on a table, lit by its screen. In metres, the eyes
-//! start at the origin and look along -z.
+//! The VR room: a monitor on a table, lit by its screen, or in mixed reality
+//! the monitor alone. In metres, the eyes start at the origin and look along
+//! -z.
 //!
 //! Nothing but the picture changes, so how much of each part of the screen
 //! reaches each vertex is worked out once (`Scene::bake`), and lighting a
@@ -9,16 +10,27 @@ use std::sync::LazyLock;
 
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 
-pub(super) const SCREEN_CENTER: Vec3 = Vec3::new(0.0, -0.06, -0.95);
-pub(super) const SCREEN_SIZE: Vec2 = Vec2::new(0.6, 0.45);
+/// How much larger the monitor is than a real one, which looks small in VR.
+const MONITOR_SCALE: f32 = 1.3;
+const DESK: f32 = -0.45;
+/// From the monitor's foot to the middle of its screen.
+const FOOT: f32 = 0.1745;
+
+pub(super) const SCREEN_CENTER: Vec3 = Vec3::new(0.0, DESK + FOOT * MONITOR_SCALE, -0.8);
+pub(super) const SCREEN_SIZE: Vec2 = Vec2::new(0.272 * MONITOR_SCALE, 0.204 * MONITOR_SCALE);
 
 /// The screen shines as this many patches, each of one colour.
 const PATCHES: (usize, usize) = (4, 3);
 const PATCH_COUNT: usize = PATCHES.0 * PATCHES.1;
 /// Each patch counts as this many points squared when baking.
 const PATCH_POINTS: usize = 4;
+/// And as this many for what is within `NEAR` of the screen.
+const NEAR_POINTS: usize = 12;
+const NEAR: f32 = 0.03 * MONITOR_SCALE;
 /// Brightness of the screen, as a lamp, against what it looks like.
 const SCREEN_GAIN: f32 = 6.0;
+/// The same in a real room, which is brighter.
+const MIXED_GAIN: f32 = 2.0;
 /// What the ceiling gives off, so that the room is not black without a picture.
 const CEILING: Vec3 = Vec3::new(0.04, 0.045, 0.07);
 
@@ -32,12 +44,15 @@ pub(super) type Patches = [Vec3; PATCH_COUNT];
 /// How much of each patch's light gets to a point.
 type Transfer = [Vec3; PATCH_COUNT];
 
+#[derive(Clone, Copy)]
 struct Block {
     min: Vec3,
     max: Vec3,
     color: Vec3,
     /// Distance between vertices.
     cell: f32,
+    /// Not drawn, only there for the shadows and bounces of a model.
+    stand_in: bool,
 }
 
 const fn block(min: [f32; 3], max: [f32; 3], color: Vec3, cell: f32) -> Block {
@@ -46,35 +61,54 @@ const fn block(min: [f32; 3], max: [f32; 3], color: Vec3, cell: f32) -> Block {
         max: Vec3::from_array(max),
         color,
         cell,
+        stand_in: false,
     }
 }
+
+/// Part of the monitor, as `MONITOR` has it.
+const fn stand_in(min: [f32; 3], max: [f32; 3], color: Vec3) -> Block {
+    Block {
+        stand_in: true,
+        ..block(placed(min), placed(max), color, 0.025 * MONITOR_SCALE)
+    }
+}
+
+const fn placed([x, y, z]: [f32; 3]) -> [f32; 3] {
+    [
+        SCREEN_CENTER.x + x * MONITOR_SCALE,
+        SCREEN_CENTER.y + y * MONITOR_SCALE,
+        SCREEN_CENTER.z + z * MONITOR_SCALE,
+    ]
+}
+
+/// A Commodore 1084 around the screen's centre, from `models/export.py`.
+const MONITOR: &[u8] = include_bytes!("../../models/monitor.bin");
 
 const WALLS: Vec3 = Vec3::new(0.42, 0.40, 0.42);
 const WOOD: Vec3 = Vec3::new(0.36, 0.20, 0.10);
 const BEIGE: Vec3 = Vec3::new(0.55, 0.49, 0.38);
+/// The monitor's frame around the glass.
+const FRAME: Vec3 = Vec3::new(0.33, 0.295, 0.245);
 const KEYS: Vec3 = Vec3::new(0.16, 0.13, 0.11);
-const DARK: Vec3 = Vec3::new(0.05, 0.05, 0.05);
 
 /// Seen from the inside.
 const ROOM: Block = block([-2.2, -1.2, -2.2], [2.2, 1.3, 1.8], WALLS, 0.15);
 
 const BLOCKS: &[Block] = &[
     // Table
-    block([-0.9, -0.48, -1.6], [0.9, -0.45, -0.42], WOOD, 0.025),
-    block([-0.88, -1.2, -1.58], [-0.82, -0.48, -1.52], WOOD, 0.1),
-    block([0.82, -1.2, -1.58], [0.88, -0.48, -1.52], WOOD, 0.1),
+    block([-0.9, -0.48, -1.4], [0.9, -0.45, -0.42], WOOD, 0.03),
+    block([-0.88, -1.2, -1.38], [-0.82, -0.48, -1.32], WOOD, 0.1),
+    block([0.82, -1.2, -1.38], [0.88, -0.48, -1.32], WOOD, 0.1),
     block([-0.88, -1.2, -0.5], [-0.82, -0.48, -0.44], WOOD, 0.1),
     block([0.82, -1.2, -0.5], [0.88, -0.48, -0.44], WOOD, 0.1),
-    // Computer and its floppy drive
-    block([-0.33, -0.45, -1.42], [0.33, -0.34, -0.9], BEIGE, 0.03),
-    block([0.12, -0.39, -0.91], [0.28, -0.383, -0.899], DARK, 0.04),
-    // Monitor: the tube, the front and its frame
-    block([-0.26, -0.29, -1.42], [0.26, 0.17, -1.08], BEIGE, 0.05),
-    block([-0.36, -0.335, -1.08], [0.36, 0.215, -0.953], BEIGE, 0.05),
-    block([-0.36, -0.335, -0.953], [-0.3, 0.215, -0.92], BEIGE, 0.015),
-    block([0.3, -0.335, -0.953], [0.36, 0.215, -0.92], BEIGE, 0.015),
-    block([-0.3, 0.165, -0.953], [0.3, 0.215, -0.92], BEIGE, 0.015),
-    block([-0.3, -0.335, -0.953], [0.3, -0.285, -0.92], BEIGE, 0.015),
+    // Monitor: the back, the body, the front and its frame
+    stand_in([-0.154, -0.141, -0.295], [0.154, 0.041, -0.159], BEIGE),
+    stand_in([-0.163, -0.154, -0.159], [0.163, 0.104, -0.045], BEIGE),
+    stand_in([-0.17, -0.159, -0.045], [0.17, 0.138, -0.005], BEIGE),
+    stand_in([-0.17, -0.159, -0.005], [-0.154, 0.138, 0.009], FRAME),
+    stand_in([0.154, -0.159, -0.005], [0.17, 0.138, 0.009], FRAME),
+    stand_in([-0.154, 0.116, -0.005], [0.154, 0.138, 0.009], FRAME),
+    stand_in([-0.154, -0.159, -0.005], [0.154, -0.118, 0.018], FRAME),
     // Keyboard
     block([-0.23, -0.45, -0.72], [0.23, -0.425, -0.54], BEIGE, 0.02),
     block([-0.21, -0.425, -0.705], [0.21, -0.415, -0.675], KEYS, 0.02),
@@ -84,6 +118,23 @@ const BLOCKS: &[Block] = &[
     // Mouse
     block([0.31, -0.45, -0.68], [0.37, -0.42, -0.57], BEIGE, 0.015),
 ];
+
+/// The light of a real room from `dir`, which nothing here measures.
+fn real_light(dir: Vec3) -> Vec3 {
+    Vec3::splat(0.5 + 0.3 * dir.y)
+}
+
+/// How far along a ray the monitor is, with some room around it for a hand.
+pub(super) fn hit_monitor(from: Vec3, dir: Vec3) -> Option<f32> {
+    const MARGIN: f32 = 0.03;
+    let around = Block {
+        min: Vec3::from_array(placed([-0.175, -0.1745, -0.327])) - MARGIN,
+        max: Vec3::from_array(placed([0.175, 0.143, 0.035])) + MARGIN,
+        ..ROOM
+    };
+    let (near, far, _, _) = cross(&around, from, inverse(dir));
+    (near < far && far > 0.0).then_some(near.max(0.0))
+}
 
 /// One side of a block, as a grid of vertices.
 struct Face {
@@ -97,7 +148,10 @@ pub(super) struct Scene {
     pub(super) colors: Vec<Vec3>,
     pub(super) indices: Vec<u32>,
     normals: Vec<Vec3>,
-    /// Six for each of `BLOCKS`, then the room's: x, y and z, low side first.
+    blocks: Vec<Block>,
+    /// Without the room and its furniture.
+    mixed: bool,
+    /// Six for each of `blocks`, then the room's: x, y and z, low side first.
     faces: Vec<Face>,
     transfer: Vec<Transfer>,
     ambient: Vec<Vec3>,
@@ -124,27 +178,31 @@ fn inverse(dir: Vec3) -> Vec3 {
     )
 }
 
-fn blocked(from: Vec3, to: Vec3) -> bool {
+fn blocked(blocks: &[Block], from: Vec3, to: Vec3) -> bool {
     let inverse = inverse(to - from);
-    BLOCKS.iter().any(|b| {
+    blocks.iter().any(|b| {
         let (near, far, _, _) = cross(b, from, inverse);
         near < far && near < 0.999 && far > 1e-4
     })
 }
 
 /// The share of each screen patch's light that gets straight to `at`.
-fn direct(at: Vec3, normal: Vec3) -> Transfer {
+fn direct(blocks: &[Block], at: Vec3, normal: Vec3) -> Transfer {
     let at = at + normal * OFFSET;
-    let points = PATCH_POINTS * PATCH_POINTS;
+    let away = (at - SCREEN_CENTER).abs() - (SCREEN_SIZE * 0.5).extend(0.0);
+    let side = if away.max(Vec3::ZERO).length() < NEAR {
+        NEAR_POINTS
+    } else {
+        PATCH_POINTS
+    };
+    let points = side * side;
     let area = SCREEN_SIZE.x * SCREEN_SIZE.y / (PATCH_COUNT * points) as f32;
     std::array::from_fn(|patch| {
         let corner = Vec2::new((patch % PATCHES.0) as f32, (patch / PATCHES.0) as f32);
         let mut sum = 0.0;
         for point in 0..points {
-            let inner = Vec2::new(
-                (point % PATCH_POINTS) as f32 + 0.5,
-                (point / PATCH_POINTS) as f32 + 0.5,
-            ) / PATCH_POINTS as f32;
+            let inner =
+                Vec2::new((point % side) as f32 + 0.5, (point / side) as f32 + 0.5) / side as f32;
             let uv = (corner + inner) / Vec2::new(PATCHES.0 as f32, PATCHES.1 as f32);
             let offset = Vec2::new(uv.x - 0.5, 0.5 - uv.y) * SCREEN_SIZE;
             let to = SCREEN_CENTER + offset.extend(0.0);
@@ -152,7 +210,7 @@ fn direct(at: Vec3, normal: Vec3) -> Transfer {
             let square = way.length_squared();
             let dir = way / square.sqrt();
             let cos = normal.dot(dir) * -dir.z;
-            if normal.dot(dir) > 0.0 && dir.z < 0.0 && !blocked(at, to) {
+            if normal.dot(dir) > 0.0 && dir.z < 0.0 && !blocked(blocks, at, to) {
                 sum += area * cos / (std::f32::consts::PI * square + area);
             }
         }
@@ -189,8 +247,11 @@ fn parallel<T: Send + Clone + Default>(len: usize, f: impl Fn(usize) -> T + Sync
 }
 
 impl Scene {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(mixed: bool) -> Self {
+        let blocks = BLOCKS.iter().filter(|b| !mixed || b.stand_in).copied();
         let mut scene = Self {
+            blocks: blocks.collect(),
+            mixed,
             positions: Vec::new(),
             colors: Vec::new(),
             indices: Vec::new(),
@@ -199,10 +260,13 @@ impl Scene {
             transfer: Vec::new(),
             ambient: Vec::new(),
         };
-        for block in BLOCKS {
-            scene.add(block, 1.0);
+        for block in scene.blocks.clone() {
+            scene.add(&block, 1.0);
         }
-        scene.add(&ROOM, -1.0);
+        if !mixed {
+            scene.add(&ROOM, -1.0);
+        }
+        scene.add_model(MONITOR, SCREEN_CENTER, MONITOR_SCALE);
         scene.bake();
         scene
     }
@@ -238,51 +302,88 @@ impl Scene {
                     } else {
                         [a, d, b, a, c, d]
                     };
-                    self.indices.extend(quad.map(|i| i as u32));
+                    if !block.stand_in {
+                        self.indices.extend(quad.map(|i| i as u32));
+                    }
                 }
             }
             self.faces.push(Face { first, cells, axes });
         }
     }
 
+    fn add_model(&mut self, model: &[u8], center: Vec3, scale: f32) {
+        let count = |at: usize| u32::from_le_bytes(model[at..at + 4].try_into().unwrap()) as usize;
+        let (vertices, indices) = model[8..].split_at(count(0) * 36);
+        let first = self.positions.len() as u32;
+        for vertex in vertices.chunks_exact(36) {
+            let vector = |i: usize| {
+                Vec3::from_array(std::array::from_fn(|axis| {
+                    let at = i * 12 + axis * 4;
+                    f32::from_le_bytes(vertex[at..at + 4].try_into().unwrap())
+                }))
+            };
+            self.positions.push(center + vector(0) * scale);
+            self.normals.push(vector(1));
+            self.colors.push(vector(2));
+        }
+        assert_eq!(indices.len(), count(4) * 2);
+        let indices = indices.chunks_exact(2);
+        self.indices
+            .extend(indices.map(|i| first + u16::from_le_bytes([i[0], i[1]]) as u32));
+    }
+
     /// The vertex nearest to what a ray hits.
-    fn trace(&self, from: Vec3, dir: Vec3) -> usize {
+    fn trace(&self, from: Vec3, dir: Vec3) -> Option<usize> {
         let inverse = inverse(dir);
         let (_, mut distance, _, mut axis) = cross(&ROOM, from, inverse);
-        let mut hit = BLOCKS.len();
-        for (i, block) in BLOCKS.iter().enumerate() {
+        let mut hit = self.blocks.len();
+        for (i, block) in self.blocks.iter().enumerate() {
             let (near, far, enter, _) = cross(block, from, inverse);
             if near < far && far > 1e-4 && near < distance {
                 (distance, axis, hit) = (near.max(0.0), enter, i);
             }
         }
+        if self.mixed && hit == self.blocks.len() {
+            return None;
+        }
         // A block is entered by the side facing the ray, the room left by the
         // far one.
-        let high = (dir[axis] > 0.0) == (hit == BLOCKS.len());
-        let block = BLOCKS.get(hit).unwrap_or(&ROOM);
+        let high = (dir[axis] > 0.0) == (hit == self.blocks.len());
+        let block = self.blocks.get(hit).unwrap_or(&ROOM);
         let face = &self.faces[hit * 6 + axis * 2 + high as usize];
         let at = (from + dir * distance - block.min) / (block.max - block.min);
         let [u, v] = [0, 1].map(|i| {
             let cells = face.cells[i];
             ((at[face.axes[i]] * cells as f32).round().max(0.0) as usize).min(cells)
         });
-        face.first + v * (face.cells[0] + 1) + u
+        Some(face.first + v * (face.cells[0] + 1) + u)
     }
 
     fn bake(&mut self) {
         let len = self.positions.len();
-        let direct = parallel(len, |i| direct(self.positions[i], self.normals[i]));
+        let direct = parallel(len, |i| {
+            direct(&self.blocks, self.positions[i], self.normals[i])
+        });
         let hits = parallel(len, |i| {
             let (at, normal) = (self.positions[i], self.normals[i]);
             let (x, y) = normal.any_orthonormal_pair();
             let from = at + normal * OFFSET;
-            DIRECTIONS
-                .iter()
-                .map(|d| self.trace(from, x * d.x + y * d.y + normal * d.z) as u32)
-                .collect::<Vec<_>>()
+            let (mut hits, mut missed) = (Vec::with_capacity(RAYS), Vec3::ZERO);
+            for d in DIRECTIONS.iter() {
+                let dir = x * d.x + y * d.y + normal * d.z;
+                match self.trace(from, dir) {
+                    Some(hit) => hits.push(hit as u32),
+                    None => missed += real_light(dir),
+                }
+            }
+            (hits, missed)
         });
-        let ceiling = self.faces[BLOCKS.len() * 6 + 3].first;
-        let ceiling = ceiling..self.faces[BLOCKS.len() * 6 + 4].first;
+        let ceiling = if self.mixed {
+            0..0
+        } else {
+            let first = self.blocks.len() * 6 + 3;
+            self.faces[first].first..self.faces[first + 1].first
+        };
 
         let mut light = vec![(Transfer::default(), Vec3::ZERO); len];
         for (light, direct) in light.iter_mut().zip(&direct) {
@@ -290,8 +391,9 @@ impl Scene {
         }
         for _ in 0..BOUNCES {
             light = parallel(len, |i| {
-                let mut sum = (Transfer::default(), Vec3::ZERO);
-                for &hit in &hits[i] {
+                let (hits, missed) = &hits[i];
+                let mut sum = (Transfer::default(), *missed);
+                for &hit in hits {
                     let hit = hit as usize;
                     let color = self.colors[hit];
                     for (sum, light) in sum.0.iter_mut().zip(&light[hit].0) {
@@ -314,7 +416,8 @@ impl Scene {
 
     /// The light on every vertex with the screen showing `patches`.
     pub(super) fn light(&self, patches: &Patches, out: &mut Vec<Vec3>) {
-        let patches = patches.map(|p| p * SCREEN_GAIN);
+        let gain = if self.mixed { MIXED_GAIN } else { SCREEN_GAIN };
+        let patches = patches.map(|p| p * gain);
         out.clear();
         out.extend(self.transfer.iter().zip(&self.ambient).map(|(t, ambient)| {
             t.iter()

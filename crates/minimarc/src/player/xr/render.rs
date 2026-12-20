@@ -2,6 +2,8 @@
 
 use wgpu::util::DeviceExt;
 
+use glam::Mat4;
+
 use super::scene::{self, Scene};
 use super::*;
 
@@ -28,6 +30,7 @@ pub(super) struct Renderer {
     eyes: [Eye; 2],
     color: wgpu::TextureView,
     depth: wgpu::TextureView,
+    background: wgpu::Color,
 }
 
 fn floats(values: impl IntoIterator<Item = f32>) -> Vec<u8> {
@@ -39,10 +42,10 @@ fn vectors(values: &[Vec3]) -> Vec<u8> {
 }
 
 impl Renderer {
-    pub(super) fn new(xr: &Device) -> Result<Self> {
+    pub(super) fn new(xr: &Device, mixed: bool) -> Result<Self> {
         let device = &xr.device;
         let started = Instant::now();
-        let scene = Scene::new();
+        let scene = Scene::new(mixed);
         info!(
             "baked {} vertices in {:?}",
             scene.positions.len(),
@@ -207,6 +210,11 @@ impl Renderer {
             eyes: [eye()?, eye()?],
             color: attachment(FORMAT),
             depth: attachment(DEPTH),
+            background: if mixed {
+                wgpu::Color::TRANSPARENT
+            } else {
+                wgpu::Color::BLACK
+            },
             scene,
         })
     }
@@ -217,8 +225,16 @@ impl Renderer {
         queue.write_buffer(&self.light_buffer, 0, &vectors(&self.light));
     }
 
-    /// Draw what `views` see, with or without a picture on the screen.
-    pub(super) fn draw(&mut self, xr: &Device, views: &[xr::View], picture: bool) -> Result<()> {
+    /// Draw what `views` see of the scene at `place`, with or without a
+    /// picture on the screen.
+    pub(super) fn draw(
+        &mut self,
+        xr: &Device,
+        views: &[xr::View],
+        place: &Pose,
+        picture: bool,
+    ) -> Result<()> {
+        let place = Mat4::from_rotation_translation(place.rotation, place.position);
         for (eye, view) in self.eyes.iter_mut().zip(views) {
             let (p, q, fov) = (view.pose.position, view.pose.orientation, view.fov);
             let matrix = scene::view_projection(
@@ -232,7 +248,7 @@ impl Renderer {
                 ]
                 .map(f32::tan),
                 NEAR,
-            );
+            ) * place;
             let size = scene::SCREEN_SIZE;
             let screen = [size.x, size.y, picture as u32 as f32, 0.0];
             let uniforms = floats(matrix.to_cols_array().into_iter().chain(screen));
@@ -248,7 +264,7 @@ impl Renderer {
                             depth_slice: None,
                             resolve_target: Some(target),
                             ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                load: wgpu::LoadOp::Clear(self.background),
                                 store: wgpu::StoreOp::Discard,
                             },
                         })],

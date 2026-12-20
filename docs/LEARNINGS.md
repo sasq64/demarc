@@ -2183,3 +2183,11 @@
 - A black `adb exec-out screencap` of a Quest VR app just after launch is the
   compositor's fade-in, not a rendering bug: two rounds went into moving the
   quad. Check `LCnt` and `FPS` in `adb logcat -s VrApi`, then shoot again later.
+
+- Checking the Quest room's light does not need the headset: dump the lit
+  vertices from a temporary test in `scene_tests.rs` and draw them in Blender as
+  emission. Blind key presses and relaunches over adb took far longer.
+
+- Quest captures that stay black are not always the fade-in: `adb logcat` said
+  `captureDisplay: secure layer detected`, a system panel's doing. Several
+  relaunches and a wrong note about the head lock came before reading the log.

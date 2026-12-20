@@ -17,6 +17,25 @@ pub(super) struct Device {
     pub(super) queue: wgpu::Queue,
     /// Pixels the runtime wants drawn for each eye.
     pub(super) eye_size: (u32, u32),
+    /// The real room, when the headset can show it.
+    pub(super) passthrough: Option<Passthrough>,
+}
+
+pub(super) struct Passthrough {
+    pub(super) layer: xr::PassthroughLayerFB,
+    _feature: xr::Passthrough,
+}
+
+impl Passthrough {
+    fn new(session: &xr::Session<xr::Vulkan>) -> xr::Result<Self> {
+        let running = xr::PassthroughFlagsFB::IS_RUNNING_AT_CREATION;
+        let feature = session.create_passthrough(running)?;
+        let purpose = xr::PassthroughLayerPurposeFB::RECONSTRUCTION;
+        Ok(Self {
+            layer: session.create_passthrough_layer(&feature, running, purpose)?,
+            _feature: feature,
+        })
+    }
 }
 
 pub(super) fn open(app: &AndroidApp) -> Result<Device> {
@@ -29,6 +48,8 @@ pub(super) fn open(app: &AndroidApp) -> Result<Device> {
     let mut extensions = xr::ExtensionSet::default();
     extensions.khr_android_create_instance = true;
     extensions.khr_vulkan_enable2 = true;
+    extensions.fb_passthrough = entry.enumerate_extensions()?.fb_passthrough;
+    let can_pass = extensions.fb_passthrough;
     let instance = entry.create_instance(
         &xr::ApplicationInfo {
             application_name: "demarc",
@@ -155,7 +176,15 @@ pub(super) fn open(app: &AndroidApp) -> Result<Device> {
                 queue_index: 0,
             },
         )?;
+        let passthrough = can_pass
+            .then(|| Passthrough::new(&session))
+            .transpose()
+            .unwrap_or_else(|e| {
+                tracing::warn!("passthrough: {e}");
+                None
+            });
         Ok(Device {
+            passthrough,
             instance,
             session,
             waiter,

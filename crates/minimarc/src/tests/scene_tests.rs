@@ -1,6 +1,6 @@
 use super::*;
 
-static SCENE: LazyLock<Scene> = LazyLock::new(Scene::new);
+static SCENE: LazyLock<Scene> = LazyLock::new(|| Scene::new(false));
 
 fn nearest(at: Vec3, normal: Vec3) -> usize {
     (0..SCENE.positions.len())
@@ -25,9 +25,9 @@ fn the_screen_lights_what_is_in_front_of_it() {
     let mut light = Vec::new();
     SCENE.light(&[Vec3::ONE; PATCH_COUNT], &mut light);
     let at = |x, y, z, normal| light[nearest(Vec3::new(x, y, z), normal)].x;
-    let front = at(0.0, -0.45, -0.8, Vec3::Y);
-    let side = at(0.8, -0.45, -0.8, Vec3::Y);
-    let behind = at(0.0, -0.45, -1.55, Vec3::Y);
+    let front = at(0.27, -0.45, -0.65, Vec3::Y);
+    let side = at(0.45, -0.45, -0.65, Vec3::Y);
+    let behind = at(0.0, -0.45, -1.35, Vec3::Y);
     assert!(front > 2.0 * side && side > 2.0 * behind && behind > 0.0);
     // Under the table only what bounces off the room gets there.
     assert!(at(0.0, -1.2, -0.8, Vec3::Y) < 0.1 * front);
@@ -36,13 +36,44 @@ fn the_screen_lights_what_is_in_front_of_it() {
 }
 
 #[test]
+fn mixed_reality_has_only_the_monitor() {
+    let scene = Scene::new(true);
+    let mut light = Vec::new();
+    scene.light(&Patches::default(), &mut light);
+    for &i in &scene.indices {
+        let at = scene.positions[i as usize];
+        let up = Vec3::new(at.x, 1.0, at.z);
+        assert!(hit_monitor(up, Vec3::NEG_Y).is_some() && at.y > DESK - 1e-3);
+    }
+    // Lit by the real room, from above.
+    let top = scene.normals.iter().position(|n| n.y > 0.99).unwrap();
+    assert!(light[top].x > 0.5);
+}
+
+#[test]
+fn a_ray_finds_the_monitor() {
+    let distance = hit_monitor(Vec3::ZERO, SCREEN_CENTER.normalize()).unwrap();
+    assert!(distance > 0.6 && distance < SCREEN_CENTER.length());
+    assert!(hit_monitor(Vec3::ZERO, -SCREEN_CENTER.normalize()).is_none());
+    assert!(hit_monitor(Vec3::ZERO, Vec3::X).is_none());
+    assert_eq!(hit_monitor(SCREEN_CENTER, Vec3::X), Some(0.0));
+}
+
+#[test]
 fn a_patch_lights_its_own_side() {
     let mut patches = [Vec3::ZERO; PATCH_COUNT];
     patches[PATCHES.0] = Vec3::X;
     let mut light = Vec::new();
     SCENE.light(&patches, &mut light);
-    let left = light[nearest(Vec3::new(-0.3, -0.1, -0.93), Vec3::X)];
-    let right = light[nearest(Vec3::new(0.3, -0.1, -0.93), Vec3::NEG_X)];
+    let bevel = Vec3::new(0.7, 0.0, 0.7);
+    let left = light[nearest(
+        SCREEN_CENTER + Vec3::new(-0.141, -0.015, 0.009) * MONITOR_SCALE,
+        bevel,
+    )];
+    let right = light[nearest(
+        SCREEN_CENTER + Vec3::new(0.141, -0.015, 0.009) * MONITOR_SCALE,
+        bevel * Vec3::new(-1.0, 1.0, 1.0),
+    )];
     assert!(left.x > 4.0 * right.x);
     assert!(left.x > 10.0 * left.y);
 }

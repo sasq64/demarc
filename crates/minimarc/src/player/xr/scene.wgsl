@@ -46,14 +46,14 @@ fn glass_vertex(@location(0) position: vec3<f32>, @location(1) at: vec2<f32>) ->
     return Glass(u.view_projection * vec4<f32>(position, 1.0), at);
 }
 
-const CORNER: f32 = 0.025;
 const GLASS: vec3<f32> = vec3<f32>(0.004, 0.0045, 0.0045);
 
 // A hole to see the picture's layer through, with round corners.
 @fragment
 fn glass_fragment(in: Glass) -> @location(0) vec4<f32> {
-    let d = abs(in.at) - u.screen.xy * 0.5 + CORNER;
-    let edge = length(max(d, vec2<f32>(0.0))) - CORNER;
-    let inside = 1.0 - smoothstep(-0.002, 0.0, edge);
+    let corner = u.screen.x * 0.04;
+    let d = abs(in.at) - u.screen.xy * 0.5 + corner;
+    let edge = length(max(d, vec2<f32>(0.0))) - corner;
+    let inside = 1.0 - smoothstep(-0.001, 0.0, edge);
     return vec4<f32>(GLASS * inside * (1.0 - u.screen.z), 1.0 - inside * u.screen.z);
 }

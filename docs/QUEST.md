@@ -17,7 +17,7 @@ Tested 2026-12-19, Quest 3, Android 14, Horizon OS build 210:
 | MS-DOS (Second Reality) | 70.1 fps, 5% of a core |
 | Audio | AAudio at 44.1 kHz, 25 ms latency, no underruns once started |
 | Home and back | keeps playing |
-| Amiga | needs Kickstarts through Import; not tested |
+| Amiga | needs Kickstarts, through Import or copied to `files/amiga` with `run-as`; starts in the VR app |
 
 Not tested: controllers and hands, the soft keyboard, the file picker,
 `WebActivity`, long background playback, how A/V sync feels in the headset.
@@ -91,14 +91,18 @@ ray and buttons, whether the panels sit well, a Bluetooth keyboard.
 - `adb shell setprop debug.minimarc.headlock 1` before launch locks the panels
   to the head, so that `screencap` shows them.
 - Without tracking, a "Finding position in room" dialog holds back every launch
-  until it is answered with "Continue without tracking", each time anew.
+  until it is answered with "Continue without tracking", each time anew. Tab and
+  Enter (`input keyevent 61`, `66`) do that, but only once it is showing.
 - The compositor fades a new app in over some seconds: an early `screencap` is
-  black. `adb logcat -s VrApi` has the frame rate and the layer count (`LCnt`).
+  black. One that stays black is a system panel that forbids captures: look for
+  `secure layer detected` in the log. `adb logcat -s VrApi` has the frame rate and the layer count (`LCnt`).
 
 ### The room (built 2026-12-19, only seen in screenshots)
 
-A monitor on a computer on a table, all boxes, in a dark room that the demo
-lights. The screen is 0.6x0.45 m, 0.95 m ahead; the UI hangs to its right.
+A Commodore 1084 on a table, in a dark room that the demo lights. All but the
+monitor are boxes. It is 1.3 times the real size (`MONITOR_SCALE`), which looked too
+small: the screen is 35x27 cm, 0.8 m ahead and 0.22 m below the eyes; the UI
+hangs to its right.
 
 - `player/scene.rs`: the boxes (`BLOCKS`) and their light. The screen shines as
   4x3 patches. How much of each gets to every vertex, with shadows and two
@@ -107,10 +111,34 @@ lights. The screen is 0.6x0.45 m, 0.95 m ahead; the UI hangs to its right.
 - `player/xr/render.rs` and `scene.wgsl`: draws it for each eye, 4x MSAA, and
   cuts the hole with its round corners.
 - C64 demo: 72/72 fps, GPU at 25%, render 1.3 ms.
-- **Real models:** light is per vertex and apart from the surface's colour, so a
-  mesh can have textures. `direct` takes any point and normal. `trace` and
-  `blocked` only know boxes: give a model a few as stand-ins for its shadow.
-  Large triangles need more vertices, or a lightmap.
+- **Models** (`crates/minimarc/models`): `monitor.blend` is the source, and
+  `blender -b monitor.blend --python export.py -- monitor.bin` writes what the app
+  embeds. No textures: the material's viewport colour goes into the vertices,
+  with the shadows of the nearest 2 cm, and the lettering is geometry. The
+  monitor is 4.5k vertices and 5.6k triangles, in the room's one draw call.
+  - A vertex costs CPU for each emulated frame, not only GPU: keep them where
+    the light changes, as around the glass, and leave flat parts coarse.
+  - `trace` and `blocked` only know boxes: a model needs a few `stand_in`
+    blocks, not drawn and inside its surface, for its shadow and bounces.
+
+### Mixed reality (built 2026-12-20)
+
+With `XR_FB_passthrough` only the monitor is drawn, in the real room; without it, or with
+`adb shell setprop debug.minimarc.room 1` before launch, the dark room is.
+
+- The grip picks the monitor up by the ray, or by hand when close. It stays upright and
+  turns with the hand. While held, the stick turns it and moves it nearer or further.
+  Clicking the stick puts it in front of you again. The UI panel goes along.
+- `panel.rs` has `Pose` and `Grab`. `Room::place` is where the scene is; it starts at
+  the head, and everything in `scene.rs` is relative to it.
+- The space is STAGE, meant to stay put when the view is reset; LOCAL moves.
+- `Scene::new(true)` bakes the monitor alone, in a made up light (`real_light`);
+  `MIXED_GAIN` is how strongly the screen lights its frame.
+- Seen in screenshots: passthrough, the monitor and picker, a C64 demo at 72/72 fps with
+  the GPU at 34%, the controller's ray. **To check in the headset:** the grab, the stick,
+  resetting the view.
+- Not there yet: the place is forgotten at exit (needs spatial anchors), real things
+  in front do not hide the monitor, and it does not snap to tables.
 
 ### M3: make it look right
 
@@ -130,8 +158,8 @@ Done when a C64 scroller is smooth and the raster does not shimmer.
 
 ### M4: usable as an app
 
-- Passthrough (`XR_FB_passthrough`) or black, as a setting.
-- Grab, move and resize the screen; remember where it was.
+- Passthrough or the dark room, as a setting.
+- Resize the monitor; remember where it was.
 - Hand tracking: pinch as the trigger.
 - Text entry for the search box: the system keyboard, else Bluetooth only.
 - `WebActivity`, the file picker and Import start 2D activities: check they
@@ -143,7 +171,7 @@ Done when a C64 scroller is smooth and the raster does not shimmer.
 
 - Several screens at once, as demarc's grid. The cores have CPU to spare, but
   Android loads each core in place, so two C64s would share globals.
-- Real models for the computer, the monitor and the room.
+- Real models for the keyboard, the mouse and the room.
 - Horizon Store: own listing and review, the bundled C64 ROMs and GPL cores to
   clear first. Sideloading needs none of it.
 

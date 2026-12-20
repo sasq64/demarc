@@ -8,6 +8,9 @@
         android:name="android.hardware.vr.headtracking"
         android:version="1"
         android:required="false" />
+    <uses-feature
+        android:name="com.oculus.feature.PASSTHROUGH"
+        android:required="false" />
 
     <application>
         <activity
