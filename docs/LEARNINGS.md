@@ -2191,3 +2191,9 @@
 - Quest captures that stay black are not always the fade-in: `adb logcat` said
   `captureDisplay: secure layer detected`, a system panel's doing. Several
   relaunches and a wrong note about the head lock came before reading the log.
+
+- Android recreates an activity for any configuration change its manifest does
+  not list, and `MiniActivity.onDestroy` kills the process, so a missing flag
+  looks like a crash without a trace (signal 9 from itself). A Bluetooth
+  keyboard with arrow keys that comes or goes is a `navigation` change. The log shows it as
+  `Config changes=70`, the hex of the `ActivityInfo.CONFIG_*` flags.

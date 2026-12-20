@@ -30,7 +30,7 @@
         <activity
             android:name=".MiniActivity"
             android:exported="true"
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|screenLayout|density|uiMode"
+            android:configChanges="orientation|keyboardHidden|keyboard|navigation|screenSize|screenLayout|density|uiMode"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
             android:resizeableActivity="true">
