@@ -65,7 +65,10 @@ fn stand_ins_are_inside_their_monitor() {
         });
         let hidden = hidden.count();
         // But for what is down in its holes.
-        assert!(hidden * 20 < scene.positions.len() - first, "{monitor:?}: {hidden}");
+        assert!(
+            hidden * 20 < scene.positions.len() - first,
+            "{monitor:?}: {hidden}"
+        );
     }
 }
 
@@ -75,7 +78,10 @@ fn a_ray_finds_the_monitor() {
     assert!(distance > 0.6 && distance < SCREEN_CENTER.length());
     assert!(hit_monitor(Monitor::Commodore, Vec3::ZERO, -SCREEN_CENTER.normalize()).is_none());
     assert!(hit_monitor(Monitor::Commodore, Vec3::ZERO, Vec3::X).is_none());
-    assert_eq!(hit_monitor(Monitor::Commodore, SCREEN_CENTER, Vec3::X), Some(0.0));
+    assert_eq!(
+        hit_monitor(Monitor::Commodore, SCREEN_CENTER, Vec3::X),
+        Some(0.0)
+    );
 }
 
 #[test]
@@ -122,4 +128,32 @@ fn the_view_ends_at_its_tangents() {
     assert!(corner.distance(Vec3::new(1.0, 1.0, 0.05)) < 1e-4);
     let corner = m.project_point3(eye + Vec3::new(-0.1, -0.12, -0.1));
     assert!(corner.distance(Vec3::new(-1.0, -1.0, 1.0)) < 1e-4);
+}
+
+#[test]
+fn the_tablet_is_lit_by_the_screen_it_faces() {
+    let mut tablet = Tablet::new();
+    let mut shine = |rotation| {
+        let pose = Pose {
+            position: SCREEN_CENTER + Vec3::Z * 0.4,
+            rotation,
+            scale: 1.0,
+        };
+        tablet.place(&pose, false);
+        let mut light = Vec::new();
+        tablet.light(&[Vec3::ONE; PATCH_COUNT], 0.0, &mut light);
+        let glass = tablet.model.iter().position(|v| v[1].z > 0.99).unwrap();
+        light[glass].x
+    };
+    assert_eq!(shine(Quat::IDENTITY), 0.0);
+    assert!(shine(Quat::from_rotation_y(std::f32::consts::PI)) > 0.1);
+}
+
+#[test]
+fn the_tablets_screen_is_on_its_front() {
+    let tablet = Tablet::new();
+    for [at, _, _] in &tablet.model {
+        assert!(at.z < 1e-4, "{at} covers the screen");
+        assert!(hit_tablet(Vec3::new(at.x, at.y, 1.0), Vec3::NEG_Z).is_some());
+    }
 }

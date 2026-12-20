@@ -6,7 +6,7 @@ use glam::{Mat3, Quat, Vec2, Vec3};
 const LEFT_REACH: f32 = 5.0;
 
 /// Where something is, how it is turned, and how many times its size.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Pose {
     pub(super) position: Vec3,
     pub(super) rotation: Quat,
@@ -29,6 +29,15 @@ impl Pose {
         self.rotation.inverse() * (point - self.position) / self.scale
     }
 
+    /// Where this is, as `around` sees it.
+    pub(super) fn within(&self, around: &Pose) -> Pose {
+        Pose {
+            position: around.find(self.position),
+            rotation: around.rotation.inverse() * self.rotation,
+            scale: self.scale / around.scale,
+        }
+    }
+
     pub(super) fn panel(&self, panel: &Panel) -> Panel {
         Panel {
             center: self.at(panel.center),
@@ -37,23 +46,33 @@ impl Pose {
         }
     }
 
-    /// An upright one, to keep in a file.
-    pub(super) fn to_saved(self) -> [f32; 5] {
+    /// To keep in a file.
+    pub(super) fn to_saved(self) -> [f32; 8] {
         let [x, y, z] = self.position.to_array();
-        let yaw = 2.0 * self.rotation.y.atan2(self.rotation.w);
-        [x, y, z, yaw, self.scale]
+        let [a, b, c, w] = self.rotation.to_array();
+        [x, y, z, a, b, c, w, self.scale]
     }
 
     /// Back from `to_saved`, unless that is too far from `head`: another room,
     /// or the boundary was drawn anew.
-    pub(super) fn from_saved(saved: [f32; 5], head: Vec3) -> Option<Self> {
-        let [x, y, z, yaw, scale] = saved;
-        let position = Vec3::new(x, y, z);
+    pub(super) fn from_saved(saved: &[f32], head: Vec3) -> Option<Self> {
+        let (position, rotation, scale) = match *saved {
+            // Older files have the yaw alone.
+            [x, y, z, yaw, scale] => (Vec3::new(x, y, z), Quat::from_rotation_y(yaw), scale),
+            [x, y, z, a, b, c, w, scale] => {
+                let rotation = Quat::from_xyzw(a, b, c, w);
+                if rotation.length_squared() < 1e-6 {
+                    return None;
+                }
+                (Vec3::new(x, y, z), rotation.normalize(), scale)
+            }
+            _ => return None,
+        };
         let (small, large) = Grab::SCALE;
         (saved.iter().all(|v| v.is_finite()) && position.distance(head) < LEFT_REACH).then(|| {
             Self {
                 position,
-                rotation: Quat::from_rotation_y(yaw),
+                rotation,
                 scale: scale.clamp(small, large),
             }
         })
@@ -78,7 +97,7 @@ fn upright(q: Quat) -> Quat {
     }
 }
 
-/// Something upright in a hand.
+/// Something in a hand.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Grab {
     /// The point held, in what is held.
@@ -88,6 +107,8 @@ pub(super) struct Grab {
     hand: Quat,
     rotation: Quat,
     scale: f32,
+    /// It turns every way with the hand, else it stays upright.
+    free: bool,
     /// How far apart the hands were when the second one took hold, and the
     /// scale then.
     stretch: Option<(f32, f32)>,
@@ -106,8 +127,13 @@ impl Grab {
             hand: hand.rotation,
             rotation: held.rotation,
             scale: held.scale,
+            free: false,
             stretch: None,
         }
+    }
+
+    pub(super) fn free(self) -> Self {
+        Self { free: true, ..self }
     }
 
     /// Resize it by how far `apart` the hands are, with both holding it.
@@ -132,7 +158,9 @@ impl Grab {
 
     /// Where what is held is now.
     pub(super) fn follow(&self, hand: &Pose) -> Pose {
-        let rotation = upright(hand.rotation * self.hand.inverse()) * self.rotation;
+        let turn = hand.rotation * self.hand.inverse();
+        let turn = if self.free { turn } else { upright(turn) };
+        let rotation = turn * self.rotation;
         Pose {
             position: hand.at(self.offset) - rotation * self.pivot * self.scale,
             rotation,
@@ -195,6 +223,14 @@ impl Panel {
         let distance = (away.length() - EYE_MARGIN).max(0.01);
         (distance * PIXEL_ANGLE * pixels as f32 / self.size.x).log2()
     }
+}
+
+/// Whether all of `a` is in front of the plane `b` is in.
+pub(super) fn in_front(a: &Panel, b: &Panel) -> bool {
+    let normal = b.rotation * Vec3::Z;
+    [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE]
+        .into_iter()
+        .all(|uv| (a.at(uv) - b.center).dot(normal) > 0.0)
 }
 
 pub(super) fn inside(uv: Vec2) -> bool {

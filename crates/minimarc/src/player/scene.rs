@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 
 use super::glb;
+use super::panel::Pose;
 use crate::settings::Monitor;
 
 /// How much larger the monitor is than a real one, which looks small in VR.
@@ -108,6 +109,13 @@ const TV: &[u8] = include_bytes!("../../models/tv.glb");
 /// Its screen is larger than `SCREEN_SIZE`.
 const TV_SCALE: f32 = 0.79;
 
+/// Around the centre of its screen, from `models/export.py`.
+const TABLET: &[u8] = include_bytes!("../../models/tablet.bin");
+pub(super) const TABLET_SCREEN: Vec2 = Vec2::new(0.36, 0.225);
+/// Each patch counts as this many points squared for the tablet, which is lit
+/// anew whenever it moves.
+const TABLET_POINTS: usize = 2;
+
 const WALLS: Vec3 = Vec3::new(0.42, 0.40, 0.42);
 const WOOD: Vec3 = Vec3::new(0.36, 0.20, 0.10);
 const BEIGE: Vec3 = Vec3::new(0.55, 0.49, 0.38);
@@ -198,9 +206,23 @@ pub(super) fn dirt_light(patches: &Patches, mixed: bool, level: f32) -> Vec3 {
     room * level + patches.iter().sum::<Vec3>() * (DIRT_GLOW / PATCH_COUNT as f32)
 }
 
-/// How far along a ray the monitor is, with some room around it for a hand.
-pub(super) fn hit_monitor(monitor: Monitor, from: Vec3, dir: Vec3) -> Option<f32> {
+/// How far along a ray the box is, with some room around it for a hand.
+fn hit_box(min: [f32; 3], max: [f32; 3], from: Vec3, dir: Vec3) -> Option<f32> {
     const MARGIN: f32 = 0.03;
+    let around = Block {
+        min: Vec3::from_array(min) - MARGIN,
+        max: Vec3::from_array(max) + MARGIN,
+        ..ROOM
+    };
+    let (near, far, _, _) = cross(&around, from, inverse(dir));
+    (near < far && far > 0.0).then_some(near.max(0.0))
+}
+
+pub(super) fn hit_tablet(from: Vec3, dir: Vec3) -> Option<f32> {
+    hit_box([-0.193, -0.126, -0.014], [0.193, 0.127, 0.0], from, dir)
+}
+
+pub(super) fn hit_monitor(monitor: Monitor, from: Vec3, dir: Vec3) -> Option<f32> {
     let (min, max) = match monitor {
         Monitor::Commodore => ([-0.175, -0.1745, -0.327], [0.175, 0.143, 0.035]),
         Monitor::Cm14 => ([-0.1785, -0.1735, -0.3602], [0.1785, 0.1295, 0.0369]),
@@ -209,13 +231,7 @@ pub(super) fn hit_monitor(monitor: Monitor, from: Vec3, dir: Vec3) -> Option<f32
             tv_sized([0.2355, 0.179, 0.034]),
         ),
     };
-    let around = Block {
-        min: Vec3::from_array(placed(min)) - MARGIN,
-        max: Vec3::from_array(placed(max)) + MARGIN,
-        ..ROOM
-    };
-    let (near, far, _, _) = cross(&around, from, inverse(dir));
-    (near < far && far > 0.0).then_some(near.max(0.0))
+    hit_box(placed(min), placed(max), from, dir)
 }
 
 /// One side of a block, as a grid of vertices.
@@ -288,6 +304,11 @@ fn direct(blocks: &[Block], at: Vec3, normal: Vec3) -> Transfer {
     } else {
         PATCH_POINTS
     };
+    share(blocks, at, normal, side)
+}
+
+/// The same with `side` points squared for each patch, right at `at`.
+fn share(blocks: &[Block], at: Vec3, normal: Vec3, side: usize) -> Transfer {
     let points = side * side;
     let area = SCREEN_SIZE.x * SCREEN_SIZE.y / (PATCH_COUNT * points) as f32;
     std::array::from_fn(|patch| {
@@ -410,24 +431,14 @@ impl Scene {
     }
 
     fn add_model(&mut self, model: &[u8], center: Vec3, scale: f32) {
-        let count = |at: usize| u32::from_le_bytes(model[at..at + 4].try_into().unwrap()) as usize;
-        let (vertices, indices) = model[8..].split_at(count(0) * 36);
         let first = self.positions.len() as u32;
-        for vertex in vertices.chunks_exact(36) {
-            let vector = |i: usize| {
-                Vec3::from_array(std::array::from_fn(|axis| {
-                    let at = i * 12 + axis * 4;
-                    f32::from_le_bytes(vertex[at..at + 4].try_into().unwrap())
-                }))
-            };
-            self.positions.push(center + vector(0) * scale);
-            self.normals.push(vector(1));
-            self.colors.push(vector(2));
+        let (vertices, indices) = read_model(model);
+        for [position, normal, color] in vertices {
+            self.positions.push(center + position * scale);
+            self.normals.push(normal);
+            self.colors.push(color);
         }
-        assert_eq!(indices.len(), count(4) * 2);
-        let indices = indices.chunks_exact(2);
-        self.indices
-            .extend(indices.map(|i| first + u16::from_le_bytes([i[0], i[1]]) as u32));
+        self.indices.extend(indices.map(|i| first + i));
     }
 
     fn add_textured(&mut self, model: &[u8], center: Vec3, scale: f32) {
@@ -536,14 +547,113 @@ impl Scene {
     /// The light on every vertex with the screen showing `patches`, and the
     /// room's own at `level` times the usual.
     pub(super) fn light(&self, patches: &Patches, level: f32, out: &mut Vec<Vec3>) {
-        let gain = if self.mixed { MIXED_GAIN } else { SCREEN_GAIN };
-        let patches = patches.map(|p| p * gain);
-        out.clear();
-        out.extend(self.transfer.iter().zip(&self.ambient).map(|(t, ambient)| {
-            t.iter()
-                .zip(&patches)
-                .fold(*ambient * level, |sum, (t, patch)| sum + *t * *patch)
-        }));
+        add_up(
+            &self.transfer,
+            &self.ambient,
+            self.mixed,
+            patches,
+            level,
+            out,
+        );
+    }
+}
+
+fn add_up(
+    transfer: &[Transfer],
+    ambient: &[Vec3],
+    mixed: bool,
+    patches: &Patches,
+    level: f32,
+    out: &mut Vec<Vec3>,
+) {
+    let gain = if mixed { MIXED_GAIN } else { SCREEN_GAIN };
+    let patches = patches.map(|p| p * gain);
+    out.clear();
+    out.extend(transfer.iter().zip(ambient).map(|(t, ambient)| {
+        t.iter()
+            .zip(&patches)
+            .fold(*ambient * level, |sum, (t, patch)| sum + *t * *patch)
+    }));
+}
+
+/// What `models/export.py` wrote: the position, normal and colour of each
+/// vertex, and the indices.
+fn read_model(model: &[u8]) -> (impl Iterator<Item = [Vec3; 3]>, impl Iterator<Item = u32>) {
+    let count = |at: usize| u32::from_le_bytes(model[at..at + 4].try_into().unwrap()) as usize;
+    let (vertices, indices) = model[8..].split_at(count(0) * 36);
+    assert_eq!(indices.len(), count(4) * 2);
+    let vertices = vertices.chunks_exact(36).map(|vertex| {
+        std::array::from_fn(|i| {
+            Vec3::from_array(std::array::from_fn(|axis| {
+                let at = i * 12 + axis * 4;
+                f32::from_le_bytes(vertex[at..at + 4].try_into().unwrap())
+            }))
+        })
+    });
+    let indices = indices
+        .chunks_exact(2)
+        .map(|i| u16::from_le_bytes([i[0], i[1]]) as u32);
+    (vertices, indices)
+}
+
+/// The tablet with the UI. It moves about, so its light is not baked: no
+/// shadows but its own, and no bounces.
+pub(super) struct Tablet {
+    /// Position, normal and colour.
+    model: Vec<[Vec3; 3]>,
+    pub(super) indices: Vec<u32>,
+    /// In the scene, as the rest of it.
+    pub(super) positions: Vec<Vec3>,
+    transfer: Vec<Transfer>,
+    ambient: Vec<Vec3>,
+    mixed: bool,
+}
+
+impl Tablet {
+    pub(super) fn new() -> Self {
+        let (model, indices) = read_model(TABLET);
+        Self {
+            model: model.collect(),
+            indices: indices.collect(),
+            positions: Vec::new(),
+            transfer: Vec::new(),
+            ambient: Vec::new(),
+            mixed: false,
+        }
+    }
+
+    pub(super) fn colors(&self) -> Vec<Vec3> {
+        self.model.iter().map(|v| v[2]).collect()
+    }
+
+    /// Put it at `pose` in the scene.
+    pub(super) fn place(&mut self, pose: &Pose, mixed: bool) {
+        self.mixed = mixed;
+        self.positions.clear();
+        self.transfer.clear();
+        self.ambient.clear();
+        for [position, normal, _] in &self.model {
+            let (at, normal) = (pose.at(*position), pose.rotation * *normal);
+            self.positions.push(at);
+            self.transfer.push(share(&[], at, normal, TABLET_POINTS));
+            self.ambient.push(if mixed {
+                // `real_light` over the half sphere.
+                real_light(normal * (2.0 / 3.0))
+            } else {
+                CEILING * (0.5 + 0.5 * normal.y)
+            });
+        }
+    }
+
+    pub(super) fn light(&self, patches: &Patches, level: f32, out: &mut Vec<Vec3>) {
+        add_up(
+            &self.transfer,
+            &self.ambient,
+            self.mixed,
+            patches,
+            level,
+            out,
+        );
     }
 }
 

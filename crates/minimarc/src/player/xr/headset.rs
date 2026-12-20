@@ -206,6 +206,7 @@ impl Spaces {
         self.space = xr
             .session
             .create_reference_space(kind, xr::Posef::IDENTITY)?;
+        room.tablet = None;
         room.place = self
             .headlock
             .or_else(|| (!room.mixed).then_some(Pose::IDENTITY));
@@ -441,7 +442,7 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
                     running = false;
                     controls.held = None;
                     if controls.grab.take().is_some() {
-                        room.save_place();
+                        room.save_places();
                     }
                     app.cancel_touch();
                     app.audio.deactivate();
@@ -487,8 +488,10 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
             continue;
         }
         let actions = bindings.read(&xr, &spaces, &state)?;
-        if room.place.is_none() {
-            room.place = actions.head.map(|head| room.first_place(head));
+        if room.place.is_none()
+            && let Some(head) = actions.head
+        {
+            room.first_place(head);
         }
         let pointer = app.controls(&mut room, &mut controls, &mut input, &actions);
         if let Some(head) = &actions.head {
@@ -506,7 +509,9 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
         let eyes = views.iter().map(eye_view).collect::<Vec<_>>();
         if let Some(place) = &place {
             let off = !room.picture;
-            room.renderer.draw(&xr, &eyes, place, picture, off)?;
+            let tablet = room.tablet(place);
+            room.renderer
+                .draw(&xr, &eyes, place, &tablet, picture, off)?;
         }
         let projections = projections(&room.renderer, &views);
         let projection = xr::CompositionLayerProjection::new()
@@ -515,17 +520,16 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
             .views(&projections);
 
         let mut layers = Vec::new();
-        let picture = picture && place.is_some();
         let shown = place.unwrap_or(Pose::IDENTITY);
-        if picture {
-            let panel = room.whole_screen(&shown);
-            let (w, h) = room.picture_size;
-            let part = (0.0, 0.0, w as f32, h as f32);
-            layers.push(spaces.layer(&panel, &room.emulator_target, part));
-        }
-        if place.is_some() && room.ui_drawn {
-            let panel = room.panel(&shown, Screen::Ui);
-            let layer = spaces.layer(&panel, &room.ui_target, full(&room.ui_target));
+        let screens = place.map_or(Vec::new(), |place| room.screens(&place, picture));
+        for (screen, panel) in &screens {
+            if *screen == Screen::Emulator {
+                let (w, h) = room.picture_size;
+                let part = (0.0, 0.0, w as f32, h as f32);
+                layers.push(spaces.layer(panel, &room.emulator_target, part));
+                continue;
+            }
+            let layer = spaces.layer(panel, &room.ui_target, full(&room.ui_target));
             let mut layer = layer.into_raw();
             if xr.instance.exts().fb_composition_layer_settings.is_some() {
                 layer.next = (&raw const FILTER).cast();
@@ -551,8 +555,8 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
         }
         let mut layers: Vec<&xr::CompositionLayerBase<_>> = layers.iter().map(|l| &**l).collect();
         if place.is_some() {
-            // Over the picture, under the rest.
-            layers.insert(picture as usize, &projection);
+            // Over the screens, under the pointer.
+            layers.insert(screens.len(), &projection);
         }
         let real = xr.passthrough.as_ref().filter(|_| room.mixed).map(|p| {
             xr::sys::CompositionLayerPassthroughFB {

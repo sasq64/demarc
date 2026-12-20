@@ -48,9 +48,9 @@ place of OpenXR (`xr/headset.rs`). Mixed Reality shows grey for the real room.
 | Click in the window, Esc | catch the mouse, let it go |
 | Mouse, WASD, E and Q | look, fly, up and down; Shift is faster |
 | Left button | the trigger: click, or hold and look to drag |
-| Right button | the grip: carry the monitor; the wheel pushes it, Shift and the wheel turn it |
+| Right button | the grip: carry the monitor or the tablet; the wheel pushes it, Shift and the wheel turn it |
 | B | Back |
-| F or the middle button | the monitor in front of you |
+| F or the middle button | the monitor in front of you, the tablet beside it |
 | Tab | the keyboard types, in the emulator or a text field, or flies again |
 
 Keys that do not fly always go to the app. Resizing the monitor takes two hands, so not here.
@@ -127,9 +127,8 @@ ray and buttons, whether the panels sit well, a Bluetooth keyboard.
 ### The room (built 2026-12-19, only seen in screenshots)
 
 A Commodore 1084 on a table, in a dark room that the demo lights. All but the
-monitor are boxes. It is 1.3 times the real size (`MONITOR_SCALE`), which looked too
-small: the screen is 35x27 cm, 0.8 m ahead and 0.22 m below the eyes; the UI
-hangs to its right.
+monitor and the tablet are boxes. It is 1.3 times the real size (`MONITOR_SCALE`), which looked too
+small: the screen is 35x27 cm, 0.8 m ahead and 0.22 m below the eyes.
 
 - `player/scene.rs`: the boxes (`BLOCKS`) and their light. The screen shines as
   4x3 patches. How much of each gets to every vertex, with shadows and two
@@ -187,7 +186,7 @@ the Mixed Reality setting off, the dark room is.
 
 - The grip picks the monitor up by the ray, or by hand when close. It stays upright and
   turns with the hand. While held, the stick turns it and moves it nearer or further.
-  Clicking the stick puts it in front of you again. The UI panel goes along.
+  Clicking the stick puts it in front of you again.
 - `panel.rs` has `Pose` and `Grab`. `Room::place` is where the scene is; it starts at
   the head, and everything in `scene.rs` is relative to it.
 - The space is STAGE, meant to stay put when the view is reset; LOCAL moves.
@@ -197,6 +196,21 @@ the Mixed Reality setting off, the dark room is.
   the GPU at 34%, the controller's ray. **To check in the headset:** the grab, the stick,
   resetting the view.
 - Not there yet: real things in front do not hide the monitor, and it does not snap to tables.
+
+### The tablet (built 2026-12-20, only seen in the desktop window)
+
+The UI is on the screen of a tablet, 36x22.5 cm, which starts to the right of the monitor and nearer.
+
+- `models/tablet.blend`, written to `tablet.bin` by `export.py` as the 1084 is. The origin is the middle of the
+  screen, which has to be `TABLET_SCREEN`.
+- The grip picks it up as it does the monitor, with the stick and both hands too, but it turns every way with the
+  hand (`Grab::free`). It can be moved in the dark room as well, where the monitor cannot.
+- `Room::tablet` is where it is, `None` until something is moved: then it is beside the monitor. Clicking the
+  stick puts it back there. Its place is kept in `<data>/tablet.json`, in mixed reality.
+- The UI's layer is under the room, seen through a hole, as the picture is, so that the monitor can hide it.
+  `Room::screens` has the two in order. With the picker closed the tablet's screen is black.
+- Its light is worked out when it moves (`scene::Tablet`), without bounces or the shadows of other things.
+- **To check in the headset:** the size of the text, how it sits in the hand, what carrying it costs in CPU.
 
 ### Hand tracking (built 2026-12-20, not yet tried with hands)
 
@@ -266,7 +280,7 @@ the phosphors look when leaning in, that the mip levels blend (no visible step),
   passthrough camera was tried and dropped: it follows what the head is turned to, not the room. The Quest has
   no light sensor for apps, and its runtime no light estimation that we found.
 - **Resizing:** with the monitor held, the other grip or fist takes hold too, and the distance between the
-  hands scales it, 0.4 to 4 times (`Grab::stretch`). The UI panel scales along. `Pose::scale` has it.
+  hands scales it, 0.4 to 4 times (`Grab::stretch`). `Pose::scale` has it.
 - **The place is remembered**, size included, in `<data>/monitor.json`, saved when it is let go
   or brought back with the stick. It is in STAGE coordinates, so a boundary drawn anew moves it. More than
   5 m from the head it is ignored, and clicking the stick always brings it back. Spatial anchors

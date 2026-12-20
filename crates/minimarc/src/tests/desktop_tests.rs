@@ -170,6 +170,35 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     assert!(after.distance(before) > 0.2);
     assert!(world.controls.grab.is_none());
 
+    // The tablet turns with the hand, and leaves the monitor where it is.
+    let place = world.room.place.unwrap();
+    let before = world.room.tablet(&place);
+    look_at(&mut world.flight, before.position);
+    run(&mut world, 2);
+    world.flight.grip = true;
+    run(&mut world, 2);
+    look_at(&mut world.flight, place.at(scene::SCREEN_CENTER));
+    world.flight.pitch += 0.15;
+    run(&mut world, 2);
+    world.flight.grip = false;
+    run(&mut world, 2);
+    let after = world.room.tablet(&place);
+    save(&world, "tablet");
+    assert!(after.position.distance(before.position) > 0.1);
+    let slant = |pose: &Pose| (pose.rotation * Vec3::Z).y;
+    assert!((slant(&after) - slant(&before)).abs() > 0.05);
+    assert_eq!(world.room.place.unwrap(), place);
+
+    // Behind the monitor it is hidden.
+    let behind = place.at(scene::SCREEN_CENTER + Vec3::new(0.15, 0.1, -0.7));
+    world.room.tablet = Some(Pose {
+        position: behind,
+        ..after
+    });
+    run(&mut world, 2);
+    save(&world, "behind");
+    world.room.tablet = None;
+
     world.flight.position = Vec3::new(0.0, 0.3, 0.6);
     let mut settings = crate::settings::get();
     settings.mixed_reality = false;

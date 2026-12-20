@@ -109,6 +109,12 @@ fn glass_fragment(in: Glass) -> @location(0) vec4<f32> {
     return vec4<f32>(GLASS * inside * u.screen.w * u.dirt_light.w, 1.0 - inside * u.screen.z);
 }
 
+// A hole to see the UI's layer through.
+@fragment
+fn hole_fragment(in: Glass) -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0);
+}
+
 struct Panel {
     @builtin(position) position: vec4<f32>,
     @location(0) at: vec2<f32>,

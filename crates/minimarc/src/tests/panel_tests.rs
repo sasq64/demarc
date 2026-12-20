@@ -160,11 +160,51 @@ fn a_saved_place_comes_back_unless_it_is_far_away() {
             rotation: Quat::from_rotation_y(yaw),
             scale: 1.7,
         };
-        let back = Pose::from_saved(pose.to_saved(), Vec3::Y).unwrap();
+        let back = Pose::from_saved(&pose.to_saved(), Vec3::Y).unwrap();
         assert!(near(back.position, pose.position));
         assert!(near(back.rotation * Vec3::X, pose.rotation * Vec3::X));
         assert_eq!(back.scale, pose.scale);
-        assert!(Pose::from_saved(pose.to_saved(), Vec3::X * 9.0).is_none());
+        assert!(Pose::from_saved(&pose.to_saved(), Vec3::X * 9.0).is_none());
+        let old = Pose::from_saved(&[0.5, 1.2, -0.3, yaw, 1.7], Vec3::Y).unwrap();
+        assert!(near(old.rotation * Vec3::X, pose.rotation * Vec3::X));
     }
-    assert!(Pose::from_saved([f32::NAN; 5], Vec3::ZERO).is_none());
+    assert!(Pose::from_saved(&[f32::NAN; 8], Vec3::ZERO).is_none());
+    assert!(Pose::from_saved(&[0.0; 8], Vec3::ZERO).is_none());
+}
+
+#[test]
+fn what_is_held_freely_turns_every_way() {
+    let held = Pose {
+        position: Vec3::new(0.3, -0.2, -0.5),
+        rotation: Quat::from_rotation_x(0.3),
+        scale: 1.2,
+    };
+    let grab = Grab::new(&Pose::IDENTITY, &held, Vec3::ZERO).free();
+    let turn = Quat::from_rotation_z(0.8) * Quat::from_rotation_x(-0.5);
+    let turned = grab.follow(&Pose {
+        rotation: turn,
+        ..Pose::IDENTITY
+    });
+    assert!(near(turned.position, turn * held.position));
+    assert!(turned.rotation.angle_between(turn * held.rotation) < 1e-3);
+}
+
+#[test]
+fn a_pose_within_another_is_at_the_same_place() {
+    let pose = |x, yaw, scale| Pose {
+        position: Vec3::new(x, 1.2, -0.3),
+        rotation: Quat::from_rotation_y(yaw) * Quat::from_rotation_x(0.2),
+        scale,
+    };
+    let (a, around) = (pose(0.5, 0.4, 1.7), pose(-0.2, -1.0, 0.6));
+    let point = Vec3::new(0.1, -0.2, 0.3);
+    assert!(near(around.at(a.within(&around).at(point)), a.at(point)));
+}
+
+#[test]
+fn a_panel_is_in_front_of_another() {
+    let far = Panel::facing_eyes(Vec3::NEG_Z, Vec2::ONE);
+    let near = Panel::facing_eyes(Vec3::new(0.3, 0.0, -0.4), Vec2::splat(0.3));
+    assert!(in_front(&near, &far));
+    assert!(!in_front(&far, &near));
 }

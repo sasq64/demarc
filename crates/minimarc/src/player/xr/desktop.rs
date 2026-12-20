@@ -446,11 +446,12 @@ impl<'a> World<'a> {
             app, device, room, ..
         } = self;
         if room.place.is_none() {
-            room.place = Some(if room.mixed {
-                room.first_place(head)
+            room.tablet = None;
+            if room.mixed {
+                room.first_place(head);
             } else {
-                Pose::IDENTITY
-            });
+                room.place = Some(Pose::IDENTITY);
+            }
         }
         app.controls(room, &mut self.controls, &mut self.input, &actions);
         let place = room.place.unwrap_or(Pose::IDENTITY);
@@ -465,7 +466,9 @@ impl<'a> World<'a> {
             tan,
         };
         let off = !room.picture;
-        room.renderer.draw(device, &[eye], &place, picture, off)?;
+        let tablet = room.tablet(&place);
+        room.renderer
+            .draw(device, &[eye], &place, &tablet, picture, off)?;
 
         let matrix = scene::view_projection(head.position, head.rotation, tan, render::NEAR);
         let clear = if room.mixed { REAL } else { wgpu::Color::BLACK };
@@ -475,19 +478,16 @@ impl<'a> World<'a> {
             let mut pass = begin_pass(&mut encoder, view, clear);
             let layers = &self.layers;
             pass.set_pipeline(&layers.pipeline);
-            if picture {
-                let matrix = matrix * panel_matrix(&room.whole_screen(&place));
-                let target = &room.emulator_target;
-                layers.draw(gpu, &mut pass, matrix, target, room.picture_size);
+            for (screen, panel) in room.screens(&place, picture) {
+                let (target, size) = match screen {
+                    Screen::Emulator => (&room.emulator_target, room.picture_size),
+                    Screen::Ui => (&room.ui_target, room.ui_target.size),
+                };
+                layers.draw(gpu, &mut pass, matrix * panel_matrix(&panel), target, size);
             }
             let full = Mat4::from_scale(Vec3::new(2.0, 2.0, 1.0));
             if let Some(target) = room.renderer.targets().next() {
                 layers.draw(gpu, &mut pass, full, target, target.size);
-            }
-            if room.ui_drawn {
-                let matrix = matrix * panel_matrix(&room.panel(&place, Screen::Ui));
-                let target = &room.ui_target;
-                layers.draw(gpu, &mut pass, matrix, target, target.size);
             }
             pass.set_pipeline(&layers.cross);
             let (w, h) = device.eye_size;

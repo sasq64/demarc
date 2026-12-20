@@ -1,12 +1,12 @@
 //! The app in VR: a monitor, in the real room or a drawn one, with a hole for
 //! the screen, over a layer with the emulator's picture, which the compositor
-//! samples at the display's rate. The UI is a layer on top. See
+//! samples at the display's rate. The UI is the same on a tablet. See
 //! `docs/QUEST.md`.
 
 use glam::{Quat, Vec2, Vec3};
 
 use super::pace::Pace;
-use super::panel::{Grab, Panel, Pose, inside};
+use super::panel::{Grab, Panel, Pose, in_front, inside};
 use super::*;
 use crate::settings::Monitor;
 use crt::Crt;
@@ -41,14 +41,13 @@ const OVERSCAN: f32 = 1.02;
 
 const UI_PIXELS: (u32, u32) = (1536, 960);
 const UI_SCALE: f64 = 1.5;
-/// Beside the monitor, above the table.
-const UI_CENTER: Vec3 = Vec3::new(0.62, -0.12, -0.8);
-const UI_SIZE: Vec2 = Vec2::new(0.8, 0.5);
+/// Where the tablet starts: beside the monitor, and nearer.
+const TABLET_CENTER: Vec3 = Vec3::new(0.35, -0.17, -0.45);
 
 /// How long the beam is when it points at nothing.
 const BEAM_LENGTH: f32 = 1.0;
 
-/// What the stick does to a held monitor in a second: radians, and how many
+/// What the stick does to what is held in a second: radians, and how many
 /// times further away as a power of e.
 const TURN_SPEED: f32 = 1.5;
 const PUSH_SPEED: f32 = 1.2;
@@ -60,7 +59,9 @@ const SLOP: f64 = 30.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Screen {
+    /// On the monitor.
     Emulator,
+    /// On the tablet.
     Ui,
 }
 
@@ -81,7 +82,7 @@ struct Actions {
     hands: [Hand; 2],
     head: Option<Pose>,
     back: bool,
-    /// Put the monitor in front of the eyes again.
+    /// Put the monitor in front of the eyes again, and the tablet beside it.
     summon: bool,
     /// How long the frame is.
     seconds: f32,
@@ -106,8 +107,8 @@ struct Controls {
     active: usize,
     /// The panel the trigger was pulled on, until it is let go.
     held: Option<Screen>,
-    /// The monitor, in the active hand.
-    grab: Option<Grab>,
+    /// The monitor or the tablet, in the active hand.
+    grab: Option<(Screen, Grab)>,
     /// Where that finger is, in the UI's pixels.
     pos: (f64, f64),
     /// It has moved from where it came down.
@@ -123,10 +124,13 @@ struct Pointer {
 }
 
 struct Room {
-    /// The real room shows around the monitor, which can be moved.
+    /// The real room shows around the monitor, which can be moved. The tablet
+    /// always can.
     mixed: bool,
-    /// Where the scene and the panels are, once the head has been found.
+    /// Where the scene is, once the head has been found.
     place: Option<Pose>,
+    /// And the tablet, once it or the monitor has been moved.
+    tablet: Option<Pose>,
     /// Where the monitor was left, if it stays there.
     place_file: Option<PathBuf>,
     /// The setting as last drawn.
@@ -160,6 +164,7 @@ impl Room {
         Ok(Self {
             mixed,
             place: None,
+            tablet: None,
             place_file: None,
             brightness: crate::settings::get().room_brightness,
             monitor,
@@ -168,7 +173,11 @@ impl Room {
                 rotation: Quat::IDENTITY,
                 size: scene::SCREEN_SIZE,
             },
-            ui: Panel::facing_eyes(UI_CENTER, UI_SIZE),
+            ui: Panel {
+                center: Vec3::ZERO,
+                rotation: Quat::IDENTITY,
+                size: scene::TABLET_SCREEN,
+            },
             emulator_target,
             ui_target: Target::new(xr, UI_PIXELS)?,
             ui_drawn: false,
@@ -197,29 +206,80 @@ impl Room {
         Ok(true)
     }
 
-    /// Where the monitor was left, else in front of the head.
-    fn first_place(&self, head: Pose) -> Pose {
-        let saved = self.place_file.as_ref().and_then(|file| {
-            let saved = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
-            Pose::from_saved(saved, head.position)
-        });
-        saved.unwrap_or(head.upright())
+    fn tablet_file(&self) -> Option<PathBuf> {
+        Some(self.place_file.as_ref()?.with_file_name("tablet.json"))
     }
 
-    fn save_place(&self) {
-        if let (Some(file), Some(place)) = (&self.place_file, &self.place) {
-            let saved = serde_json::json!(place.to_saved()).to_string();
-            if let Err(e) = std::fs::write(file, saved) {
+    /// Put the monitor where it was left, else in front of the head, and the
+    /// tablet where that was.
+    fn first_place(&mut self, head: Pose) {
+        let saved = |file: Option<PathBuf>| {
+            let saved: Vec<f32> = serde_json::from_slice(&std::fs::read(file?).ok()?).ok()?;
+            Pose::from_saved(&saved, head.position)
+        };
+        self.place = saved(self.place_file.clone()).or(Some(head.upright()));
+        self.tablet = saved(self.tablet_file());
+    }
+
+    fn save_places(&self) {
+        let files = [
+            (self.place_file.clone(), self.place),
+            (self.tablet_file(), self.tablet),
+        ];
+        for (file, pose) in files {
+            let Some(file) = file else { continue };
+            let saved = serde_json::json!(pose.map(Pose::to_saved)).to_string();
+            if let Err(e) = std::fs::write(&file, saved) {
                 tracing::warn!("{}: {e}", file.display());
             }
         }
     }
 
-    fn panel(&self, place: &Pose, screen: Screen) -> Panel {
-        place.panel(match screen {
-            Screen::Emulator => &self.emulator,
-            Screen::Ui => &self.ui,
+    /// Where the tablet is, with the scene at `place`.
+    fn tablet(&self, place: &Pose) -> Pose {
+        self.tablet.unwrap_or_else(|| {
+            let start = place.panel(&Panel::facing_eyes(TABLET_CENTER, Vec2::ONE));
+            Pose {
+                position: start.center,
+                rotation: start.rotation,
+                scale: place.scale,
+            }
         })
+    }
+
+    fn panel(&self, place: &Pose, screen: Screen) -> Panel {
+        match screen {
+            Screen::Emulator => place.panel(&self.emulator),
+            Screen::Ui => self.tablet(place).panel(&self.ui),
+        }
+    }
+
+    /// How far along a ray the monitor or the tablet is.
+    fn hit(&self, place: &Pose, screen: Screen, from: Vec3, dir: Vec3) -> Option<f32> {
+        let pose = match screen {
+            Screen::Emulator => *place,
+            Screen::Ui => self.tablet(place),
+        };
+        let (from, dir) = (pose.find(from), pose.rotation.inverse() * dir);
+        let distance = match screen {
+            Screen::Emulator => scene::hit_monitor(self.monitor, from, dir),
+            Screen::Ui => scene::hit_tablet(from, dir),
+        };
+        Some(distance? * pose.scale)
+    }
+
+    /// The layers that show through the holes in the scene, the nearest last.
+    fn screens(&self, place: &Pose, picture: bool) -> Vec<(Screen, Panel)> {
+        let ui = self.panel(place, Screen::Ui);
+        let mut screens = Vec::new();
+        if picture {
+            screens.push((Screen::Emulator, self.whole_screen(place)));
+        }
+        if self.ui_drawn {
+            let over = screens.first().is_none_or(|(_, p)| in_front(&ui, p));
+            screens.insert(if over { screens.len() } else { 0 }, (Screen::Ui, ui));
+        }
+        screens
     }
 
     /// With the black bars of a picture that does not fill it.
@@ -281,7 +341,7 @@ impl App {
                 let mut encoder = gfx.device.create_command_encoder(&Default::default());
                 let extra = gfx.update_ui(ui, &mut encoder);
                 {
-                    let mut pass = begin_pass(&mut encoder, view, wgpu::Color::TRANSPARENT);
+                    let mut pass = begin_pass(&mut encoder, view, wgpu::Color::BLACK);
                     gfx.draw_ui(&mut pass, ui);
                 }
                 gfx.queue
@@ -360,19 +420,21 @@ impl App {
         if actions.back {
             self.xr_back();
         }
-        if room.mixed
-            && controls.grab.is_none()
+        if controls.grab.is_none()
             && actions.summon
             && let Some(head) = actions.head
         {
-            let scale = room.place.map_or(1.0, |place| place.scale);
-            room.place = Some(Pose {
-                scale,
-                ..head.upright()
-            });
-            room.save_place();
+            if room.mixed {
+                let scale = room.place.map_or(1.0, |place| place.scale);
+                room.place = Some(Pose {
+                    scale,
+                    ..head.upright()
+                });
+            }
+            room.tablet = None;
+            room.save_places();
         }
-        let mut place = room.place?;
+        let place = room.place?;
         let mut pulled = false;
         let mut gripped = false;
         for (i, (hand, now)) in controls.hands.iter_mut().zip(&actions.hands).enumerate() {
@@ -380,7 +442,7 @@ impl App {
             let gripping = now.grip && (hand.open || hand.gripping);
             if controls.held.is_none() && controls.grab.is_none() && !pulled && !gripped {
                 pulled = down && !hand.down;
-                gripped = room.mixed && gripping && !hand.gripping && !pulled;
+                gripped = gripping && !hand.gripping && !pulled;
                 if pulled || gripped {
                     controls.active = i;
                 }
@@ -391,7 +453,7 @@ impl App {
         }
         let hand = &controls.hands[controls.active];
         if !hand.gripping && controls.grab.take().is_some() {
-            room.save_place();
+            room.save_places();
         }
         let now = &actions.hands[controls.active];
         let Some(aim) = now.aim else {
@@ -402,15 +464,23 @@ impl App {
         };
         let from = aim.position;
         let dir = aim.rotation * Vec3::NEG_Z;
-        let monitor = |place: &Pose| {
-            let dir = place.rotation.inverse() * dir;
-            scene::hit_monitor(room.monitor, place.find(from), dir)
-                .map(|distance| distance * place.scale)
-        };
-        if gripped && monitor(&place).is_some() {
-            controls.grab = Some(Grab::new(&aim, &place, scene::SCREEN_CENTER));
+        // In the drawn room only the tablet comes off its place.
+        let nearest = [Screen::Ui, Screen::Emulator]
+            .into_iter()
+            .filter(|screen| *screen == Screen::Ui || room.mixed)
+            .filter_map(|screen| Some((screen, room.hit(&place, screen, from, dir)?)))
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if gripped && let Some((screen, _)) = nearest {
+            let tablet = room.tablet(&place);
+            // It does not go along with the monitor.
+            room.tablet = Some(tablet);
+            let grab = match screen {
+                Screen::Emulator => Grab::new(&aim, &place, scene::SCREEN_CENTER),
+                Screen::Ui => Grab::new(&aim, &tablet, Vec3::ZERO).free(),
+            };
+            controls.grab = Some((screen, grab));
         }
-        if let Some(grab) = &mut controls.grab {
+        if let Some((screen, grab)) = &mut controls.grab {
             let push = |v: f32| {
                 if v.abs() < DEAD_ZONE {
                     0.0
@@ -426,13 +496,18 @@ impl App {
             let gripping = controls.hands[other].gripping;
             let other = actions.hands[other].aim.filter(|_| gripping);
             grab.stretch(other.map(|other| other.position.distance(from)));
-            place = grab.follow(&aim);
-            room.place = Some(place);
-            return Some(Pointer {
-                from,
-                to: place.at(scene::SCREEN_CENTER),
-                on: None,
-            });
+            let held = grab.follow(&aim);
+            let to = match screen {
+                Screen::Emulator => {
+                    room.place = Some(held);
+                    held.at(scene::SCREEN_CENTER)
+                }
+                Screen::Ui => {
+                    room.tablet = Some(held);
+                    held.position
+                }
+            };
+            return Some(Pointer { from, to, on: None });
         }
         let hit = |screen| {
             let (distance, uv) = room.panel(&place, screen).hit(from, dir)?;
@@ -447,6 +522,14 @@ impl App {
             .into_iter()
             .flatten()
             .filter(|(_, _, uv)| inside(*uv))
+            .filter(|&(screen, distance, _)| {
+                let other = match screen {
+                    Screen::Emulator => Screen::Ui,
+                    Screen::Ui => Screen::Emulator,
+                };
+                let other = room.hit(&place, other, from, dir);
+                other.is_none_or(|other| other > distance)
+            })
             .min_by(|a, b| a.1.total_cmp(&b.1)),
         };
         let mut pos = on.map_or(controls.pos, |(screen, _, uv)| self.xr_pos(screen, uv));
@@ -478,7 +561,7 @@ impl App {
         controls.pos = pos;
         let distance = on
             .map(|(_, distance, _)| distance)
-            .or_else(|| monitor(&place).filter(|_| room.mixed));
+            .or(nearest.map(|(_, distance)| distance));
         Some(Pointer {
             from,
             to: from + dir * distance.unwrap_or(BEAM_LENGTH),

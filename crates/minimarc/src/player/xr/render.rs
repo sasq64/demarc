@@ -11,6 +11,9 @@ use crate::player::glb;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
 pub(super) const NEAR: f32 = 0.05;
+/// How much smaller the tablet's hole is than the UI, or what is behind shows
+/// between them.
+const HOLE_INSET: f32 = 0.001;
 
 /// The dirt on the glass, from `models/glass.py`.
 const DIRT: &[u8] = include_bytes!("../../../models/glass.png");
@@ -70,8 +73,71 @@ impl Model {
     }
 }
 
+/// The tablet, in the scene's own coordinates.
+struct Slab {
+    tablet: scene::Tablet,
+    /// Where it was last drawn.
+    at: Option<Pose>,
+    positions: wgpu::Buffer,
+    colors: wgpu::Buffer,
+    light: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    /// Its screen.
+    hole: wgpu::Buffer,
+}
+
+impl Slab {
+    fn new(device: &wgpu::Device) -> Self {
+        let tablet = scene::Tablet::new();
+        let vertex = wgpu::BufferUsages::VERTEX;
+        let colors = vectors(&tablet.colors());
+        let indices: Vec<u8> = tablet
+            .indices
+            .iter()
+            .flat_map(|i| i.to_ne_bytes())
+            .collect();
+        let changing = |size| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("tablet"),
+                size,
+                usage: vertex | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        Self {
+            at: None,
+            positions: changing(colors.len() as u64),
+            light: changing(colors.len() as u64),
+            hole: changing(4 * 20),
+            colors: buffer(device, &colors, vertex),
+            indices: buffer(device, &indices, wgpu::BufferUsages::INDEX),
+            tablet,
+        }
+    }
+
+    /// Whether it was not at `pose` yet.
+    fn place(&mut self, queue: &wgpu::Queue, pose: Pose, mixed: bool) -> bool {
+        if self.at == Some(pose) {
+            return false;
+        }
+        self.at = Some(pose);
+        self.tablet.place(&pose, mixed);
+        queue.write_buffer(&self.positions, 0, &vectors(&self.tablet.positions));
+        let hole = [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)].map(|(x, y)| {
+            let at = Vec2::new(x, y) * (scene::TABLET_SCREEN - HOLE_INSET);
+            let p = pose.at(at.extend(0.0));
+            [p.x, p.y, p.z, at.x, at.y]
+        });
+        queue.write_buffer(&self.hole, 0, &floats(hole.into_iter().flatten()));
+        true
+    }
+}
+
 pub(super) struct Renderer {
     model: Model,
+    slab: Slab,
+    /// What the screen last showed.
+    patches: scene::Patches,
     light: Vec<Vec3>,
     /// The hole for the picture, and the panel in front of it.
     glass: wgpu::Buffer,
@@ -81,6 +147,7 @@ pub(super) struct Renderer {
     /// The last that a monitor had, as they take a while to load.
     textures: Option<(Monitor, wgpu::BindGroup)>,
     glass_pipeline: wgpu::RenderPipeline,
+    hole_pipeline: wgpu::RenderPipeline,
     panel_pipeline: wgpu::RenderPipeline,
     dirt_light: Vec3,
     /// How strong the room's own light is, 1 being the usual.
@@ -351,6 +418,8 @@ impl Renderer {
 
         let mut renderer = Self {
             model: Model::new(device, mixed, monitor),
+            slab: Slab::new(device),
+            patches: Default::default(),
             light: Vec::new(),
             glass: buffer(
                 device,
@@ -385,6 +454,13 @@ impl Renderer {
                 strip,
                 None,
             ),
+            hole_pipeline: pipeline(
+                "glass_vertex",
+                "hole_fragment",
+                &[each(20, &SCREEN)],
+                strip,
+                None,
+            ),
             panel_pipeline: pipeline(
                 "panel_vertex",
                 "panel_fragment",
@@ -409,6 +485,7 @@ impl Renderer {
         self.load_textures(xr, monitor)?;
         self.model = Model::new(&xr.device, mixed, monitor);
         self.mixed = mixed;
+        self.slab.at = None;
         Ok(())
     }
 
@@ -455,18 +532,31 @@ impl Renderer {
         self.model.scene.light(patches, self.level, &mut self.light);
         self.dirt_light = scene::dirt_light(patches, self.mixed, self.level);
         queue.write_buffer(&self.model.light, 0, &vectors(&self.light));
+        self.patches = *patches;
+        self.light_tablet(queue);
     }
 
-    /// Draw what `views` see of the scene at `place`, with or without a
-    /// picture on the screen, or with the screen `off`.
+    fn light_tablet(&mut self, queue: &wgpu::Queue) {
+        let slab = &self.slab;
+        slab.tablet
+            .light(&self.patches, self.level, &mut self.light);
+        queue.write_buffer(&slab.light, 0, &vectors(&self.light));
+    }
+
+    /// Draw what `views` see of the scene at `place` and the tablet at
+    /// `tablet`, with or without a picture on the screen, or with the screen `off`.
     pub(super) fn draw(
         &mut self,
         xr: &Device,
         views: &[View],
         place: &Pose,
+        tablet: &Pose,
         picture: bool,
         off: bool,
     ) -> Result<()> {
+        if self.slab.place(&xr.queue, tablet.within(place), self.mixed) {
+            self.light_tablet(&xr.queue);
+        }
         let place = Mat4::from_scale_rotation_translation(
             Vec3::splat(place.scale),
             place.rotation,
@@ -545,6 +635,16 @@ impl Renderer {
                         let base = -(surface.first as i32);
                         pass.draw_indexed(plain as u32..count as u32, base, 0..1);
                     }
+                    let slab = &self.slab;
+                    pass.set_pipeline(&self.pipeline);
+                    pass.set_vertex_buffer(0, slab.positions.slice(..));
+                    pass.set_vertex_buffer(1, slab.colors.slice(..));
+                    pass.set_vertex_buffer(2, slab.light.slice(..));
+                    pass.set_index_buffer(slab.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..slab.tablet.indices.len() as u32, 0, 0..1);
+                    pass.set_pipeline(&self.hole_pipeline);
+                    pass.set_vertex_buffer(0, slab.hole.slice(..));
+                    pass.draw(0..4, 0..1);
                     pass.set_pipeline(&self.glass_pipeline);
                     pass.set_vertex_buffer(0, self.glass.slice(..));
                     pass.draw(0..4, 0..1);
