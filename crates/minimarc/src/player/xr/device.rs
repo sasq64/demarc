@@ -1,0 +1,253 @@
+//! wgpu on the Vulkan device OpenXR asks for, and its swapchains.
+
+use anyhow::{Context, Result, anyhow};
+use ash::vk::{self, Handle};
+use openxr as xr;
+use wgpu::hal::{self, vulkan};
+use winit::platform::android::activity::AndroidApp;
+
+pub(super) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+pub(super) struct Device {
+    pub(super) instance: xr::Instance,
+    pub(super) session: xr::Session<xr::Vulkan>,
+    pub(super) waiter: xr::FrameWaiter,
+    pub(super) stream: xr::FrameStream<xr::Vulkan>,
+    pub(super) device: wgpu::Device,
+    pub(super) queue: wgpu::Queue,
+    /// Pixels the runtime wants drawn for each eye.
+    pub(super) eye_size: (u32, u32),
+}
+
+pub(super) fn open(app: &AndroidApp) -> Result<Device> {
+    // SAFETY: the pointers stay valid for as long as the activity.
+    let platform = unsafe {
+        xr::AndroidPlatformInfo::new(app.vm_as_ptr().cast(), app.activity_as_ptr().cast())
+    };
+    // SAFETY: the Khronos loader, packaged in the APK.
+    let entry = unsafe { xr::Entry::load(&platform) }.map_err(|e| anyhow!("OpenXR: {e}"))?;
+    let mut extensions = xr::ExtensionSet::default();
+    extensions.khr_android_create_instance = true;
+    extensions.khr_vulkan_enable2 = true;
+    let instance = entry.create_instance(
+        &xr::ApplicationInfo {
+            application_name: "demarc",
+            application_version: 1,
+            engine_name: "minimarc",
+            engine_version: 1,
+            api_version: xr::Version::new(1, 0, 0),
+        },
+        &extensions,
+        &[],
+        &platform,
+    )?;
+    let system = instance.system(xr::FormFactor::HEAD_MOUNTED_DISPLAY)?;
+    let eye = *instance
+        .enumerate_view_configuration_views(system, xr::ViewConfigurationType::PRIMARY_STEREO)?
+        .first()
+        .context("no eyes")?;
+    let eye_size = (
+        eye.recommended_image_rect_width,
+        eye.recommended_image_rect_height,
+    );
+    // Required before the session is created.
+    instance.graphics_requirements::<xr::Vulkan>(system)?;
+
+    // SAFETY: the instance and the device are created with every extension and
+    // feature wgpu asks for, through the runtime, and are wgpu's to destroy.
+    unsafe {
+        let vk_entry = ash::Entry::load()?;
+        let api_version = vk_entry
+            .try_enumerate_instance_version()?
+            .unwrap_or(vk::API_VERSION_1_0);
+        let flags = wgpu::InstanceFlags::empty();
+        let extensions = vulkan::Instance::desired_extensions(&vk_entry, api_version, flags)?;
+        let names: Vec<_> = extensions.iter().map(|e| e.as_ptr()).collect();
+        let app_info = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
+        let info = vk::InstanceCreateInfo::default()
+            .application_info(&app_info)
+            .enabled_extension_names(&names);
+        let get_proc_addr = std::mem::transmute::<
+            vk::PFN_vkGetInstanceProcAddr,
+            xr::sys::platform::VkGetInstanceProcAddr,
+        >(vk_entry.static_fn().get_instance_proc_addr);
+        let raw_instance = instance
+            .create_vulkan_instance(system, get_proc_addr, (&raw const info).cast())?
+            .map_err(|e| anyhow!("vkCreateInstance: {}", vk::Result::from_raw(e)))?;
+        let vk_instance = ash::Instance::load(
+            vk_entry.static_fn(),
+            vk::Instance::from_raw(raw_instance as _),
+        );
+        let physical_device = instance.vulkan_graphics_device(system, raw_instance)?;
+        let hal_instance = vulkan::Instance::from_raw(
+            vk_entry,
+            vk_instance,
+            api_version,
+            AndroidApp::sdk_version() as u32,
+            None,
+            extensions,
+            flags,
+            Default::default(),
+            false,
+            None,
+        )?;
+
+        let exposed = hal_instance
+            .expose_adapter(vk::PhysicalDevice::from_raw(physical_device as _))
+            .context("wgpu cannot use the GPU")?;
+        let features = wgpu::Features::empty();
+        let limits = wgpu::Limits::downlevel_defaults()
+            .using_resolution(exposed.capabilities.limits.clone());
+        let extensions = exposed.adapter.required_device_extensions(features);
+        let names: Vec<_> = extensions.iter().map(|e| e.as_ptr()).collect();
+        let queues = [vk::DeviceQueueCreateInfo::default()
+            .queue_family_index(0)
+            .queue_priorities(&[1.0])];
+        let mut vk_features = exposed
+            .adapter
+            .physical_device_features(&extensions, features);
+        let info = vk_features.add_to_device_create(
+            vk::DeviceCreateInfo::default()
+                .queue_create_infos(&queues)
+                .enabled_extension_names(&names),
+        );
+        let raw_device = instance
+            .create_vulkan_device(
+                system,
+                get_proc_addr,
+                physical_device,
+                (&raw const info).cast(),
+            )?
+            .map_err(|e| anyhow!("vkCreateDevice: {}", vk::Result::from_raw(e)))?;
+        let vk_device = ash::Device::load(
+            hal_instance.shared_instance().raw_instance().fp_v1_0(),
+            vk::Device::from_raw(raw_device as _),
+        );
+        let hal_device = exposed.adapter.device_from_raw(
+            vk_device,
+            None,
+            &extensions,
+            features,
+            &limits,
+            &Default::default(),
+            0,
+            0,
+        )?;
+        let adapter = wgpu::Instance::from_hal::<hal::api::Vulkan>(hal_instance)
+            .create_adapter_from_hal(exposed);
+        let (device, queue) = adapter.create_device_from_hal(
+            hal_device,
+            &wgpu::DeviceDescriptor {
+                label: Some("xr"),
+                required_features: features,
+                required_limits: limits,
+                ..Default::default()
+            },
+        )?;
+
+        let (session, waiter, stream) = instance.create_session::<xr::Vulkan>(
+            system,
+            &xr::vulkan::SessionCreateInfo {
+                instance: raw_instance,
+                physical_device,
+                device: raw_device,
+                queue_family_index: 0,
+                queue_index: 0,
+            },
+        )?;
+        Ok(Device {
+            instance,
+            session,
+            waiter,
+            stream,
+            device,
+            queue,
+            eye_size,
+        })
+    }
+}
+
+/// What a layer shows, drawn now and then: the compositor keeps the last image.
+pub(super) struct Target {
+    views: Vec<wgpu::TextureView>,
+    pub(super) swapchain: xr::Swapchain<xr::Vulkan>,
+    pub(super) size: (u32, u32),
+}
+
+impl Target {
+    pub(super) fn new(device: &Device, size: (u32, u32)) -> Result<Self> {
+        let swapchain = device.session.create_swapchain(&xr::SwapchainCreateInfo {
+            create_flags: xr::SwapchainCreateFlags::EMPTY,
+            usage_flags: xr::SwapchainUsageFlags::COLOR_ATTACHMENT
+                | xr::SwapchainUsageFlags::SAMPLED,
+            format: vk::Format::R8G8B8A8_SRGB.as_raw() as u32,
+            sample_count: 1,
+            width: size.0,
+            height: size.1,
+            face_count: 1,
+            array_size: 1,
+            mip_count: 1,
+        })?;
+        let extent = wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        };
+        let views = swapchain
+            .enumerate_images()?
+            .into_iter()
+            .map(|image| {
+                // SAFETY: the image is as described, is the runtime's to
+                // destroy, and is acquired and released as a color attachment.
+                let texture = unsafe {
+                    let hal_device = device.device.as_hal::<hal::api::Vulkan>();
+                    let texture = hal_device.context("not Vulkan")?.texture_from_raw(
+                        vk::Image::from_raw(image as _),
+                        &hal::TextureDescriptor {
+                            label: Some("swapchain"),
+                            size: extent,
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: FORMAT,
+                            usage: wgpu::TextureUses::COLOR_TARGET,
+                            memory_flags: hal::MemoryFlags::empty(),
+                            view_formats: vec![],
+                        },
+                        Some(Box::new(|| {})),
+                        vulkan::TextureMemory::External,
+                    );
+                    device.device.create_texture_from_hal::<hal::api::Vulkan>(
+                        texture,
+                        &wgpu::TextureDescriptor {
+                            label: Some("swapchain"),
+                            size: extent,
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: FORMAT,
+                            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                            view_formats: &[],
+                        },
+                        wgpu::TextureUses::COLOR_TARGET,
+                    )
+                };
+                Ok(texture.create_view(&Default::default()))
+            })
+            .collect::<Result<_>>()?;
+        Ok(Self {
+            views,
+            swapchain,
+            size,
+        })
+    }
+
+    /// Have `draw` draw a new image.
+    pub(super) fn draw(&mut self, draw: impl FnOnce(&wgpu::TextureView)) -> Result<()> {
+        let image = self.swapchain.acquire_image()?;
+        self.swapchain.wait_image(xr::Duration::INFINITE)?;
+        draw(&self.views[image as usize]);
+        self.swapchain.release_image()?;
+        Ok(())
+    }
+}

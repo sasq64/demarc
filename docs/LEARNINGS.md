@@ -2179,3 +2179,7 @@
   so a change pushed to the forks never reached the APK and Autoplay's song end
   looked broken on the device. It now runs the (incremental) tracker build
   every time.
+
+- A black `adb exec-out screencap` of a Quest VR app just after launch is the
+  compositor's fade-in, not a rendering bug: two rounds went into moving the
+  quad. Check `LCnt` and `FPS` in `adb logcat -s VrApi`, then shoot again later.

@@ -6,6 +6,7 @@
 #   scripts/run-android.sh            dev build: se.minnberg.demarc.dev, debug
 #                                     key, beside the Play version
 #   scripts/run-android.sh --release  the Play package, signed with the upload key
+#   scripts/run-android.sh --quest    the VR app for Meta Quest, see docs/QUEST.md
 #   scripts/run-android.sh --logcat   also stream the app's log until ctrl-c
 #   scripts/run-android.sh --bundle   build the Play Store .aab instead; no install
 #                                     (VERSION_CODE=N sets its versionCode)
@@ -33,24 +34,26 @@ CORES=(vice_x64sc fuse atari800 cap32 tic80)
 JNILIBS=android/app/src/main/jniLibs/$ABI
 ASSETS=android/app/src/main/assets
 
-PKG=$PKG.dev
-GRADLE_TASK=assembleDebug
-APK=android/app/build/outputs/apk/debug/app-debug.apk
+SUFFIX=.dev
+TYPE=debug
+FLAVOR=phone
+FEATURES=()
 LOGCAT=0
 BUNDLE=0
 
 for arg in "$@"; do
     case "$arg" in
-        --release)
-            PKG=se.minnberg.demarc
-            GRADLE_TASK=assembleRelease
-            APK=android/app/build/outputs/apk/release/app-release.apk
-            ;;
+        --release) SUFFIX=; TYPE=release ;;
+        --quest) FLAVOR=quest; PKG=$PKG.quest; FEATURES=(--features quest) ;;
         --logcat) LOGCAT=1 ;;
-        --bundle) BUNDLE=1; PKG=se.minnberg.demarc; GRADLE_TASK=bundleRelease ;;
+        --bundle) BUNDLE=1; SUFFIX=; TYPE=release ;;
         *) echo "unknown option: $arg" >&2; exit 2 ;;
     esac
 done
+PKG=$PKG$SUFFIX
+[[ "$BUNDLE" == 1 ]] && OUTPUT=bundle || OUTPUT=assemble
+GRADLE_TASK=$OUTPUT${FLAVOR^}${TYPE^}
+APK=android/app/build/outputs/apk/$FLAVOR/$TYPE/app-$FLAVOR-$TYPE.apk
 
 # Cores cannot be downloaded at runtime — Android will not load code out of the
 # app's writable data dir — so the cores are packaged beside our own library.
@@ -94,7 +97,7 @@ rm -f "$ASSETS/amiga.zip"
 
 echo "==> cargo ndk ($ABI, API $API)"
 cargo ndk -t "$ABI" -P "$API" -o android/app/src/main/jniLibs \
-    build -p minimarc --lib --profile android
+    build -p minimarc --lib --profile android "${FEATURES[@]}"
 # sevenz-rust2 also builds as a cdylib, which cargo-ndk copies along.
 rm -f "$JNILIBS"/libsevenz_rust2-*.so "$JNILIBS/libretro_core.so"
 # Left over from before amiberry; gradle packages everything in jniLibs.
@@ -104,7 +107,7 @@ echo "==> gradle $GRADLE_TASK"
 (cd android && ./gradlew --console=plain -Pabi="$ABI" -PversionCode="${VERSION_CODE:-1}" "$GRADLE_TASK")
 
 if [[ "$BUNDLE" == 1 ]]; then
-    echo "==> android/app/build/outputs/bundle/release/app-release.aab"
+    echo "==> android/app/build/outputs/bundle/${FLAVOR}Release/app-$FLAVOR-release.aab"
     exit 0
 fi
 

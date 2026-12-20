@@ -39,6 +39,20 @@ android {
         }
     }
 
+    flavorDimensions += "device"
+    productFlavors {
+        create("phone") {
+            dimension = "device"
+        }
+        // The VR app, see docs/QUEST.md. Installs beside the panel.
+        create("quest") {
+            dimension = "device"
+            applicationIdSuffix = ".quest"
+            // The newest an immersive app may target.
+            targetSdk = 34
+        }
+    }
+
     buildTypes {
         // Installs beside the Play version; the native code is optimized too.
         debug {
@@ -63,4 +77,5 @@ android {
 
 // MiniActivity extends the platform NativeActivity: no AndroidX needed.
 dependencies {
+    "questImplementation"("org.khronos.openxr:openxr_loader_for_android:1.1.65")
 }

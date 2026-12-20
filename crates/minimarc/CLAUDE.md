@@ -12,14 +12,15 @@ record mistakes there, small changes, short comments, test layout).
 "The rest of this file is the log" is history, and its paths are stale.
 
 The crate also runs on iOS: `scripts/run-ios.sh` on a Mac, see `docs/iOS.md`.
+On a Meta Quest 3 the APK runs as a 2D panel, and `scripts/run-android.sh --quest` builds a VR app; see `docs/QUEST.md`.
 
 ## Where things are
 
 ```
-crates/minimarc/src/player.rs   App: loading, stepping the core, window events
-crates/minimarc/src/player/     gfx.rs (wgpu 30, CRT pass, egui pass), keys.rs, touch.rs
+crates/minimarc/src/player.rs   App: loading, stepping the core, events
+crates/minimarc/src/player/     gfx.rs (wgpu 30, CRT pass, egui pass), window.rs (winit), keys.rs, touch.rs
                                 (gestures), timing.rs (A/V delay, perf), startup.rs
-                                (android_main, iOS setup, asset unpacking)
+                                (android_main, iOS setup, asset unpacking), xr.rs, panel.rs and scene.rs (VR, feature `quest`)
 crates/minimarc/src/crt.wgsl    minimarc's own cut-down lottes, and a plain entry point
 crates/minimarc/src/pager.rs    scroll position between the picker and the emulator
 crates/minimarc/src/stars.rs    star field behind the picker, with stars.wgsl; `Camera::advance` steers it

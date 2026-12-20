@@ -60,14 +60,16 @@ pub(super) fn clip_rect(
     ((x0, y0, cw, ch), crop)
 }
 
+/// Draws the emulator and the UI into any texture view.
 pub(super) struct Gfx {
-    pub(super) window: Arc<Window>,
-    pub(super) instance: wgpu::Instance,
-    /// None while the app is in the background on Android.
-    pub(super) surface: Option<wgpu::Surface<'static>>,
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
-    pub(super) config: wgpu::SurfaceConfiguration,
+    /// What the UI is drawn on, in pixels.
+    pub(super) size: (u32, u32),
+    /// Pixels per logical pixel.
+    pub(super) scale: f64,
+    /// Pixels on each side the UI keeps clear of.
+    pub(super) safe_area: egui::epaint::MarginF32,
     pub(super) pipeline: wgpu::RenderPipeline,
     /// Without the CRT filter.
     pub(super) plain_pipeline: wgpu::RenderPipeline,
@@ -86,64 +88,20 @@ pub(super) struct Gfx {
     pub(super) aspect: f32,
     /// Whether `texture` holds a frame of the core that is running.
     pub(super) has_frame: bool,
-    pub(super) egui_state: egui_winit::State,
+    #[cfg(all(target_os = "android", feature = "quest"))]
+    pub(super) colors: Option<scene::Colors>,
     pub(super) egui_renderer: egui_wgpu::Renderer,
     pub(super) stars: Stars,
 }
 
-/// The size of what is drawn on. An iOS window's inner size is its safe area,
-/// but the view covers the screen.
-pub(super) fn surface_size(window: &Window) -> PhysicalSize<u32> {
-    if cfg!(target_os = "ios") {
-        window.outer_size()
-    } else {
-        window.inner_size()
-    }
-}
-
 impl Gfx {
-    pub(super) fn new(window: Arc<Window>, ctx: &egui::Context) -> Result<Self> {
-        let size = surface_size(&window);
-        let instance = wgpu::Instance::new(
-            wgpu::InstanceDescriptor::new_without_display_handle_from_env()
-                .with_display_handle(Box::new(window.clone())),
-        );
-        let surface = instance.create_surface(window.clone())?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::default(),
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-            apply_limit_buckets: false,
-        }))?;
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                label: Some("c64"),
-                required_limits:
-                    wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
-                ..Default::default()
-            }))?;
-
-        let caps = surface.get_capabilities(&adapter);
-        // The shader outputs linear light and lets the target encode it.
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| f.is_srgb())
-            .unwrap_or(caps.formats[0]);
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width: size.width.max(1),
-            height: size.height.max(1),
-            present_mode: wgpu::PresentMode::AutoVsync,
-            alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
-            desired_maximum_frame_latency: 2,
-            color_space: Default::default(),
-        };
-        surface.configure(&device, &config);
-
+    pub(super) fn new(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        format: wgpu::TextureFormat,
+        size: (u32, u32),
+        scale: f64,
+    ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("crt"),
             source: wgpu::ShaderSource::Wgsl(CRT_WGSL.into()),
@@ -232,24 +190,15 @@ impl Gfx {
         });
         let bind_group = create_bind_group(&device, &bind_layout, &texture, &sampler, &crop);
 
-        let egui_state = egui_winit::State::new(
-            ctx.clone(),
-            egui::ViewportId::ROOT,
-            &window,
-            Some(window.scale_factor() as f32),
-            None,
-            Some(device.limits().max_texture_dimension_2d as usize),
-        );
         let egui_renderer = egui_wgpu::Renderer::new(&device, format, Default::default());
         let stars = Stars::new(&device, format);
 
-        Ok(Self {
-            window,
-            instance,
-            surface: Some(surface),
+        Self {
             device,
             queue,
-            config,
+            size,
+            scale,
+            safe_area: Default::default(),
             pipeline,
             plain_pipeline,
             bind_layout,
@@ -262,30 +211,19 @@ impl Gfx {
             plain_zoom: false,
             aspect: 0.0,
             has_frame: false,
-            egui_state,
+            #[cfg(all(target_os = "android", feature = "quest"))]
+            colors: None,
             egui_renderer,
             stars,
-        })
-    }
-
-    pub(super) fn resize(&mut self, size: PhysicalSize<u32>) {
-        self.config.width = size.width.max(1);
-        self.config.height = size.height.max(1);
-        if let Some(surface) = &self.surface {
-            surface.configure(&self.device, &self.config);
         }
-    }
-
-    /// A new surface for the resumed activity. The device and the egui
-    /// renderer stay, since the egui context won't send its textures again.
-    pub(super) fn resume(&mut self) -> Result<()> {
-        self.surface = Some(self.instance.create_surface(self.window.clone())?);
-        self.resize(surface_size(&self.window));
-        Ok(())
     }
 
     pub(super) fn upload(&mut self, width: u32, height: u32, pixels: &[u32]) {
         self.has_frame = true;
+        #[cfg(all(target_os = "android", feature = "quest"))]
+        {
+            self.colors = Some(scene::Colors::new(width as usize, height as usize, pixels));
+        }
         if self.texture.width() != width || self.texture.height() != height {
             self.texture = create_frame_texture(&self.device, width, height);
             self.bind_group = create_bind_group(
@@ -312,22 +250,28 @@ impl Gfx {
         );
     }
 
+    /// Scale the UI to the size drawn at; `run_ui`'s input goes by it.
+    pub(super) fn set_ui_scale(&self, ctx: &egui::Context) {
+        let scale = self.scale as f32;
+        let height = (self.size.1 as f32 / scale).min(UI_MAX_HEIGHT);
+        retro_ui::set_scale(ctx, height, scale, UI_ZOOM);
+    }
+
     /// Run one egui frame over `ui`, and return what it wants drawn along with
     /// the entry the user picked.
-    pub(super) fn run_ui(&mut self, ui: &mut Ui) -> (UiFrame, Option<EmuFile>) {
-        let scale = self.window.scale_factor() as f32;
-        let height = (self.config.height as f32 / scale).min(UI_MAX_HEIGHT);
-        retro_ui::set_scale(&ui.ctx, height, scale, UI_ZOOM);
-        let mut input = self.egui_state.take_egui_input(&self.window);
-        // Android's focus event comes before there is an egui state to take it.
-        input.focused = self.window.has_focus();
+    pub(super) fn run_ui(
+        &mut self,
+        ui: &mut Ui,
+        mut input: egui::RawInput,
+    ) -> (UiFrame, egui::PlatformOutput, Option<EmuFile>) {
+        let scale = self.scale as f32;
         input.safe_area_insets = Some(egui::SafeAreaInsets(
-            self.safe_area() / ui.ctx.pixels_per_point(),
+            self.safe_area / ui.ctx.pixels_per_point(),
         ));
         let ppp = ui.ctx.pixels_per_point();
         let bar = ui.key_bar_height() * ppp;
-        let (frame_rect, _) = self.frame_rect(bar, 0.0);
-        let portrait = self.config.height > self.config.width;
+        let (frame_rect, _) = self.frame_rect(self.size, bar, 0.0);
+        let portrait = self.size.1 > self.size.0;
         ui.bar_top = (portrait && self.has_frame).then(|| (frame_rect.1 + frame_rect.3) / ppp);
         let ctx = ui.ctx.clone();
         let mut picked = None;
@@ -336,10 +280,10 @@ impl Gfx {
             let pick = ui.draw(egui_ui.ctx());
             picked = pick.or(picked.take());
         });
-        let next = NEXT_DIST / 25.4 * screen_dpi(scale) - PAN_SLOP as f32 * scale;
-        ui.set_next_width((next / self.config.width as f32).min(1.0));
-        let dx = (ui.emulator_pos() * self.config.width as f32).round();
-        let (frame_rect, frame_crop) = self.frame_rect(bar, dx);
+        let next = NEXT_DIST / 25.4 * screen_dpi(scale) - PAN_SLOP as f32 * slop() * scale;
+        ui.set_next_width((next / self.size.0 as f32).min(1.0));
+        let dx = (ui.emulator_pos() * self.size.0 as f32).round();
+        let (frame_rect, frame_crop) = self.frame_rect(self.size, bar, dx);
         // The soft keyboard covers the picker's buttons.
         if MOBILE {
             let ime = &mut output.platform_output.ime;
@@ -355,8 +299,6 @@ impl Gfx {
                 });
             }
         }
-        self.egui_state
-            .handle_platform_output(&self.window, output.platform_output);
         let repaint = output
             .viewport_output
             .get(&egui::ViewportId::ROOT)
@@ -368,22 +310,27 @@ impl Gfx {
             } else {
                 0.0
             },
-            show_frame: self.has_frame && frame_rect.0 < self.config.width as f32,
+            show_frame: self.has_frame && frame_rect.0 < self.size.0 as f32,
             frame_rect,
             frame_crop,
             jobs: ctx.tessellate(output.shapes, output.pixels_per_point),
             textures: output.textures_delta,
             pixels_per_point: output.pixels_per_point,
         };
-        (frame, picked)
+        (frame, output.platform_output, picked)
     }
 
-    /// Where the frame goes, in pixels: in portrait, high enough that the key
+    /// Where the frame goes on `size` pixels: in portrait, high enough that the key
     /// bar, `bar` pixels tall, fits under it above the soft keyboard. With
     /// the uv crop of what the window edges cut off when zoomed, or moved `dx`
     /// sideways.
-    pub(super) fn frame_rect(&self, bar: f32, dx: f32) -> ((f32, f32, f32, f32), [f32; 4]) {
-        let win = (self.config.width as f32, self.config.height as f32);
+    pub(super) fn frame_rect(
+        &self,
+        size: (u32, u32),
+        bar: f32,
+        dx: f32,
+    ) -> ((f32, f32, f32, f32), [f32; 4]) {
+        let win = (size.0 as f32, size.1 as f32);
         let portrait = win.1 > win.0;
         let (mut x, mut y, mut w, mut h) = fit_rect(win, self.aspect);
         let tex = (self.texture.width() as f32, self.texture.height() as f32);
@@ -420,48 +367,19 @@ impl Gfx {
             }
         }
         if portrait {
-            let margin = KEYBOARD_MARGIN * self.window.scale_factor() as f32;
-            let bottom = win.1 - self.safe_area().bottom - margin - bar;
+            let margin = KEYBOARD_MARGIN * self.scale as f32;
+            let bottom = win.1 - self.safe_area.bottom - margin - bar;
             y = y.min((bottom - h).floor()).max(0.0);
         }
         clip_rect(win, (x, y, w, h), dx)
     }
 
-    /// Physical pixels on each side covered by the camera cutout, rounded
-    /// corners or (in portrait) the soft keyboard: `MiniActivity` pads the
-    /// content view by them. On iOS: the notch and the home indicator.
-    pub(super) fn safe_area(&self) -> egui::epaint::MarginF32 {
-        #[cfg(target_os = "android")]
-        {
-            use winit::platform::android::WindowExtAndroid;
-            let r = self.window.content_rect();
-            let px = |v: i32| v.max(0) as f32;
-            return egui::epaint::MarginF32 {
-                left: px(r.left),
-                top: px(r.top),
-                right: px(self.config.width as i32 - r.right),
-                bottom: px(self.config.height as i32 - r.bottom),
-            };
-        }
-        #[cfg(target_os = "ios")]
-        if let (Ok(inner), Ok(outer)) = (self.window.inner_position(), self.window.outer_position())
-        {
-            let (inner_size, outer_size) = (self.window.inner_size(), self.window.outer_size());
-            let left = (inner.x - outer.x) as f32;
-            let top = (inner.y - outer.y) as f32;
-            return egui::epaint::MarginF32 {
-                left,
-                top,
-                right: outer_size.width as f32 - inner_size.width as f32 - left,
-                bottom: outer_size.height as f32 - inner_size.height as f32 - top,
-            };
-        }
-        #[allow(unreachable_code)]
-        Default::default()
-    }
-
-    /// Whether the frame was presented.
-    pub(super) fn render(&mut self, mut ui: UiFrame) -> bool {
+    /// Have `draw` draw `ui`, with egui's textures up to date.
+    pub(super) fn render<R>(
+        &mut self,
+        mut ui: UiFrame,
+        draw: impl FnOnce(&mut Self, &UiFrame) -> R,
+    ) -> R {
         // Before anything that can bail out: egui panics over a delta that is
         // dropped unapplied, and a skipped frame's textures are still current.
         for (id, deltas) in &ui.textures.set {
@@ -472,96 +390,108 @@ impl Gfx {
         }
         let free = std::mem::take(&mut ui.textures.free);
         ui.textures.clear();
-        let presented = self.draw(&ui);
+        let result = draw(self, &ui);
         for id in &free {
             self.egui_renderer.free_texture(id);
         }
-        presented
+        result
     }
 
-    pub(super) fn draw(&mut self, ui: &UiFrame) -> bool {
-        use wgpu::CurrentSurfaceTexture as Acquired;
-        let Some(surface) = &self.surface else {
-            return false;
-        };
-        let frame = match surface.get_current_texture() {
-            Acquired::Success(frame) | Acquired::Suboptimal(frame) => frame,
-            Acquired::Timeout | Acquired::Occluded => return false,
-            _ => {
-                surface.configure(&self.device, &self.config);
-                return false;
-            }
-        };
-        let view = frame.texture.create_view(&Default::default());
-        let crop: Vec<u8> = ui.frame_crop.iter().flat_map(|v| v.to_ne_bytes()).collect();
-        self.queue.write_buffer(&self.crop, 0, &crop);
+    /// Draw the stars, the emulator and the UI on `view`.
+    pub(super) fn draw(&mut self, ui: &UiFrame, view: &wgpu::TextureView) {
         if ui.stars > 0.0 {
-            self.stars
-                .update(&self.queue, self.config.width, self.config.height);
+            self.stars.update(&self.queue, self.size.0, self.size.1);
         }
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        let screen = egui_wgpu::ScreenDescriptor {
-            size_in_pixels: [self.config.width, self.config.height],
-            pixels_per_point: ui.pixels_per_point,
-        };
-        let extra = self.egui_renderer.update_buffers(
-            &self.device,
-            &self.queue,
-            &mut encoder,
-            &ui.jobs,
-            &screen,
-        );
+        let extra = self.update_ui(ui, &mut encoder);
         {
-            let mut pass = encoder
-                .begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("screen"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                })
-                .forget_lifetime();
-            let weight = |w: f32| {
-                let w = w as f64;
-                wgpu::Color {
+            let mut pass = begin_pass(&mut encoder, view, wgpu::Color::BLACK);
+            if ui.stars > 0.0 {
+                let w = ui.stars as f64;
+                pass.set_blend_constant(wgpu::Color {
                     r: w,
                     g: w,
                     b: w,
                     a: w,
-                }
-            };
-            if ui.stars > 0.0 {
-                pass.set_blend_constant(weight(ui.stars));
+                });
                 self.stars.draw(&mut pass);
             }
             if ui.show_frame {
-                let (x, y, w, h) = ui.frame_rect;
-                pass.set_viewport(x, y, w, h, 0.0, 1.0);
-                pass.set_pipeline(if crate::settings::get().crt {
-                    &self.pipeline
-                } else {
-                    &self.plain_pipeline
-                });
-                pass.set_bind_group(0, &self.bind_group, &[]);
-                pass.draw(0..3, 0..1);
+                self.draw_frame(&mut pass, ui.frame_rect, ui.frame_crop);
             }
-            // Sets its own viewport.
-            self.egui_renderer.render(&mut pass, &ui.jobs, &screen);
+            self.draw_ui(&mut pass, ui);
         }
         self.queue
             .submit(extra.into_iter().chain([encoder.finish()]));
-        self.queue.present(frame);
-        true
     }
+
+    /// Hand the buffers `draw_ui` needs to the GPU.
+    pub(super) fn update_ui(
+        &mut self,
+        ui: &UiFrame,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Vec<wgpu::CommandBuffer> {
+        let screen = self.screen(ui);
+        self.egui_renderer
+            .update_buffers(&self.device, &self.queue, encoder, &ui.jobs, &screen)
+    }
+
+    /// The emulator's picture at `rect`, cut to `crop`.
+    pub(super) fn draw_frame(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        rect: (f32, f32, f32, f32),
+        crop: [f32; 4],
+    ) {
+        let crop: Vec<u8> = crop.iter().flat_map(|v| v.to_ne_bytes()).collect();
+        self.queue.write_buffer(&self.crop, 0, &crop);
+        let (x, y, w, h) = rect;
+        pass.set_viewport(x, y, w, h, 0.0, 1.0);
+        pass.set_pipeline(if crate::settings::get().crt {
+            &self.pipeline
+        } else {
+            &self.plain_pipeline
+        });
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    /// egui sets its own viewport.
+    pub(super) fn draw_ui(&self, pass: &mut wgpu::RenderPass<'static>, ui: &UiFrame) {
+        self.egui_renderer.render(pass, &ui.jobs, &self.screen(ui));
+    }
+
+    fn screen(&self, ui: &UiFrame) -> egui_wgpu::ScreenDescriptor {
+        egui_wgpu::ScreenDescriptor {
+            size_in_pixels: [self.size.0, self.size.1],
+            pixels_per_point: ui.pixels_per_point,
+        }
+    }
+}
+
+pub(super) fn begin_pass(
+    encoder: &mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    clear: wgpu::Color,
+) -> wgpu::RenderPass<'static> {
+    encoder
+        .begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("screen"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(clear),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        })
+        .forget_lifetime()
 }
 
 /// What one egui frame left to draw.

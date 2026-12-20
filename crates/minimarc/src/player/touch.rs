@@ -3,6 +3,25 @@ use super::*;
 /// How far a finger has to travel, in logical pixels, before it is a pan or a
 /// vertical drag. Past egui's `max_click_dist`, so a pan never clicks.
 pub(super) const PAN_SLOP: f64 = 12.0;
+
+/// How many times further a press may wander: a Quest controller's ray shakes.
+#[cfg(target_os = "android")]
+pub(super) fn slop() -> f32 {
+    static SLOP: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *SLOP.get_or_init(|| {
+        let maker = std::process::Command::new("getprop")
+            .arg("ro.product.manufacturer")
+            .output();
+        let quest = maker.is_ok_and(|out| out.stdout.starts_with(b"Oculus"));
+        if quest { 3.0 } else { 1.0 }
+    })
+}
+
+#[cfg(not(target_os = "android"))]
+pub(super) fn slop() -> f32 {
+    1.0
+}
+
 /// How far a finger travels to arm the next demo, or quitting, in millimetres.
 pub(super) const NEXT_DIST: f32 = 20.0;
 /// The finger the mouse is on the emulator.
@@ -451,9 +470,9 @@ impl App {
         // Asked for again, as the system may have hidden it meanwhile.
         if MOBILE
             && self.ui.soft_keyboard
-            && let Some(gfx) = self.gfx.as_ref()
+            && let Some(window) = self.window.as_ref()
         {
-            gfx.window.set_ime_allowed(true);
+            window.window.set_ime_allowed(true);
         }
         self.redraw();
     }
@@ -538,9 +557,9 @@ impl App {
     /// Turn a finger that has moved far enough into a pan, or out of the way
     /// if it went up or down.
     pub(super) fn try_pan(&mut self, id: u64, start: (f64, f64), pos: (f64, f64)) {
-        let scale = self.gfx.as_ref().map_or(1.0, |g| g.window.scale_factor());
+        let scale = self.gfx.as_ref().map_or(1.0, |g| g.scale);
         let (dx, dy) = (pos.0 - start.0, pos.1 - start.1);
-        if dx.hypot(dy) < PAN_SLOP * scale {
+        if dx.hypot(dy) < PAN_SLOP * slop() as f64 * scale {
             return;
         }
         let running = self.has_page();
@@ -557,7 +576,7 @@ impl App {
     }
 
     pub(super) fn pan(&mut self, id: u64, x: f64, last_x: f64, y: f64) {
-        let width = self.gfx.as_ref().map_or(WINDOW_SIZE.0, |g| g.config.width);
+        let width = self.gfx.as_ref().map_or(WINDOW_SIZE.0, |g| g.size.0);
         self.ui.pan(x - last_x, width as f64);
         self.gesture = Gesture::Pan { id, last_x: x, y };
         self.redraw();

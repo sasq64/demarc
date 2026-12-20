@@ -21,6 +21,10 @@
         android:enableOnBackInvokedCallback="false"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
 
+        <meta-data
+            android:name="com.oculus.supportedDevices"
+            android:value="quest3|quest3s" />
+
         <!-- No orientation is pinned: configChanges keeps the activity alive
              across a rotation, and the player letterboxes to whatever it gets. -->
         <activity
@@ -30,6 +34,13 @@
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
             android:resizeableActivity="true">
+
+            <!-- The panel on a Quest. -->
+            <layout
+                android:defaultWidth="1024dp"
+                android:defaultHeight="640dp"
+                android:minWidth="360dp"
+                android:minHeight="500dp" />
 
             <!-- The .so name without the "lib" prefix and ".so" suffix. -->
             <meta-data

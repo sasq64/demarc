@@ -1,0 +1,59 @@
+struct Uniforms {
+    view_projection: mat4x4<f32>,
+    // The screen's width and height, and 1 when it shows a picture.
+    screen: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: Uniforms;
+
+struct Surface {
+    @builtin(position) position: vec4<f32>,
+    @location(0) color: vec3<f32>,
+    @location(1) light: vec3<f32>,
+};
+
+@vertex
+fn vertex(
+    @location(0) position: vec3<f32>,
+    @location(1) color: vec3<f32>,
+    @location(2) light: vec3<f32>,
+) -> Surface {
+    return Surface(u.view_projection * vec4<f32>(position, 1.0), color, light);
+}
+
+// Keeps dark gradients from banding: less than one step of sRGB.
+fn dither(color: vec3<f32>, pos: vec2<f32>) -> vec3<f32> {
+    let noise = fract(52.9829189 * fract(dot(pos, vec2<f32>(0.06711056, 0.00583715)))) - 0.5;
+    let c = max(sqrt(color) + noise / 255.0, vec3<f32>(0.0));
+    return c * c;
+}
+
+@fragment
+fn fragment(in: Surface) -> @location(0) vec4<f32> {
+    let lit = in.color * in.light;
+    // Keeps what is next to the screen from outshining it.
+    let color = lit / (1.0 + 0.6 * lit);
+    return vec4<f32>(dither(color, in.position.xy), 1.0);
+}
+
+struct Glass {
+    @builtin(position) position: vec4<f32>,
+    @location(0) at: vec2<f32>,
+};
+
+@vertex
+fn glass_vertex(@location(0) position: vec3<f32>, @location(1) at: vec2<f32>) -> Glass {
+    return Glass(u.view_projection * vec4<f32>(position, 1.0), at);
+}
+
+const CORNER: f32 = 0.025;
+const GLASS: vec3<f32> = vec3<f32>(0.004, 0.0045, 0.0045);
+
+// A hole to see the picture's layer through, with round corners.
+@fragment
+fn glass_fragment(in: Glass) -> @location(0) vec4<f32> {
+    let d = abs(in.at) - u.screen.xy * 0.5 + CORNER;
+    let edge = length(max(d, vec2<f32>(0.0))) - CORNER;
+    let inside = 1.0 - smoothstep(-0.002, 0.0, edge);
+    return vec4<f32>(GLASS * inside * (1.0 - u.screen.z), 1.0 - inside * u.screen.z);
+}

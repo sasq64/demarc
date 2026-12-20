@@ -32,10 +32,17 @@ use release_io::workfile::WorkFile;
 
 mod gfx;
 mod keys;
+#[cfg(any(test, all(target_os = "android", feature = "quest")))]
+mod panel;
+#[cfg(any(test, all(target_os = "android", feature = "quest")))]
+mod scene;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod startup;
 mod timing;
 mod touch;
+mod window;
+#[cfg(all(target_os = "android", feature = "quest"))]
+mod xr;
 
 use gfx::*;
 pub(crate) use keys::key_by_name;
@@ -46,6 +53,7 @@ pub use startup::android_main;
 pub use startup::ios_setup;
 use timing::*;
 use touch::*;
+use window::AppWindow;
 
 const WINDOW_SIZE: (u32, u32) = (720, 576);
 
@@ -70,6 +78,12 @@ pub struct App {
     ui: Ui,
     loader: Loader,
     gfx: Option<Gfx>,
+    window: Option<AppWindow>,
+    /// There is something to draw on, which there is not in the background on
+    /// Android.
+    visible: bool,
+    /// What is on screen is out of date.
+    redraw: bool,
     audio: AudioSink,
     /// Smoothed fill of `audio`, see `smooth_fill`.
     audio_fill: f64,
@@ -143,6 +157,8 @@ impl App {
     /// [`App::new`], first downloading newer databases into `db_dir`.
     pub fn with_db_dir(dbs: Vec<PathBuf>, db_dir: Option<PathBuf>) -> Self {
         let mut ui = Ui::new();
+        ui.ctx
+            .options_mut(|o| o.input_options.max_click_dist *= slop());
         let loader = Loader::new();
         match &db_dir {
             Some(dir) => {
@@ -160,6 +176,9 @@ impl App {
             ui,
             loader,
             gfx: None,
+            window: None,
+            visible: false,
+            redraw: true,
             audio: AudioSink::default(),
             audio_fill: 0.0,
             frames: VecDeque::new(),
@@ -430,10 +449,8 @@ impl App {
         self.core.is_some() || self.picture.is_some() || self.ui.load_failed
     }
 
-    fn redraw(&self) {
-        if let Some(gfx) = self.gfx.as_ref() {
-            gfx.window.request_redraw();
-        }
+    fn redraw(&mut self) {
+        self.redraw = true;
     }
 
     /// Scroll to a picked release once it has something to show.
@@ -456,12 +473,12 @@ impl App {
                 core.map_or(0.0, |c| c.cpu_load()),
             );
         }
-        let Some(gfx) = self.gfx.as_ref() else {
+        if self.gfx.is_none() {
             return;
-        };
-        let visible = gfx.surface.is_some();
+        }
+        let visible = self.visible;
         if visible {
-            gfx.window.request_redraw();
+            self.redraw();
             self.check_long_press();
         }
         // On Android every change of output can close the stream.
@@ -577,6 +594,144 @@ impl App {
         self.end_click();
     }
 
+    /// Step the core if it is time to, and return when it next is.
+    fn tick(&mut self) -> Instant {
+        let now = Instant::now();
+        if now >= self.next_frame {
+            // Skip missed frames rather than trying to catch up on them.
+            self.next_frame = (self.next_frame + self.frame_time).max(now);
+            self.step();
+        }
+        self.next_frame
+    }
+
+    /// Run the UI over `input`. What it picked goes to `ui_requests`.
+    fn run_ui(
+        &mut self,
+        input: egui::RawInput,
+    ) -> Option<(UiFrame, egui::PlatformOutput, Option<EmuFile>)> {
+        let gfx = self.gfx.as_mut()?;
+        self.ui.key_held = self.mouse.map(|(_, b)| b).or(self.gesture.held());
+        let began = Instant::now();
+        let out = gfx.run_ui(&mut self.ui, input);
+        self.redraw |= out.0.repaint;
+        if let Some(perf) = self.perf.as_mut() {
+            perf.ui.add(began.elapsed());
+        }
+        Some(out)
+    }
+
+    /// Start what the UI asked for.
+    fn ui_requests(&mut self, picked: Option<EmuFile>) {
+        if let Some(file) = picked {
+            self.picked = true;
+            self.load(file);
+        }
+        if std::mem::take(&mut self.ui.shuffle_requested) {
+            // Shuffling a big list stalls this thread.
+            self.unload();
+            self.ui.info("");
+            if let Some(file) = self.ui.shuffle() {
+                self.picked = true;
+                self.load(file);
+            }
+        }
+        if let Some(url) = self.ui.fetch_request.take() {
+            self.loader.fetch(url);
+        }
+        if std::mem::take(&mut self.ui.db_update_requested)
+            && let Some(dir) = &self.db_dir
+        {
+            self.ui.db_updating = true;
+            self.loader.sync_db(dir.clone(), self.db_paths.clone(), true);
+        }
+    }
+
+    /// Whether a key was for the app itself.
+    fn ui_key(
+        &mut self,
+        physical_key: PhysicalKey,
+        logical_key: &Key,
+        down: bool,
+        repeat: bool,
+    ) -> bool {
+        if let PhysicalKey::Code(code) = physical_key {
+            let bit = meta_bit(code);
+            self.meta = if down {
+                self.meta | bit
+            } else {
+                self.meta & !bit
+            };
+        }
+        if let Some(m) = media::from_key(logical_key) {
+            if down && !repeat {
+                self.media(m);
+            }
+            return true;
+        }
+        // Android's Back has a logical key only.
+        if *logical_key == Key::Named(NamedKey::BrowserBack)
+            || physical_key == PhysicalKey::Code(KeyCode::Escape)
+        {
+            if down && !repeat {
+                if self.ui.has_menu() {
+                    self.ui.close_menu();
+                    self.redraw();
+                } else if self.ui.has_settings() {
+                    self.ui.close_settings();
+                    self.redraw();
+                } else if !self.ui.is_open() {
+                    self.cancel_touch();
+                    self.ui.open();
+                } else if self.has_page() {
+                    self.cancel_touch();
+                    self.ui.close();
+                }
+            }
+            return true;
+        }
+        if self.ui.is_open()
+            && !self.ui.has_menu()
+            && let PhysicalKey::Code(code @ (KeyCode::ArrowLeft | KeyCode::ArrowRight)) =
+                physical_key
+        {
+            if down && code == KeyCode::ArrowLeft {
+                self.ui.back();
+            } else if down {
+                self.ui.forward();
+            }
+            return true;
+        }
+        false
+    }
+
+    /// `t` as egui is to see it, if it is the picker's.
+    fn ui_touch(&mut self, t: &Touch) -> Option<Touch> {
+        if t.phase == TouchPhase::Started {
+            self.ui_touches.retain(|id| *id != t.id);
+            if !self.ui.takes_input() {
+                return None;
+            }
+            self.ui_touches.push(t.id);
+        } else if !self.ui_touches.contains(&t.id) {
+            return None;
+        }
+        let was = self.gesture;
+        self.nav_touch(t);
+        let mut t = *t;
+        if let Gesture::Pan { id, y, .. } = match self.gesture {
+            Gesture::Pan { .. } => self.gesture,
+            _ => was,
+        } && id == t.id
+        {
+            t.location.y = y;
+        }
+        if matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.ui_touches.retain(|id| *id != t.id);
+        }
+        Some(t)
+    }
+
     /// Whether `event` was for the picker rather than the emulator.
     fn ui_event(&mut self, event: &WindowEvent) -> bool {
         if let WindowEvent::KeyboardInput {
@@ -592,80 +747,16 @@ impl App {
         } = event
         {
             let down = *state == ElementState::Pressed;
-            if let PhysicalKey::Code(code) = physical_key {
-                let bit = meta_bit(*code);
-                self.meta = if down {
-                    self.meta | bit
-                } else {
-                    self.meta & !bit
-                };
-            }
-            if let Some(m) = media::from_key(logical_key) {
-                if down && !repeat {
-                    self.media(m);
-                }
-                return true;
-            }
-            // Android's Back has a logical key only.
-            if *logical_key == Key::Named(NamedKey::BrowserBack)
-                || *physical_key == PhysicalKey::Code(KeyCode::Escape)
-            {
-                if down && !repeat {
-                    if self.ui.has_menu() {
-                        self.ui.close_menu();
-                        self.redraw();
-                    } else if self.ui.has_settings() {
-                        self.ui.close_settings();
-                        self.redraw();
-                    } else if !self.ui.is_open() {
-                        self.cancel_touch();
-                        self.ui.open();
-                    } else if self.has_page() {
-                        self.cancel_touch();
-                        self.ui.close();
-                    }
-                }
-                return true;
-            }
-            if self.ui.is_open()
-                && !self.ui.has_menu()
-                && let PhysicalKey::Code(code @ (KeyCode::ArrowLeft | KeyCode::ArrowRight)) =
-                    physical_key
-            {
-                if down && *code == KeyCode::ArrowLeft {
-                    self.ui.back();
-                } else if down {
-                    self.ui.forward();
-                }
+            if self.ui_key(*physical_key, logical_key, down, *repeat) {
                 return true;
             }
         }
         if let WindowEvent::Touch(t) = event {
-            if t.phase == TouchPhase::Started {
-                self.ui_touches.retain(|id| *id != t.id);
-                if !self.ui.takes_input() {
-                    return false;
-                }
-                self.ui_touches.push(t.id);
-            } else if !self.ui_touches.contains(&t.id) {
+            let Some(t) = self.ui_touch(t) else {
                 return false;
-            }
-            let was = self.gesture;
-            self.nav_touch(t);
-            let mut t = *t;
-            if let Gesture::Pan { id, y, .. } = match self.gesture {
-                Gesture::Pan { .. } => self.gesture,
-                _ => was,
-            } && id == t.id
-            {
-                t.location.y = y;
-            }
-            if matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-                self.ui_touches.retain(|id| *id != t.id);
-            }
-            if let Some(gfx) = self.gfx.as_mut() {
-                let event = WindowEvent::Touch(t);
-                let _ = gfx.egui_state.on_window_event(&gfx.window, &event);
+            };
+            if let Some(window) = self.window.as_mut() {
+                window.egui_event(&WindowEvent::Touch(t));
             }
             return true;
         }
@@ -705,187 +796,10 @@ impl App {
             key.logical_key = Key::Character(c.to_string().into());
             key.text = key.text.take().map(|_| c.to_string().into());
         }
-        if let Some(gfx) = self.gfx.as_mut() {
-            let _ = gfx.egui_state.on_window_event(&gfx.window, &event);
+        if let Some(window) = self.window.as_mut() {
+            window.egui_event(&event);
         }
         input
-    }
-}
-
-fn quit(event_loop: &ActiveEventLoop) {
-    #[cfg(target_os = "android")]
-    crate::web::quit();
-    // winit ignores an exit on iOS.
-    if cfg!(target_os = "ios") {
-        std::process::exit(0);
-    }
-    event_loop.exit();
-}
-
-impl ApplicationHandler for App {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if let Some(gfx) = self.gfx.as_mut() {
-            match gfx.resume() {
-                Ok(()) if self.audio.failed() => {
-                    self.audio.deactivate();
-                    self.audio.activate();
-                }
-                Ok(()) => {}
-                Err(e) => {
-                    tracing::error!("Could not recreate the surface: {e:#}");
-                    event_loop.exit();
-                }
-            }
-            return;
-        }
-        let mut attrs = Window::default_attributes().with_title("demarc");
-        // On iOS this would size the view, which should cover the screen.
-        if !cfg!(target_os = "ios") {
-            attrs = attrs.with_inner_size(PhysicalSize::new(WINDOW_SIZE.0, WINDOW_SIZE.1));
-        }
-        match event_loop
-            .create_window(attrs)
-            .map_err(anyhow::Error::from)
-            .and_then(|window| Gfx::new(Arc::new(window), &self.ui.ctx))
-        {
-            Ok(gfx) => {
-                self.gfx = Some(gfx);
-                self.audio.activate();
-                #[cfg(target_os = "ios")]
-                startup::keep_screen_on();
-            }
-            Err(e) => {
-                eprintln!("Could not open a window: {e:#}");
-                event_loop.exit();
-            }
-        }
-    }
-
-    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
-        self.cancel_touch();
-        if let Some(gfx) = self.gfx.as_mut() {
-            gfx.surface = None;
-        }
-    }
-
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        if let WindowEvent::Touch(t) = &event
-            && *self
-                .touchpads
-                .entry(t.device_id)
-                .or_insert_with(|| is_touchpad(t.device_id))
-        {
-            return;
-        }
-        if self.mouse_event(&event) || self.ui_event(&event) {
-            if std::mem::take(&mut self.quit) {
-                quit(event_loop);
-            }
-            if let Some(gfx) = self.gfx.as_ref() {
-                gfx.window.request_redraw();
-            }
-            return;
-        }
-        match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(size) => {
-                if let Some(gfx) = self.gfx.as_mut() {
-                    gfx.resize(size);
-                }
-            }
-            WindowEvent::KeyboardInput {
-                event:
-                    KeyEvent {
-                        physical_key: PhysicalKey::Code(code),
-                        logical_key,
-                        state,
-                        repeat: false,
-                        ..
-                    },
-                ..
-            } => self.key(
-                code,
-                typed_char(&logical_key),
-                state == ElementState::Pressed,
-            ),
-            // The iOS soft keyboard only says which character it typed.
-            WindowEvent::KeyboardInput {
-                event:
-                    KeyEvent {
-                        physical_key: PhysicalKey::Unidentified(_),
-                        logical_key,
-                        state,
-                        repeat: false,
-                        ..
-                    },
-                ..
-            } if let Some(c) = typed_char(&logical_key) => {
-                let code = match c {
-                    '\n' => KeyCode::Enter,
-                    ' ' => KeyCode::Space,
-                    _ => KeyCode::F35,
-                };
-                self.key(code, Some(c), state == ElementState::Pressed);
-            }
-            WindowEvent::Touch(touch) => self.touch(touch),
-            WindowEvent::Focused(false) => {
-                self.meta = 0;
-                self.cancel_touch();
-            }
-            WindowEvent::RedrawRequested => {
-                if let Some(gfx) = self.gfx.as_mut() {
-                    self.ui.key_held = self.mouse.map(|(_, b)| b).or(self.gesture.held());
-                    let began = Instant::now();
-                    let (frame, picked) = gfx.run_ui(&mut self.ui);
-                    let drawn = Instant::now();
-                    if frame.repaint {
-                        gfx.window.request_redraw();
-                    }
-                    let stars = frame.stars > 0.0;
-                    // Paced by the display; `step` starts it again if not shown.
-                    if gfx.render(frame) && stars {
-                        gfx.window.request_redraw();
-                    }
-                    if let Some(perf) = self.perf.as_mut() {
-                        perf.ui.add(drawn - began);
-                        perf.render.add(drawn.elapsed());
-                    }
-                    if let Some(file) = picked {
-                        self.picked = true;
-                        self.load(file);
-                    }
-                    if std::mem::take(&mut self.ui.shuffle_requested) {
-                        // Shuffling a big list stalls this thread.
-                        self.unload();
-                        self.ui.info("");
-                        if let Some(file) = self.ui.shuffle() {
-                            self.picked = true;
-                            self.load(file);
-                        }
-                    }
-                    if let Some(url) = self.ui.fetch_request.take() {
-                        self.loader.fetch(url);
-                    }
-                    if std::mem::take(&mut self.ui.db_update_requested)
-                        && let Some(dir) = &self.db_dir
-                    {
-                        self.ui.db_updating = true;
-                        self.loader.sync_db(dir.clone(), self.db_paths.clone(), true);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let now = Instant::now();
-        if now >= self.next_frame {
-            // Skip missed frames rather than trying to catch up on them.
-            self.next_frame = (self.next_frame + self.frame_time).max(now);
-            self.step();
-        }
-        event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_frame));
     }
 }
 

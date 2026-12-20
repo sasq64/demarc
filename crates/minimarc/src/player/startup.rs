@@ -94,9 +94,6 @@ pub(super) fn install_amiga(
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
-    use winit::event_loop::EventLoop;
-    use winit::platform::android::EventLoopBuilderExtAndroid;
-
     retro_core::android::init_logging();
     crate::web::set_app(app.clone());
     crate::settings::load();
@@ -159,9 +156,17 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
             crate::ui::set_local_dir(dir);
         }
 
-        let event_loop = EventLoop::builder().with_android_app(app).build()?;
         let dbs = crate::dbsync::DBS.map(|(_, name)| data.join(name)).to_vec();
-        event_loop.run_app(&mut App::with_db_dir(dbs, Some(data.clone())))?;
+        let mut minimarc = App::with_db_dir(dbs, Some(data.clone()));
+        #[cfg(feature = "quest")]
+        xr::run(&app, &mut minimarc)?;
+        #[cfg(not(feature = "quest"))]
+        {
+            use winit::event_loop::EventLoop;
+            use winit::platform::android::EventLoopBuilderExtAndroid;
+            let event_loop = EventLoop::builder().with_android_app(app).build()?;
+            event_loop.run_app(&mut minimarc)?;
+        }
         Ok(())
     };
     // The panic hook has logged a panic already.

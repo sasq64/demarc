@@ -50,7 +50,7 @@ means a key-reset request to Google.
 
 ```sh
 VERSION_CODE=2 scripts/run-android.sh --bundle
-# -> android/app/build/outputs/bundle/release/app-release.aab
+# -> android/app/build/outputs/bundle/phoneRelease/app-phone-release.aab
 ```
 
 `versionCode` must go up with every upload (1–8 are used). Bump `versionName`
