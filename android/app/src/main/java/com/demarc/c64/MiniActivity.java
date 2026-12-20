@@ -249,13 +249,13 @@ public class MiniActivity extends NativeActivity {
     @Override
     protected void onPause() {
         super.onPause();
-        startForegroundService(new Intent(this, PlaybackService.class));
+        PlaybackService.start(this);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        stopService(new Intent(this, PlaybackService.class));
+        PlaybackService.stop(this);
     }
 
     @Override

@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
@@ -13,6 +14,23 @@ import android.os.IBinder;
 /** Keeps the process running, and the demo's sound playing, while the app is in the background. */
 public class PlaybackService extends Service {
     private static final String CHANNEL = "playback";
+
+    private static boolean wanted;
+    private static boolean starting;
+
+    static void start(Context context) {
+        wanted = true;
+        starting = true;
+        context.startForegroundService(new Intent(context, PlaybackService.class));
+    }
+
+    /** Android kills an app that stops a service before its startForeground(). */
+    static void stop(Context context) {
+        wanted = false;
+        if (!starting) {
+            context.stopService(new Intent(context, PlaybackService.class));
+        }
+    }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -32,6 +50,10 @@ public class PlaybackService extends Service {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         } else {
             startForeground(1, n);
+        }
+        starting = false;
+        if (!wanted) {
+            stopSelf();
         }
         return START_NOT_STICKY;
     }
