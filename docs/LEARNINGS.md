@@ -2211,3 +2211,13 @@
 - Grep for a helper before adding one: `entry_lock` was already in `cache.rs`, and
   the UI thread calls `is_cached`, which takes it, so it must not be held
   during a download.
+
+- A Quest test script that changes settings, `setprop` or `prox_close` and restores them at
+  its end leaves them changed when the headset drops off adb midway, and `prox_close` then
+  keeps it awake until the battery is out. Use `timeout` on each `adb` call, and take the shortest run.
+
+- `cargo fmt -p minimarc` also rewrites files that were never formatted (`load.rs`, `player.rs`, some tests), and
+  gives up on `ui.rs`. Run `rustfmt` on the files you changed, or revert the others after.
+
+- `openxr` 0.23's `Passthrough::start` calls `xrPassthroughPauseFB`, so a paused passthrough stayed off without an
+  error. Pause and resume the layer instead. Written without a headset, it was only found by the user.

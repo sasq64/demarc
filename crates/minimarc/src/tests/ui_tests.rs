@@ -434,3 +434,68 @@ fn deleting_a_local_entry_removes_its_file() {
     ui.delete(LOCAL, &EmuFile::new("a.prg", path.clone()));
     assert!(!path.exists());
 }
+
+#[test]
+fn the_settings_scroll_by_a_drag_that_changes_none() {
+    let mut ui = Ui::new();
+    let files: &'static [EmuFile] = Box::leak(Box::new([EmuFile::default()]));
+    ui.set_db(vec![("CSDb".into(), files)]).unwrap();
+    ui.db_updated = Some(None);
+    ui.settings.go(SETTINGS, Instant::now());
+    std::thread::sleep(Duration::from_millis(250));
+    let before = crate::settings::get();
+    let y_of = |ui: &mut Ui, events| {
+        let ctx = ui.ctx.clone();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(538.0, 400.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |egui_ui| {
+            ui.draw(egui_ui.ctx());
+        });
+        out.textures_delta.clear();
+        out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "CRT Filter" => Some(t.pos.y),
+            _ => None,
+        })
+    };
+    let touch = |phase, y| {
+        let pos = egui::pos2(200.0, y);
+        let mut events = vec![
+            egui::Event::Touch {
+                device_id: egui::TouchDeviceId(0),
+                id: egui::TouchId(0),
+                phase,
+                pos,
+                force: None,
+            },
+            egui::Event::PointerMoved(pos),
+        ];
+        if phase != egui::TouchPhase::Move {
+            events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: phase == egui::TouchPhase::Start,
+                modifiers: Default::default(),
+            });
+        }
+        events
+    };
+    // egui scrolls by a drag once it has seen a touch, as the cog's was.
+    let cog = |phase| touch(phase, 399.0);
+    y_of(&mut ui, cog(egui::TouchPhase::Start));
+    y_of(&mut ui, cog(egui::TouchPhase::End));
+    y_of(&mut ui, vec![]);
+    let from = y_of(&mut ui, vec![]).expect("no settings");
+    y_of(&mut ui, touch(egui::TouchPhase::Start, 300.0));
+    y_of(&mut ui, touch(egui::TouchPhase::Move, 250.0));
+    y_of(&mut ui, touch(egui::TouchPhase::Move, 200.0));
+    y_of(&mut ui, touch(egui::TouchPhase::End, 200.0));
+    let to = y_of(&mut ui, vec![]).expect("scrolled out of view");
+    assert!(to < from - 50.0, "{from} to {to}");
+    assert_eq!(crate::settings::get(), before);
+}

@@ -20,13 +20,44 @@ struct Eye {
     bind_group: wgpu::BindGroup,
 }
 
-pub(super) struct Renderer {
+/// The scene, and what of it is on the GPU.
+struct Model {
     scene: Scene,
-    light: Vec<Vec3>,
-    light_buffer: wgpu::Buffer,
+    light: wgpu::Buffer,
     positions: wgpu::Buffer,
     colors: wgpu::Buffer,
     indices: wgpu::Buffer,
+}
+
+impl Model {
+    fn new(device: &wgpu::Device, mixed: bool) -> Self {
+        let started = Instant::now();
+        let scene = Scene::new(mixed);
+        info!(
+            "baked {} vertices in {:?}",
+            scene.positions.len(),
+            started.elapsed()
+        );
+        let vertex = wgpu::BufferUsages::VERTEX;
+        let indices: Vec<u8> = scene.indices.iter().flat_map(|i| i.to_ne_bytes()).collect();
+        Self {
+            light: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("light"),
+                size: scene.positions.len() as u64 * 12,
+                usage: vertex | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            positions: buffer(device, &vectors(&scene.positions), vertex),
+            colors: buffer(device, &vectors(&scene.colors), vertex),
+            indices: buffer(device, &indices, wgpu::BufferUsages::INDEX),
+            scene,
+        }
+    }
+}
+
+pub(super) struct Renderer {
+    model: Model,
+    light: Vec<Vec3>,
     /// The hole for the picture, and the panel in front of it.
     glass: wgpu::Buffer,
     pipeline: wgpu::RenderPipeline,
@@ -37,7 +68,14 @@ pub(super) struct Renderer {
     eyes: [Eye; 2],
     color: wgpu::TextureView,
     depth: wgpu::TextureView,
-    background: wgpu::Color,
+}
+
+fn buffer(device: &wgpu::Device, contents: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("scene"),
+        contents,
+        usage,
+    })
 }
 
 fn floats(values: impl IntoIterator<Item = f32>) -> Vec<u8> {
@@ -86,23 +124,6 @@ fn dirt_texture(xr: &Device) -> Result<wgpu::TextureView> {
 impl Renderer {
     pub(super) fn new(xr: &Device, mixed: bool) -> Result<Self> {
         let device = &xr.device;
-        let started = Instant::now();
-        let scene = Scene::new(mixed);
-        info!(
-            "baked {} vertices in {:?}",
-            scene.positions.len(),
-            started.elapsed()
-        );
-
-        let buffer = |contents: &[u8], usage| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("scene"),
-                contents,
-                usage,
-            })
-        };
-        let vertex = wgpu::BufferUsages::VERTEX;
-        let indices: Vec<u8> = scene.indices.iter().flat_map(|i| i.to_ne_bytes()).collect();
         let quad = |z: f32, margin: f32| {
             let half = scene::SCREEN_SIZE * 0.5 + margin;
             [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].map(|(x, y)| {
@@ -271,17 +292,13 @@ impl Renderer {
         };
 
         Ok(Self {
+            model: Model::new(device, mixed),
             light: Vec::new(),
-            light_buffer: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("light"),
-                size: scene.positions.len() as u64 * 12,
-                usage: vertex | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
-            positions: buffer(&vectors(&scene.positions), vertex),
-            colors: buffer(&vectors(&scene.colors), vertex),
-            indices: buffer(&indices, wgpu::BufferUsages::INDEX),
-            glass: buffer(&floats(glass.into_iter().flatten().flatten()), vertex),
+            glass: buffer(
+                device,
+                &floats(glass.into_iter().flatten().flatten()),
+                wgpu::BufferUsages::VERTEX,
+            ),
             pipeline: pipeline(
                 "vertex",
                 "fragment",
@@ -311,33 +328,44 @@ impl Renderer {
             eyes: [eye()?, eye()?],
             color: attachment(FORMAT),
             depth: attachment(DEPTH),
-            background: if mixed {
-                wgpu::Color::TRANSPARENT
-            } else {
-                wgpu::Color::BLACK
-            },
-            scene,
         })
+    }
+
+    /// Draw the monitor alone, or the whole room. It is unlit until
+    /// `set_light`.
+    pub(super) fn set_mixed(&mut self, device: &wgpu::Device, mixed: bool) {
+        self.model = Model::new(device, mixed);
+        self.mixed = mixed;
     }
 
     /// Light the room by what the screen shows.
     pub(super) fn set_light(&mut self, queue: &wgpu::Queue, patches: &scene::Patches) {
-        self.scene.light(patches, &mut self.light);
+        self.model.scene.light(patches, &mut self.light);
         self.dirt_light = scene::dirt_light(patches, self.mixed);
-        queue.write_buffer(&self.light_buffer, 0, &vectors(&self.light));
+        queue.write_buffer(&self.model.light, 0, &vectors(&self.light));
     }
 
     /// Draw what `views` see of the scene at `place`, with or without a
-    /// picture on the screen.
+    /// picture on the screen, or with the screen `off`.
     pub(super) fn draw(
         &mut self,
         xr: &Device,
         views: &[xr::View],
         place: &Pose,
         picture: bool,
+        off: bool,
     ) -> Result<()> {
-        let place = Mat4::from_rotation_translation(place.rotation, place.position);
+        let place = Mat4::from_scale_rotation_translation(
+            Vec3::splat(place.scale),
+            place.rotation,
+            place.position,
+        );
         let inverse = place.inverse();
+        let background = if self.mixed {
+            wgpu::Color::TRANSPARENT
+        } else {
+            wgpu::Color::BLACK
+        };
         for (eye, view) in self.eyes.iter_mut().zip(views) {
             let (p, q, fov) = (view.pose.position, view.pose.orientation, view.fov);
             let matrix = scene::view_projection(
@@ -353,7 +381,7 @@ impl Renderer {
                 NEAR,
             ) * place;
             let size = scene::SCREEN_SIZE;
-            let screen = [size.x, size.y, picture as u32 as f32, 0.0];
+            let screen = [size.x, size.y, picture as u32 as f32, off as u32 as f32];
             let at = inverse.transform_point3(Vec3::new(p.x, p.y, p.z));
             let eye_at = at.extend(self.mixed as u32 as f32).to_array();
             let dirt_light = self.dirt_light.extend(0.0).to_array();
@@ -377,7 +405,7 @@ impl Renderer {
                             depth_slice: None,
                             resolve_target: Some(target),
                             ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(self.background),
+                                load: wgpu::LoadOp::Clear(background),
                                 store: wgpu::StoreOp::Discard,
                             },
                         })],
@@ -395,11 +423,12 @@ impl Renderer {
                     });
                     pass.set_bind_group(0, &eye.bind_group, &[]);
                     pass.set_pipeline(&self.pipeline);
-                    pass.set_vertex_buffer(0, self.positions.slice(..));
-                    pass.set_vertex_buffer(1, self.colors.slice(..));
-                    pass.set_vertex_buffer(2, self.light_buffer.slice(..));
-                    pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..self.scene.indices.len() as u32, 0, 0..1);
+                    let model = &self.model;
+                    pass.set_vertex_buffer(0, model.positions.slice(..));
+                    pass.set_vertex_buffer(1, model.colors.slice(..));
+                    pass.set_vertex_buffer(2, model.light.slice(..));
+                    pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..model.scene.indices.len() as u32, 0, 0..1);
                     pass.set_pipeline(&self.glass_pipeline);
                     pass.set_vertex_buffer(0, self.glass.slice(..));
                     pass.draw(0..4, 0..1);

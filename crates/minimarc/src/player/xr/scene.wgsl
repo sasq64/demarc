@@ -1,6 +1,7 @@
 struct Uniforms {
     view_projection: mat4x4<f32>,
-    // The screen's width and height, and 1 when it shows a picture.
+    // The screen's width and height, 1 when it shows a picture, and 1 when it is
+    // off. With neither it is black.
     screen: vec4<f32>,
     // Where the eye is, and 1 in the real room.
     eye: vec4<f32>,
@@ -60,7 +61,7 @@ fn glass_fragment(in: Glass) -> @location(0) vec4<f32> {
     let d = abs(in.at) - u.screen.xy * 0.5 + corner;
     let edge = length(max(d, vec2<f32>(0.0))) - corner;
     let inside = 1.0 - smoothstep(-0.001, 0.0, edge);
-    return vec4<f32>(GLASS * inside * (1.0 - u.screen.z), 1.0 - inside * u.screen.z);
+    return vec4<f32>(GLASS * inside * u.screen.w, 1.0 - inside * u.screen.z);
 }
 
 struct Panel {

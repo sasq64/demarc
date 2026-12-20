@@ -152,7 +152,7 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
 - Reset is VICE's `vice_reset = hard` (set in `c64::prepare`), so it does not
   autostart the release.
 - The screen is kept on for as long as the app is up (`android_main`).
-- In the background (or with the screen off) the core keeps running without
+- In the background (or with the screen off; not in the VR app, which stops) the core keeps running without
   a surface, so the sound goes on; `MiniActivity` starts `PlaybackService`, a
   media foreground service, in `onPause` and stops it in `onResume`, or the
   process would be frozen.

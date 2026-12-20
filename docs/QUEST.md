@@ -141,7 +141,7 @@ shine of the room that grows at a slant.
 ### Mixed reality (built 2026-12-20)
 
 With `XR_FB_passthrough` only the monitor is drawn, in the real room; without it, or with
-`adb shell setprop debug.minimarc.room 1` before launch, the dark room is.
+the Mixed Reality setting off, the dark room is.
 
 - The grip picks the monitor up by the ray, or by hand when close. It stays upright and
   turns with the hand. While held, the stick turns it and moves it nearer or further.
@@ -154,11 +154,14 @@ With `XR_FB_passthrough` only the monitor is drawn, in the real room; without it
 - Seen in screenshots: passthrough, the monitor and picker, a C64 demo at 72/72 fps with
   the GPU at 34%, the controller's ray. **To check in the headset:** the grab, the stick,
   resetting the view.
-- Not there yet: the place is forgotten at exit (needs spatial anchors), real things
-  in front do not hide the monitor, and it does not snap to tables.
+- Not there yet: real things in front do not hide the monitor, and it does not snap to tables.
 
 ### Hand tracking (built 2026-12-20, not yet tried with hands)
 
+- A setting, off: the system switches to the hands by itself when the controllers lie still, and
+  a relaxed hand can count as a fist, which picked the monitor up at random. `Hand::bare` is
+  such a hand, ignored when the setting is off. The log says `hand 0 tracked: true` (0 is right).
+- A hand that comes into view closed has to open before it can grab (`Hand::open`).
 - With `XR_EXT_hand_interaction` the hands drive the controllers' actions: a pinch is the
   trigger, a fist the grip. There is nothing for the stick or for B and Y: Back is
   in the key bar and the picker.
@@ -182,7 +185,12 @@ With `XR_FB_passthrough` only the monitor is drawn, in the real room; without it
   of the core that were skipped or repeated: none.
   `Device::hurry` sets the thread's priority and the performance levels.
 - **Black frame insertion** (a setting, off): with two display frames or more to each of the
-  core's, only the first has the picture. It halves the brightness.
+  core's, only the first has the picture. It halves the brightness. The others have a black screen, but the
+  glass's dirt and shine are in all of them, so the contrast goes down too.
+- **Brighter picture** (a setting, off) is twice the light from the CRT shader, `GAIN` in `xr/crt.wgsl`.
+  Bright lines have no room for that, so there the scanlines and phosphors fade instead of clipping.
+  Without the CRT filter it does nothing: white is already as bright as it gets.
+  The display's own brightness is not for an app to set: Horizon OS ignores a window's `screenBrightness`.
 - **The picture** (`xr/crt.rs`, `xr/crt.wgsl`) is a 3072x2304 swapchain with 5 mip levels, each drawn by
   a shader of its own, not shrunk from the one before: RGB slots on the finest, weak RGB stripes on
   the next, then only scanlines, then an even brightness. The compositor blends between them, so
@@ -207,15 +215,39 @@ With `XR_FB_passthrough` only the monitor is drawn, in the real room; without it
 **To check in the headset:** that a scroller is smooth and the raster does not shimmer, how
 the phosphors look when leaning in, that the mip levels blend (no visible step), lip sync.
 
-### M4: usable as an app
+### M4: usable as an app (built 2026-12-20, partly checked on the headset)
 
-- Passthrough or the dark room, as a setting.
-- Resize the monitor; remember where it was.
-- Text entry for the search box: the system keyboard, else Bluetooth only.
-- `WebActivity`, the file picker and Import start 2D activities: check they
-  open over an immersive app and that the session comes back.
-- Background: an immersive app loses its session when hidden; decide whether the
-  sound goes on as on the phone.
+- **Mixed Reality** (a setting, on) chooses between the real room and the dark one, while running:
+  `Room::update_mixed` bakes the other scene, and pauses the passthrough layer for the dark room.
+- **Resizing:** with the monitor held, the other grip or fist takes hold too, and the distance between the
+  hands scales it, 0.4 to 4 times (`Grab::stretch`). The UI panel scales along. `Pose::scale` has it.
+- **The place is remembered**, size included, in `<data>/monitor.json`, saved when it is let go
+  or brought back with the stick. It is in STAGE coordinates, so a boundary drawn anew moves it. More than
+  5 m from the head it is ignored, and clicking the stick always brings it back. Spatial anchors
+  (`XR_FB_spatial_entity`) are the way if STAGE turns out not to last.
+- **Text entry:** a tap on the search box opens the system keyboard (`oculus.software.overlay_keyboard` in
+  the manifest). `KeyboardView` is the text field it needs, and passes what is typed to `Input::typed`
+  over JNI. Sent as key events of the window, as the phone's keyboard does it, nothing arrived, probably because the keyboard
+  has the focus, and Android drops keys for a window without it.
+  Meta documents this for Unity only. If it does not work, draw a keyboard in egui.
+- **`WebActivity`** starts in a task of its own with the `2D` category, which is how Meta has a
+  panel over an immersive app. The file picker and Import still start as on the phone.
+- **Hidden, the demo stands still** and is silent: without a session the core is not stepped, the audio
+  stream is closed and there is no `PlaybackService` (`R.bool.immersive`). The phone and the 2D panel play on.
+- The settings page scrolls: it had more rows than fit.
+
+Seen over adb, with injected touches: both rooms and switching between them both ways, the settings page
+scrolling, and the keyboard opening with `KeyboardView` as its target (the session goes to `VISIBLE`).
+
+**To check in the headset:**
+
+- the keyboard: that it types and deletes (opening and closing work);
+- that the web page opens as a panel, its Run and Open buttons work, and the app has the focus after it;
+- that the file picker and Import open at all, and that the result comes back. If not, start them from a
+  small activity in a task of its own, as for `WebActivity`;
+- that taking the headset off and the Meta button's Home stop the sound, and that it comes back in sync;
+- that the place survives a restart of the app and of the headset;
+- resizing, with controllers and with hands, and switching Mixed Reality while a demo runs.
 
 ### M5: optional
 
@@ -227,7 +259,7 @@ the phosphors look when leaning in, that the mip levels blend (no visible step),
 
 ### Order
 
-M4, once M2 and M3 are confirmed in the headset. Each one ends with a check in
+M2 to M4 are to be confirmed in the headset before M5. Each one ends with a check in
 the headset; adb cannot judge judder, shimmer or comfort.
 
 ## Sources
@@ -236,4 +268,6 @@ the headset; adb cannot judge judder, shimmer or comfort.
 - [Native manifest](https://developers.meta.com/horizon/documentation/native/android/mobile-native-manifest/)
 - [OS and SDK versions](https://developers.meta.com/vr/documentation/android-apps/min-os-versions/)
 - [Passthrough](https://developers.meta.com/horizon/documentation/native/android/mobile-passthrough)
+- [Hybrid apps](https://developers.meta.com/horizon/documentation/spatial-sdk/hybrid-apps-overview)
+- [Keyboard overlay](https://developers.meta.com/horizon/documentation/native/android/mobile-keyboard-overlay/) (archived)
 - [Panel sizing](https://developers.meta.com/horizon/documentation/android-apps/panel-sizing)

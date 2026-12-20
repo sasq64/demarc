@@ -17,6 +17,7 @@ import android.view.Display;
 import android.view.KeyEvent;
 import android.view.RoundedCorner;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
@@ -33,6 +34,7 @@ public class MiniActivity extends NativeActivity {
     private static final int PICK_FILES = 1;
 
     private MediaSession session;
+    private KeyboardView keyboard;
     private String pickDir;
     private long maxPickedSize;
 
@@ -224,9 +226,30 @@ public class MiniActivity extends NativeActivity {
 
     /** Called from native code: show a release's page, styled by the asset `css`. */
     public void openWeb(String url, String css) {
-        startActivity(new Intent(this, WebActivity.class)
+        Intent intent = new Intent(this, WebActivity.class)
                 .putExtra(WebActivity.URL, url)
-                .putExtra(WebActivity.CSS, css));
+                .putExtra(WebActivity.CSS, css);
+        if (immersive()) {
+            // A task of its own is a panel over the VR app.
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        }
+        startActivity(intent);
+    }
+
+    /** Whether this is the VR app. */
+    private boolean immersive() {
+        return getResources().getBoolean(R.bool.immersive);
+    }
+
+    /** Called from native code, by the VR app. */
+    public void showKeyboard(boolean show) {
+        runOnUiThread(() -> {
+            if (keyboard == null) {
+                keyboard = new KeyboardView(this);
+                addContentView(keyboard, new ViewGroup.LayoutParams(1, 1));
+            }
+            keyboard.show(show);
+        });
     }
 
     /** Called from native code: a stored setting of the settings page. */
@@ -245,17 +268,26 @@ public class MiniActivity extends NativeActivity {
         android.os.Process.killProcess(android.os.Process.myPid());
     }
 
-    // Started while hidden so the process is not frozen and the demo keeps playing.
+    // Started while hidden so the process is not frozen and the demo keeps playing, which it
+    // does not in VR.
     @Override
     protected void onPause() {
         super.onPause();
-        PlaybackService.start(this);
+        if (immersive()) {
+            session.setActive(false);
+        } else {
+            PlaybackService.start(this);
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        PlaybackService.stop(this);
+        if (immersive()) {
+            session.setActive(true);
+        } else {
+            PlaybackService.stop(this);
+        }
     }
 
     @Override

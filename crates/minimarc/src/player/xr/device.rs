@@ -211,6 +211,22 @@ pub(super) fn open(app: &AndroidApp) -> Result<Device> {
 }
 
 impl Device {
+    /// Start or pause the view of the real room, which starts out running.
+    pub(super) fn run_passthrough(&self, run: bool) {
+        let Some(passthrough) = &self.passthrough else {
+            return;
+        };
+        // Not the feature: `xr::Passthrough::start` calls pause, in openxr 0.23.
+        let result = if run {
+            passthrough.layer.resume()
+        } else {
+            passthrough.layer.pause()
+        };
+        if let Err(e) = result {
+            tracing::warn!("passthrough: {e}");
+        }
+    }
+
     /// Have the calling thread run like one that draws, and the GPU fast
     /// enough. For a session that has begun.
     pub(super) fn hurry(&self) {

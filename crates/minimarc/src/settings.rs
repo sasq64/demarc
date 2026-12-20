@@ -12,6 +12,12 @@ pub struct Settings {
     pub disk_sound: bool,
     /// In VR: every other frame of the display is black.
     pub black_frames: bool,
+    /// In VR: the CRT shader gives twice the light.
+    pub bright: bool,
+    /// In VR: the real room around the monitor, not the drawn one.
+    pub mixed_reality: bool,
+    /// In VR: hands work when the controllers are put down.
+    pub hand_tracking: bool,
 }
 
 impl Settings {
@@ -22,6 +28,9 @@ impl Settings {
         fast_load: true,
         disk_sound: true,
         black_frames: false,
+        bright: false,
+        mixed_reality: true,
+        hand_tracking: false,
     };
 }
 
@@ -80,7 +89,7 @@ mod android {
         }
     }
 
-    fn fields(s: &mut Settings) -> [(&'static str, &mut bool); 6] {
+    fn fields(s: &mut Settings) -> [(&'static str, &mut bool); 9] {
         [
             ("hide_ai", &mut s.hide_ai),
             ("autoplay", &mut s.autoplay),
@@ -88,6 +97,9 @@ mod android {
             ("fast_load", &mut s.fast_load),
             ("disk_sound", &mut s.disk_sound),
             ("black_frames", &mut s.black_frames),
+            ("bright", &mut s.bright),
+            ("mixed_reality", &mut s.mixed_reality),
+            ("hand_tracking", &mut s.hand_tracking),
         ]
     }
 

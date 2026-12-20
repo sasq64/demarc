@@ -13,7 +13,15 @@ const LINE: f32 = 8.0;
 /// Frame lines per pixel from which a level is only a smaller picture.
 const SMALL: f32 = 0.75;
 
+/// What `Settings::bright` multiplies the light with.
+const GAIN: f64 = 2.0;
+
 pub(super) struct Crt {
+    normal: Pipelines,
+    bright: Pipelines,
+}
+
+struct Pipelines {
     slots: wgpu::RenderPipeline,
     stripes: wgpu::RenderPipeline,
     lines: wgpu::RenderPipeline,
@@ -35,7 +43,7 @@ impl Crt {
             bind_group_layouts: &[Some(&gfx.bind_layout)],
             immediate_size: 0,
         });
-        let pipeline = |entry| {
+        let pipeline = |entry, gain| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(entry),
                 layout: Some(&layout),
@@ -49,7 +57,10 @@ impl Crt {
                     module: &shader,
                     entry_point: Some(entry),
                     targets: &[Some(FORMAT.into())],
-                    compilation_options: Default::default(),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &[("GAIN", gain)],
+                        ..Default::default()
+                    },
                 }),
                 primitive: Default::default(),
                 depth_stencil: None,
@@ -58,12 +69,16 @@ impl Crt {
                 cache: None,
             })
         };
+        let pipelines = |gain| Pipelines {
+            slots: pipeline("fragment_slots", gain),
+            stripes: pipeline("fragment_stripes", gain),
+            lines: pipeline("fragment_lines", gain),
+            small: pipeline("fragment_small", gain),
+            small_plain: pipeline("fragment_small_plain", gain),
+        };
         Self {
-            slots: pipeline("fragment_slots"),
-            stripes: pipeline("fragment_stripes"),
-            lines: pipeline("fragment_lines"),
-            small: pipeline("fragment_small"),
-            small_plain: pipeline("fragment_small_plain"),
+            normal: pipelines(1.0),
+            bright: pipelines(GAIN),
         }
     }
 
@@ -92,7 +107,13 @@ impl Crt {
         rect: (f32, f32, f32, f32),
         crop: [f32; 4],
     ) -> Result<()> {
-        let crt = crate::settings::get().crt;
+        let settings = crate::settings::get();
+        let crt = settings.crt;
+        let pipelines = if settings.bright {
+            &self.bright
+        } else {
+            &self.normal
+        };
         let lines = gfx.texture.height() as f32 * crop[3] / rect.3;
         let crop: Vec<u8> = crop.iter().flat_map(|v| v.to_ne_bytes()).collect();
         gfx.queue.write_buffer(&gfx.crop, 0, &crop);
@@ -102,12 +123,12 @@ impl Crt {
                 let scale = 1.0 / (1 << level) as f32;
                 let small = lines / scale > SMALL;
                 let pipeline = match level {
-                    _ if !crt && small => &self.small_plain,
+                    _ if !crt && small => &pipelines.small_plain,
                     _ if !crt => &gfx.plain_pipeline,
-                    0 => &self.slots,
-                    1 => &self.stripes,
-                    _ if small => &self.small,
-                    _ => &self.lines,
+                    0 => &pipelines.slots,
+                    1 => &pipelines.stripes,
+                    _ if small => &pipelines.small,
+                    _ => &pipelines.lines,
                 };
                 let view = &views[level as usize];
                 let mut pass = begin_pass(&mut encoder, view, wgpu::Color::BLACK);

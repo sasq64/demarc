@@ -4,6 +4,8 @@
 
 // Leaves room for the lit phosphors to be brighter than the rest.
 const WHITE: f32 = 0.85;
+// See `Settings::bright`. Full white has no room for more than 2.
+override GAIN: f32 = 1.0;
 // Pixels from one red stripe to the next on the finest level.
 const TRIAD: u32 = 6u;
 // Less on the next one, which the compositor may shrink to half.
@@ -22,8 +24,12 @@ fn beam(uv: vec2<f32>) -> vec3<f32> {
     let wm = scan(y);
     let wb = scan(y + 1.0);
     let even = mix(vec4<f32>(1.0), SCAN_MEAN / (wt + wm + wb), smoothstep(0.55, 0.75, fw)) * 0.25;
-    let color = top * dot(wt, even) + mid * dot(wm, even) + bot * dot(wb, even);
-    return min(color, vec3<f32>(1.0)) * WHITE;
+    let w = vec3<f32>(dot(wt, even), dot(wm, even), dot(wb, even));
+    let lines = w.x + w.y + w.z;
+    let color = min((top * w.x + mid * w.y + bot * w.z) / lines, vec3<f32>(1.0)) * WHITE * GAIN;
+    // Where a line would be brighter than white, less of it and more between.
+    let flat = saturate((1.0 - 1.0 / max(color, vec3<f32>(1.0))) / (1.0 - SCAN_MEAN));
+    return min(color * mix(vec3<f32>(lines), vec3<f32>(SCAN_MEAN), flat), vec3<f32>(1.0));
 }
 
 // Light of mean `v` from a surface of which `share` is lit: what the lit part
@@ -72,7 +78,7 @@ fn box(uv: vec2<f32>) -> vec3<f32> {
 
 @fragment
 fn fragment_small(in: VertexOutput) -> @location(0) vec4<f32> {
-    return vec4<f32>(box(in.uv) * SCAN_MEAN * WHITE, 1.0);
+    return vec4<f32>(box(in.uv) * SCAN_MEAN * WHITE * GAIN, 1.0);
 }
 
 @fragment

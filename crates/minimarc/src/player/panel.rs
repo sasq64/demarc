@@ -2,29 +2,61 @@
 
 use glam::{Mat3, Quat, Vec2, Vec3};
 
-/// Where something is and how it is turned.
+/// How far from the head the monitor may have been left.
+const LEFT_REACH: f32 = 5.0;
+
+/// Where something is, how it is turned, and how many times its size.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Pose {
     pub(super) position: Vec3,
     pub(super) rotation: Quat,
+    pub(super) scale: f32,
 }
 
 impl Pose {
     pub(super) const IDENTITY: Self = Self {
         position: Vec3::ZERO,
         rotation: Quat::IDENTITY,
+        scale: 1.0,
     };
 
     pub(super) fn at(&self, point: Vec3) -> Vec3 {
-        self.position + self.rotation * point
+        self.position + self.rotation * point * self.scale
+    }
+
+    /// The point that `at` has at `point`.
+    pub(super) fn find(&self, point: Vec3) -> Vec3 {
+        self.rotation.inverse() * (point - self.position) / self.scale
     }
 
     pub(super) fn panel(&self, panel: &Panel) -> Panel {
         Panel {
             center: self.at(panel.center),
             rotation: self.rotation * panel.rotation,
-            size: panel.size,
+            size: panel.size * self.scale,
         }
+    }
+
+    /// An upright one, to keep in a file.
+    pub(super) fn to_saved(self) -> [f32; 5] {
+        let [x, y, z] = self.position.to_array();
+        let yaw = 2.0 * self.rotation.y.atan2(self.rotation.w);
+        [x, y, z, yaw, self.scale]
+    }
+
+    /// Back from `to_saved`, unless that is too far from `head`: another room,
+    /// or the boundary was drawn anew.
+    pub(super) fn from_saved(saved: [f32; 5], head: Vec3) -> Option<Self> {
+        let [x, y, z, yaw, scale] = saved;
+        let position = Vec3::new(x, y, z);
+        let (small, large) = Grab::SCALE;
+        (saved.iter().all(|v| v.is_finite()) && position.distance(head) < LEFT_REACH).then(|| {
+            Self {
+                position,
+                rotation: Quat::from_rotation_y(yaw),
+                scale: scale.clamp(small, large),
+            }
+        })
     }
 
     /// The same without pitch and roll.
@@ -55,10 +87,17 @@ pub(super) struct Grab {
     offset: Vec3,
     hand: Quat,
     rotation: Quat,
+    scale: f32,
+    /// How far apart the hands were when the second one took hold, and the
+    /// scale then.
+    stretch: Option<(f32, f32)>,
 }
 
 impl Grab {
     const REACH: (f32, f32) = (0.3, 8.0);
+    const SCALE: (f32, f32) = (0.4, 4.0);
+    /// Hands closer than this count as this far apart.
+    const APART: f32 = 0.05;
 
     pub(super) fn new(hand: &Pose, held: &Pose, pivot: Vec3) -> Self {
         Self {
@@ -66,7 +105,20 @@ impl Grab {
             offset: hand.rotation.inverse() * (held.at(pivot) - hand.position),
             hand: hand.rotation,
             rotation: held.rotation,
+            scale: held.scale,
+            stretch: None,
         }
+    }
+
+    /// Resize it by how far `apart` the hands are, with both holding it.
+    pub(super) fn stretch(&mut self, apart: Option<f32>) {
+        self.stretch = apart.map(|apart| {
+            let apart = apart.max(Self::APART);
+            let (from, scale) = self.stretch.unwrap_or((apart, self.scale));
+            let (small, large) = Self::SCALE;
+            self.scale = (scale * apart / from).clamp(small, large);
+            (from, scale)
+        });
     }
 
     /// Turn it around, and have it `factor` times as far away.
@@ -82,8 +134,9 @@ impl Grab {
     pub(super) fn follow(&self, hand: &Pose) -> Pose {
         let rotation = upright(hand.rotation * self.hand.inverse()) * self.rotation;
         Pose {
-            position: hand.at(self.offset) - rotation * self.pivot,
+            position: hand.at(self.offset) - rotation * self.pivot * self.scale,
             rotation,
+            scale: self.scale,
         }
     }
 }

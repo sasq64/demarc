@@ -15,6 +15,10 @@
         android:name="oculus.software.handtracking"
         android:required="false" />
     <uses-permission android:name="com.oculus.permission.HAND_TRACKING" />
+    <!-- Lets an immersive app open the system's keyboard. -->
+    <uses-feature
+        android:name="oculus.software.overlay_keyboard"
+        android:required="false" />
 
     <application>
         <!-- Without it 100 Hz is not offered. -->
@@ -31,6 +35,23 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="com.oculus.intent.category.VR" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- A panel over the VR app, which needs a task of its own. -->
+        <activity
+            android:name="com.demarc.c64.WebActivity"
+            android:exported="false"
+            android:taskAffinity="${applicationId}.web"
+            android:excludeFromRecents="true">
+            <layout
+                android:defaultWidth="1024dp"
+                android:defaultHeight="640dp"
+                android:minWidth="360dp"
+                android:minHeight="500dp" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="com.oculus.intent.category.2D" />
             </intent-filter>
         </activity>
     </application>

@@ -94,17 +94,6 @@ impl Input {
             KeyAction::Up => false,
             _ => return InputStatus::Unhandled,
         };
-        if let Some(m) = media::from_keycode(keycode as i32) {
-            if down && key.repeat_count() == 0 {
-                app.media(m);
-            }
-            return InputStatus::Handled;
-        }
-        const BACK: u32 = 4;
-        let code = key_code(keycode);
-        if code.is_none() && keycode != BACK {
-            return InputStatus::Unhandled;
-        }
         let text = android
             .device_key_character_map(key.device_id())
             .and_then(|map| map.get(key.key_code(), key.meta_state()))
@@ -112,8 +101,62 @@ impl Input {
             .and_then(|c| match c {
                 KeyMapChar::Unicode(c) => Some(c),
                 _ => None,
-            })
-            .filter(|c| !c.is_control());
+            });
+        let meta = key.meta_state();
+        let modifiers = egui::Modifiers {
+            alt: meta.alt_on(),
+            ctrl: meta.ctrl_on(),
+            shift: meta.shift_on(),
+            mac_cmd: false,
+            command: meta.ctrl_on(),
+        };
+        let repeat = key.repeat_count() > 0;
+        if self.press(app, keycode, text, modifiers, down, repeat) {
+            InputStatus::Handled
+        } else {
+            InputStatus::Unhandled
+        }
+    }
+
+    /// Press what was typed on the system's keyboard since the last call.
+    pub(super) fn typed(&mut self, app: &mut App) {
+        for typed in std::mem::take(&mut *TYPED.lock().unwrap()) {
+            let (keycode, text) = match typed {
+                Typed::Key(keycode) => (keycode, None),
+                Typed::Char(c) => (char_keycode(c), Some(c)),
+            };
+            let modifiers = egui::Modifiers {
+                shift: text.is_some_and(char::is_uppercase),
+                ..Default::default()
+            };
+            for down in [true, false] {
+                self.press(app, keycode, text, modifiers, down, false);
+            }
+        }
+    }
+
+    /// Whether the key was of any use.
+    fn press(
+        &mut self,
+        app: &mut App,
+        keycode: u32,
+        text: Option<char>,
+        modifiers: egui::Modifiers,
+        down: bool,
+        repeat: bool,
+    ) -> bool {
+        if let Some(m) = media::from_keycode(keycode as i32) {
+            if down && !repeat {
+                app.media(m);
+            }
+            return true;
+        }
+        const BACK: u32 = 4;
+        let code = key_code(keycode);
+        let text = text.filter(|c| !c.is_control());
+        if code.is_none() && text.is_none() && keycode != BACK {
+            return false;
+        }
         let logical = match text {
             _ if keycode == BACK => Key::Named(NamedKey::BrowserBack),
             Some(c) => Key::Character(c.to_string().into()),
@@ -123,40 +166,30 @@ impl Input {
             PhysicalKey::Unidentified(winit::keyboard::NativeKeyCode::Unidentified),
             PhysicalKey::Code,
         );
-        let repeat = key.repeat_count() > 0;
         app.redraw();
         if app.ui_key(physical, &logical, down, repeat) {
-            return InputStatus::Handled;
+            return true;
         }
-        let Some(code) = code else {
-            return InputStatus::Unhandled;
-        };
         if app.ui.takes_input() {
-            self.egui_key(key, code, text, down, repeat);
-        } else if !repeat {
+            self.egui_key(code, text, modifiers, down, repeat);
+        } else if let Some(code) = code
+            && !repeat
+        {
             app.key(code, text, down);
         }
-        InputStatus::Handled
+        true
     }
 
     fn egui_key(
         &mut self,
-        key: &AndroidKey,
-        code: KeyCode,
+        code: Option<KeyCode>,
         text: Option<char>,
+        modifiers: egui::Modifiers,
         down: bool,
         repeat: bool,
     ) {
-        let meta = key.meta_state();
-        let modifiers = egui::Modifiers {
-            alt: meta.alt_on(),
-            ctrl: meta.ctrl_on(),
-            shift: meta.shift_on(),
-            mac_cmd: false,
-            command: meta.ctrl_on(),
-        };
         self.events.push(egui::Event::ModifiersChanged(modifiers));
-        let name = format!("{code:?}");
+        let name = code.map_or(String::new(), |code| format!("{code:?}"));
         let name = name
             .strip_prefix("Key")
             .or(name.strip_prefix("Digit"))
@@ -172,10 +205,77 @@ impl Input {
         }
         if let Some(c) = text
             && down
-            && !meta.ctrl_on()
+            && !modifiers.ctrl
         {
             self.events.push(egui::Event::Text(c.to_string()));
         }
+    }
+}
+
+/// From the system's keyboard.
+enum Typed {
+    Char(char),
+    /// An Android keycode.
+    Key(u32),
+}
+
+static TYPED: std::sync::Mutex<Vec<Typed>> = std::sync::Mutex::new(Vec::new());
+
+/// `KeyboardView.nativeChar(int)`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_demarc_c64_KeyboardView_nativeChar(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+    c: i32,
+) {
+    if let Some(c) = char::from_u32(c as u32) {
+        TYPED.lock().unwrap().push(Typed::Char(c));
+    }
+}
+
+/// `KeyboardView.nativeKey(int)`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_demarc_c64_KeyboardView_nativeKey(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+    keycode: i32,
+) {
+    TYPED.lock().unwrap().push(Typed::Key(keycode as u32));
+}
+
+/// The Android keycode `c` is typed with, 0 for none.
+fn char_keycode(c: char) -> u32 {
+    match c.to_ascii_lowercase() {
+        c @ '0'..='9' => c as u32 - '0' as u32 + 7,
+        c @ 'a'..='z' => c as u32 - 'a' as u32 + 29,
+        ',' => 55,
+        '.' => 56,
+        ' ' => 62,
+        '\n' => 66,
+        '-' => 69,
+        '=' => 70,
+        ';' => 74,
+        '\'' => 75,
+        '/' => 76,
+        _ => 0,
+    }
+}
+
+/// `MiniActivity.showKeyboard`. What is typed ends up in `TYPED`.
+pub(super) fn show_keyboard(app: &AndroidApp, show: bool) {
+    let result = (|| -> jni::errors::Result<()> {
+        // SAFETY: both pointers stay valid for as long as the activity.
+        let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast())? };
+        let activity = unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr().cast()) };
+        let mut env = vm.attach_current_thread()?;
+        let call = env.call_method(&activity, "showKeyboard", "(Z)V", &[show.into()]);
+        if call.is_err() {
+            let _ = env.exception_clear();
+        }
+        call.map(|_| ())
+    })();
+    if let Err(e) = result {
+        tracing::warn!("Keyboard: {e}");
     }
 }
 
