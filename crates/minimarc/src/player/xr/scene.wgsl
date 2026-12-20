@@ -2,9 +2,14 @@ struct Uniforms {
     view_projection: mat4x4<f32>,
     // The screen's width and height, and 1 when it shows a picture.
     screen: vec4<f32>,
+    // Where the eye is, and 1 in the real room.
+    eye: vec4<f32>,
+    dirt_light: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var dirt: texture_2d<f32>;
+@group(0) @binding(2) var dirt_sampler: sampler;
 
 struct Surface {
     @builtin(position) position: vec4<f32>,
@@ -56,4 +61,31 @@ fn glass_fragment(in: Glass) -> @location(0) vec4<f32> {
     let edge = length(max(d, vec2<f32>(0.0))) - corner;
     let inside = 1.0 - smoothstep(-0.001, 0.0, edge);
     return vec4<f32>(GLASS * inside * (1.0 - u.screen.z), 1.0 - inside * u.screen.z);
+}
+
+struct Panel {
+    @builtin(position) position: vec4<f32>,
+    @location(0) at: vec2<f32>,
+    @location(1) world: vec3<f32>,
+};
+
+@vertex
+fn panel_vertex(@location(0) position: vec3<f32>, @location(1) at: vec2<f32>) -> Panel {
+    return Panel(u.view_projection * vec4<f32>(position, 1.0), at, position);
+}
+
+const DIRT: vec3<f32> = vec3<f32>(0.8, 0.77, 0.72);
+// Less than plain glass: the tube has a coating.
+const REFLECTANCE: f32 = 0.015;
+
+// The glass in front of the picture: its dirt, and a faint shine of the room.
+@fragment
+fn panel_fragment(in: Panel) -> @location(0) vec4<f32> {
+    let uv = vec2<f32>(0.5, 0.5) + in.at / u.screen.xy * vec2<f32>(1.0, -1.0);
+    let cover = textureSample(dirt, dirt_sampler, uv).r;
+    let view = normalize(in.world - u.eye.xyz);
+    let shine = REFLECTANCE + (1.0 - REFLECTANCE) * pow(1.0 - min(abs(view.z), 1.0), 5.0);
+    let room = mix(vec3<f32>(0.02), vec3<f32>(0.5 + 0.3 * view.y), u.eye.w);
+    let color = DIRT * u.dirt_light.rgb * cover + room * shine * (1.0 - cover);
+    return vec4<f32>(dither(color, in.position.xy), 1.0 - (1.0 - cover) * (1.0 - shine));
 }

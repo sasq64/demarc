@@ -11,6 +11,9 @@ const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
 const NEAR: f32 = 0.05;
 
+/// The dirt on the glass, from `models/glass.py`.
+const DIRT: &[u8] = include_bytes!("../../../models/glass.png");
+
 struct Eye {
     target: Target,
     uniforms: wgpu::Buffer,
@@ -24,9 +27,13 @@ pub(super) struct Renderer {
     positions: wgpu::Buffer,
     colors: wgpu::Buffer,
     indices: wgpu::Buffer,
+    /// The hole for the picture, and the panel in front of it.
     glass: wgpu::Buffer,
     pipeline: wgpu::RenderPipeline,
     glass_pipeline: wgpu::RenderPipeline,
+    panel_pipeline: wgpu::RenderPipeline,
+    dirt_light: Vec3,
+    mixed: bool,
     eyes: [Eye; 2],
     color: wgpu::TextureView,
     depth: wgpu::TextureView,
@@ -39,6 +46,41 @@ fn floats(values: impl IntoIterator<Item = f32>) -> Vec<u8> {
 
 fn vectors(values: &[Vec3]) -> Vec<u8> {
     floats(values.iter().flat_map(|v| v.to_array()))
+}
+
+/// With smaller copies, or the specks flicker as the head moves.
+fn dirt_texture(xr: &Device) -> Result<wgpu::TextureView> {
+    let mut image = image::load_from_memory(DIRT)?.into_luma8();
+    let (width, height) = image.dimensions();
+    let levels = width.min(height).ilog2() + 1;
+    let mut data = Vec::new();
+    for level in 0..levels {
+        if level > 0 {
+            let (w, h) = (width >> level, height >> level);
+            image = image::imageops::resize(&image, w, h, image::imageops::FilterType::Triangle);
+        }
+        data.extend_from_slice(image.as_raw());
+    }
+    let texture = xr.device.create_texture_with_data(
+        &xr.queue,
+        &wgpu::TextureDescriptor {
+            label: Some("dirt"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: levels,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        Default::default(),
+        &data,
+    );
+    Ok(texture.create_view(&Default::default()))
 }
 
 impl Renderer {
@@ -61,40 +103,82 @@ impl Renderer {
         };
         let vertex = wgpu::BufferUsages::VERTEX;
         let indices: Vec<u8> = scene.indices.iter().flat_map(|i| i.to_ne_bytes()).collect();
-        let half = scene::SCREEN_SIZE * 0.5;
-        let glass = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].map(|(x, y)| {
-            let at = Vec2::new(x, y) * half;
-            let p = scene::SCREEN_CENTER + at.extend(0.0);
-            [p.x, p.y, p.z, at.x, at.y]
+        let quad = |z: f32, margin: f32| {
+            let half = scene::SCREEN_SIZE * 0.5 + margin;
+            [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].map(|(x, y)| {
+                let at = Vec2::new(x, y) * half;
+                let p = scene::SCREEN_CENTER + at.extend(z);
+                [p.x, p.y, p.z, at.x, at.y]
+            })
+        };
+        let glass = [
+            quad(0.0, 0.0),
+            quad(scene::GLASS_DEPTH, scene::GLASS_MARGIN),
+        ];
+        let dirt = dirt_texture(xr)?;
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("dirt"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
         });
 
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("scene"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
         });
         let eye = || -> Result<Eye> {
             let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("eye"),
-                size: 80,
+                size: 112,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("eye"),
                 layout: &layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniforms.as_entire_binding(),
-                }],
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniforms.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&dirt),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&sampler),
+                    },
+                ],
             });
             Ok(Eye {
                 target: Target::new(xr, xr.eye_size)?,
@@ -132,7 +216,7 @@ impl Renderer {
             immediate_size: 0,
         });
         let pipeline =
-            |vertex, fragment, buffers: &[Option<wgpu::VertexBufferLayout>], primitive| {
+            |vertex, fragment, buffers: &[Option<wgpu::VertexBufferLayout>], primitive, blend| {
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some(fragment),
                     layout: Some(&pipeline_layout),
@@ -145,7 +229,11 @@ impl Renderer {
                     fragment: Some(wgpu::FragmentState {
                         module: &shader,
                         entry_point: Some(fragment),
-                        targets: &[Some(FORMAT.into())],
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: FORMAT,
+                            blend,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
                         compilation_options: Default::default(),
                     }),
                     primitive,
@@ -177,6 +265,11 @@ impl Renderer {
             })
         };
 
+        let strip = wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        };
+
         Ok(Self {
             light: Vec::new(),
             light_buffer: device.create_buffer(&wgpu::BufferDescriptor {
@@ -188,7 +281,7 @@ impl Renderer {
             positions: buffer(&vectors(&scene.positions), vertex),
             colors: buffer(&vectors(&scene.colors), vertex),
             indices: buffer(&indices, wgpu::BufferUsages::INDEX),
-            glass: buffer(&floats(glass.into_iter().flatten()), vertex),
+            glass: buffer(&floats(glass.into_iter().flatten().flatten()), vertex),
             pipeline: pipeline(
                 "vertex",
                 "fragment",
@@ -197,16 +290,24 @@ impl Renderer {
                     cull_mode: Some(wgpu::Face::Back),
                     ..Default::default()
                 },
+                None,
             ),
             glass_pipeline: pipeline(
                 "glass_vertex",
                 "glass_fragment",
                 &[each(20, &SCREEN)],
-                wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleStrip,
-                    ..Default::default()
-                },
+                strip,
+                None,
             ),
+            panel_pipeline: pipeline(
+                "panel_vertex",
+                "panel_fragment",
+                &[each(20, &SCREEN)],
+                strip,
+                Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            ),
+            dirt_light: Vec3::ZERO,
+            mixed,
             eyes: [eye()?, eye()?],
             color: attachment(FORMAT),
             depth: attachment(DEPTH),
@@ -222,6 +323,7 @@ impl Renderer {
     /// Light the room by what the screen shows.
     pub(super) fn set_light(&mut self, queue: &wgpu::Queue, patches: &scene::Patches) {
         self.scene.light(patches, &mut self.light);
+        self.dirt_light = scene::dirt_light(patches, self.mixed);
         queue.write_buffer(&self.light_buffer, 0, &vectors(&self.light));
     }
 
@@ -235,6 +337,7 @@ impl Renderer {
         picture: bool,
     ) -> Result<()> {
         let place = Mat4::from_rotation_translation(place.rotation, place.position);
+        let inverse = place.inverse();
         for (eye, view) in self.eyes.iter_mut().zip(views) {
             let (p, q, fov) = (view.pose.position, view.pose.orientation, view.fov);
             let matrix = scene::view_projection(
@@ -251,7 +354,17 @@ impl Renderer {
             ) * place;
             let size = scene::SCREEN_SIZE;
             let screen = [size.x, size.y, picture as u32 as f32, 0.0];
-            let uniforms = floats(matrix.to_cols_array().into_iter().chain(screen));
+            let at = inverse.transform_point3(Vec3::new(p.x, p.y, p.z));
+            let eye_at = at.extend(self.mixed as u32 as f32).to_array();
+            let dirt_light = self.dirt_light.extend(0.0).to_array();
+            let matrix = matrix.to_cols_array();
+            let uniforms = floats(
+                matrix
+                    .into_iter()
+                    .chain(screen)
+                    .chain(eye_at)
+                    .chain(dirt_light),
+            );
             xr.queue.write_buffer(&eye.uniforms, 0, &uniforms);
 
             let mut encoder = xr.device.create_command_encoder(&Default::default());
@@ -290,6 +403,8 @@ impl Renderer {
                     pass.set_pipeline(&self.glass_pipeline);
                     pass.set_vertex_buffer(0, self.glass.slice(..));
                     pass.draw(0..4, 0..1);
+                    pass.set_pipeline(&self.panel_pipeline);
+                    pass.draw(4..8, 0..1);
                 }
                 xr.queue.submit([encoder.finish()]);
             })?;

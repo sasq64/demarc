@@ -123,6 +123,18 @@ hangs to its right.
     blocks, not drawn and inside its surface, for its shadow and bounces.
 
 ### Mixed reality (built 2026-12-20)
+### The glass (built 2026-12-20)
+
+A panel 5 mm in front of the picture, blended over the hole: dirt, and a faint
+shine of the room that grows at a slant.
+
+- `models/glass.png` is how much the dirt covers: film, wipe marks, fingerprints, dust
+  and scratches. `python3 glass.py glass.png` writes it; the strengths are in there.
+- The dirt is lit by the room and a little by the picture (`dirt_light`, `DIRT_GLOW`).
+  `REFLECTANCE` in `scene.wgsl` is the shine, which also lifts the picture's blacks.
+- It shows on a dark screen and nearly goes away on a bright one. 72/72 fps, GPU at 34%
+  with a C64 demo.
+
 
 With `XR_FB_passthrough` only the monitor is drawn, in the real room; without it, or with
 `adb shell setprop debug.minimarc.room 1` before launch, the dark room is.

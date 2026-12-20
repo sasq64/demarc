@@ -19,6 +19,13 @@ const FOOT: f32 = 0.1745;
 pub(super) const SCREEN_CENTER: Vec3 = Vec3::new(0.0, DESK + FOOT * MONITOR_SCALE, -0.8);
 pub(super) const SCREEN_SIZE: Vec2 = Vec2::new(0.272 * MONITOR_SCALE, 0.204 * MONITOR_SCALE);
 
+/// How far the glass is in front of the picture.
+pub(super) const GLASS_DEPTH: f32 = 0.004 * MONITOR_SCALE;
+/// It goes on into the frame, which hides its edges.
+pub(super) const GLASS_MARGIN: f32 = 0.003 * MONITOR_SCALE;
+/// How much of the picture's light the dirt on the glass catches.
+const DIRT_GLOW: f32 = 0.3;
+
 /// The screen shines as this many patches, each of one colour.
 const PATCHES: (usize, usize) = (4, 3);
 const PATCH_COUNT: usize = PATCHES.0 * PATCHES.1;
@@ -122,6 +129,12 @@ const BLOCKS: &[Block] = &[
 /// The light of a real room from `dir`, which nothing here measures.
 fn real_light(dir: Vec3) -> Vec3 {
     Vec3::splat(0.5 + 0.3 * dir.y)
+}
+
+/// What the dirt on the glass is lit by.
+pub(super) fn dirt_light(patches: &Patches, mixed: bool) -> Vec3 {
+    let room = if mixed { real_light(Vec3::Z) } else { CEILING };
+    room + patches.iter().sum::<Vec3>() * (DIRT_GLOW / PATCH_COUNT as f32)
 }
 
 /// How far along a ray the monitor is, with some room around it for a hand.
