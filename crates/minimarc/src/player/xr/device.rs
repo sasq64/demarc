@@ -48,7 +48,9 @@ pub(super) fn open(app: &AndroidApp) -> Result<Device> {
     let mut extensions = xr::ExtensionSet::default();
     extensions.khr_android_create_instance = true;
     extensions.khr_vulkan_enable2 = true;
-    extensions.fb_passthrough = entry.enumerate_extensions()?.fb_passthrough;
+    let available = entry.enumerate_extensions()?;
+    extensions.fb_passthrough = available.fb_passthrough;
+    extensions.ext_hand_interaction = available.ext_hand_interaction;
     let can_pass = extensions.fb_passthrough;
     let instance = entry.create_instance(
         &xr::ApplicationInfo {

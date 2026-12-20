@@ -93,6 +93,7 @@ ray and buttons, whether the panels sit well, a Bluetooth keyboard.
 - Without tracking, a "Finding position in room" dialog holds back every launch
   until it is answered with "Continue without tracking", each time anew. Tab and
   Enter (`input keyevent 61`, `66`) do that, but only once it is showing.
+- A "Guiding Toast" of the system (in the log) forbids captures too, and can stay up.
 - The compositor fades a new app in over some seconds: an early `screencap` is
   black. One that stays black is a system panel that forbids captures: look for
   `secure layer detected` in the log. `adb logcat -s VrApi` has the frame rate and the layer count (`LCnt`).
@@ -122,7 +123,6 @@ hangs to its right.
   - `trace` and `blocked` only know boxes: a model needs a few `stand_in`
     blocks, not drawn and inside its surface, for its shadow and bounces.
 
-### Mixed reality (built 2026-12-20)
 ### The glass (built 2026-12-20)
 
 A panel 5 mm in front of the picture, blended over the hole: dirt, and a faint
@@ -135,6 +135,7 @@ shine of the room that grows at a slant.
 - It shows on a dark screen and nearly goes away on a bright one. 72/72 fps, GPU at 34%
   with a C64 demo.
 
+### Mixed reality (built 2026-12-20)
 
 With `XR_FB_passthrough` only the monitor is drawn, in the real room; without it, or with
 `adb shell setprop debug.minimarc.room 1` before launch, the dark room is.
@@ -152,6 +153,15 @@ With `XR_FB_passthrough` only the monitor is drawn, in the real room; without it
   resetting the view.
 - Not there yet: the place is forgotten at exit (needs spatial anchors), real things
   in front do not hide the monitor, and it does not snap to tables.
+
+### Hand tracking (built 2026-12-20, not yet tried with hands)
+
+- With `XR_EXT_hand_interaction` the hands drive the controllers' actions: a pinch is the
+  trigger, a fist the grip. There is nothing for the stick or for B and Y: Back is
+  in the key bar and the picker.
+- A touch does not drag until it has moved `SLOP` pixels, as a pinch moves the ray.
+- **To check in the headset:** that taps land, that a fist does not count as a
+  pinch first, and that the ray is steady enough to carry the monitor.
 
 ### M3: make it look right
 
@@ -173,7 +183,6 @@ Done when a C64 scroller is smooth and the raster does not shimmer.
 
 - Passthrough or the dark room, as a setting.
 - Resize the monitor; remember where it was.
-- Hand tracking: pinch as the trigger.
 - Text entry for the search box: the system keyboard, else Bluetooth only.
 - `WebActivity`, the file picker and Import start 2D activities: check they
   open over an immersive app and that the session comes back.

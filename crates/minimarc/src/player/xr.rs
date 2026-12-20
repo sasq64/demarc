@@ -40,6 +40,10 @@ const TURN_SPEED: f32 = 1.5;
 const PUSH_SPEED: f32 = 1.2;
 const DEAD_ZONE: f32 = 0.2;
 
+/// How far a finger goes before it drags, in the UI's pixels: a pinch moves
+/// the ray.
+const SLOP: f64 = 30.0;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Screen {
     Emulator,
@@ -73,9 +77,11 @@ struct Controls {
     grab: Option<Grab>,
     /// Where that finger is, in the UI's pixels.
     pos: (f64, f64),
+    /// It has moved from where it came down.
+    dragging: bool,
 }
 
-/// Where the active controller points.
+/// Where the active hand points.
 struct Pointer {
     from: Vec3,
     to: Vec3,
@@ -112,6 +118,21 @@ impl Controls {
                 xr::Binding::new(&summon, path("/user/hand/right/input/thumbstick/click")?),
             ],
         )?;
+        let hands = instance.exts().ext_hand_interaction.is_some();
+        info!("hand tracking: {hands}");
+        if hands {
+            instance.suggest_interaction_profile_bindings(
+                path("/interaction_profiles/ext/hand_interaction_ext")?,
+                &[
+                    xr::Binding::new(&aim, path("/user/hand/left/input/aim/pose")?),
+                    xr::Binding::new(&aim, path("/user/hand/right/input/aim/pose")?),
+                    xr::Binding::new(&select, path("/user/hand/left/input/pinch_ext/value")?),
+                    xr::Binding::new(&select, path("/user/hand/right/input/pinch_ext/value")?),
+                    xr::Binding::new(&grip, path("/user/hand/left/input/grasp_ext/value")?),
+                    xr::Binding::new(&grip, path("/user/hand/right/input/grasp_ext/value")?),
+                ],
+            )?;
+        }
         xr.session.attach_action_sets(&[&set])?;
         let hand = |path| -> Result<Hand> {
             Ok(Hand {
@@ -133,6 +154,7 @@ impl Controls {
             held: None,
             grab: None,
             pos: (0.0, 0.0),
+            dragging: false,
         })
     }
 }
@@ -408,7 +430,7 @@ impl App {
         ((uv.x * UI_PIXELS.0 as f32) as f64, (uv.y * height) as f64)
     }
 
-    /// Turn what the controllers do into touches.
+    /// Turn what the controllers or hands do into touches.
     fn controls(
         &mut self,
         xr: &Device,
@@ -451,8 +473,10 @@ impl App {
             hand.gripping = gripping;
         }
         let hand = &controls.hands[controls.active];
-        let Some(aim) = room.locate(&hand.aim, time)? else {
+        if !hand.gripping {
             controls.grab = None;
+        }
+        let Some(aim) = room.locate(&hand.aim, time)? else {
             if controls.held.take().is_some() {
                 self.xr_touch(input, TouchPhase::Cancelled, controls.pos);
             }
@@ -464,9 +488,7 @@ impl App {
             let inverse = place.rotation.inverse();
             scene::hit_monitor(inverse * (from - place.position), inverse * dir)
         };
-        if !hand.gripping {
-            controls.grab = None;
-        } else if gripped && monitor(&place).is_some() {
+        if gripped && monitor(&place).is_some() {
             controls.grab = Some(Grab::new(&aim, &place, scene::SCREEN_CENTER));
         }
         if let Some(grab) = &mut controls.grab {
@@ -506,7 +528,14 @@ impl App {
             .filter(|(_, _, uv)| inside(*uv))
             .min_by(|a, b| a.1.total_cmp(&b.1)),
         };
-        let pos = on.map_or(controls.pos, |(screen, _, uv)| self.xr_pos(screen, uv));
+        let mut pos = on.map_or(controls.pos, |(screen, _, uv)| self.xr_pos(screen, uv));
+        if controls.held.is_some() && !controls.dragging {
+            let (x, y) = (pos.0 - controls.pos.0, pos.1 - controls.pos.1);
+            controls.dragging = x.hypot(y) > SLOP;
+            if !controls.dragging {
+                pos = controls.pos;
+            }
+        }
         if controls.held.is_some() {
             if !hand.down {
                 controls.held = None;
@@ -521,6 +550,7 @@ impl App {
                 self.xr_back();
             } else {
                 controls.held = Some(screen);
+                controls.dragging = false;
                 self.xr_touch(input, TouchPhase::Started, pos);
             }
         }
