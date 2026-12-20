@@ -1,8 +1,8 @@
-//! The desktop and iOS `main`: `minimarc [csdb.txt]`.
+//! The desktop and iOS `main`: `minimarc [csdb.txt]`. With the feature `quest`, the VR
+//! app in a window.
 
 use anyhow::Result;
 use minimarc::player::App;
-use winit::event_loop::EventLoop;
 
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -20,7 +20,10 @@ fn main() -> Result<()> {
             args
         }
     };
-    let event_loop = EventLoop::new()?;
-    event_loop.run_app(&mut App::new(dbs))?;
+    let mut app = App::new(dbs);
+    #[cfg(all(feature = "quest", not(target_os = "android")))]
+    minimarc::player::run_vr(&mut app)?;
+    #[cfg(any(not(feature = "quest"), target_os = "android"))]
+    winit::event_loop::EventLoop::new()?.run_app(&mut app)?;
     Ok(())
 }

@@ -32,18 +32,22 @@ use release_io::workfile::WorkFile;
 
 mod gfx;
 mod keys;
-#[cfg(any(test, all(target_os = "android", feature = "quest")))]
+#[cfg(any(test, feature = "quest"))]
+mod glb;
+#[cfg(any(test, feature = "quest"))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod pace;
-#[cfg(any(test, all(target_os = "android", feature = "quest")))]
+#[cfg(any(test, feature = "quest"))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod panel;
-#[cfg(any(test, all(target_os = "android", feature = "quest")))]
+#[cfg(any(test, feature = "quest"))]
 mod scene;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod startup;
 mod timing;
 mod touch;
 mod window;
-#[cfg(all(target_os = "android", feature = "quest"))]
+#[cfg(feature = "quest")]
 mod xr;
 
 use gfx::*;
@@ -53,6 +57,8 @@ use keys::*;
 pub use startup::android_main;
 #[cfg(target_os = "ios")]
 pub use startup::ios_setup;
+#[cfg(all(feature = "quest", not(target_os = "android")))]
+pub use xr::run as run_vr;
 use timing::*;
 use touch::*;
 use window::AppWindow;

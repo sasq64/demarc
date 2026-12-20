@@ -379,7 +379,11 @@ fn a_long_press_offers_to_add_a_favorite_outside_the_deletable_lists() {
     assert!(!texts.iter().any(|t| t.0 == DELETE), "{texts:?}");
     assert_eq!(
         ui.menu_actions,
-        [MenuAction::Open, MenuAction::AddFavorite, MenuAction::Cancel]
+        [
+            MenuAction::Open,
+            MenuAction::AddFavorite,
+            MenuAction::Cancel
+        ]
     );
     let (_, _, file) = ui.menu_target.take().unwrap();
     ui.close_menu();
@@ -459,7 +463,7 @@ fn the_settings_scroll_by_a_drag_that_changes_none() {
         });
         out.textures_delta.clear();
         out.shapes.iter().find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == "CRT Filter" => Some(t.pos.y),
+            egui::Shape::Text(t) if t.galley.text() == "Fast Load" => Some(t.pos.y),
             _ => None,
         })
     };
@@ -498,4 +502,56 @@ fn the_settings_scroll_by_a_drag_that_changes_none() {
     let to = y_of(&mut ui, vec![]).expect("scrolled out of view");
     assert!(to < from - 50.0, "{from} to {to}");
     assert_eq!(crate::settings::get(), before);
+}
+
+#[test]
+fn the_monitors_go_around() {
+    use crate::settings::Monitor;
+    assert_eq!(Monitor::Commodore.step(1), Monitor::Cm14);
+    assert_eq!(Monitor::Tv.step(1), Monitor::Commodore);
+    assert_eq!(Monitor::Commodore.step(-1), Monitor::Tv);
+    assert_eq!(Monitor::Cm14.step(0), Monitor::Cm14);
+}
+
+#[test]
+fn the_brightness_steps_and_stops_at_its_ends() {
+    let ctx = Ui::new().ctx.clone();
+    let mut value = 100;
+    let mut frame = |events| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(538.0, 400.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            let white = egui::Color32::WHITE;
+            brightness_row(ui, &mut value, white, white);
+        });
+        out.textures_delta.clear();
+        let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect())),
+            _ => None,
+        });
+        (value, texts.collect::<Vec<_>>())
+    };
+    frame(vec![]);
+    let (_, texts) = frame(vec![]);
+    let mut click = |sign: &str| {
+        let pos = texts.iter().find(|t| t.0 == sign).unwrap().1.center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(vec![egui::Event::PointerMoved(pos), press(true)]);
+        frame(vec![press(false)]).0
+    };
+    assert_eq!(click("-"), 90);
+    assert_eq!(click("+"), 100);
+    assert_eq!((0..12).map(|_| click("-")).last(), Some(0));
+    assert_eq!((0..20).map(|_| click("+")).last(), Some(MAX_BRIGHTNESS));
 }

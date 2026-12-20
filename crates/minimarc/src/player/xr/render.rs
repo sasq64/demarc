@@ -6,13 +6,22 @@ use glam::Mat4;
 
 use super::scene::{self, Scene};
 use super::*;
+use crate::player::glb;
 
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
-const NEAR: f32 = 0.05;
+pub(super) const NEAR: f32 = 0.05;
 
 /// The dirt on the glass, from `models/glass.py`.
 const DIRT: &[u8] = include_bytes!("../../../models/glass.png");
+
+/// Where an eye is, and the tangents of how far it sees left, right, up and
+/// down.
+pub(super) struct View {
+    pub(super) position: Vec3,
+    pub(super) rotation: Quat,
+    pub(super) tan: [f32; 4],
+}
 
 struct Eye {
     target: Target,
@@ -27,12 +36,14 @@ struct Model {
     positions: wgpu::Buffer,
     colors: wgpu::Buffer,
     indices: wgpu::Buffer,
+    /// What `Scene::surface` has.
+    surface: Option<wgpu::Buffer>,
 }
 
 impl Model {
-    fn new(device: &wgpu::Device, mixed: bool) -> Self {
+    fn new(device: &wgpu::Device, mixed: bool, monitor: Monitor) -> Self {
         let started = Instant::now();
-        let scene = Scene::new(mixed);
+        let scene = Scene::new(mixed, monitor);
         info!(
             "baked {} vertices in {:?}",
             scene.positions.len(),
@@ -50,6 +61,10 @@ impl Model {
             positions: buffer(device, &vectors(&scene.positions), vertex),
             colors: buffer(device, &vectors(&scene.colors), vertex),
             indices: buffer(device, &indices, wgpu::BufferUsages::INDEX),
+            surface: scene.surface.as_ref().map(|surface| {
+                let values = surface.vertices.iter().flatten().copied();
+                buffer(device, &floats(values), vertex)
+            }),
             scene,
         }
     }
@@ -61,9 +76,15 @@ pub(super) struct Renderer {
     /// The hole for the picture, and the panel in front of it.
     glass: wgpu::Buffer,
     pipeline: wgpu::RenderPipeline,
+    textured_pipeline: wgpu::RenderPipeline,
+    texture_layout: wgpu::BindGroupLayout,
+    /// The last that a monitor had, as they take a while to load.
+    textures: Option<(Monitor, wgpu::BindGroup)>,
     glass_pipeline: wgpu::RenderPipeline,
     panel_pipeline: wgpu::RenderPipeline,
     dirt_light: Vec3,
+    /// How strong the room's own light is, 1 being the usual.
+    level: f32,
     mixed: bool,
     eyes: [Eye; 2],
     color: wgpu::TextureView,
@@ -99,30 +120,64 @@ fn dirt_texture(xr: &Device) -> Result<wgpu::TextureView> {
         }
         data.extend_from_slice(image.as_raw());
     }
+    Ok(texture(
+        xr,
+        (width, height),
+        wgpu::TextureFormat::R8Unorm,
+        &data,
+    ))
+}
+
+/// `data` has all of its levels.
+fn texture(
+    xr: &Device,
+    (width, height): (u32, u32),
+    format: wgpu::TextureFormat,
+    data: &[u8],
+) -> wgpu::TextureView {
     let texture = xr.device.create_texture_with_data(
         &xr.queue,
         &wgpu::TextureDescriptor {
-            label: Some("dirt"),
+            label: Some("scene"),
             size: wgpu::Extent3d {
                 width,
                 height,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: levels,
+            mip_level_count: width.min(height).ilog2() + 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
+            format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         },
         Default::default(),
-        &data,
+        data,
     );
-    Ok(texture.create_view(&Default::default()))
+    texture.create_view(&Default::default())
+}
+
+/// What an eye is drawn on before it is resolved.
+fn attachment(xr: &Device, format: wgpu::TextureFormat) -> wgpu::TextureView {
+    let texture = xr.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("eye"),
+        size: wgpu::Extent3d {
+            width: xr.eye_size.0,
+            height: xr.eye_size.1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: SAMPLES,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TRANSIENT_ATTACHMENT,
+        view_formats: &[],
+    });
+    texture.create_view(&Default::default())
 }
 
 impl Renderer {
-    pub(super) fn new(xr: &Device, mixed: bool) -> Result<Self> {
+    pub(super) fn new(xr: &Device, mixed: bool, monitor: Monitor) -> Result<Self> {
         let device = &xr.device;
         let quad = |z: f32, margin: f32| {
             let half = scene::SCREEN_SIZE * 0.5 + margin;
@@ -145,6 +200,20 @@ impl Renderer {
             ..Default::default()
         });
 
+        let texture_entry = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("textures"),
+            entries: &[texture_entry(0), texture_entry(1)],
+        });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("scene"),
             entries: &[
@@ -158,16 +227,7 @@ impl Renderer {
                     },
                     count: None,
                 },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
+                texture_entry(1),
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -207,25 +267,6 @@ impl Renderer {
                 bind_group,
             })
         };
-        let attachment = |format| {
-            device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some("eye"),
-                    size: wgpu::Extent3d {
-                        width: xr.eye_size.0,
-                        height: xr.eye_size.1,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: SAMPLES,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TRANSIENT_ATTACHMENT,
-                    view_formats: &[],
-                })
-                .create_view(&Default::default())
-        };
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene"),
@@ -236,11 +277,21 @@ impl Renderer {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
+        let textured_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("textured"),
+            bind_group_layouts: &[Some(&layout), Some(&texture_layout)],
+            immediate_size: 0,
+        });
         let pipeline =
             |vertex, fragment, buffers: &[Option<wgpu::VertexBufferLayout>], primitive, blend| {
+                let layout = if fragment == "textured_fragment" {
+                    &textured_layout
+                } else {
+                    &pipeline_layout
+                };
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some(fragment),
-                    layout: Some(&pipeline_layout),
+                    layout: Some(layout),
                     vertex: wgpu::VertexState {
                         module: &shader,
                         entry_point: Some(vertex),
@@ -276,6 +327,8 @@ impl Renderer {
         const POSITION: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x3];
         const COLOR: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![1 => Float32x3];
         const LIGHT: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![2 => Float32x3];
+        const SURFACE: [wgpu::VertexAttribute; 3] =
+            wgpu::vertex_attr_array![3 => Float32x3, 4 => Float32x2, 5 => Float32x4];
         const SCREEN: [wgpu::VertexAttribute; 2] =
             wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2];
         let each = |array_stride, attributes| {
@@ -291,8 +344,13 @@ impl Renderer {
             ..Default::default()
         };
 
-        Ok(Self {
-            model: Model::new(device, mixed),
+        let culled = wgpu::PrimitiveState {
+            cull_mode: Some(wgpu::Face::Back),
+            ..Default::default()
+        };
+
+        let mut renderer = Self {
+            model: Model::new(device, mixed, monitor),
             light: Vec::new(),
             glass: buffer(
                 device,
@@ -303,12 +361,23 @@ impl Renderer {
                 "vertex",
                 "fragment",
                 &[each(12, &POSITION), each(12, &COLOR), each(12, &LIGHT)],
-                wgpu::PrimitiveState {
-                    cull_mode: Some(wgpu::Face::Back),
-                    ..Default::default()
-                },
+                culled,
                 None,
             ),
+            textured_pipeline: pipeline(
+                "textured_vertex",
+                "textured_fragment",
+                &[
+                    each(12, &POSITION),
+                    each(12, &COLOR),
+                    each(12, &LIGHT),
+                    each(36, &SURFACE),
+                ],
+                culled,
+                None,
+            ),
+            texture_layout,
+            textures: None,
             glass_pipeline: pipeline(
                 "glass_vertex",
                 "glass_fragment",
@@ -324,24 +393,67 @@ impl Renderer {
                 Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
             ),
             dirt_light: Vec3::ZERO,
+            level: 1.0,
             mixed,
             eyes: [eye()?, eye()?],
-            color: attachment(FORMAT),
-            depth: attachment(DEPTH),
-        })
+            color: attachment(xr, FORMAT),
+            depth: attachment(xr, DEPTH),
+        };
+        renderer.load_textures(xr, monitor)?;
+        Ok(renderer)
     }
 
     /// Draw the monitor alone, or the whole room. It is unlit until
     /// `set_light`.
-    pub(super) fn set_mixed(&mut self, device: &wgpu::Device, mixed: bool) {
-        self.model = Model::new(device, mixed);
+    pub(super) fn set_scene(&mut self, xr: &Device, mixed: bool, monitor: Monitor) -> Result<()> {
+        self.load_textures(xr, monitor)?;
+        self.model = Model::new(&xr.device, mixed, monitor);
         self.mixed = mixed;
+        Ok(())
     }
 
-    /// Light the room by what the screen shows.
-    pub(super) fn set_light(&mut self, queue: &wgpu::Queue, patches: &scene::Patches) {
-        self.model.scene.light(patches, &mut self.light);
-        self.dirt_light = scene::dirt_light(patches, self.mixed);
+    fn load_textures(&mut self, xr: &Device, monitor: Monitor) -> Result<()> {
+        let Some(file) = scene::textured(monitor) else {
+            return Ok(());
+        };
+        if self.textures.as_ref().is_some_and(|t| t.0 == monitor) {
+            return Ok(());
+        }
+        let started = Instant::now();
+        let textures = glb::textures(file)?;
+        let view = |size, format, data: &[u8]| texture(xr, (size, size), format, data);
+        let views = [
+            view(
+                textures.color_size,
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                &textures.color,
+            ),
+            view(
+                textures.normal_size,
+                wgpu::TextureFormat::Rgba8Unorm,
+                &textures.normal,
+            ),
+        ];
+        let entry = |binding| wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::TextureView(&views[binding as usize]),
+        };
+        let group = xr.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("textures"),
+            layout: &self.texture_layout,
+            entries: &[entry(0), entry(1)],
+        });
+        info!("loaded textures in {:?}", started.elapsed());
+        self.textures = Some((monitor, group));
+        Ok(())
+    }
+
+    /// Light the room by what the screen shows, and its own light, at `level`
+    /// times the usual in a real one.
+    pub(super) fn set_light(&mut self, queue: &wgpu::Queue, patches: &scene::Patches, level: f32) {
+        self.level = if self.mixed { level } else { 1.0 };
+        self.model.scene.light(patches, self.level, &mut self.light);
+        self.dirt_light = scene::dirt_light(patches, self.mixed, self.level);
         queue.write_buffer(&self.model.light, 0, &vectors(&self.light));
     }
 
@@ -350,7 +462,7 @@ impl Renderer {
     pub(super) fn draw(
         &mut self,
         xr: &Device,
-        views: &[xr::View],
+        views: &[View],
         place: &Pose,
         picture: bool,
         off: bool,
@@ -367,24 +479,13 @@ impl Renderer {
             wgpu::Color::BLACK
         };
         for (eye, view) in self.eyes.iter_mut().zip(views) {
-            let (p, q, fov) = (view.pose.position, view.pose.orientation, view.fov);
-            let matrix = scene::view_projection(
-                Vec3::new(p.x, p.y, p.z),
-                Quat::from_xyzw(q.x, q.y, q.z, q.w),
-                [
-                    fov.angle_left,
-                    fov.angle_right,
-                    fov.angle_up,
-                    fov.angle_down,
-                ]
-                .map(f32::tan),
-                NEAR,
-            ) * place;
+            let matrix =
+                scene::view_projection(view.position, view.rotation, view.tan, NEAR) * place;
             let size = scene::SCREEN_SIZE;
             let screen = [size.x, size.y, picture as u32 as f32, off as u32 as f32];
-            let at = inverse.transform_point3(Vec3::new(p.x, p.y, p.z));
+            let at = inverse.transform_point3(view.position);
             let eye_at = at.extend(self.mixed as u32 as f32).to_array();
-            let dirt_light = self.dirt_light.extend(0.0).to_array();
+            let dirt_light = self.dirt_light.extend(self.level).to_array();
             let matrix = matrix.to_cols_array();
             let uniforms = floats(
                 matrix
@@ -428,7 +529,22 @@ impl Renderer {
                     pass.set_vertex_buffer(1, model.colors.slice(..));
                     pass.set_vertex_buffer(2, model.light.slice(..));
                     pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..model.scene.indices.len() as u32, 0, 0..1);
+                    let (surface, count) = (&model.scene.surface, model.scene.indices.len());
+                    let plain = surface.as_ref().map_or(count, |s| s.first_index);
+                    pass.draw_indexed(0..plain as u32, 0, 0..1);
+                    if let (Some(surface), Some(vertices), Some((_, textures))) =
+                        (surface, &model.surface, &self.textures)
+                    {
+                        let first = surface.first as u64 * 12;
+                        pass.set_pipeline(&self.textured_pipeline);
+                        pass.set_bind_group(1, textures, &[]);
+                        pass.set_vertex_buffer(0, model.positions.slice(first..));
+                        pass.set_vertex_buffer(1, model.colors.slice(first..));
+                        pass.set_vertex_buffer(2, model.light.slice(first..));
+                        pass.set_vertex_buffer(3, vertices.slice(..));
+                        let base = -(surface.first as i32);
+                        pass.draw_indexed(plain as u32..count as u32, base, 0..1);
+                    }
                     pass.set_pipeline(&self.glass_pipeline);
                     pass.set_vertex_buffer(0, self.glass.slice(..));
                     pass.draw(0..4, 0..1);
@@ -441,18 +557,19 @@ impl Renderer {
         Ok(())
     }
 
-    /// The layer's halves, for the `views` last drawn.
-    pub(super) fn projections(
-        &self,
-        views: &[xr::View],
-    ) -> Vec<xr::CompositionLayerProjectionView<'_, xr::Vulkan>> {
-        let eyes = self.eyes.iter().zip(views);
-        eyes.map(|(eye, view)| {
-            xr::CompositionLayerProjectionView::new()
-                .pose(view.pose)
-                .fov(view.fov)
-                .sub_image(sub_image(&eye.target, full(&eye.target)))
-        })
-        .collect()
+    /// What each eye was last drawn on.
+    pub(super) fn targets(&self) -> impl Iterator<Item = &Target> {
+        self.eyes.iter().map(|eye| &eye.target)
+    }
+
+    /// Follow `eye_size`.
+    #[cfg(not(target_os = "android"))]
+    pub(super) fn resize(&mut self, xr: &Device) -> Result<()> {
+        for eye in &mut self.eyes {
+            eye.target = Target::new(xr, xr.eye_size)?;
+        }
+        self.color = attachment(xr, FORMAT);
+        self.depth = attachment(xr, DEPTH);
+        Ok(())
     }
 }

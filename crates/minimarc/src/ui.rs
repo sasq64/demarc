@@ -284,6 +284,62 @@ const RIGHT: Page = Page::Emulator;
 /// The page of [`Ui::settings`] with the settings in view.
 const SETTINGS: Page = Page::Emulator;
 
+const BRIGHTNESS_STEP: i32 = 10;
+const MAX_BRIGHTNESS: i32 = 150;
+
+/// A settings row with a button for each way to step the value: -1, 0 or 1.
+#[cfg_attr(not(feature = "quest"), allow(dead_code))]
+fn step_row(
+    ui: &mut egui::Ui,
+    signs: [&str; 2],
+    title: String,
+    sub: &str,
+    text: egui::Color32,
+    info: egui::Color32,
+) -> i32 {
+    let mut stepped = 0;
+    let size = egui::vec2(ui.available_width(), SETTINGS_ROW_HEIGHT);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    let font = retro_ui::picker_font(ui.ctx(), SETTINGS_ROW_SIZE);
+    let sub_font = retro_ui::picker_font(ui.ctx(), SETTINGS_SUB_SIZE);
+    let label = |s: String| egui::RichText::new(s).font(font.clone()).color(text);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(layout), |ui| {
+        let button = egui::Vec2::splat(SETTINGS_ROW_SIZE * 1.8);
+        let mut step = |ui: &mut egui::Ui, sign: &str, by: i32| {
+            let button = egui::Button::new(label(sign.into()))
+                .fill(egui::Color32::BLACK)
+                .stroke(egui::Stroke::new(2.0, egui::Color32::WHITE))
+                .corner_radius(6.0)
+                .min_size(button);
+            if ui.add(button).clicked() {
+                stepped = by;
+            }
+        };
+        step(ui, signs[0], -1);
+        step(ui, signs[1], 1);
+        ui.add_space(12.0);
+        ui.vertical(|ui| {
+            ui.label(label(title));
+            ui.label(egui::RichText::new(sub).font(sub_font).color(info));
+        });
+    });
+    stepped
+}
+
+#[cfg_attr(not(feature = "quest"), allow(dead_code))]
+fn brightness_row(
+    ui: &mut egui::Ui,
+    value: &mut i32,
+    text: egui::Color32,
+    info: egui::Color32,
+) {
+    let title = format!("Room Brightness {value}%");
+    let sub = "Light on the monitor in mixed reality";
+    let by = step_row(ui, ["-", "+"], title, sub, text, info);
+    *value = (*value + by * BRIGHTNESS_STEP).clamp(0, MAX_BRIGHTNESS);
+}
+
 fn open_list(picker: &mut Picker<EmuFile>, list: navigator::ShowList) {
     picker.open(
         list.id,
@@ -518,7 +574,7 @@ impl Ui {
                             (&mut new.fast_load, "Fast Load", "Use Retro Replay for loading"),
                             (&mut new.disk_sound, "Disk Sound", "Emulate disk loading sounds"),
                         ];
-                        if cfg!(all(target_os = "android", feature = "quest")) {
+                        if cfg!(feature = "quest") {
                             rows.push((
                                 &mut new.black_frames,
                                 "Black Frame Insertion",
@@ -563,6 +619,23 @@ impl Ui {
                                 }) {
                                     *value = !*value;
                                 }
+                            }
+                            if cfg!(feature = "quest") {
+                                brightness_row(
+                                    ui,
+                                    &mut new.room_brightness,
+                                    theme.picker.text,
+                                    theme.picker.info,
+                                );
+                                let by = step_row(
+                                    ui,
+                                    ["<", ">"],
+                                    new.monitor.name().into(),
+                                    "The monitor in VR",
+                                    theme.picker.text,
+                                    theme.picker.info,
+                                );
+                                new.monitor = new.monitor.step(by);
                             }
                             if let Some(updated) = &self.db_updated {
                                 let label = "Update databases";

@@ -262,6 +262,16 @@ public class MiniActivity extends NativeActivity {
         getPreferences(MODE_PRIVATE).edit().putBoolean(key, value).apply();
     }
 
+    /** Called from native code. */
+    public int getSetting(String key, int def) {
+        return getPreferences(MODE_PRIVATE).getInt(key, def);
+    }
+
+    /** Called from native code. */
+    public void putSetting(String key, int value) {
+        getPreferences(MODE_PRIVATE).edit().putInt(key, value).apply();
+    }
+
     /** Called from native code. Unfinished, the task could be restarted once the process is gone. */
     public void quit() {
         finishAndRemoveTask();

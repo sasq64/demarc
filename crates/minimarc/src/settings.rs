@@ -3,6 +3,31 @@
 
 use std::sync::Mutex;
 
+/// The model around the screen in VR.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Monitor {
+    Commodore,
+    Cm14,
+    Tv,
+}
+
+impl Monitor {
+    pub const ALL: [Self; 3] = [Self::Commodore, Self::Cm14, Self::Tv];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Commodore => "Commodore 1084",
+            Self::Cm14 => "Color Display CM-14",
+            Self::Tv => "Color Television CT-17",
+        }
+    }
+
+    /// The one `by` places further on, around the end.
+    pub fn step(self, by: i32) -> Self {
+        Self::ALL[(self as i32 + by).rem_euclid(Self::ALL.len() as i32) as usize]
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Settings {
     pub hide_ai: bool,
@@ -16,6 +41,9 @@ pub struct Settings {
     pub bright: bool,
     /// In VR: the real room around the monitor, not the drawn one.
     pub mixed_reality: bool,
+    /// In mixed reality: the room's light on the monitor, in percent.
+    pub room_brightness: i32,
+    pub monitor: Monitor,
     /// In VR: hands work when the controllers are put down.
     pub hand_tracking: bool,
 }
@@ -30,6 +58,8 @@ impl Settings {
         black_frames: false,
         bright: false,
         mixed_reality: true,
+        room_brightness: 100,
+        monitor: Monitor::Commodore,
         hand_tracking: false,
     };
 }
@@ -67,7 +97,10 @@ mod android {
     use jni::JavaVM;
     use jni::objects::{JObject, JValue};
 
-    use super::Settings;
+    use super::{Monitor, Settings};
+
+    const ROOM_BRIGHTNESS: &str = "room_brightness";
+    const MONITOR: &str = "monitor";
 
     fn with_activity(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<()>) {
         let Some(app) = crate::web::app() else {
@@ -117,6 +150,21 @@ mod android {
                     )?
                     .z()?;
             }
+            let mut get = |key: &str, default: i32| {
+                let name = env.new_string(key)?;
+                env.call_method(
+                    activity,
+                    "getSetting",
+                    "(Ljava/lang/String;I)I",
+                    &[(&name).into(), default.into()],
+                )?
+                .i()
+            };
+            settings.room_brightness = get(ROOM_BRIGHTNESS, settings.room_brightness)?;
+            let monitor = get(MONITOR, settings.monitor as i32)?;
+            if let Some(monitor) = Monitor::ALL.get(monitor as usize) {
+                settings.monitor = *monitor;
+            }
             Ok(())
         });
         settings
@@ -131,6 +179,18 @@ mod android {
                     "putSetting",
                     "(Ljava/lang/String;Z)V",
                     &[(&name).into(), JValue::Bool((*value).into())],
+                )?;
+            }
+            for (key, value) in [
+                (ROOM_BRIGHTNESS, settings.room_brightness),
+                (MONITOR, settings.monitor as i32),
+            ] {
+                let name = env.new_string(key)?;
+                env.call_method(
+                    activity,
+                    "putSetting",
+                    "(Ljava/lang/String;I)V",
+                    &[(&name).into(), value.into()],
                 )?;
             }
             Ok(())

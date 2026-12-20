@@ -6,7 +6,7 @@ use openxr as xr;
 use wgpu::hal::{self, vulkan};
 use winit::platform::android::activity::AndroidApp;
 
-pub(super) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+use super::FORMAT;
 
 /// Keeps the picture sharp from the side.
 const ANISOTROPY: f32 = 4.0;
@@ -211,6 +211,10 @@ pub(super) fn open(app: &AndroidApp) -> Result<Device> {
 }
 
 impl Device {
+    pub(super) fn has_passthrough(&self) -> bool {
+        self.passthrough.is_some()
+    }
+
     /// Start or pause the view of the real room, which starts out running.
     pub(super) fn run_passthrough(&self, run: bool) {
         let Some(passthrough) = &self.passthrough else {
@@ -347,8 +351,8 @@ impl Target {
     }
 
     /// Have the compositor blend between the mip levels.
-    pub(super) fn set_trilinear(&self, instance: &xr::Instance) -> Result<()> {
-        let Some(ext) = instance.exts().fb_swapchain_update_state else {
+    pub(super) fn set_trilinear(&self, device: &Device) -> Result<()> {
+        let Some(ext) = device.instance.exts().fb_swapchain_update_state else {
             return Ok(());
         };
         let clamp = vk::SamplerAddressMode::CLAMP_TO_EDGE.as_raw();

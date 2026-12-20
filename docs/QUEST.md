@@ -34,6 +34,29 @@ scrcpy --new-display=1280x800/200 --start-app=se.minnberg.demarc.dev \
 adb shell input -d <id> tap 78 202
 ```
 
+## Without a headset: the VR app in a window
+
+```sh
+cargo run --profile release-fast -p minimarc --features quest
+```
+
+The same room, pointer and settings as in the headset (`xr.rs`), with `xr/desktop.rs` in
+place of OpenXR (`xr/headset.rs`). Mixed Reality shows grey for the real room.
+
+| | |
+|---|---|
+| Click in the window, Esc | catch the mouse, let it go |
+| Mouse, WASD, E and Q | look, fly, up and down; Shift is faster |
+| Left button | the trigger: click, or hold and look to drag |
+| Right button | the grip: carry the monitor; the wheel pushes it, Shift and the wheel turn it |
+| B | Back |
+| F or the middle button | the monitor in front of you |
+| Tab | the keyboard types, in the emulator or a text field, or flies again |
+
+Keys that do not fly always go to the app. Resizing the monitor takes two hands, so not here.
+The settings are not kept. The ignored test in `desktop_tests.rs` runs it without a window, and saves
+what it sees in `$MINIMARC_SHOTS`.
+
 ## Roadmap to full VR
 
 The goal is a big CRT in passthrough or a dark room, with the picker beside it.
@@ -125,6 +148,25 @@ hangs to its right.
     the light changes, as around the glass, and leave flat parts coarse.
   - `trace` and `blocked` only know boxes: a model needs a few `stand_in`
     blocks, not drawn and inside its surface, for its shadow and bounces.
+
+### More monitors, with textures (built 2026-12-20)
+
+The settings page chooses between the Commodore 1084, a "Color Display CM-14" and a
+"Color Television CT-17" (`settings::Monitor`).
+
+- `models/crt.glb` and `tv.glb`, as Blender exports them, are embedded and read by `player/glb.rs`. Only meshes with a
+  texture are taken, so its own glass is left out. Node transforms are ignored: apply them before the export.
+  The origin is the middle of the screen, which has to be 272x204 mm, as `SCREEN_SIZE` is for all monitors.
+  The television's is 345x260 mm, so it is drawn at 79% (`TV_SCALE`), which puts its foot right too.
+- Colour with the occlusion as alpha is 4096 squared, the normals half that: 107 MB with their smaller copies.
+  Uncompressed; ASTC would be a quarter or less. They are loaded when the
+  monitor is chosen, and only the last one's are kept.
+- The light is per vertex, as for the rest; the normal map only shades it (`FROM` in `scene.wgsl`).
+  Emission works (the LED), roughness and metalness are not used.
+- Another one needs a `Monitor`, its `stand_in` blocks and its size in `hit_monitor`.
+- On the headset loading the textures takes 0.43 s and the bake 0.15 s, and the display stands still for both.
+  In the picker at 72/72 fps the GPU is at 39% with the CM-14 and 44% with the television, 38% with the 1084.
+- **To check in the headset:** how they look, the switch in the settings, and a demo at 100 Hz.
 
 ### The glass (built 2026-12-20)
 
@@ -219,6 +261,10 @@ the phosphors look when leaning in, that the mip levels blend (no visible step),
 
 - **Mixed Reality** (a setting, on) chooses between the real room and the dark one, while running:
   `Room::update_mixed` bakes the other scene, and pauses the passthrough layer for the dark room.
+- **Room Brightness** (a setting, 100%) scales the room's light on the casing, the dirt and the shine in
+  mixed reality (`Renderer::set_light`). The picture stays as it is. Measuring the light with a
+  passthrough camera was tried and dropped: it follows what the head is turned to, not the room. The Quest has
+  no light sensor for apps, and its runtime no light estimation that we found.
 - **Resizing:** with the monitor held, the other grip or fist takes hold too, and the distance between the
   hands scales it, 0.4 to 4 times (`Grab::stretch`). The UI panel scales along. `Pose::scale` has it.
 - **The place is remembered**, size included, in `<data>/monitor.json`, saved when it is let go
@@ -241,7 +287,6 @@ scrolling, and the keyboard opening with `KeyboardView` as its target (the sessi
 
 **To check in the headset:**
 
-- the keyboard: that it types and deletes (opening and closing work);
 - that the web page opens as a panel, its Run and Open buttons work, and the app has the focus after it;
 - that the file picker and Import open at all, and that the result comes back. If not, start them from a
   small activity in a task of its own, as for `WebActivity`;

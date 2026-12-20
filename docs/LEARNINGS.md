@@ -2221,3 +2221,9 @@
 
 - `openxr` 0.23's `Passthrough::start` calls `xrPassthroughPauseFB`, so a paused passthrough stayed off without an
   error. Pause and resume the layer instead. Written without a headset, it was only found by the user.
+
+- The light in the room cannot be had from the Quest's passthrough camera: its brightness and exposure change with
+  where the head is turned. Built and removed again; think of the head's motion before measuring by camera.
+
+- minimarc's feature `quest` also builds on the desktop, so `cfg(feature = "quest")` means the VR app, not the
+  headset. What depends on the hardware (`VIDEO_DELAY`) needs `target_os = "android"` too; a test caught it.

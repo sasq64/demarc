@@ -12,7 +12,7 @@ record mistakes there, small changes, short comments, test layout).
 "The rest of this file is the log" is history, and its paths are stale.
 
 The crate also runs on iOS: `scripts/run-ios.sh` on a Mac, see `docs/iOS.md`.
-On a Meta Quest 3 the APK runs as a 2D panel, and `scripts/run-android.sh --quest` builds a VR app; see `docs/QUEST.md`.
+On a Meta Quest 3 the APK runs as a 2D panel, and `scripts/run-android.sh --quest` builds a VR app, which also runs in a window; see `docs/QUEST.md`.
 
 ## Where things are
 

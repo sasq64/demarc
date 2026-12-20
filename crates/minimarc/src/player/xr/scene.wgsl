@@ -5,6 +5,7 @@ struct Uniforms {
     screen: vec4<f32>,
     // Where the eye is, and 1 in the real room.
     eye: vec4<f32>,
+    // And how strong the room's own light is, 1 being the usual.
     dirt_light: vec4<f32>,
 };
 
@@ -34,12 +35,56 @@ fn dither(color: vec3<f32>, pos: vec2<f32>) -> vec3<f32> {
     return c * c;
 }
 
-@fragment
-fn fragment(in: Surface) -> @location(0) vec4<f32> {
-    let lit = in.color * in.light;
+fn surface(lit: vec3<f32>, pos: vec2<f32>) -> vec4<f32> {
     // Keeps what is next to the screen from outshining it.
     let color = lit / (1.0 + 0.6 * lit);
-    return vec4<f32>(dither(color, in.position.xy), 1.0);
+    return vec4<f32>(dither(color, pos), 1.0);
+}
+
+@fragment
+fn fragment(in: Surface) -> @location(0) vec4<f32> {
+    return surface(in.color * in.light, in.position.xy);
+}
+
+@group(1) @binding(0) var colors: texture_2d<f32>;
+@group(1) @binding(1) var normals: texture_2d<f32>;
+
+struct Textured {
+    @builtin(position) position: vec4<f32>,
+    @location(0) glow: vec3<f32>,
+    @location(1) light: vec3<f32>,
+    @location(2) normal: vec3<f32>,
+    @location(3) uv: vec2<f32>,
+    @location(4) tangent: vec4<f32>,
+};
+
+@vertex
+fn textured_vertex(
+    @location(0) position: vec3<f32>,
+    @location(1) glow: vec3<f32>,
+    @location(2) light: vec3<f32>,
+    @location(3) normal: vec3<f32>,
+    @location(4) uv: vec2<f32>,
+    @location(5) tangent: vec4<f32>,
+) -> Textured {
+    let at = u.view_projection * vec4<f32>(position, 1.0);
+    return Textured(at, glow, light, normal, uv, tangent);
+}
+
+// How much more comes from above, the left and the front. The light of a vertex
+// is for its own normal, so this only tells it from the texture's.
+const FROM: vec3<f32> = vec3<f32>(-0.15, 0.4, 0.15);
+
+@fragment
+fn textured_fragment(in: Textured) -> @location(0) vec4<f32> {
+    let color = textureSample(colors, dirt_sampler, in.uv);
+    let bump = textureSample(normals, dirt_sampler, in.uv).xy * 2.0 - 1.0;
+    let normal = normalize(in.normal);
+    let bitangent = cross(in.normal, in.tangent.xyz) * in.tangent.w;
+    let up = sqrt(max(1.0 - dot(bump, bump), 0.0));
+    let bumped = normalize(bump.x * in.tangent.xyz + bump.y * bitangent + up * normal);
+    let relief = (1.0 + dot(bumped, FROM)) / (1.0 + dot(normal, FROM));
+    return surface(color.rgb * color.a * relief * in.light + in.glow, in.position.xy);
 }
 
 struct Glass {
@@ -61,7 +106,7 @@ fn glass_fragment(in: Glass) -> @location(0) vec4<f32> {
     let d = abs(in.at) - u.screen.xy * 0.5 + corner;
     let edge = length(max(d, vec2<f32>(0.0))) - corner;
     let inside = 1.0 - smoothstep(-0.001, 0.0, edge);
-    return vec4<f32>(GLASS * inside * u.screen.w, 1.0 - inside * u.screen.z);
+    return vec4<f32>(GLASS * inside * u.screen.w * u.dirt_light.w, 1.0 - inside * u.screen.z);
 }
 
 struct Panel {
@@ -86,7 +131,7 @@ fn panel_fragment(in: Panel) -> @location(0) vec4<f32> {
     let cover = textureSample(dirt, dirt_sampler, uv).r;
     let view = normalize(in.world - u.eye.xyz);
     let shine = REFLECTANCE + (1.0 - REFLECTANCE) * pow(1.0 - min(abs(view.z), 1.0), 5.0);
-    let room = mix(vec3<f32>(0.02), vec3<f32>(0.5 + 0.3 * view.y), u.eye.w);
+    let room = mix(vec3<f32>(0.02), vec3<f32>(0.5 + 0.3 * view.y) * u.dirt_light.w, u.eye.w);
     let color = DIRT * u.dirt_light.rgb * cover + room * shine * (1.0 - cover);
     return vec4<f32>(dither(color, in.position.xy), 1.0 - (1.0 - cover) * (1.0 - shine));
 }

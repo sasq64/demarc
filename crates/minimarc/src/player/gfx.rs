@@ -88,7 +88,7 @@ pub(super) struct Gfx {
     pub(super) aspect: f32,
     /// Whether `texture` holds a frame of the core that is running.
     pub(super) has_frame: bool,
-    #[cfg(all(target_os = "android", feature = "quest"))]
+    #[cfg(feature = "quest")]
     pub(super) colors: Option<scene::Colors>,
     pub(super) egui_renderer: egui_wgpu::Renderer,
     pub(super) stars: Stars,
@@ -211,7 +211,7 @@ impl Gfx {
             plain_zoom: false,
             aspect: 0.0,
             has_frame: false,
-            #[cfg(all(target_os = "android", feature = "quest"))]
+            #[cfg(feature = "quest")]
             colors: None,
             egui_renderer,
             stars,
@@ -220,7 +220,7 @@ impl Gfx {
 
     pub(super) fn upload(&mut self, width: u32, height: u32, pixels: &[u32]) {
         self.has_frame = true;
-        #[cfg(all(target_os = "android", feature = "quest"))]
+        #[cfg(feature = "quest")]
         {
             self.colors = Some(scene::Colors::new(width as usize, height as usize, pixels));
         }
