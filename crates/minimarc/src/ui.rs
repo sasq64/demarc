@@ -503,7 +503,7 @@ impl Ui {
                         if back {
                             self.close_settings();
                         }
-                        for (value, label, sub) in [
+                        let mut rows = vec![
                             (
                                 &mut new.hide_ai,
                                 "Hide AI",
@@ -517,7 +517,15 @@ impl Ui {
                             (&mut new.crt, "CRT Filter", "Use Lottes CRT shader"),
                             (&mut new.fast_load, "Fast Load", "Use Retro Replay for loading"),
                             (&mut new.disk_sound, "Disk Sound", "Emulate disk loading sounds"),
-                        ] {
+                        ];
+                        if cfg!(all(target_os = "android", feature = "quest")) {
+                            rows.push((
+                                &mut new.black_frames,
+                                "Black Frame Insertion",
+                                "Sharper motion at 100 and 120 Hz, but darker",
+                            ));
+                        }
+                        for (value, label, sub) in rows {
                             let mut shown = *value;
                             if row(ui, label, &mut |ui| {
                                 ui.checkbox(&mut shown, "");

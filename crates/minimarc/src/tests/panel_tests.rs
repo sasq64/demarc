@@ -108,3 +108,15 @@ fn what_is_held_goes_further_along_the_ray() {
     assert!(near(moved.position, held.position * 8.0));
     assert!(moved.rotation.angle_between(Quat::from_rotation_y(0.5)) < 1e-3);
 }
+
+#[test]
+fn a_panel_needs_finer_levels_up_close() {
+    let panel = Panel::facing_eyes(Vec3::NEG_Z, Vec2::new(0.36, 0.27));
+    let halvings = |z| panel.halvings(Vec3::new(0.0, 0.0, z), 2880);
+    assert!((2.0..3.0).contains(&halvings(0.0)));
+    assert!(halvings(-0.85) < 0.0);
+    // The nearest part counts, not the middle.
+    let side = panel.halvings(Vec3::new(0.18, 0.0, -0.85), 2880);
+    assert!((side - halvings(-0.85)).abs() < 1e-3);
+    assert!(halvings(-1.0).is_finite());
+}

@@ -5208,6 +5208,7 @@ dependencies = [
  "image",
  "indexmap",
  "jni 0.21.1",
+ "libc",
  "navigator",
  "objc2 0.6.4",
  "openxr",

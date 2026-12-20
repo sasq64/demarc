@@ -88,12 +88,15 @@ ray and buttons, whether the panels sit well, a Bluetooth keyboard.
 
 - `adb shell am broadcast -a com.oculus.vrpowermanager.prox_close` keeps it
   awake; `...automation_disable` gives that back to the sensor.
+- Outside its boundary the headset goes to passthrough and throws the app out (`FocusPlaceholderActivity` in the log).
 - `adb shell setprop debug.minimarc.headlock 1` before launch locks the panels
   to the head, so that `screencap` shows them.
+  `debug.minimarc.near 30` with it puts the screen 30 cm away.
 - Without tracking, a "Finding position in room" dialog holds back every launch
   until it is answered with "Continue without tracking", each time anew. Tab and
   Enter (`input keyevent 61`, `66`) do that, but only once it is showing.
 - A "Guiding Toast" of the system (in the log) forbids captures too, and can stay up.
+  It does when the headset lies outside its boundary.
 - The compositor fades a new app in over some seconds: an early `screencap` is
   black. One that stays black is a system panel that forbids captures: look for
   `secure layer detected` in the log. `adb logcat -s VrApi` has the frame rate and the layer count (`LCnt`).
@@ -163,21 +166,46 @@ With `XR_FB_passthrough` only the monitor is drawn, in the real room; without it
 - **To check in the headset:** that taps land, that a fist does not count as a
   pinch first, and that the ray is steady enough to carry the monitor.
 
-### M3: make it look right
+### M3: make it look right (built 2026-12-20, not yet seen in the headset)
 
-- **Refresh rate.** Meta lists 100 Hz for Quest 3: an exact 2x for 50 Hz, which no
-  phone gives us. 120 for 60 fps; try 140 for 70 Hz DOS, as rates above 120 are
-  optional and Quest 3 only. Pick it per core with `XR_FB_display_refresh_rate`,
-  fall back to the enumerated list.
-- **Pacing.** VICE runs at 50.12 fps, so at 100 Hz a frame slips about every 8 s.
-  Step the core from the XR frame loop and let the audio drift control absorb 0.25%.
-- **CRT shader.** Pick the swapchain size from the angle the quad covers, and fade
-  the mask and scanlines where they would alias. Try the sharpening and
-  supersampling of `XR_FB_composition_layer_settings`.
-- Retune `VIDEO_DELAY` and `SPEAKER_LATENCY` for the headset's speakers.
-- A cylinder layer for a curved screen.
+- **Refresh rate** (`player/pace.rs`): the fastest multiple of the core's rate up to 120 Hz:
+  100 for 50 fps, 120 for 60. Nothing fits 70 Hz DOS, which gets 120 too: 140 is not offered,
+  and at 144 the GPU falls behind with the picture close. The picker leaves it to the
+  system. 96 and 100 Hz are only offered to an app that says OpenXR 1.0.63 and has `quest3` in
+  `com.oculus.supportedDevices`.
+- **Pacing.** When the rate fits within 0.6%, `Pace` steps the core every n-th display frame
+  and the audio drift control takes the rest; else the clock does, as on the phone. A C64
+  demo at 100 Hz: each step two display frames after the last, in the predicted times.
+  The step is done after `xrEndFrame`, for the next frame: done before it, every other frame took
+  longer, and 3-6 frames a second were stale in the headset. Now about 1.3 on the desk (`Stale` in
+  VrApi's log), and `max gap` is 21 ms where it was 35. `uneven` in the `perf:` lines counts frames
+  of the core that were skipped or repeated: none.
+  `Device::hurry` sets the thread's priority and the performance levels.
+- **Black frame insertion** (a setting, off): with two display frames or more to each of the
+  core's, only the first has the picture. It halves the brightness.
+- **The picture** (`xr/crt.rs`, `xr/crt.wgsl`) is a 3072x2304 swapchain with 5 mip levels, each drawn by
+  a shader of its own, not shrunk from the one before: RGB slots on the finest, weak RGB stripes on
+  the next, then only scanlines, then an even brightness. The compositor blends between them, so
+  the phosphors come out from about 60 cm and are plain at 30.
+  - All levels have the same mean brightness (`phosphor`), or it would change with the distance.
+  - Only as much of it is used as gives 8 pixels to a frame line (`Crt::size`), so that the third level
+    has exactly 2, and can keep the scanlines. At 1.4 m the display has one pixel to a line and they are gone.
+  - Levels finer than the eye can see are not drawn (`Panel::halvings`): at 80 cm it is 724x544.
+  - To tune: `TRIAD` (6 pixels, 0.75 mm), `STRIPES` and `WHITE` in the shader.
+- The UI's layer asks for supersampling, which costs nothing that can be measured.
+- `VIDEO_DELAY` and `SPEAKER_LATENCY` have values for the headset, worked out from the
+  ring's fill and AAudio's latency, not by ear.
+- No cylinder layer: OpenXR only shows its inside, and a tube bulges the other way.
 
-Done when a C64 scroller is smooth and the raster does not shimmer.
+| C64 demo | | GPU |
+|---|---|---|
+| 100 Hz, 80 cm | no stale frames to speak of | 73% at 456 MHz |
+| 100 Hz, 15 cm | same | 80% at 640 MHz |
+| 120 Hz, 15 cm | same | 90-93% at 640 MHz |
+| 144 Hz, 30 cm | drops to 72 at times | 94% at 640 MHz |
+
+**To check in the headset:** that a scroller is smooth and the raster does not shimmer, how
+the phosphors look when leaning in, that the mip levels blend (no visible step), lip sync.
 
 ### M4: usable as an app
 
@@ -199,7 +227,7 @@ Done when a C64 scroller is smooth and the raster does not shimmer.
 
 ### Order
 
-M3 and M4, once M2 is confirmed with a controller. Each one ends with a check in
+M4, once M2 and M3 are confirmed in the headset. Each one ends with a check in
 the headset; adb cannot judge judder, shimmer or comfort.
 
 ## Sources

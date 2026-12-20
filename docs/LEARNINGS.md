@@ -2198,6 +2198,12 @@
   keyboard with arrow keys that comes or goes is a `navigation` change. The log shows it as
   `Config changes=70`, the hex of the `ActivityInfo.CONFIG_*` flags.
 
+- Submitting an OpenXR layer whose swapchain never had an image released is
+  `the layer was NULL or otherwise invalid`, and ends minimarc. It was installed for
+  the user unstarted: launches ending at `XR session: READY` were put down to the
+  headset's boundary, which does pause the app but does not make it exit. Look for
+  an `ERROR` line and `dumpsys activity exit-info` before blaming the system.
+
 - `os error 2` from a minimarc download was not a missing file on the server:
   the release was picked again while it downloaded, and the threads shared one
   `.part` file. `FileCache::get_file` had no lock, where `get_dir` did. It can

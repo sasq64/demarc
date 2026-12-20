@@ -8,6 +8,9 @@ use winit::platform::android::activity::AndroidApp;
 
 pub(super) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
+/// Keeps the picture sharp from the side.
+const ANISOTROPY: f32 = 4.0;
+
 pub(super) struct Device {
     pub(super) instance: xr::Instance,
     pub(super) session: xr::Session<xr::Vulkan>,
@@ -51,6 +54,14 @@ pub(super) fn open(app: &AndroidApp) -> Result<Device> {
     let available = entry.enumerate_extensions()?;
     extensions.fb_passthrough = available.fb_passthrough;
     extensions.ext_hand_interaction = available.ext_hand_interaction;
+    extensions.fb_display_refresh_rate = available.fb_display_refresh_rate;
+    extensions.fb_composition_layer_settings = available.fb_composition_layer_settings;
+    extensions.khr_android_thread_settings = available.khr_android_thread_settings;
+    extensions.ext_performance_settings = available.ext_performance_settings;
+    let can_filter =
+        available.fb_swapchain_update_state && available.fb_swapchain_update_state_vulkan;
+    extensions.fb_swapchain_update_state = can_filter;
+    extensions.fb_swapchain_update_state_vulkan = can_filter;
     let can_pass = extensions.fb_passthrough;
     let instance = entry.create_instance(
         &xr::ApplicationInfo {
@@ -58,7 +69,8 @@ pub(super) fn open(app: &AndroidApp) -> Result<Device> {
             application_version: 1,
             engine_name: "minimarc",
             engine_version: 1,
-            api_version: xr::Version::new(1, 0, 0),
+            // Older ones are not offered 100 Hz.
+            api_version: xr::Version::new(1, 0, 63),
         },
         &extensions,
         &[],
@@ -198,15 +210,53 @@ pub(super) fn open(app: &AndroidApp) -> Result<Device> {
     }
 }
 
+impl Device {
+    /// Have the calling thread run like one that draws, and the GPU fast
+    /// enough. For a session that has begun.
+    pub(super) fn hurry(&self) {
+        let exts = self.instance.exts();
+        let session = self.session.as_raw();
+        let check = |what: &str, result: xr::sys::Result| {
+            if result.into_raw() < 0 {
+                tracing::warn!("{what}: {result}");
+            }
+        };
+        if let Some(ext) = exts.khr_android_thread_settings {
+            let kind = xr::sys::AndroidThreadTypeKHR::RENDERER_MAIN;
+            // SAFETY: the session lives as long as `self`.
+            check("thread", unsafe {
+                (ext.set_android_application_thread)(session, kind, libc::gettid() as u32)
+            });
+        }
+        if let Some(ext) = exts.ext_performance_settings {
+            let level = xr::sys::PerfSettingsLevelEXT::SUSTAINED_HIGH;
+            for domain in [
+                xr::sys::PerfSettingsDomainEXT::CPU,
+                xr::sys::PerfSettingsDomainEXT::GPU,
+            ] {
+                // SAFETY: as above.
+                check("performance", unsafe {
+                    (ext.perf_settings_set_performance_level)(session, domain, level)
+                });
+            }
+        }
+    }
+}
+
 /// What a layer shows, drawn now and then: the compositor keeps the last image.
 pub(super) struct Target {
-    views: Vec<wgpu::TextureView>,
+    /// For each image, each mip level.
+    views: Vec<Vec<wgpu::TextureView>>,
     pub(super) swapchain: xr::Swapchain<xr::Vulkan>,
     pub(super) size: (u32, u32),
 }
 
 impl Target {
     pub(super) fn new(device: &Device, size: (u32, u32)) -> Result<Self> {
+        Self::with_levels(device, size, 1)
+    }
+
+    pub(super) fn with_levels(device: &Device, size: (u32, u32), levels: u32) -> Result<Self> {
         let swapchain = device.session.create_swapchain(&xr::SwapchainCreateInfo {
             create_flags: xr::SwapchainCreateFlags::EMPTY,
             usage_flags: xr::SwapchainUsageFlags::COLOR_ATTACHMENT
@@ -217,7 +267,7 @@ impl Target {
             height: size.1,
             face_count: 1,
             array_size: 1,
-            mip_count: 1,
+            mip_count: levels,
         })?;
         let extent = wgpu::Extent3d {
             width: size.0,
@@ -237,7 +287,7 @@ impl Target {
                         &hal::TextureDescriptor {
                             label: Some("swapchain"),
                             size: extent,
-                            mip_level_count: 1,
+                            mip_level_count: levels,
                             sample_count: 1,
                             dimension: wgpu::TextureDimension::D2,
                             format: FORMAT,
@@ -253,7 +303,7 @@ impl Target {
                         &wgpu::TextureDescriptor {
                             label: Some("swapchain"),
                             size: extent,
-                            mip_level_count: 1,
+                            mip_level_count: levels,
                             sample_count: 1,
                             dimension: wgpu::TextureDimension::D2,
                             format: FORMAT,
@@ -263,7 +313,14 @@ impl Target {
                         wgpu::TextureUses::COLOR_TARGET,
                     )
                 };
-                Ok(texture.create_view(&Default::default()))
+                let view = |level| {
+                    texture.create_view(&wgpu::TextureViewDescriptor {
+                        base_mip_level: level,
+                        mip_level_count: Some(1),
+                        ..Default::default()
+                    })
+                };
+                Ok((0..levels).map(view).collect())
             })
             .collect::<Result<_>>()?;
         Ok(Self {
@@ -273,8 +330,43 @@ impl Target {
         })
     }
 
+    /// Have the compositor blend between the mip levels.
+    pub(super) fn set_trilinear(&self, instance: &xr::Instance) -> Result<()> {
+        let Some(ext) = instance.exts().fb_swapchain_update_state else {
+            return Ok(());
+        };
+        let clamp = vk::SamplerAddressMode::CLAMP_TO_EDGE.as_raw();
+        let same = vk::ComponentSwizzle::IDENTITY.as_raw();
+        let state = xr::sys::SwapchainStateSamplerVulkanFB {
+            ty: xr::sys::SwapchainStateSamplerVulkanFB::TYPE,
+            next: std::ptr::null_mut(),
+            min_filter: vk::Filter::LINEAR.as_raw(),
+            mag_filter: vk::Filter::LINEAR.as_raw(),
+            mipmap_mode: vk::SamplerMipmapMode::LINEAR.as_raw(),
+            wrap_mode_s: clamp,
+            wrap_mode_t: clamp,
+            swizzle_red: same,
+            swizzle_green: same,
+            swizzle_blue: same,
+            swizzle_alpha: same,
+            max_anisotropy: ANISOTROPY,
+            border_color: Default::default(),
+        };
+        // SAFETY: the extension's own struct, which starts with this header.
+        let result =
+            unsafe { (ext.update_swapchain)(self.swapchain.as_raw(), (&raw const state).cast()) };
+        if result.into_raw() < 0 {
+            return Err(anyhow!("swapchain filter: {result}"));
+        }
+        Ok(())
+    }
+
     /// Have `draw` draw a new image.
     pub(super) fn draw(&mut self, draw: impl FnOnce(&wgpu::TextureView)) -> Result<()> {
+        self.draw_levels(|views| draw(&views[0]))
+    }
+
+    pub(super) fn draw_levels(&mut self, draw: impl FnOnce(&[wgpu::TextureView])) -> Result<()> {
         let image = self.swapchain.acquire_image()?;
         self.swapchain.wait_image(xr::Duration::INFINITE)?;
         draw(&self.views[image as usize]);

@@ -8,17 +8,19 @@ use openxr as xr;
 use winit::platform::android::activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
 use xr::sys::Handle;
 
+use super::pace::{Pace, pick_rate};
 use super::panel::{Grab, Panel, Pose, beam, inside};
 use super::*;
+use crt::Crt;
 use device::{Device, FORMAT, Target};
 use input::Input;
 use render::Renderer;
 
+mod crt;
 mod device;
 mod input;
 mod render;
 
-const EMULATOR_PIXELS: (u32, u32) = (960, 720);
 /// The picture goes on behind the monitor's frame, or the room shows between.
 const OVERSCAN: f32 = 1.02;
 
@@ -27,6 +29,19 @@ const UI_SCALE: f64 = 1.5;
 /// Beside the monitor, above the table.
 const UI_CENTER: Vec3 = Vec3::new(0.62, -0.12, -0.8);
 const UI_SIZE: Vec2 = Vec2::new(0.8, 0.5);
+
+/// The UI has more pixels than the display shows of it.
+static FILTER: LayerSettings = LayerSettings(xr::sys::CompositionLayerSettingsFB {
+    ty: xr::sys::CompositionLayerSettingsFB::TYPE,
+    next: std::ptr::null(),
+    layer_flags: xr::sys::CompositionLayerSettingsFlagsFB::NORMAL_SUPER_SAMPLING,
+});
+
+#[repr(transparent)]
+struct LayerSettings(xr::sys::CompositionLayerSettingsFB);
+
+// SAFETY: its only pointer is null.
+unsafe impl Sync for LayerSettings {}
 
 const DOT_PIXELS: (u32, u32) = (64, 64);
 const DOT_SIZE: f32 = 0.02;
@@ -173,8 +188,15 @@ struct Room {
     emulator_target: Target,
     ui_target: Target,
     dot_target: Target,
+    /// `ui_target` has been drawn: a layer without an image is an error.
+    ui_drawn: bool,
     /// `emulator_target` has a picture.
     picture: bool,
+    /// The finest level of it that is seen, and that was last drawn.
+    level: u32,
+    drawn_level: u32,
+    /// How much of the target it takes up.
+    picture_size: (u32, u32),
     renderer: Renderer,
 }
 
@@ -183,12 +205,16 @@ impl Room {
         // `adb shell setprop debug.minimarc.headlock 1` keeps the panels in
         // front of a headset that lies on the desk, and `room` draws the room
         // instead of showing the real one.
+        // With `headlock`, `near` is how many cm away the screen is.
         let property = |name: &str| {
-            std::process::Command::new("getprop")
+            let out = std::process::Command::new("getprop")
                 .arg(format!("debug.minimarc.{name}"))
                 .output()
-                .is_ok_and(|out| out.stdout.starts_with(b"1"))
+                .ok()?;
+            String::from_utf8(out.stdout).ok()?.trim().parse().ok()
         };
+        let near: Option<f32> = property("near");
+        let property = |name: &str| property(name) == Some(1.0);
         let headlock = property("headlock");
         let mixed = xr.passthrough.is_some() && !property("room");
         // Unlike LOCAL, STAGE stays where it is in the real room when the
@@ -202,6 +228,10 @@ impl Room {
         let space = |kind| xr.session.create_reference_space(kind, xr::Posef::IDENTITY);
         let mut dot_target = Target::new(xr, DOT_PIXELS)?;
         draw_dot(xr, &mut dot_target)?;
+        let emulator_target = Target::with_levels(xr, crt::PIXELS, crt::LEVELS)?;
+        if let Err(e) = emulator_target.set_trilinear(&xr.instance) {
+            tracing::warn!("{e}");
+        }
         Ok(Self {
             space: space(if headlock {
                 xr::ReferenceSpaceType::VIEW
@@ -212,17 +242,27 @@ impl Room {
             })?,
             head: space(xr::ReferenceSpaceType::VIEW)?,
             mixed,
-            place: (headlock || !mixed).then_some(Pose::IDENTITY),
+            place: match near.filter(|_| headlock) {
+                Some(cm) => Some(Pose {
+                    position: Vec3::NEG_Z * cm / 100.0 - scene::SCREEN_CENTER,
+                    ..Pose::IDENTITY
+                }),
+                None => (headlock || !mixed).then_some(Pose::IDENTITY),
+            },
             emulator: Panel {
                 center: scene::SCREEN_CENTER,
                 rotation: Quat::IDENTITY,
                 size: scene::SCREEN_SIZE,
             },
             ui: Panel::facing_eyes(UI_CENTER, UI_SIZE),
-            emulator_target: Target::new(xr, EMULATOR_PIXELS)?,
+            emulator_target,
             ui_target: Target::new(xr, UI_PIXELS)?,
             dot_target,
+            ui_drawn: false,
             picture: false,
+            level: 0,
+            drawn_level: 0,
+            picture_size: crt::PIXELS,
             renderer: Renderer::new(xr, mixed)?,
         })
     }
@@ -341,8 +381,27 @@ fn draw_dot(xr: &Device, target: &mut Target) -> Result<()> {
 }
 
 impl App {
+    /// Step the core if the display frame after `state`'s is to show a new
+    /// one. False when that repeats the last.
+    fn advance(&mut self, pace: &mut Pace, state: &xr::FrameState) -> bool {
+        let period = state.predicted_display_period.as_nanos();
+        let next = state.predicted_display_time.as_nanos() + period;
+        let due = pace.step(next, period, self.frame_time);
+        match due {
+            Some(true) => {
+                self.next_frame = Instant::now() + self.frame_time;
+                self.step();
+            }
+            Some(false) => {}
+            None => {
+                self.tick();
+            }
+        }
+        due.unwrap_or(true)
+    }
+
     /// Draw the UI and the emulator, each on its own target.
-    fn draw_room(&mut self, room: &mut Room, input: &mut Input) -> Result<()> {
+    fn draw_room(&mut self, room: &mut Room, crt: &Crt, input: &mut Input) -> Result<()> {
         let Some(gfx) = self.gfx.as_ref() else {
             return Ok(());
         };
@@ -366,19 +425,15 @@ impl App {
                 gfx.queue
                     .submit(extra.into_iter().chain([encoder.finish()]));
             })?;
+            room.ui_drawn = true;
             room.picture = false;
             let mut patches = scene::Patches::default();
             if gfx.has_frame {
-                let (rect, crop) = gfx.frame_rect(room.emulator_target.size, 0.0, 0.0);
-                room.emulator_target.draw(|view| {
-                    let mut encoder = gfx.device.create_command_encoder(&Default::default());
-                    {
-                        let mut pass = begin_pass(&mut encoder, view, wgpu::Color::BLACK);
-                        gfx.draw_frame(&mut pass, rect, crop);
-                    }
-                    gfx.queue.submit([encoder.finish()]);
-                })?;
-                let size = room.emulator_target.size;
+                let size = Crt::size(gfx);
+                let (rect, crop) = gfx.frame_rect(size, 0.0, 0.0);
+                crt.draw(gfx, &mut room.emulator_target, room.level, rect, crop)?;
+                room.drawn_level = room.level;
+                room.picture_size = size;
                 let part = Vec2::new(rect.2 / size.0 as f32, rect.3 / size.1 as f32);
                 room.emulator.size = scene::SCREEN_SIZE * OVERSCAN * part;
                 room.picture = true;
@@ -580,6 +635,20 @@ pub(super) fn run(android: &AndroidApp, app: &mut App) -> Result<()> {
         UI_SCALE,
     ));
     app.audio.activate();
+    let crt = match &app.gfx {
+        Some(gfx) => Crt::new(&xr, gfx),
+        None => return Ok(()),
+    };
+    let rates = match xr.instance.exts().fb_display_refresh_rate {
+        Some(_) => xr.session.enumerate_display_refresh_rates()?,
+        None => Vec::new(),
+    };
+    info!("refresh rates: {rates:?}");
+    // What was last asked for; the runtime's own choice is 0.
+    let mut rate = 0.0;
+    let mut pace = Pace::default();
+    // The picture shows in the next frame, see `Settings::black_frames`.
+    let mut lit = true;
 
     let mut events = xr::EventDataBuffer::new();
     // Between the session's begin and end, when there are frames to wait for.
@@ -606,8 +675,13 @@ pub(super) fn run(android: &AndroidApp, app: &mut App) -> Result<()> {
             while iter.next(|event| input.event(android, app, event)) {}
         }
         while let Some(event) = xr.instance.poll_event(&mut events)? {
-            let xr::Event::SessionStateChanged(event) = event else {
-                continue;
+            let event = match event {
+                xr::Event::SessionStateChanged(event) => event,
+                xr::Event::DisplayRefreshRateChangedFB(event) => {
+                    info!("display: {} Hz", event.to_display_refresh_rate());
+                    continue;
+                }
+                _ => continue,
             };
             info!("XR session: {:?}", event.state());
             match event.state() {
@@ -615,6 +689,8 @@ pub(super) fn run(android: &AndroidApp, app: &mut App) -> Result<()> {
                     xr.session
                         .begin(xr::ViewConfigurationType::PRIMARY_STEREO)?;
                     running = true;
+                    xr.hurry();
+                    rate = 0.0;
                 }
                 xr::SessionState::STOPPING => {
                     xr.session.end()?;
@@ -631,13 +707,24 @@ pub(super) fn run(android: &AndroidApp, app: &mut App) -> Result<()> {
             return Ok(());
         }
         app.visible = running;
-        app.tick();
         if app.quit {
             crate::web::quit();
             return Ok(());
         }
         if !running {
+            app.tick();
             continue;
+        }
+
+        let playing = app.core.is_some() || app.picture.is_some();
+        let wanted = pick_rate(&rates, 1.0 / app.frame_time.as_secs_f64())
+            .filter(|_| playing)
+            .unwrap_or(0.0);
+        if wanted != rate && !rates.is_empty() {
+            rate = wanted;
+            if let Err(e) = xr.session.request_display_refresh_rate(rate) {
+                tracing::warn!("{rate} Hz: {e}");
+            }
         }
 
         let state = xr.waiter.wait()?;
@@ -645,15 +732,23 @@ pub(super) fn run(android: &AndroidApp, app: &mut App) -> Result<()> {
         xr.stream.begin()?;
         if !state.should_render {
             xr.stream.end(time, xr::EnvironmentBlendMode::OPAQUE, &[])?;
+            app.advance(&mut pace, &state);
             continue;
         }
         if room.place.is_none() {
             room.place = room.locate(&room.head, time)?.map(Pose::upright);
         }
         let pointer = app.controls(&xr, &mut room, &mut controls, &mut input, &state)?;
-        if std::mem::take(&mut app.redraw) {
-            app.draw_room(&mut room, &mut input)?;
+        if let (Some(place), Some(head)) = (&room.place, room.locate(&room.head, time)?) {
+            let panel = Panel {
+                size: scene::SCREEN_SIZE * OVERSCAN,
+                ..room.panel(place, Screen::Emulator)
+            };
+            let level = panel.halvings(head.position, room.picture_size.0);
+            room.level = level.clamp(0.0, (crt::LEVELS - 1) as f32) as u32;
+            app.redraw |= room.picture && room.level < room.drawn_level;
         }
+        let picture = room.picture && lit;
 
         let (flags, views) = xr.session.locate_views(
             xr::ViewConfigurationType::PRIMARY_STEREO,
@@ -663,7 +758,6 @@ pub(super) fn run(android: &AndroidApp, app: &mut App) -> Result<()> {
         let seen = flags.contains(xr::ViewStateFlags::ORIENTATION_VALID);
         let place = room.place.filter(|_| seen);
         if let Some(place) = &place {
-            let picture = room.picture;
             room.renderer.draw(&xr, &views, place, picture)?;
         }
         let projections = room.renderer.projections(&views);
@@ -673,19 +767,26 @@ pub(super) fn run(android: &AndroidApp, app: &mut App) -> Result<()> {
             .views(&projections);
 
         let mut layers = Vec::new();
-        let picture = room.picture && place.is_some();
+        let picture = picture && place.is_some();
         let shown = place.unwrap_or(Pose::IDENTITY);
         if picture {
             let panel = Panel {
                 size: scene::SCREEN_SIZE * OVERSCAN,
                 ..room.panel(&shown, Screen::Emulator)
             };
-            let target = &room.emulator_target;
-            layers.push(room.layer(&panel, target, full(target)));
+            let (w, h) = room.picture_size;
+            let part = (0.0, 0.0, w as f32, h as f32);
+            layers.push(room.layer(&panel, &room.emulator_target, part));
         }
-        if place.is_some() {
+        if place.is_some() && room.ui_drawn {
             let panel = room.panel(&shown, Screen::Ui);
-            layers.push(room.layer(&panel, &room.ui_target, full(&room.ui_target)));
+            let layer = room.layer(&panel, &room.ui_target, full(&room.ui_target));
+            let mut layer = layer.into_raw();
+            if xr.instance.exts().fb_composition_layer_settings.is_some() {
+                layer.next = (&raw const FILTER).cast();
+            }
+            // SAFETY: as made above, with a static added.
+            layers.push(unsafe { xr::CompositionLayerQuad::from_raw(layer) });
         }
         if let Some(Pointer { from, to, on }) = pointer {
             let dot = full(&room.dot_target);
@@ -727,5 +828,12 @@ pub(super) fn run(android: &AndroidApp, app: &mut App) -> Result<()> {
         }
         xr.stream
             .end(time, xr::EnvironmentBlendMode::OPAQUE, &layers)?;
+
+        // Not before the frame is handed in: the runtime times them by how long
+        // they take, and one in two is late if only those have this to do.
+        lit = app.advance(&mut pace, &state) || !crate::settings::get().black_frames;
+        if std::mem::take(&mut app.redraw) {
+            app.draw_room(&mut room, &crt, &mut input)?;
+        }
     }
 }

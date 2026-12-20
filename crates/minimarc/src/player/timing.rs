@@ -5,7 +5,11 @@ use super::*;
 pub(super) const AUDIO_BUF: (usize, usize) = (3000, 18000);
 
 /// How long the picture is held back, to meet the sound from a speaker.
+#[cfg(not(all(target_os = "android", feature = "quest")))]
 pub(super) const VIDEO_DELAY: Duration = Duration::from_millis(240);
+/// The ring's usual fill and the speaker, less the 40 ms until a frame is seen.
+#[cfg(all(target_os = "android", feature = "quest"))]
+pub(super) const VIDEO_DELAY: Duration = Duration::from_millis(100);
 /// The frames of `VIDEO_DELAY` the core's thread may run ahead, its slack for
 /// frames that take too long.
 pub(super) const QUEUE: usize = 4;
@@ -14,7 +18,11 @@ pub(super) const QUEUE: usize = 4;
 pub(super) const DELAY_RAMP: usize = 5;
 
 /// The output latency `VIDEO_DELAY` was tuned with: the phone's speaker.
+#[cfg(not(all(target_os = "android", feature = "quest")))]
 pub(super) const SPEAKER_LATENCY: Duration = Duration::from_millis(220);
+/// The headset's.
+#[cfg(all(target_os = "android", feature = "quest"))]
+pub(super) const SPEAKER_LATENCY: Duration = Duration::from_millis(25);
 pub(super) const MAX_EXTRA_DELAY: Duration = Duration::from_secs(1);
 
 /// The video delay in frames of `frame_time`, with the output this late.
@@ -70,6 +78,8 @@ pub(super) struct Perf {
     pub(super) ui: Stat,
     pub(super) render: Stat,
     pub(super) audio_min: Option<usize>,
+    /// Steps that did not show the frame after the last.
+    pub(super) uneven: u32,
 }
 
 impl Perf {
@@ -86,7 +96,7 @@ impl Perf {
             let per_sec = |n: u32| n as f64 / secs;
             info!(
                 "perf: ticks {:.1}/s, core {:.1}/s {:.0}%, draws {:.1}/s ui {} render {}, \
-                 max gap {:.1}ms, audio min {:?}, latency {:?}",
+                 max gap {:.1}ms, uneven {}, audio min {:?}, latency {:?}",
                 per_sec(self.ticks),
                 stepped.saturating_sub(self.stepped) as f64 / secs,
                 cpu * 100.0,
@@ -94,6 +104,7 @@ impl Perf {
                 self.ui,
                 self.render,
                 self.gap_max.as_secs_f64() * 1000.0,
+                self.uneven,
                 self.audio_min,
                 self.latency
             );

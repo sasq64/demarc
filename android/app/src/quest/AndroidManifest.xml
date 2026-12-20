@@ -17,6 +17,10 @@
     <uses-permission android:name="com.oculus.permission.HAND_TRACKING" />
 
     <application>
+        <!-- Without it 100 Hz is not offered. -->
+        <meta-data
+            android:name="com.oculus.supportedDevices"
+            android:value="quest3|quest3s" />
         <activity
             android:name="com.demarc.c64.MiniActivity"
             android:screenOrientation="landscape"

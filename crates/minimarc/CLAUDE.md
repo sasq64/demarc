@@ -20,7 +20,7 @@ On a Meta Quest 3 the APK runs as a 2D panel, and `scripts/run-android.sh --ques
 crates/minimarc/src/player.rs   App: loading, stepping the core, events
 crates/minimarc/src/player/     gfx.rs (wgpu 30, CRT pass, egui pass), window.rs (winit), keys.rs, touch.rs
                                 (gestures), timing.rs (A/V delay, perf), startup.rs
-                                (android_main, iOS setup, asset unpacking), xr.rs, panel.rs and scene.rs (VR, feature `quest`)
+                                (android_main, iOS setup, asset unpacking), xr.rs, panel.rs, pace.rs and scene.rs (VR, feature `quest`)
 crates/minimarc/src/crt.wgsl    minimarc's own cut-down lottes, and a plain entry point
 crates/minimarc/src/pager.rs    scroll position between the picker and the emulator
 crates/minimarc/src/stars.rs    star field behind the picker, with stars.wgsl; `Camera::advance` steers it

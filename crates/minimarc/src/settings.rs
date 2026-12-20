@@ -10,6 +10,8 @@ pub struct Settings {
     pub crt: bool,
     pub fast_load: bool,
     pub disk_sound: bool,
+    /// In VR: every other frame of the display is black.
+    pub black_frames: bool,
 }
 
 impl Settings {
@@ -19,6 +21,7 @@ impl Settings {
         crt: true,
         fast_load: true,
         disk_sound: true,
+        black_frames: false,
     };
 }
 
@@ -77,13 +80,14 @@ mod android {
         }
     }
 
-    fn fields(s: &mut Settings) -> [(&'static str, &mut bool); 5] {
+    fn fields(s: &mut Settings) -> [(&'static str, &mut bool); 6] {
         [
             ("hide_ai", &mut s.hide_ai),
             ("autoplay", &mut s.autoplay),
             ("crt", &mut s.crt),
             ("fast_load", &mut s.fast_load),
             ("disk_sound", &mut s.disk_sound),
+            ("black_frames", &mut s.black_frames),
         ]
     }
 

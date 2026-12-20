@@ -88,6 +88,11 @@ impl Grab {
     }
 }
 
+/// A bit less than a pixel of the display covers, in radians.
+const PIXEL_ANGLE: f32 = 0.0006;
+/// An eye may be this much closer than the middle of the head was.
+const EYE_MARGIN: f32 = 0.06;
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Panel {
     pub(super) center: Vec3,
@@ -127,6 +132,15 @@ impl Panel {
     pub(super) fn at(&self, uv: Vec2) -> Vec3 {
         let p = Vec2::new(uv.x - 0.5, 0.5 - uv.y) * self.size;
         self.center + self.rotation * p.extend(0.0)
+    }
+
+    /// How many times a picture `pixels` wide can be halved before `eye`
+    /// misses any of it.
+    pub(super) fn halvings(&self, eye: Vec3, pixels: u32) -> f32 {
+        let at = (self.rotation.inverse() * (eye - self.center)).abs();
+        let away = (at - (self.size * 0.5).extend(0.0)).max(Vec3::ZERO);
+        let distance = (away.length() - EYE_MARGIN).max(0.01);
+        (distance * PIXEL_ANGLE * pixels as f32 / self.size.x).log2()
     }
 }
 

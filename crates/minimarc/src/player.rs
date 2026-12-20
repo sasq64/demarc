@@ -33,6 +33,8 @@ use release_io::workfile::WorkFile;
 mod gfx;
 mod keys;
 #[cfg(any(test, all(target_os = "android", feature = "quest")))]
+mod pace;
+#[cfg(any(test, all(target_os = "android", feature = "quest")))]
 mod panel;
 #[cfg(any(test, all(target_os = "android", feature = "quest")))]
 mod scene;
@@ -89,6 +91,8 @@ pub struct App {
     audio_fill: f64,
     /// Frames waiting out `VIDEO_DELAY`, oldest first.
     frames: VecDeque<VideoFrame>,
+    /// How many have gone into it.
+    pulled: u64,
     /// How many frames the core's thread may run ahead, see `QUEUE`.
     queue: usize,
     /// What `settle` found of the queue.
@@ -182,6 +186,7 @@ impl App {
             audio: AudioSink::default(),
             audio_fill: 0.0,
             frames: VecDeque::new(),
+            pulled: 0,
             queue: 0,
             waiting: QUEUE,
             queue_avg: QUEUE as f64,
@@ -565,12 +570,14 @@ impl App {
         let grows = queue > std::mem::replace(&mut self.queue, queue);
         core.set_latency(queue);
         let queued = core.queued_frames();
+        let shown = self.pulled - self.frames.len() as u64;
         let mut pulled = !grows && core.run();
         loop {
             if pulled {
                 let frame = core.frame();
                 if frame.width > 0 && frame.height > 0 {
                     self.frames.push_back(frame);
+                    self.pulled += 1;
                 }
             }
             if core.queued_frames() <= queue {
@@ -584,6 +591,9 @@ impl App {
         self.waiting = settle(self.waiting, &mut self.queue_avg, queued).min(queue);
         while self.frames.len() > delay.saturating_sub(self.waiting) + 1 {
             self.frames.pop_front();
+        }
+        if let Some(perf) = self.perf.as_mut() {
+            perf.uneven += (self.pulled - self.frames.len() as u64 != shown + 1) as u32;
         }
         // A DOS or ST program changes it with the video mode.
         if matches!(self.platform, Platform::Dos | Platform::AtariSt) && core.fps() > 1.0 {

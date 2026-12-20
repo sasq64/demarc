@@ -11,7 +11,7 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 # The VR app for Meta Quest, see docs/QUEST.md.
-quest = ["dep:openxr", "dep:ash", "dep:glam"]
+quest = ["dep:openxr", "dep:ash", "dep:glam", "dep:libc"]
 
 [dependencies]
 database = { path = "../database", default-features = false }
@@ -50,6 +50,7 @@ egui-winit = { version = "0.36.2", default-features = false, features = ["androi
 jni = "0.21"
 openxr = { version = "0.23", optional = true }
 ash = { version = "0.38", default-features = false, features = ["loaded"], optional = true }
+libc = { workspace = true, optional = true }
 glam = { version = "0.32", optional = true }
 
 [dev-dependencies]
