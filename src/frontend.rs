@@ -192,6 +192,7 @@ pub(crate) fn spawn_emulator(
             no_crt: false,
             zoom: 1.0,
             pan: Vec2::ZERO,
+            dark: false,
         },
         EmuView { index },
     ));
@@ -682,12 +683,24 @@ pub(crate) fn run_frontend(
         let frame = emu.core.as_ref().unwrap().frame();
         if !emu.converting() {
             emu.frame_queue.push_back(frame.clone());
+            let stepped = emu.stepped;
+            emu.stepped_queue.push_back(stepped);
             let video_delay = emu.video_delay();
             while emu.frame_queue.len() > video_delay + 1 {
                 emu.frame_queue.pop_front();
             }
         }
+        while emu.stepped_queue.len() > emu.frame_queue.len() {
+            emu.stepped_queue.pop_front();
+        }
         let frame = emu.frame_queue.front().cloned().unwrap_or(frame);
+
+        let dark = demo_settings.black_frame_insertion
+            && !emu.converting()
+            && emu.stepped_queue.front() == Some(&false);
+        if pp.dark != dark {
+            pp.dark = dark;
+        }
 
         let aspect = emu.core.as_mut().unwrap().aspect_ratio();
         if pp.aspect != aspect {

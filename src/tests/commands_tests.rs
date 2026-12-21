@@ -270,15 +270,11 @@ fn render_toggles_cycle() {
     assert_eq!(scale(&world), ScaleMode::Fit);
 
     let crt = world.resource::<RenderSettings>().crt_effect;
-    run_cmds(&mut world, &[Cmd::ToggleCrt, Cmd::ToggleBorder]);
-    let render = world.resource::<RenderSettings>();
-    assert_eq!(render.crt_effect, !crt);
-    assert_eq!(render.border_mode, BorderMode::Stretch);
-    run_cmds(&mut world, &[Cmd::ToggleBorder]);
-    assert_eq!(
-        world.resource::<RenderSettings>().border_mode,
-        BorderMode::Black
-    );
+    run_cmds(&mut world, &[Cmd::ToggleCrt, Cmd::ToggleBlackFrames]);
+    assert_eq!(world.resource::<RenderSettings>().crt_effect, !crt);
+    assert!(world.resource::<DemarcSettings>().black_frame_insertion);
+    run_cmds(&mut world, &[Cmd::ToggleBlackFrames]);
+    assert!(!world.resource::<DemarcSettings>().black_frame_insertion);
 }
 
 #[test]

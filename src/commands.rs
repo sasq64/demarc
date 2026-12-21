@@ -12,7 +12,7 @@ use bevy::window::{CursorMoved, PrimaryWindow, WindowMode};
 
 use crate::backend::{MediaCmd, MediaKind};
 use crate::config::{AppSettings, RenderSettings};
-use crate::config::{BorderMode, ScaleMode};
+use crate::config::ScaleMode;
 use crate::demarc_settings::DemarcSettings;
 use crate::egui_settings::ShowSettings;
 use crate::emu_file::EmuFile;
@@ -37,7 +37,7 @@ pub enum Cmd {
     SwapDisk,
     ChangeScale,
     ToggleCrt,
-    ToggleBorder,
+    ToggleBlackFrames,
     PauseResume,
     MouseClick,
     ToggleInput,
@@ -88,7 +88,7 @@ impl Cmd {
         Cmd::SwapDisk,
         Cmd::ChangeScale,
         Cmd::ToggleCrt,
-        Cmd::ToggleBorder,
+        Cmd::ToggleBlackFrames,
         Cmd::PauseResume,
         Cmd::MouseClick,
         Cmd::ToggleInput,
@@ -143,7 +143,7 @@ impl Cmd {
             Cmd::SwapDisk => "Swap disk",
             Cmd::ChangeScale => "Change screen scale",
             Cmd::ToggleCrt => "Toggle CRT filter",
-            Cmd::ToggleBorder => "Toggle border stretch",
+            Cmd::ToggleBlackFrames => "Toggle black frame insertion",
             Cmd::PauseResume => "Pause/Resume",
             Cmd::MouseClick => "Click Left mouse button",
             Cmd::ToggleInput => "Toggle Joystick/Keyboard cursor keys",
@@ -278,7 +278,7 @@ const HOTKEYS: &[KeyMapping] = &[
     KeyMapping::new(KeyCode::KeyD, Cmd::SwapDisk),
     KeyMapping::new(KeyCode::KeyS, Cmd::ChangeScale),
     KeyMapping::new(KeyCode::KeyC, Cmd::ToggleCrt),
-    KeyMapping::new(KeyCode::KeyB, Cmd::ToggleBorder),
+    KeyMapping::new(KeyCode::KeyB, Cmd::ToggleBlackFrames),
     KeyMapping::new(KeyCode::KeyK, Cmd::ToggleMotion),
     KeyMapping::new(KeyCode::KeyU, Cmd::PauseResume),
     KeyMapping::new(KeyCode::KeyM, Cmd::MouseClick),
@@ -815,12 +815,19 @@ pub(crate) fn handle_cmd(
                     location: HudLocation::TopLeft,
                 });
             }
-            Cmd::ToggleBorder => {
-                render.border_mode = if render.border_mode == BorderMode::Stretch {
-                    BorderMode::Black
-                } else {
-                    BorderMode::Stretch
-                };
+            Cmd::ToggleBlackFrames => {
+                demo_settings.black_frame_insertion = !demo_settings.black_frame_insertion;
+                writer.write(SetHudText {
+                    text: (if demo_settings.black_frame_insertion {
+                        "Black frame insertion on"
+                    } else {
+                        "Black frame insertion off"
+                    })
+                    .into(),
+                    delay: Duration::from_secs(0),
+                    duration: Duration::from_secs(1),
+                    location: HudLocation::TopLeft,
+                });
             }
             Cmd::ChangeScale => {
                 render.scale_mode = match render.scale_mode {

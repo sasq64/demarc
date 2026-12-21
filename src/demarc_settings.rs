@@ -305,6 +305,10 @@ pub struct DemarcSettings {
 
     pub latency: Latency,
 
+    /// Every display frame without a new emulator frame is black: sharper
+    /// motion at 100 and 120 Hz, but darker.
+    pub black_frame_insertion: bool,
+
     pub crt_limit: f32,
     pub downsample_limit: f32,
 

@@ -145,6 +145,7 @@ fn post_process(source: Handle<Image>, position: UVec2, size: UVec2) -> PostProc
         no_crt: false,
         zoom: 1.0,
         pan: Vec2::ZERO,
+        dark: false,
     }
 }
 

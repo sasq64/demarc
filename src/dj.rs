@@ -106,6 +106,7 @@ fn setup_dj(mut commands: Commands, mut egui: ResMut<EguiGlobalSettings>) {
             no_crt: false,
             zoom: 1.0,
             pan: Vec2::ZERO,
+            dark: false,
         },
         DjView,
     ));

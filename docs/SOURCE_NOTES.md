@@ -311,12 +311,11 @@ keeps exactly `n`, the other is multiplied by PAR and rounded so pixels stay int
 *fractional* factor (2.5) is an explicit request for non-integer scaling and is honoured exactly on
 both axes.
 
-**Border handling.** `BorderMode::Stretch` = `ClampToEdge` (edge texels stretch into the bars);
-`BorderMode::Black` = `ClampToBorder` with a black border colour. `ClampToBorder` is a native-only
+**Border handling.** The sampler is `ClampToBorder` with a black border colour. `ClampToBorder` is a native-only
 wgpu feature — Bevy's default `Functionality` priority enables it on desktop, but the code checks and
 falls back to edge-clamping rather than panicking. `BorderScissor` restricts the blit to the image
 rect so the bars keep the camera clear colour instead of being overdrawn; `None` means no clipping
-(used by `Stretch`, and whenever the image fills the viewport under `Stretch`/`Zoom`). A scissor is
+(whenever the image fills the viewport under `Stretch`/`Zoom`). A scissor is
 always set anyway, or the previous quad's scissor would clip this one. Everything is clamped to the
 framebuffer: wgpu rejects a viewport or scissor poking outside it, and a stale `ViewRect` written
 before a resize can do exactly that.

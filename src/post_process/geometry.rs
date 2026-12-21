@@ -3,7 +3,7 @@
 
 use bevy::{image::Image, prelude::*};
 
-use super::{BorderMode, BorderScissor, PostProcess, PostProcessUniform, ScaleMode, ViewRect};
+use super::{BorderScissor, PostProcess, PostProcessUniform, ScaleMode, ViewRect};
 use crate::config::{AppSettings, RenderSettings};
 
 /// Recomputes both post-process components from the view's current rectangle.
@@ -28,7 +28,7 @@ pub(super) fn update_post_process_uniform(
 ) {
     for (entity, pp, existing, existing_scissor) in &mut query {
         let (uniform, image) = compute_uniform(pp, &settings, app_settings.crt_limit, &images);
-        let scissor = BorderScissor(compute_scissor(image, &settings, &pp.view));
+        let scissor = BorderScissor(compute_scissor(image, &pp.view));
         match existing {
             Some(mut u) => {
                 u.set_if_neq(uniform);
@@ -49,17 +49,9 @@ pub(super) fn update_post_process_uniform(
 }
 
 /// Clip rectangle for the blit so the bars keep the clear color. Returns `None`
-/// (no clipping) for [`BorderMode::Stretch`], or when the image fills the whole
-/// viewport (`Stretch`/`Zoom` scaling), so we never scissor away visible pixels.
-fn compute_scissor(
-    image: (Vec2, Vec2),
-    settings: &RenderSettings,
-    view_rect: &ViewRect,
-) -> Option<URect> {
+/// (no clipping) when the image fills the whole viewport (`Stretch`/`Zoom` scaling), so we never scissor away visible pixels.
+fn compute_scissor(image: (Vec2, Vec2), view_rect: &ViewRect) -> Option<URect> {
     let (image_scale, image_offset) = image;
-    if !matches!(settings.border_mode, BorderMode::Black) {
-        return None;
-    }
     let rect = view_rect.rect()?;
     let vp_min = rect.min.as_vec2();
     let vp_size = rect.size().as_vec2();

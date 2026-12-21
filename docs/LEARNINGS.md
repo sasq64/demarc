@@ -2227,3 +2227,18 @@
 
 - minimarc's feature `quest` also builds on the desktop, so `cfg(feature = "quest")` means the VR app, not the
   headset. What depends on the hardware (`VIDEO_DELAY`) needs `target_os = "android"` too; a test caught it.
+
+- Black frame insertion on desktop flickered at 99.95 Hz with a C64 but not an
+  Amiga. The C64's 50.12 Hz is faster than half the display, so its sound ring
+  drained and the "audio running dry" catch-up ran an extra core frame on a
+  black display frame. The Amiga (49.92 Hz) only ever overfills. I first blamed
+  the shader from the frame log's 2 ms/18 ms deltas; the `stepped` column
+  showed every break came right after `fill < buf_min`. With a whole multiple
+  locked, lit frames now come from the phase alone and sound corrections only
+  change how many core frames a lit frame runs.
+  Fullscreen at 2560x1440 it still missed ~2 refreshes a second, and only
+  with the CRT chain on: skipping the chain and the draw on black frames let
+  the GPU idle half the time, and the lit frames then ran late. Black frames
+  now do the same work, drawn at alpha 0 (86 misses in 39 s down to ~20-35;
+  BFI off gets 1-10). Compare modes by counting refreshes the update loop
+  falls behind in `--frame-log`, a single run is noisy.

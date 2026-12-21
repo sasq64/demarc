@@ -158,6 +158,9 @@ pub struct Emulator {
     pub match_fps: bool,
     pub show_info: bool,
     pub match_frames: usize,
+    /// While [`Self::match_fps`]: display frames per core frame, and where in them we are.
+    pub match_every: u32,
+    pub match_phase: u32,
     pub sink: AudioSink,
     /// The core pushes its audio into [`Self::sink`] from its own thread.
     pub self_audio: bool,
@@ -212,6 +215,10 @@ pub struct Emulator {
     pub failed_file: Option<EmuFile>,
     /// Frames waiting to be shown, oldest first.
     pub frame_queue: VecDeque<VideoFrame>,
+    /// Beside [`Self::frame_queue`]: whether the core stepped in that display frame.
+    pub stepped_queue: VecDeque<bool>,
+    /// Whether the last [`Self::run`] stepped the core, or has a picture to hold.
+    pub stepped: bool,
     pub latency: LatencySetting,
     pub frame_convert: FrameConvert,
     /// Display frames in a row that suited [`Self::frame_convert`].
@@ -880,6 +887,7 @@ impl Emulator {
             }
         }
 
+        let prev_stepped = std::mem::replace(&mut self.stepped, true);
         let Some(core) = self.core.as_mut() else {
             return true;
         };
@@ -912,12 +920,19 @@ impl Emulator {
             return true;
         }
 
-        let ratio = (1.0 - self.display_fps / core.fps()).abs();
-        if ratio < 0.01 && !self.match_fps {
-            self.match_frames += 1;
+        let every = (self.display_fps / core.fps()).round().max(1.0);
+        let ratio = (1.0 - self.display_fps / (core.fps() * every)).abs();
+        if !self.match_fps {
+            let same = every as u32 == self.match_every;
+            self.match_frames = match (ratio < 0.01, same) {
+                (false, _) => 0,
+                (true, true) => self.match_frames + 1,
+                (true, false) => 1,
+            };
+            self.match_every = every as u32;
             if self.match_frames >= 8 {
                 self.match_fps = true;
-                warn!("Switching to match fps");
+                warn!("Switching to match fps, {every} display frames per frame");
             }
         }
 
@@ -950,6 +965,8 @@ impl Emulator {
             }
         }
         let converting = self.conversion.is_some() && !self.skipping;
+        // Lit and black display frames alternate whatever the sound needs.
+        let cadence = !converting && self.match_fps && self.match_every > 1;
 
         let fps = core.fps();
         let frame_time = if fps > 0.0 {
@@ -999,13 +1016,16 @@ impl Emulator {
             fps,
             cpu: core.cpu_load(),
             av_offset,
+            stepped: prev_stepped,
+            every: if self.match_fps { self.match_every } else { 0 },
         });
 
         trace!("DELTA {delta} vs {}", self.display_fps,);
 
-        if !converting && occupied_len > self.latency.audio_buf_max {
+        if !converting && !cadence && occupied_len > self.latency.audio_buf_max {
             trace!("Dropping frame");
             self.next_frame += frame_time;
+            self.stepped = false;
             return true;
         }
 
@@ -1020,6 +1040,15 @@ impl Emulator {
             let pull = occupied_len <= self.latency.audio_buf_max;
             let extra = has_audio && occupied_len < self.latency.audio_buf_min;
             result = conversion.step(core.as_mut(), &mut self.frame_queue, depth, pull, extra);
+        } else if cadence {
+            self.match_phase = (self.match_phase + 1) % self.match_every;
+            self.stepped = self.match_phase == 0;
+            if self.stepped && occupied_len <= self.latency.audio_buf_max {
+                result = core.run();
+                if has_audio && !self.skipping && occupied_len < self.latency.audio_buf_min {
+                    result &= core.run();
+                }
+            }
         } else if self.match_fps {
             result = core.run();
         } else {
@@ -1028,8 +1057,10 @@ impl Emulator {
             if t - self.next_frame > MAX_CATCH_UP {
                 self.next_frame = t;
             }
+            self.stepped = false;
             while t >= self.next_frame {
                 result = core.run();
+                self.stepped |= result;
                 self.next_frame += frame_time;
             }
         }
@@ -1037,8 +1068,15 @@ impl Emulator {
         // For safety: if the audio buffer is running dry, advance an extra frame
         // to refill it. Only meaningful when the core actually produces audio;
         // otherwise the buffer is always empty and this would fire every frame.
-        if !converting && has_audio && !self.skipping && occupied_len < self.latency.audio_buf_min {
-            result &= core.run();
+        if !converting
+            && !cadence
+            && has_audio
+            && !self.skipping
+            && occupied_len < self.latency.audio_buf_min
+        {
+            let ran = core.run();
+            result &= ran;
+            self.stepped |= ran;
             trace!("Duplicating frame");
         }
         let got_audio = self.update();

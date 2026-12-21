@@ -636,7 +636,6 @@ fn main() {
     };
 
     let render_settings = RenderSettings {
-        border_mode: args.border.into(),
         scale_mode: args.scale.into(),
         // `--shader none` starts with the shaders disabled; an
         // explicit `--slangp` always enables it.
@@ -682,6 +681,7 @@ fn main() {
     let demo_settings = demarc_settings::DemarcSettings {
         fullscreen: !win && !headless,
         latency: args.latency,
+        black_frame_insertion: false,
         crt_limit: args.crt_limit,
         downsample_limit: args.downsample,
         background: clear_color,

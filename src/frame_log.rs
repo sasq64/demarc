@@ -22,13 +22,17 @@ pub struct FrameStats {
     pub cpu: f32,
     /// Seconds the picture is behind the sound while converting, else NaN.
     pub av_offset: f64,
+    /// Whether the previous display frame got a new core frame.
+    pub stepped: bool,
+    /// Display frames per core frame once matched, else 0.
+    pub every: u32,
 }
 
 pub fn open(path: &Path) -> std::io::Result<()> {
     let mut file = LineWriter::new(File::create(path)?);
     writeln!(
         file,
-        "time,emu,delta,fill,queued,buf_min,buf_max,fps,cpu,av_offset"
+        "time,emu,delta,fill,queued,buf_min,buf_max,fps,cpu,av_offset,stepped,every"
     )?;
     *LOG.lock().unwrap() = Some(file);
     Ok(())
@@ -43,7 +47,7 @@ pub fn log(s: &FrameStats) {
     if let Some(file) = LOG.lock().unwrap().as_mut() {
         let _ = writeln!(
             file,
-            "{:.6},{},{:.6},{},{},{},{},{:.4},{:.4},{:.4}",
+            "{:.6},{},{:.6},{},{},{},{},{:.4},{:.4},{:.4},{},{}",
             s.time,
             s.emu,
             s.delta,
@@ -53,7 +57,9 @@ pub fn log(s: &FrameStats) {
             s.buf_max,
             s.fps,
             s.cpu,
-            s.av_offset
+            s.av_offset,
+            s.stepped as u8,
+            s.every
         );
     }
 }

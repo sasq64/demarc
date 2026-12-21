@@ -795,3 +795,66 @@ fn typed_characters_reach_a_c64_with_the_shift_they_need() {
         ]
     );
 }
+
+#[test]
+fn a_display_at_twice_the_cores_rate_steps_every_other_frame() {
+    let core = FakeBackend::default();
+    let mut emu = emulator(&core);
+    let mut time = Time::default();
+
+    for _ in 0..8 {
+        time.advance_by(Duration::from_millis(10));
+        emu.run(&time);
+    }
+    assert!(emu.match_fps);
+
+    let mut stepped = vec![];
+    for _ in 0..6 {
+        let runs = core.lock().runs;
+        time.advance_by(Duration::from_millis(10));
+        emu.run(&time);
+        assert_eq!(core.lock().runs - runs, emu.stepped as u32);
+        stepped.push(emu.stepped);
+    }
+    assert!(stepped.windows(2).all(|w| w[0] != w[1]), "{stepped:?}");
+}
+
+#[test]
+fn a_starved_step_keeps_the_cadence() {
+    let core = FakeBackend::default();
+    let mut emu = emulator(&core);
+    let mut time = Time::default();
+    let mut tick = |emu: &mut Emulator| {
+        time.advance_by(Duration::from_millis(10));
+        emu.run(&time);
+        emu.stepped
+    };
+    while !emu.match_fps {
+        tick(&mut emu);
+    }
+    while tick(&mut emu) {}
+    core.lock().starve = 1;
+    let stepped: Vec<bool> = (0..6).map(|_| tick(&mut emu)).collect();
+    assert_eq!(stepped, [true, false, true, false, true, false]);
+}
+
+#[test]
+fn low_sound_runs_two_frames_on_a_lit_frame_and_none_on_a_black_one() {
+    let core = FakeBackend::default();
+    let mut emu = emulator(&core);
+    let mut time = Time::default();
+    while !emu.match_fps {
+        time.advance_by(Duration::from_millis(10));
+        emu.run(&time);
+    }
+    emu.audio_seen = true;
+    let (producer, _consumer) = ringbuf::HeapRb::<f32>::new(1024).split();
+    emu.sink.set_producer(producer);
+    for _ in 0..6 {
+        let runs = core.lock().runs;
+        time.advance_by(Duration::from_millis(10));
+        emu.run(&time);
+        let ran = core.lock().runs - runs;
+        assert_eq!(ran, if emu.stepped { 2 } else { 0 });
+    }
+}

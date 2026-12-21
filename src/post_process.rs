@@ -23,7 +23,7 @@ use bevy::{
     },
 };
 
-use crate::config::{BorderMode, RenderSettings, ScaleMode, ShaderEffect};
+use crate::config::{RenderSettings, ScaleMode, ShaderEffect};
 
 mod composite;
 mod geometry;
@@ -187,8 +187,8 @@ pub struct PostProcess {
     pub zoom: f32,
     /// Offset of the zoomed picture, in screen-uv.
     pub pan: Vec2,
-    // How the border (outside the source image) is sampled.
-    // pub border_mode: BorderMode,
+    /// Black frame insertion: this display frame shows no picture.
+    pub dark: bool,
 }
 
 #[derive(Component, Default, Clone, Copy, PartialEq, ExtractComponent, ShaderType)]
@@ -209,9 +209,7 @@ pub struct PostProcessUniform {
 /// is restricted to with a scissor, so the letterbox/pillarbox bars are left
 /// untouched and show the camera's clear color instead of being overdrawn.
 ///
-/// `None` means "no clipping" — the blit covers the whole viewport. That's used
-/// for [`BorderMode::Stretch`], where the bars are intentionally filled with
-/// stretched edge texels by the shader rather than the clear color.
+/// `None` means "no clipping" — the blit covers the whole viewport.
 #[derive(Component, Clone, Copy, PartialEq, Eq, ExtractComponent)]
 pub struct BorderScissor(pub Option<URect>);
 

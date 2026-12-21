@@ -29,6 +29,8 @@ pub struct FakeState {
     pub state: u64,
     pub info: Option<String>,
     pub media_kind: Option<MediaKind>,
+    /// Runs that deliver no frame, as a threaded core that is behind.
+    pub starve: u32,
 }
 
 impl Default for FakeState {
@@ -58,6 +60,7 @@ impl Default for FakeState {
             state: 0,
             info: None,
             media_kind: None,
+            starve: 0,
         }
     }
 }
@@ -97,7 +100,12 @@ impl Backend for FakeBackend {
     }
 
     fn run(&mut self) -> bool {
-        self.lock().runs += 1;
+        let mut state = self.lock();
+        state.runs += 1;
+        if state.starve > 0 {
+            state.starve -= 1;
+            return false;
+        }
         true
     }
 

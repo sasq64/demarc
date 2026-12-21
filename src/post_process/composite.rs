@@ -32,7 +32,7 @@ use retroarc::{ChainKind, ChainOutput};
 use super::SlangChains;
 use super::geometry::wants_downsample;
 use super::{
-    BorderMode, BorderScissor, DjCamera, DjView, EmuCamera, PostProcess, PostProcessUniform,
+    BorderScissor, DjCamera, DjView, EmuCamera, PostProcess, PostProcessUniform,
     ShaderEffect, ShaderPath, TARGET_FORMAT,
 };
 use crate::config::RenderSettings;
@@ -109,10 +109,7 @@ pub(super) fn post_process_pass(
         return;
     };
 
-    let sampler = match settings.border_mode {
-        BorderMode::Stretch => &pipeline_resource.sampler_stretch,
-        BorderMode::Black => &pipeline_resource.sampler_black,
-    };
+    let sampler = &pipeline_resource.sampler;
 
     // Clip everything to the framebuffer: wgpu rejects a viewport or scissor
     // that pokes outside it, and a stale `ViewRect` (written before a resize
@@ -142,7 +139,7 @@ pub(super) fn post_process_pass(
         if rect.is_empty() {
             continue;
         }
-        // Restrict the quad to the image rectangle (in `BorderMode::Black`) so
+        // Restrict the quad to the image rectangle so
         // the letterbox/pillarbox bars are left showing the camera's clear
         // color rather than being overdrawn by the shader. Without one the
         // scissor is the view rectangle itself — it still has to be set, or the
@@ -277,7 +274,9 @@ pub(super) fn post_process_pass(
             uniform_index: uniform_index.index(),
             rect,
             scissor,
-            alpha,
+            // A black frame costs the GPU what a lit one does, or it clocks down
+            // and the lit ones miss their refresh.
+            alpha: if post_process.dark { 0.0 } else { alpha },
         });
     }
 
@@ -330,18 +329,16 @@ struct Quad {
     rect: URect,
     /// Sub-rect of `rect` the draw is clipped to (see [`BorderScissor`]).
     scissor: URect,
-    /// In `(0, 1]`; below `1` the quad is drawn with the blended pipeline.
+    /// In `[0, 1]`; below `1` the quad is drawn with the blended pipeline.
     alpha: f32,
 }
 
 #[derive(Resource)]
 pub(super) struct PostProcessPipeline {
     layout: BindGroupLayoutDescriptor,
-    /// `ClampToEdge` sampler — used by [`BorderMode::Stretch`].
-    sampler_stretch: Sampler,
-    /// `ClampToBorder` (black) sampler — used by [`BorderMode::Black`]. Falls
+    /// `ClampToBorder` (black) sampler. Falls
     /// back to a `ClampToEdge` sampler if the adapter lacks the border feature.
-    sampler_black: Sampler,
+    sampler: Sampler,
     /// The vertex half of every composite pipeline; only the fragment shader
     /// differs between them.
     fullscreen: FullscreenShader,
@@ -414,12 +411,11 @@ pub(super) fn init_blit_pipeline(
             ),
         ),
     );
-    let sampler_stretch = render_device.create_sampler(&SamplerDescriptor::default());
     // A black border requires `ClampToBorder`, which is a native-only wgpu
     // feature. Bevy's default `Functionality` priority enables every feature the
     // adapter supports, so this is available on desktop backends — but guard it
     // so an adapter without it falls back to edge-clamping instead of panicking.
-    let sampler_black = if render_device
+    let sampler = if render_device
         .features()
         .contains(WgpuFeatures::ADDRESS_MODE_CLAMP_TO_BORDER)
     {
@@ -432,7 +428,7 @@ pub(super) fn init_blit_pipeline(
         })
     } else {
         warn!(
-            "ADDRESS_MODE_CLAMP_TO_BORDER unsupported; BorderMode::Black will behave like Stretch"
+            "ADDRESS_MODE_CLAMP_TO_BORDER unsupported; borders will repeat the edge pixels"
         );
         render_device.create_sampler(&SamplerDescriptor::default())
     };
@@ -442,8 +438,7 @@ pub(super) fn init_blit_pipeline(
     // See [`PostProcessPipeline::pipeline`].
     commands.insert_resource(PostProcessPipeline {
         layout,
-        sampler_stretch,
-        sampler_black,
+        sampler,
         fullscreen: fullscreen_shader.clone(),
         pipelines: HashMap::new(),
     });

@@ -96,10 +96,6 @@ pub struct Args {
     #[arg(long, value_parser = parse_scale_mode, default_value = "fit")]
     pub scale: ScaleModeArg,
 
-    /// How to fill the border outside the image.
-    #[arg(long, value_enum, default_value_t = BorderModeArg::Black)]
-    pub border: BorderModeArg,
-
     /// Shader used to render the emulator screen.
     #[arg(long, value_enum)]
     pub shader: Option<ShaderArg>,
@@ -644,23 +640,6 @@ impl ShaderArg {
     }
 }
 
-#[derive(Copy, Clone, Debug, clap::ValueEnum)]
-pub enum BorderModeArg {
-    /// Stretch the edge pixels outward into the border.
-    Stretch,
-    /// Fill the border with background color.
-    Black,
-}
-
-impl From<BorderModeArg> for BorderMode {
-    fn from(b: BorderModeArg) -> Self {
-        match b {
-            BorderModeArg::Stretch => BorderMode::Stretch,
-            BorderModeArg::Black => BorderMode::Black,
-        }
-    }
-}
-
 /// Which post-process backend to run.
 #[derive(Clone, Debug)]
 pub enum ShaderEffect {
@@ -697,19 +676,6 @@ pub enum ScaleMode {
     Fixed(f32),
 }
 
-/// How the shader samples outside the source image (in the letterbox/pillarbox
-/// bars, or anywhere `warp` pushes a fetch off the edge).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum BorderMode {
-    /// `ClampToEdge`: replicate the nearest edge texel, so edge pixels stretch
-    /// outward into the border.
-    Stretch,
-    /// `ClampToBorder` with a black border color: sample black outside the
-    /// image, giving a clean black border.
-    #[default]
-    Black,
-}
-
 /// The subset of settings the render world needs. This is the only resource
 /// that is [`ExtractResource`], so it is the only thing Bevy clones into the
 /// render world each frame — keeping the large [`AppSettings`] off the
@@ -717,7 +683,6 @@ pub enum BorderMode {
 /// `handle_cmd`); the extract copies the fresh values across.
 #[derive(Resource, Default, Clone, ExtractResource)]
 pub struct RenderSettings {
-    pub border_mode: BorderMode,
     pub scale_mode: ScaleMode,
     pub crt_effect: bool,
     /// Converted frames repeat their source instead of interpolating.
