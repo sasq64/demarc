@@ -9,6 +9,9 @@ const SLACK: f64 = 0.006;
 /// At 144 Hz the GPU falls behind when the picture is close.
 const MAX_RATE: f32 = 120.0;
 
+/// Black frames flicker on a display slower than about 100 Hz.
+const MAX_BLACK_PERIOD: i64 = 10_500_000;
+
 /// Display frames for each of the core's, if it is close to a whole number.
 fn multiple(frame: f64, period: f64) -> Option<i64> {
     let n = (frame / period).round();
@@ -29,9 +32,25 @@ pub(super) fn pick_rate(rates: &[f32], fps: f64) -> Option<f32> {
 #[derive(Default)]
 pub(super) struct Pace {
     due: Option<i64>,
+    /// Every other display frame is black.
+    black: bool,
+    /// The last display frame was a black one.
+    was_black: bool,
 }
 
 impl Pace {
+    /// Whether the next display frame has the picture, with `black` frames
+    /// wanted. Call it once for each, before `step`: they alternate whatever
+    /// the clock does. None are black unless each of the core's frames gets
+    /// as many black ones as lit.
+    pub(super) fn lit(&mut self, period: i64, frame_time: Duration, black: bool) -> bool {
+        let n = multiple(frame_time.as_nanos() as f64, period as f64);
+        let matched = n.is_some_and(|n| n % 2 == 0);
+        self.black = black && matched && period <= MAX_BLACK_PERIOD;
+        self.was_black = self.black && !self.was_black;
+        !self.was_black
+    }
+
     /// Whether to step the core for the display frame at `time`. None when the
     /// display does not fit it, and the clock has to do.
     pub(super) fn step(&mut self, time: i64, period: i64, frame_time: Duration) -> Option<bool> {
@@ -47,12 +66,14 @@ impl Pace {
             due
         };
         self.due = Some(due);
-        if time + period / 2 < due {
+        // With black frames a new picture waits for a lit one.
+        let early = if self.black { period } else { period / 2 };
+        if self.was_black || time + early < due {
             return Some(false);
         }
-        // The next counts from the display's own time, unless this one is late.
-        let late = time - due > period / 2;
-        let next = if late { due } else { time } + n * period;
+        // The next counts from the display's own time, unless this one is off.
+        let off = (time - due).abs() > period / 2;
+        let next = if off { due } else { time } + n * period;
         self.due = Some(next.max(time + period));
         Some(true)
     }

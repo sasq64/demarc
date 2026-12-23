@@ -498,8 +498,7 @@ impl<'a> World<'a> {
         device.queue.submit([encoder.finish()]);
 
         let time = self.began.elapsed().as_nanos() as i64;
-        self.lit = app.advance(&mut self.pace, time, period.as_nanos() as i64)
-            || !crate::settings::get().black_frames;
+        self.lit = app.advance(&mut self.pace, time, period.as_nanos() as i64);
         let mixed = room.mixed;
         app.refresh_room(device, room, &mut self.controls, &self.crt, &mut self.input)?;
         if room.mixed != mixed {

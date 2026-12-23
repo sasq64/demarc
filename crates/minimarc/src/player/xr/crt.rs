@@ -19,6 +19,10 @@ const GAIN: f64 = 2.0;
 pub(super) struct Crt {
     normal: Pipelines,
     bright: Pipelines,
+    /// The picture without phosphors, as large as the second level. The two
+    /// finest are drawn from it: the beam is too slow for all their pixels.
+    beam: wgpu::TextureView,
+    beam_group: wgpu::BindGroup,
 }
 
 struct Pipelines {
@@ -76,7 +80,25 @@ impl Crt {
             small: pipeline("fragment_small", gain),
             small_plain: pipeline("fragment_small_plain", gain),
         };
+        let beam = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("beam"),
+            size: wgpu::Extent3d {
+                width: PIXELS.0 / 2,
+                height: PIXELS.1 / 2,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let beam_group =
+            create_bind_group(device, &gfx.bind_layout, &beam, &gfx.sampler, &gfx.crop);
         Self {
+            beam: beam.create_view(&Default::default()),
+            beam_group,
             normal: pipelines(1.0),
             bright: pipelines(GAIN),
         }
@@ -119,6 +141,24 @@ impl Crt {
         gfx.queue.write_buffer(&gfx.crop, 0, &crop);
         target.draw_levels(|views| {
             let mut encoder = gfx.device.create_command_encoder(&Default::default());
+            let draw = |encoder: &mut _, view, level: u32, pipeline, group| {
+                let scale = 1.0 / (1 << level) as f32;
+                let mut pass = begin_pass(encoder, view, wgpu::Color::BLACK);
+                let (x, y, w, h) = rect;
+                pass.set_viewport(x * scale, y * scale, w * scale, h * scale, 0.0, 1.0);
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, group, &[]);
+                pass.draw(0..3, 0..1);
+            };
+            if crt && finest <= 1 {
+                draw(
+                    &mut encoder,
+                    &self.beam,
+                    1,
+                    &pipelines.lines,
+                    &gfx.bind_group,
+                );
+            }
             for level in finest..LEVELS {
                 let scale = 1.0 / (1 << level) as f32;
                 let small = lines / scale > SMALL;
@@ -130,13 +170,12 @@ impl Crt {
                     _ if small => &pipelines.small,
                     _ => &pipelines.lines,
                 };
-                let view = &views[level as usize];
-                let mut pass = begin_pass(&mut encoder, view, wgpu::Color::BLACK);
-                let (x, y, w, h) = rect;
-                pass.set_viewport(x * scale, y * scale, w * scale, h * scale, 0.0, 1.0);
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, &gfx.bind_group, &[]);
-                pass.draw(0..3, 0..1);
+                let group = if crt && level <= 1 {
+                    &self.beam_group
+                } else {
+                    &gfx.bind_group
+                };
+                draw(&mut encoder, &views[level as usize], level, pipeline, group);
             }
             gfx.queue.submit([encoder.finish()]);
         })

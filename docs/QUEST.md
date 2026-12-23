@@ -240,9 +240,14 @@ The UI is on the screen of a tablet, 36x22.5 cm, which starts to the right of th
   VrApi's log), and `max gap` is 21 ms where it was 35. `uneven` in the `perf:` lines counts frames
   of the core that were skipped or repeated: none.
   `Device::hurry` sets the thread's priority and the performance levels.
-- **Black frame insertion** (a setting, off): with two display frames or more to each of the
-  core's, only the first has the picture. It halves the brightness. The others have a black screen, but the
+- **Black frame insertion** (a setting, off): every other display frame is black, when the display's rate is an even
+  multiple of the core's and at least about 100 Hz. So not for 70 Hz DOS: unmatched, it flickers. `Pace::lit` alternates by the frames handed in, not by the core or the clock, and
+  the core only steps for a lit one: when it is short of a frame, or has one too many, a whole pair is repeated or
+  skipped. It halves the brightness. The others have a black screen, but the
   glass's dirt and shine are in all of them, so the contrast goes down too.
+- **Tears** are seen as diagonal rectangles, as the panels are mounted askew: the compositor's tiles, late, from the
+  frame before. Black frames make them plain. `Tear` in VrApi's log counts them, and it was 30 a second with a layer
+  that came and went with the black frames and too fine a level drawn; with neither it is under 1.
 - **Brighter picture** (a setting, off) is twice the light from the CRT shader, `GAIN` in `xr/crt.wgsl`.
   Bright lines have no room for that, so there the scanlines and phosphors fade instead of clipping.
   Without the CRT filter it does nothing: white is already as bright as it gets.
@@ -255,6 +260,9 @@ The UI is on the screen of a tablet, 36x22.5 cm, which starts to the right of th
   - Only as much of it is used as gives 8 pixels to a frame line (`Crt::size`), so that the third level
     has exactly 2, and can keep the scanlines. At 1.4 m the display has one pixel to a line and they are gone.
   - Levels finer than the eye can see are not drawn (`Panel::halvings`): at 80 cm it is 724x544.
+    One level more than that made the compositor tear.
+  - The beam is worked out once, at half the finest size (`Crt::beam`), and the two finest levels add the phosphors.
+    Done for all pixels of both, it took too long up close: a tear and 3 stale frames a second at 15 cm, now none.
   - To tune: `TRIAD` (6 pixels, 0.75 mm), `STRIPES` and `WHITE` in the shader.
 - The UI's layer asks for supersampling, which costs nothing that can be measured.
 - `VIDEO_DELAY` and `SPEAKER_LATENCY` have values for the headset, worked out from the

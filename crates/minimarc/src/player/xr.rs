@@ -305,11 +305,11 @@ impl Room {
 
 impl App {
     /// Step the core if the display frame after the one at `time` is to show
-    /// a new one. False when that repeats the last.
+    /// a new one. False when that is to be black, see `Settings::black_frames`.
     fn advance(&mut self, pace: &mut Pace, time: i64, period: i64) -> bool {
         let next = time + period;
-        let due = pace.step(next, period, self.frame_time);
-        match due {
+        let lit = pace.lit(period, self.frame_time, crate::settings::get().black_frames);
+        match pace.step(next, period, self.frame_time) {
             Some(true) => {
                 self.next_frame = Instant::now() + self.frame_time;
                 self.step();
@@ -319,7 +319,7 @@ impl App {
                 self.tick();
             }
         }
-        due.unwrap_or(true)
+        lit
     }
 
     /// Draw the UI and the emulator, each on its own target.

@@ -578,8 +578,7 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
 
         // Not before the frame is handed in: the runtime times them by how long
         // they take, and one in two is late if only those have this to do.
-        lit =
-            app.advance(&mut pace, time.as_nanos(), period) || !crate::settings::get().black_frames;
+        lit = app.advance(&mut pace, time.as_nanos(), period);
         let mixed = room.mixed;
         app.refresh_room(&xr, &mut room, &mut controls, &crt, &mut input)?;
         if room.mixed != mixed {
