@@ -179,14 +179,8 @@ impl Spaces {
         // `adb shell setprop debug.minimarc.headlock 1` keeps the panels in
         // front of a headset that lies on the desk.
         // With `headlock`, `near` is how many cm away the screen is.
-        let property = |name: &str| {
-            let out = std::process::Command::new("getprop")
-                .arg(format!("debug.minimarc.{name}"))
-                .output()
-                .ok()?;
-            String::from_utf8(out.stdout).ok()?.trim().parse().ok()
-        };
-        let near: Option<f32> = property("near");
+        let property = device::property;
+        let near = property("near");
         let headlock = (property("headlock") == Some(1.0)).then(|| Pose {
             position: near.map_or(Vec3::ZERO, |cm| {
                 Vec3::NEG_Z * cm / 100.0 - scene::SCREEN_CENTER

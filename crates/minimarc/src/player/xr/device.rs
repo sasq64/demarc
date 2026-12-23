@@ -11,6 +11,18 @@ use super::FORMAT;
 /// Keeps the picture sharp from the side.
 const ANISOTROPY: f32 = 4.0;
 
+/// The eyes' size, of what the runtime recommends, which is coarser than the display.
+const EYE_SCALE: f32 = 1.3;
+
+/// `adb shell getprop debug.minimarc.<name>`
+pub(super) fn property(name: &str) -> Option<f32> {
+    let out = std::process::Command::new("getprop")
+        .arg(format!("debug.minimarc.{name}"))
+        .output()
+        .ok()?;
+    String::from_utf8(out.stdout).ok()?.trim().parse().ok()
+}
+
 pub(super) struct Device {
     pub(super) instance: xr::Instance,
     pub(super) session: xr::Session<xr::Vulkan>,
@@ -81,9 +93,19 @@ pub(super) fn open(app: &AndroidApp) -> Result<Device> {
         .enumerate_view_configuration_views(system, xr::ViewConfigurationType::PRIMARY_STEREO)?
         .first()
         .context("no eyes")?;
+    // `adb shell setprop debug.minimarc.eye 1.0` is the recommended size.
+    let scale = property("eye").unwrap_or(EYE_SCALE);
+    let side = |recommended: u32, max: u32| ((recommended as f32 * scale) as u32).min(max);
     let eye_size = (
+        side(eye.recommended_image_rect_width, eye.max_image_rect_width),
+        side(eye.recommended_image_rect_height, eye.max_image_rect_height),
+    );
+    tracing::info!(
+        "eye {eye_size:?}, recommended {}x{}, max {}x{}",
         eye.recommended_image_rect_width,
         eye.recommended_image_rect_height,
+        eye.max_image_rect_width,
+        eye.max_image_rect_height
     );
     // Required before the session is created.
     instance.graphics_requirements::<xr::Vulkan>(system)?;

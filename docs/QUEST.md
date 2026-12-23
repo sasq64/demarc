@@ -178,6 +178,10 @@ root is embedded as it is.
   `Renderer::move_keys` rewrites the positions of those that move. Their light stays as it was baked.
 - The legends blurred at a slant: the models' textures have 4x anisotropic filtering (`ANISOTROPY`) and a mip bias
   (`SHARPEN` in `scene.wgsl`). A stronger bias would shimmer as the head moves.
+- They were still blurred from where one sits, though sharp up close: the eyes were drawn at the size the runtime
+  recommends, 1680x1760, which is coarser than the display. Now 1.3 times that, 2184x2288 (`EYE_SCALE` in
+  `xr/device.rs`); `adb shell setprop debug.minimarc.eye 1.5` tries another. In the picker at 72 Hz the app's GPU time
+  went from 2.05 to 2.8 ms, and the GPU from 31% to 36%. Not yet seen in the headset.
 - Its textures are another 109 MB, uncompressed. `c64-ktx2.glb` would be 32, but needs a transcoder.
 - On the headset the bake took 0.63 s with it in the dark room (36k vertices), and its textures 0.50 s. Mixed
   reality now has them as well, and the light of its 20k vertices for each emulated frame.
