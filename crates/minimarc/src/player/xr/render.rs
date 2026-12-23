@@ -12,7 +12,7 @@ use crate::player::glb;
 
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
-pub(super) const NEAR: f32 = 0.05;
+pub(super) const NEAR: f32 = 0.02;
 /// How much smaller the phone's hole is than the UI, or what is behind shows
 /// between them.
 const HOLE_INSET: f32 = 0.001;
@@ -78,11 +78,11 @@ impl Model {
             }),
             positions: buffer(
                 device,
-                &vectors(&scene.positions),
+                vectors(&scene.positions),
                 vertex | wgpu::BufferUsages::COPY_DST,
             ),
             depths: vec![0.0; scene.keys.len()],
-            colors: buffer(device, &vectors(&scene.colors), vertex),
+            colors: buffer(device, vectors(&scene.colors), vertex),
             indices: buffer(device, &indices, wgpu::BufferUsages::INDEX),
             surfaces: scene
                 .surfaces
@@ -141,13 +141,14 @@ fn changing(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
 
 impl Slab {
     fn new(device: &wgpu::Device, model: scene::Loose) -> Self {
-        let colors = vectors(&model.colors());
+        let colors = model.colors();
+        let colors = vectors(&colors);
         let indices: Vec<u8> = model.indices.iter().flat_map(|i| i.to_ne_bytes()).collect();
         Self {
             at: None,
             positions: changing(device, colors.len() as u64),
             light: changing(device, colors.len() as u64),
-            colors: buffer(device, &colors, wgpu::BufferUsages::VERTEX),
+            colors: buffer(device, colors, wgpu::BufferUsages::VERTEX),
             indices: buffer(device, &indices, wgpu::BufferUsages::INDEX),
             model,
         }
@@ -160,7 +161,7 @@ impl Slab {
         }
         self.at = Some(pose);
         self.model.place(&pose, mixed);
-        queue.write_buffer(&self.positions, 0, &vectors(&self.model.positions));
+        queue.write_buffer(&self.positions, 0, vectors(&self.model.positions));
         true
     }
 
@@ -172,7 +173,7 @@ impl Slab {
         light: &mut Vec<Vec3>,
     ) {
         self.model.light(patches, level, light);
-        queue.write_buffer(&self.light, 0, &vectors(light));
+        queue.write_buffer(&self.light, 0, vectors(light));
     }
 
     fn draw(&self, pass: &mut wgpu::RenderPass) {
@@ -203,8 +204,9 @@ pub(super) struct Renderer {
     /// As `Model::surfaces`, for the mouse.
     mouse_surface: wgpu::Buffer,
     mouse_textures: Option<wgpu::BindGroup>,
-    /// What the screen last showed.
+    /// What the screen last showed, once the scene is lit by it.
     patches: scene::Patches,
+    lit: bool,
     light: Vec<Vec3>,
     /// The hole for the picture, and the panel in front of it.
     glass: wgpu::Buffer,
@@ -237,8 +239,8 @@ fn floats(values: impl IntoIterator<Item = f32>) -> Vec<u8> {
     values.into_iter().flat_map(f32::to_ne_bytes).collect()
 }
 
-fn vectors(values: &[Vec3]) -> Vec<u8> {
-    floats(values.iter().flat_map(|v| v.to_array()))
+fn vectors(values: &[Vec3]) -> &[u8] {
+    bytemuck::cast_slice(values)
 }
 
 /// With smaller copies, or the specks flicker as the head moves.
@@ -503,6 +505,7 @@ impl Renderer {
             mouse_surface: changing(device, mouse_surface.len() as u64 * 36),
             mouse_textures: None,
             patches: Default::default(),
+            lit: false,
             light: Vec::new(),
             glass: buffer(
                 device,
@@ -616,7 +619,7 @@ impl Renderer {
             let down = key.pose.rotation * Vec3::NEG_Y * *depth * key.pose.scale;
             let moved = scene.positions[key.vertices.clone()].iter();
             let moved: Vec<_> = moved.map(|p| *p + down).collect();
-            queue.write_buffer(positions, key.vertices.start as u64 * 12, &vectors(&moved));
+            queue.write_buffer(positions, key.vertices.start as u64 * 12, vectors(&moved));
         }
     }
 
@@ -632,6 +635,7 @@ impl Renderer {
         self.model = Model::new(&xr.device, mixed, monitor, keyboard);
         self.load_textures(xr)?;
         self.mixed = mixed;
+        self.lit = false;
         self.phone.at = None;
         self.mouse.at = None;
         Ok(())
@@ -683,7 +687,12 @@ impl Renderer {
     /// Light the room by what the screen shows, and its own light, at `level`
     /// times the usual in a real one.
     pub(super) fn set_light(&mut self, queue: &wgpu::Queue, patches: &scene::Patches, level: f32) {
-        self.level = if self.mixed { level } else { 1.0 };
+        let level = if self.mixed { level } else { 1.0 };
+        if self.lit && level == self.level && *patches == self.patches {
+            return;
+        }
+        self.lit = true;
+        self.level = level;
         self.patches = *patches;
         self.light_scene(queue);
         self.dirt_light = scene::dirt_light(patches, self.mixed, self.level);
@@ -695,7 +704,7 @@ impl Renderer {
     fn light_scene(&mut self, queue: &wgpu::Queue) {
         let baked = &self.model.baked;
         baked.light(&self.patches, self.level, &mut self.light);
-        queue.write_buffer(&self.model.light, 0, &vectors(&self.light));
+        queue.write_buffer(&self.model.light, 0, vectors(&self.light));
     }
 
     /// Draw what `views` see of the scene at `place`, the phone, the

@@ -11,7 +11,7 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 # The VR app for Meta Quest, or in a window on the desktop, see docs/QUEST.md.
-quest = ["dep:openxr", "dep:ash", "dep:glam", "dep:libc"]
+quest = ["dep:openxr", "dep:ash", "dep:glam", "dep:bytemuck", "dep:libc"]
 
 [dependencies]
 database = { path = "../database", default-features = false }
@@ -42,7 +42,8 @@ psid64 = { path = "../psid64" }
 tempfile.workspace = true
 image.workspace = true
 wgpu = "30"
-glam = { version = "0.32", optional = true }
+glam = { version = "0.32", features = ["bytemuck"], optional = true }
+bytemuck = { version = "1", optional = true }
 winit.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]

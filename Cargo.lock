@@ -5197,6 +5197,7 @@ version = "1.9.1"
 dependencies = [
  "anyhow",
  "ash",
+ "bytemuck",
  "crc32fast",
  "database",
  "egui",

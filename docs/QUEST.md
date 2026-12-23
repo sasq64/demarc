@@ -337,6 +337,22 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
 | 120 Hz, 15 cm | same | 90-93% at 640 MHz |
 | 144 Hz, 30 cm | drops to 72 at times | 94% at 640 MHz |
 
+Measured 2026-12-23, head locked on the desk (`headlock`), mixed reality, 1084 and A1200, a C64 demo at 100 Hz:
+
+| | |
+|---|---|
+| Display frame, main thread | 1.2 ms, of which `Renderer::draw` 0.85 for both eyes |
+| Emulated frame, main thread | UI 0.7 ms, the picture 0.4, the light 0.7 (was 1.1) |
+| GPU, 60 cm | app 3.1 ms of 10, 54% at 456 MHz |
+| GPU, 15 cm | app 3.4 ms, 69% at 456 MHz |
+| Picker, 72 Hz | app 2.2 ms, 33% |
+
+- The light is the sum of `add_up` (0.55 ms, with `Vec3A`) and its upload. It is skipped when the screen shows
+  what it did, as in the picker, where it ran 50 times a second.
+- One command buffer and submit for both eyes saved 0.07 ms, and was left out.
+- Nothing is short: no stale frames, and the GPU is two levels below its top clock. The app's own share of the GPU is
+  about a third; the rest is the compositor's, with passthrough.
+
 **To check in the headset:** that a scroller is smooth and the raster does not shimmer, how
 the phosphors look when leaning in, that the mip levels blend (no visible step), lip sync.
 

@@ -9,7 +9,7 @@
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
+use glam::{Mat4, Quat, Vec2, Vec3, Vec3A, Vec4};
 
 use super::glb;
 use super::keys::{a1200_key, c64_key};
@@ -814,12 +814,16 @@ fn add_up(
     out: &mut Vec<Vec3>,
 ) {
     let gain = if mixed { MIXED_GAIN } else { SCREEN_GAIN };
-    let patches = patches.map(|p| p * gain);
+    let patches = patches.map(|p| Vec3A::from(p * gain));
     out.clear();
     out.extend(transfer.iter().zip(ambient).map(|(t, ambient)| {
-        t.iter()
+        let sum = t
+            .iter()
             .zip(&patches)
-            .fold(*ambient * level, |sum, (t, patch)| sum + *t * *patch)
+            .fold(Vec3A::from(*ambient * level), |sum, (t, patch)| {
+                sum + Vec3A::from(*t) * *patch
+            });
+        Vec3::from(sum)
     }));
 }
 

@@ -2256,3 +2256,9 @@
 
 - Blender booleans: with `EXACT`, joined cutters that overlap break the result, `use_self` fixes that but is slow, and
   unions left folded triangles that showed as back faces. `MANIFOLD` for all but the overlapping cutters had none.
+
+- Quest: an `am start` while a Guardian dialog is up ("Finding position in room") is not carried out once the dialog
+  is answered, though the log says the launch is cached. Start it again after Tab and Enter.
+
+- Timing minimarc's VR loop: the per-vertex light changes only when the picture does, so a still picture makes
+  `set_light` look cheap. Pick a demo that moves, and count the calls that did the work.
