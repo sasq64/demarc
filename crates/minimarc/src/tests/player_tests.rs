@@ -502,10 +502,26 @@ fn a_c64_key_moves_for_what_presses_it() {
     assert_eq!(c64_key("RESTORE"), Some(RETROK_PAGEUP));
     assert_eq!(c64_key("Body"), None);
     // Typing goes to the key with that legend.
-    for (c, name) in [('+', "PLUS"), ('-', "MINUS"), (':', "COLON"), ('=', "EQUALS")] {
+    for (c, name) in [
+        ('+', "PLUS"),
+        ('-', "MINUS"),
+        (':', "COLON"),
+        ('=', "EQUALS"),
+    ] {
         let (key, shift) = release_io::c64::char_key(c).unwrap();
         assert_eq!((c64_key(name), shift), (Some(key), false));
     }
     assert_eq!(Some(unshifted(RETROK_UP)), c64_key("CRSR_UD"));
     assert_eq!(Some(unshifted(RETROK_F8)), c64_key("F7"));
+}
+
+#[test]
+fn an_a1200_key_is_what_amiberry_takes() {
+    use libretro::*;
+    assert_eq!(a1200_key("A"), Some(RETROK_a));
+    assert_eq!(a1200_key("F1"), Some(RETROK_F1));
+    assert_eq!(a1200_key("F10"), Some(RETROK_F10));
+    assert_eq!(a1200_key("KP_7"), Some(RETROK_KP7));
+    assert_eq!(a1200_key("LAMIGA"), Some(RETROK_LSUPER));
+    assert_eq!(a1200_key("LED_Power"), None);
 }

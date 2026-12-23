@@ -1,19 +1,20 @@
 //! The VR room: a monitor on a table, lit by its screen, or in mixed reality
-//! the monitor and the C64 alone. In metres, the eyes start at the origin and look along
+//! the monitor and the keyboard alone. In metres, the eyes start at the origin and look along
 //! -z.
 //!
 //! Nothing but the picture changes, so how much of each part of the screen
 //! reaches each vertex is worked out once (`Scene::bake`), and lighting a
 //! frame is a weighted sum.
 
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 
 use super::glb;
-use super::keys::c64_key;
+use super::keys::{a1200_key, c64_key};
 use super::panel::Pose;
-use crate::settings::Monitor;
+use crate::settings::{Keyboard, Monitor};
 use retro_core::libretro;
 
 /// How much larger the monitor and the C64 are than real ones.
@@ -100,19 +101,28 @@ const fn c64(min: [f32; 3], max: [f32; 3]) -> Block {
     Block {
         stand_in: true,
         ..block(
-            c64_placed(min),
-            c64_placed(max),
+            put(C64_AT, min),
+            put(C64_AT, max),
             BEIGE,
             0.025 * MONITOR_SCALE,
         )
     }
 }
 
-const fn c64_placed([x, y, z]: [f32; 3]) -> [f32; 3] {
+/// Part of the A1200, likewise.
+const fn a1200(min: [f32; 3], max: [f32; 3]) -> Block {
+    Block {
+        min: Vec3::from_array(put(A1200_AT, min)),
+        max: Vec3::from_array(put(A1200_AT, max)),
+        ..c64(min, max)
+    }
+}
+
+const fn put(at: Vec3, [x, y, z]: [f32; 3]) -> [f32; 3] {
     [
-        C64_AT.x + x * MONITOR_SCALE,
-        C64_AT.y + y * MONITOR_SCALE,
-        C64_AT.z + z * MONITOR_SCALE,
+        at.x + x * MONITOR_SCALE,
+        at.y + y * MONITOR_SCALE,
+        at.z + z * MONITOR_SCALE,
     ]
 }
 
@@ -134,6 +144,11 @@ const TV_SCALE: f32 = 0.79;
 /// Around the middle of its front edge, 1.6 mm above the table.
 static C64: &[u8] = include_bytes!("../../../../models/c64/c64.glb");
 const C64_AT: Vec3 = Vec3::new(0.0, DESK + 0.0016 * MONITOR_SCALE, -0.54);
+/// Around the middle of its front edge, on the table.
+static A1200: &[u8] = include_bytes!("../../../../models/a1200/a1200.glb");
+const A1200_AT: Vec3 = Vec3::new(0.0, DESK, -0.505);
+/// Under the middle of either, on the table.
+pub(super) const KEYBOARD_FOOT: Vec3 = Vec3::new(0.0, DESK, -0.64);
 
 /// Around the centre of its screen, from `models/export.py`.
 const PHONE: &[u8] = include_bytes!("../../models/phone.bin");
@@ -141,6 +156,19 @@ pub(super) const PHONE_SCREEN: Vec2 = Vec2::new(0.071, 0.1538);
 /// Each patch counts as this many points squared for the phone, which is lit
 /// anew whenever it moves.
 const PHONE_POINTS: usize = 2;
+
+/// Around its middle, on the table, with the cable's end towards -z.
+pub(super) static MOUSE: &[u8] = include_bytes!("../../../../models/a1352/a1352.glb");
+/// Where it starts: beside the keyboard.
+pub(super) const MOUSE_AT: Vec3 = Vec3::new(0.3, DESK, -0.56);
+/// It has more vertices than the phone, and moves more.
+const MOUSE_POINTS: usize = 1;
+/// How far a button of it turns when it is down.
+const MOUSE_PRESS: f32 = -1.6 * std::f32::consts::PI / 180.0;
+/// How near a surface something is put down on it.
+const SNAP: f32 = 0.04;
+/// And how deep in a drawn one. A real one may be lower than the monitor's.
+const DEEP: f32 = 0.15;
 
 const WALLS: Vec3 = Vec3::new(0.42, 0.40, 0.42);
 const WOOD: Vec3 = Vec3::new(0.36, 0.20, 0.10);
@@ -152,9 +180,10 @@ const BLACK: Vec3 = Vec3::new(0.018, 0.018, 0.018);
 /// Seen from the inside.
 const ROOM: Block = block([-2.2, -1.2, -2.2], [2.2, 1.3, 1.8], WALLS, 0.15);
 
+const TABLE: Block = block([-0.9, -0.48, -1.4], [0.9, DESK, -0.42], WOOD, 0.03);
+
 const BLOCKS: &[Block] = &[
-    // Table
-    block([-0.9, -0.48, -1.4], [0.9, -0.45, -0.42], WOOD, 0.03),
+    TABLE,
     block([-0.88, -1.2, -1.38], [-0.82, -0.48, -1.32], WOOD, 0.1),
     block([0.82, -1.2, -1.38], [0.88, -0.48, -1.32], WOOD, 0.1),
     block([-0.88, -1.2, -0.5], [-0.82, -0.48, -0.44], WOOD, 0.1),
@@ -165,6 +194,15 @@ const C64_BLOCKS: &[Block] = &[
     c64([-0.19, 0.005, -0.06], [0.19, 0.041, -0.012]),
     c64([-0.19, 0.005, -0.122], [0.19, 0.046, -0.06]),
     c64([-0.19, 0.005, -0.19], [0.19, 0.063, -0.122]),
+];
+
+const A1200_BLOCKS: &[Block] = &[
+    a1200([-0.225, 0.008, -0.04], [0.225, 0.012, -0.012]),
+    a1200([-0.225, 0.008, -0.08], [0.225, 0.013, -0.04]),
+    a1200([-0.225, 0.008, -0.12], [0.225, 0.023, -0.08]),
+    a1200([-0.225, 0.008, -0.15], [0.225, 0.034, -0.12]),
+    a1200([-0.225, 0.008, -0.18], [0.225, 0.044, -0.15]),
+    a1200([-0.225, 0.008, -0.22], [0.225, 0.052, -0.18]),
 ];
 
 const COMMODORE_BLOCKS: &[Block] = &[
@@ -211,6 +249,13 @@ fn monitor_blocks(monitor: Monitor) -> &'static [Block] {
     }
 }
 
+fn keyboard_blocks(keyboard: Keyboard) -> &'static [Block] {
+    match keyboard {
+        Keyboard::C64 => C64_BLOCKS,
+        Keyboard::A1200 => A1200_BLOCKS,
+    }
+}
+
 /// The light of a real room from `dir`, which nothing here measures.
 fn real_light(dir: Vec3) -> Vec3 {
     Vec3::splat(0.5 + 0.3 * dir.y)
@@ -238,13 +283,62 @@ pub(super) fn hit_phone(margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
     hit_box(min, max, margin, from, dir)
 }
 
-/// The C64's case, below its keys.
-pub(super) fn hit_c64(margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
-    let front = ([-0.204, -0.0017, -0.12], [0.204, 0.053, 0.001]);
-    let back = ([-0.204, -0.0017, -0.205], [0.204, 0.077, -0.12]);
-    [front, back]
-        .into_iter()
-        .filter_map(|(min, max)| hit_box(c64_placed(min), c64_placed(max), margin, from, dir))
+pub(super) fn hit_mouse(margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
+    let (min, max) = ([-0.0348, 0.0, -0.0555], [0.0348, 0.0321, 0.0555]);
+    hit_box(min, max, margin, from, dir)
+}
+
+fn over_table(at: Vec3) -> bool {
+    at.x >= TABLE.min.x && at.x <= TABLE.max.x && at.z >= TABLE.min.z && at.z <= TABLE.max.z
+}
+
+/// Where the mouse or the keyboard goes when it is held at `at`: onto the table or the floor,
+/// if that is near. In mixed reality what the monitor stands on has no end.
+pub(super) fn put_down(at: Vec3, mixed: bool) -> Vec3 {
+    let height = if mixed || over_table(at) {
+        DESK
+    } else {
+        ROOM.min.y
+    };
+    let deep = if mixed { SNAP } else { DEEP };
+    let near = at.y < height + SNAP && at.y > height - deep;
+    Vec3::new(at.x, if near { height } else { at.y }, at.z)
+}
+
+/// Where the mouse gets when it slides from `at` towards `to`: not over the
+/// edge of the drawn table.
+pub(super) fn slide(at: Vec3, to: Vec3, mixed: bool) -> Vec3 {
+    let to = Vec3::new(to.x, at.y, to.z);
+    if !mixed && over_table(at) && (at.y - DESK).abs() < 1e-3 {
+        to.clamp(TABLE.min.with_y(at.y), TABLE.max.with_y(at.y))
+    } else {
+        to
+    }
+}
+
+/// The keyboard's case, below its keys, where it starts.
+pub(super) fn hit_keyboard(keyboard: Keyboard, margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
+    let (at, boxes): (_, &[_]) = match keyboard {
+        Keyboard::C64 => (
+            C64_AT,
+            &[
+                ([-0.204, -0.0017, -0.12], [0.204, 0.053, 0.001]),
+                ([-0.204, -0.0017, -0.205], [0.204, 0.077, -0.12]),
+            ],
+        ),
+        Keyboard::A1200 => (
+            A1200_AT,
+            &[
+                ([-0.2455, 0.0, -0.06], [0.2475, 0.031, 0.001]),
+                ([-0.2455, 0.0, -0.12], [0.2475, 0.049, -0.06]),
+                ([-0.2455, 0.0, -0.15], [0.2475, 0.058, -0.12]),
+                ([-0.2455, 0.0, -0.2445], [0.2475, 0.073, -0.15]),
+            ],
+        ),
+    };
+    boxes
+        .iter()
+        .filter_map(|(min, max)| hit_box(put(at, *min), put(at, *max), margin, from, dir))
         .min_by(f32::total_cmp)
 }
 
@@ -273,16 +367,16 @@ pub(super) struct Surface {
     pub(super) model: &'static [u8],
     /// Its first vertex.
     pub(super) first: usize,
-    pub(super) indices: std::ops::Range<u32>,
+    pub(super) indices: Range<u32>,
     /// For each vertex the normal, the texture's u and v, and the tangent.
     pub(super) vertices: Vec<[f32; 9]>,
 }
 
-/// A key of the C64.
+/// A key of the keyboard.
 pub(super) struct Key {
     pub(super) code: libretro::retro_key,
     /// Of the scene.
-    pub(super) vertices: std::ops::Range<usize>,
+    pub(super) vertices: Range<usize>,
     /// Its middle, with +y the way it comes up.
     pub(super) pose: Pose,
     /// Its size, as `pose` has it.
@@ -310,12 +404,22 @@ pub(super) struct Scene {
     pub(super) surfaces: Vec<Surface>,
     normals: Vec<Vec3>,
     blocks: Vec<Block>,
+    /// Those of `blocks` that are the keyboard's, and their vertices.
+    keyboard: Range<usize>,
+    keyboard_faces: Range<usize>,
     /// Without the room and its furniture.
     mixed: bool,
     /// Six for each of `blocks`, then the room's: x, y and z, low side first.
     faces: Vec<Face>,
+}
+
+/// The light on a scene's vertices.
+pub(super) struct Baked {
+    /// Where the keyboard was, from where it starts.
+    pub(super) keyboard: Pose,
     transfer: Vec<Transfer>,
     ambient: Vec<Vec3>,
+    mixed: bool,
 }
 
 /// Where a ray from `from` enters and leaves `block`, and by which axes.
@@ -348,7 +452,7 @@ fn blocked(blocks: &[Block], from: Vec3, to: Vec3) -> bool {
 }
 
 /// The share of each screen patch's light that gets straight to `at`.
-fn direct(blocks: &[Block], at: Vec3, normal: Vec3) -> Transfer {
+fn direct(blocked: impl Fn(Vec3, Vec3) -> bool, at: Vec3, normal: Vec3) -> Transfer {
     let at = at + normal * OFFSET;
     let away = (at - SCREEN_CENTER).abs() - (SCREEN_SIZE * 0.5).extend(0.0);
     let side = if away.max(Vec3::ZERO).length() < NEAR {
@@ -356,11 +460,11 @@ fn direct(blocks: &[Block], at: Vec3, normal: Vec3) -> Transfer {
     } else {
         PATCH_POINTS
     };
-    share(blocks, at, normal, side)
+    share(blocked, at, normal, side)
 }
 
 /// The same with `side` points squared for each patch, right at `at`.
-fn share(blocks: &[Block], at: Vec3, normal: Vec3, side: usize) -> Transfer {
+fn share(blocked: impl Fn(Vec3, Vec3) -> bool, at: Vec3, normal: Vec3, side: usize) -> Transfer {
     let points = side * side;
     let area = SCREEN_SIZE.x * SCREEN_SIZE.y / (PATCH_COUNT * points) as f32;
     std::array::from_fn(|patch| {
@@ -376,7 +480,7 @@ fn share(blocks: &[Block], at: Vec3, normal: Vec3, side: usize) -> Transfer {
             let square = way.length_squared();
             let dir = way / square.sqrt();
             let cos = normal.dot(dir) * -dir.z;
-            if normal.dot(dir) > 0.0 && dir.z < 0.0 && !blocked(blocks, at, to) {
+            if normal.dot(dir) > 0.0 && dir.z < 0.0 && !blocked(at, to) {
                 sum += area * cos / (std::f32::consts::PI * square + area);
             }
         }
@@ -394,9 +498,16 @@ static DIRECTIONS: LazyLock<[Vec3; RAYS]> = LazyLock::new(|| {
     })
 });
 
-/// Fill a list of `len` with `f` of each index, on every core.
-fn parallel<T: Send + Clone + Default>(len: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+pub(super) fn cores() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
+}
+
+/// Fill a list of `len` with `f` of each index.
+fn parallel<T: Send + Clone + Default>(
+    threads: usize,
+    len: usize,
+    f: impl Fn(usize) -> T + Sync,
+) -> Vec<T> {
     let size = len.div_ceil(threads).max(1);
     let mut out = vec![T::default(); len];
     std::thread::scope(|scope| {
@@ -413,17 +524,14 @@ fn parallel<T: Send + Clone + Default>(len: usize, f: impl Fn(usize) -> T + Sync
 }
 
 impl Scene {
-    pub(super) fn new(mixed: bool, monitor: Monitor) -> Self {
-        let mut scene = Self::unlit(mixed, monitor);
-        scene.bake();
-        scene
-    }
-
-    fn unlit(mixed: bool, monitor: Monitor) -> Self {
+    pub(super) fn new(mixed: bool, monitor: Monitor, keyboard: Keyboard) -> Self {
         let furniture = if mixed { &[] } else { BLOCKS };
+        let keys = keyboard_blocks(keyboard);
         let mut scene = Self {
             keys: Vec::new(),
-            blocks: [furniture, C64_BLOCKS, monitor_blocks(monitor)].concat(),
+            blocks: [furniture, keys, monitor_blocks(monitor)].concat(),
+            keyboard: furniture.len()..furniture.len() + keys.len(),
+            keyboard_faces: 0..0,
             mixed,
             positions: Vec::new(),
             colors: Vec::new(),
@@ -431,8 +539,6 @@ impl Scene {
             surfaces: Vec::new(),
             normals: Vec::new(),
             faces: Vec::new(),
-            transfer: Vec::new(),
-            ambient: Vec::new(),
         };
         for block in scene.blocks.clone() {
             scene.add(&block, 1.0);
@@ -440,12 +546,17 @@ impl Scene {
         if !mixed {
             scene.add(&ROOM, -1.0);
         }
+        let first = |block: usize| scene.faces[block * 6].first;
+        scene.keyboard_faces = first(scene.keyboard.start)..first(scene.keyboard.end);
         match monitor {
             Monitor::Commodore => scene.add_textured(COMMODORE, SCREEN_CENTER, MONITOR_SCALE),
             Monitor::Cm14 => scene.add_textured(CM14, SCREEN_CENTER, MONITOR_SCALE),
             Monitor::Tv => scene.add_textured(TV, SCREEN_CENTER, MONITOR_SCALE * TV_SCALE),
         }
-        scene.add_textured(C64, C64_AT, MONITOR_SCALE);
+        match keyboard {
+            Keyboard::C64 => scene.add_textured(C64, C64_AT, MONITOR_SCALE),
+            Keyboard::A1200 => scene.add_textured(A1200, A1200_AT, MONITOR_SCALE),
+        }
         scene
     }
 
@@ -500,11 +611,21 @@ impl Scene {
             self.positions.push(center + v.position * scale);
             self.normals.push(v.normal);
             self.colors.push(v.glow);
-            let (n, uv, t) = (v.normal, v.uv, v.tangent);
-            vertices.push([n.x, n.y, n.z, uv.x, uv.y, t.x, t.y, t.z, t.w]);
+            vertices.push(surface_vertex(v, Quat::IDENTITY));
         }
         for part in &mesh.parts {
-            let Some(code) = part.name.strip_prefix("Key_").and_then(c64_key) else {
+            // It is on its key.
+            if part.name == "LED_CapsLock"
+                && let Some(key) = self.keys.last_mut()
+            {
+                key.vertices.end = first + part.vertices.end;
+            }
+            let code = if std::ptr::eq(model, A1200) {
+                a1200_key
+            } else {
+                c64_key
+            };
+            let Some(code) = part.name.strip_prefix("Key_").and_then(code) else {
                 continue;
             };
             let turn = part.rotation.inverse();
@@ -538,12 +659,45 @@ impl Scene {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
+    /// Where a vertex is and faces with the keyboard at `keyboard`.
+    fn vertex(&self, i: usize, keyboard: &Pose) -> (Vec3, Vec3) {
+        let (at, normal) = (self.positions[i], self.normals[i]);
+        let first = self.surfaces.last().map_or(usize::MAX, |s| s.first);
+        if i >= first || self.keyboard_faces.contains(&i) {
+            (keyboard.at(at), keyboard.rotation * normal)
+        } else {
+            (at, normal)
+        }
+    }
+
+    fn blocked(&self, keyboard: &Pose, from: Vec3, to: Vec3) -> bool {
+        let Range { start, end } = self.keyboard;
+        blocked(&self.blocks[..start], from, to)
+            || blocked(&self.blocks[end..], from, to)
+            || blocked(
+                &self.blocks[start..end],
+                keyboard.find(from),
+                keyboard.find(to),
+            )
+    }
+
     /// The vertex nearest to what a ray hits.
-    fn trace(&self, from: Vec3, dir: Vec3) -> Option<usize> {
-        let inverse = inverse(dir);
-        let (_, mut distance, _, mut axis) = cross(&ROOM, from, inverse);
+    fn trace(&self, keyboard: &Pose, from: Vec3, dir: Vec3) -> Option<usize> {
+        let ray = (from, dir, inverse(dir));
+        // As long as the other, so that distances are the same along both.
+        let turned = keyboard.rotation.inverse() * dir / keyboard.scale;
+        let keyboard_ray = (keyboard.find(from), turned, inverse(turned));
+        let ray = |block: usize| {
+            if self.keyboard.contains(&block) {
+                keyboard_ray
+            } else {
+                ray
+            }
+        };
+        let (_, mut distance, _, mut axis) = cross(&ROOM, from, inverse(dir));
         let mut hit = self.blocks.len();
         for (i, block) in self.blocks.iter().enumerate() {
+            let (from, _, inverse) = ray(i);
             let (near, far, enter, _) = cross(block, from, inverse);
             if near < far && far > 1e-4 && near < distance {
                 (distance, axis, hit) = (near.max(0.0), enter, i);
@@ -552,6 +706,7 @@ impl Scene {
         if self.mixed && hit == self.blocks.len() {
             return None;
         }
+        let (from, dir, _) = ray(hit);
         // A block is entered by the side facing the ray, the room left by the
         // far one.
         let high = (dir[axis] > 0.0) == (hit == self.blocks.len());
@@ -565,19 +720,21 @@ impl Scene {
         Some(face.first + v * (face.cells[0] + 1) + u)
     }
 
-    fn bake(&mut self) {
+    /// Light it with the keyboard moved to `keyboard` from where it starts.
+    pub(super) fn bake(&self, keyboard: Pose, threads: usize) -> Baked {
         let len = self.positions.len();
-        let direct = parallel(len, |i| {
-            direct(&self.blocks, self.positions[i], self.normals[i])
+        let direct = parallel(threads, len, |i| {
+            let (at, normal) = self.vertex(i, &keyboard);
+            direct(|from, to| self.blocked(&keyboard, from, to), at, normal)
         });
-        let hits = parallel(len, |i| {
-            let (at, normal) = (self.positions[i], self.normals[i]);
+        let hits = parallel(threads, len, |i| {
+            let (at, normal) = self.vertex(i, &keyboard);
             let (x, y) = normal.any_orthonormal_pair();
             let from = at + normal * OFFSET;
             let (mut hits, mut missed) = (Vec::with_capacity(RAYS), Vec3::ZERO);
             for d in DIRECTIONS.iter() {
                 let dir = x * d.x + y * d.y + normal * d.z;
-                match self.trace(from, dir) {
+                match self.trace(&keyboard, from, dir) {
                     Some(hit) => hits.push(hit as u32),
                     None => missed += real_light(dir),
                 }
@@ -596,7 +753,7 @@ impl Scene {
             light.0 = *direct;
         }
         for _ in 0..BOUNCES {
-            light = parallel(len, |i| {
+            light = parallel(threads, len, |i| {
                 let (hits, missed) = &hits[i];
                 let mut sum = (Transfer::default(), *missed);
                 for &hit in hits {
@@ -617,9 +774,17 @@ impl Scene {
                 )
             });
         }
-        (self.transfer, self.ambient) = light.into_iter().unzip();
+        let (transfer, ambient) = light.into_iter().unzip();
+        Baked {
+            keyboard,
+            transfer,
+            ambient,
+            mixed: self.mixed,
+        }
     }
+}
 
+impl Baked {
     /// The light on every vertex with the screen showing `patches`, and the
     /// room's own at `level` times the usual.
     pub(super) fn light(&self, patches: &Patches, level: f32, out: &mut Vec<Vec3>) {
@@ -632,6 +797,12 @@ impl Scene {
             out,
         );
     }
+}
+
+/// What `Surface::vertices` has for `v`, turned.
+fn surface_vertex(v: &glb::Vertex, turn: Quat) -> [f32; 9] {
+    let (n, uv, t) = (turn * v.normal, v.uv, turn * v.tangent.truncate());
+    [n.x, n.y, n.z, uv.x, uv.y, t.x, t.y, t.z, v.tangent.w]
 }
 
 fn add_up(
@@ -672,11 +843,19 @@ fn read_model(model: &[u8]) -> (impl Iterator<Item = [Vec3; 3]>, impl Iterator<I
     (vertices, indices)
 }
 
-/// The phone with the UI. It moves about, so its light is not baked: no
-/// shadows but its own, and no bounces.
-pub(super) struct Phone {
+/// The phone with the UI, or the mouse. It moves about, so its light is not
+/// baked: no shadows but its own, and no bounces.
+pub(super) struct Loose {
     /// Position, normal and colour.
     model: Vec<[Vec3; 3]>,
+    /// What its textures need, if it has any.
+    textured: Vec<glb::Vertex>,
+    /// The vertices of the mouse's left and right button, and their hinges.
+    buttons: Vec<(Range<usize>, Vec3)>,
+    /// Which of them are down.
+    pub(super) pressed: [bool; 2],
+    /// Each patch counts as this many points squared.
+    points: usize,
     pub(super) indices: Vec<u32>,
     /// In the scene, as the rest of it.
     pub(super) positions: Vec<Vec3>,
@@ -685,12 +864,40 @@ pub(super) struct Phone {
     mixed: bool,
 }
 
-impl Phone {
-    pub(super) fn new() -> Self {
+impl Loose {
+    pub(super) fn phone() -> Self {
         let (model, indices) = read_model(PHONE);
+        Self::new(model.collect(), Vec::new(), indices.collect(), PHONE_POINTS)
+    }
+
+    pub(super) fn mouse() -> Self {
+        let mesh = glb::mesh(MOUSE).expect("an embedded model");
+        let model = mesh.vertices.iter();
+        let model = model.map(|v| [v.position, v.normal, v.glow]).collect();
+        let buttons = ["Button_Left", "Button_Right"].map(|name| {
+            let part = mesh.parts.iter().find(|part| part.name == name);
+            let part = part.expect("a button of the mouse");
+            (part.vertices.clone(), part.position)
+        });
         Self {
-            model: model.collect(),
-            indices: indices.collect(),
+            buttons: buttons.into(),
+            ..Self::new(model, mesh.vertices, mesh.indices, MOUSE_POINTS)
+        }
+    }
+
+    fn new(
+        model: Vec<[Vec3; 3]>,
+        textured: Vec<glb::Vertex>,
+        indices: Vec<u32>,
+        points: usize,
+    ) -> Self {
+        Self {
+            model,
+            textured,
+            buttons: Vec::new(),
+            pressed: [false; 2],
+            points,
+            indices,
             positions: Vec::new(),
             transfer: Vec::new(),
             ambient: Vec::new(),
@@ -702,16 +909,29 @@ impl Phone {
         self.model.iter().map(|v| v[2]).collect()
     }
 
+    /// As `Surface::vertices`, with it turned by `rotation`.
+    pub(super) fn surface(&self, rotation: Quat) -> Vec<[f32; 9]> {
+        let vertices = self.textured.iter();
+        vertices.map(|v| surface_vertex(v, rotation)).collect()
+    }
+
     /// Put it at `pose` in the scene.
     pub(super) fn place(&mut self, pose: &Pose, mixed: bool) {
         self.mixed = mixed;
         self.positions.clear();
         self.transfer.clear();
         self.ambient.clear();
-        for [position, normal, _] in &self.model {
-            let (at, normal) = (pose.at(*position), pose.rotation * *normal);
+        let press = Quat::from_rotation_x(MOUSE_PRESS);
+        for (i, [position, normal, _]) in self.model.iter().enumerate() {
+            let mut buttons = self.buttons.iter().zip(self.pressed);
+            let position = match buttons.find(|((button, _), down)| *down && button.contains(&i)) {
+                Some(((_, hinge), _)) => *hinge + press * (*position - *hinge),
+                None => *position,
+            };
+            let (at, normal) = (pose.at(position), pose.rotation * *normal);
             self.positions.push(at);
-            self.transfer.push(share(&[], at, normal, PHONE_POINTS));
+            self.transfer
+                .push(share(|_, _| false, at, normal, self.points));
             self.ambient.push(if mixed {
                 // `real_light` over the half sphere.
                 real_light(normal * (2.0 / 3.0))

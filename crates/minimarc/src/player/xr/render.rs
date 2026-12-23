@@ -1,10 +1,12 @@
 //! Draws the room around the screen, once for each eye.
 
+use std::thread::JoinHandle;
+
 use wgpu::util::DeviceExt;
 
 use glam::Mat4;
 
-use super::scene::{self, Scene};
+use super::scene::{self, Baked, Scene};
 use super::*;
 use crate::player::glb;
 
@@ -14,9 +16,9 @@ pub(super) const NEAR: f32 = 0.05;
 /// How much smaller the phone's hole is than the UI, or what is behind shows
 /// between them.
 const HOLE_INSET: f32 = 0.001;
-/// The C64's keys are seen at a slant.
+/// The keyboard's keys are seen at a slant.
 const ANISOTROPY: u16 = 4;
-/// The larger, the faster a key of the C64 gets where it goes.
+/// The larger, the faster a key gets where it goes.
 const KEY_SPEED: f32 = 45.0;
 
 /// The dirt on the glass, from `models/glass.py`.
@@ -32,16 +34,22 @@ pub(super) struct View {
 
 struct Eye {
     target: Target,
-    uniforms: wgpu::Buffer,
-    bind_group: wgpu::BindGroup,
+    /// For the room, and for the keyboard.
+    uniforms: [wgpu::Buffer; 2],
+    bind_groups: [wgpu::BindGroup; 2],
 }
 
 /// The scene, and what of it is on the GPU.
 struct Model {
-    scene: Scene,
+    scene: Arc<Scene>,
+    baked: Baked,
+    /// Its light with the keyboard somewhere else.
+    baking: Option<JoinHandle<Baked>>,
+    /// Where the keyboard was last drawn, from where it starts.
+    keyboard: Pose,
     light: wgpu::Buffer,
     positions: wgpu::Buffer,
-    /// How far down each of the C64's keys is.
+    /// How far down each of the keys is.
     depths: Vec<f32>,
     colors: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -50,9 +58,10 @@ struct Model {
 }
 
 impl Model {
-    fn new(device: &wgpu::Device, mixed: bool, monitor: Monitor) -> Self {
+    fn new(device: &wgpu::Device, mixed: bool, monitor: Monitor, keyboard: Keyboard) -> Self {
         let started = Instant::now();
-        let scene = Scene::new(mixed, monitor);
+        let scene = Scene::new(mixed, monitor, keyboard);
+        let baked = scene.bake(Pose::IDENTITY, scene::cores());
         info!(
             "baked {} vertices in {:?}",
             scene.positions.len(),
@@ -83,46 +92,64 @@ impl Model {
                     buffer(device, &floats(values), vertex)
                 })
                 .collect(),
-            scene,
+            scene: Arc::new(scene),
+            baked,
+            baking: None,
+            keyboard: Pose::IDENTITY,
         }
+    }
+
+    /// Have the keyboard at `keyboard`, and once it lies still the light for
+    /// that. Whether there is new light.
+    fn place_keyboard(&mut self, keyboard: Pose) -> bool {
+        let baked = self.baking.take_if(|baking| baking.is_finished());
+        let lit = baked.is_some();
+        if let Some(baked) = baked {
+            self.baked = baked.join().expect("baking failed");
+        }
+        let still = self.keyboard == keyboard;
+        self.keyboard = keyboard;
+        if still && self.baking.is_none() && !self.baked.keyboard.is_near(&keyboard) {
+            let scene = self.scene.clone();
+            // The rest are for the emulator and the display.
+            let threads = (scene::cores() / 2).max(1);
+            self.baking = Some(std::thread::spawn(move || scene.bake(keyboard, threads)));
+        }
+        lit
     }
 }
 
-/// The phone, in the scene's own coordinates.
+/// The phone or the mouse, in the scene's own coordinates.
 struct Slab {
-    phone: scene::Phone,
+    model: scene::Loose,
     /// Where it was last drawn.
     at: Option<Pose>,
     positions: wgpu::Buffer,
     colors: wgpu::Buffer,
     light: wgpu::Buffer,
     indices: wgpu::Buffer,
-    /// Its screen.
-    hole: wgpu::Buffer,
+}
+
+fn changing(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("loose"),
+        size,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
 }
 
 impl Slab {
-    fn new(device: &wgpu::Device) -> Self {
-        let phone = scene::Phone::new();
-        let vertex = wgpu::BufferUsages::VERTEX;
-        let colors = vectors(&phone.colors());
-        let indices: Vec<u8> = phone.indices.iter().flat_map(|i| i.to_ne_bytes()).collect();
-        let changing = |size| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("phone"),
-                size,
-                usage: vertex | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
+    fn new(device: &wgpu::Device, model: scene::Loose) -> Self {
+        let colors = vectors(&model.colors());
+        let indices: Vec<u8> = model.indices.iter().flat_map(|i| i.to_ne_bytes()).collect();
         Self {
             at: None,
-            positions: changing(colors.len() as u64),
-            light: changing(colors.len() as u64),
-            hole: changing(4 * 20),
-            colors: buffer(device, &colors, vertex),
+            positions: changing(device, colors.len() as u64),
+            light: changing(device, colors.len() as u64),
+            colors: buffer(device, &colors, wgpu::BufferUsages::VERTEX),
             indices: buffer(device, &indices, wgpu::BufferUsages::INDEX),
-            phone,
+            model,
         }
     }
 
@@ -132,21 +159,50 @@ impl Slab {
             return false;
         }
         self.at = Some(pose);
-        self.phone.place(&pose, mixed);
-        queue.write_buffer(&self.positions, 0, &vectors(&self.phone.positions));
-        let hole = [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)].map(|(x, y)| {
-            let at = Vec2::new(x, y) * (scene::PHONE_SCREEN - HOLE_INSET);
-            let p = pose.at(at.extend(0.0));
-            [p.x, p.y, p.z, at.x, at.y]
-        });
-        queue.write_buffer(&self.hole, 0, &floats(hole.into_iter().flatten()));
+        self.model.place(&pose, mixed);
+        queue.write_buffer(&self.positions, 0, &vectors(&self.model.positions));
         true
     }
+
+    fn set_light(
+        &self,
+        queue: &wgpu::Queue,
+        patches: &scene::Patches,
+        level: f32,
+        light: &mut Vec<Vec3>,
+    ) {
+        self.model.light(patches, level, light);
+        queue.write_buffer(&self.light, 0, &vectors(light));
+    }
+
+    fn draw(&self, pass: &mut wgpu::RenderPass) {
+        pass.set_vertex_buffer(0, self.positions.slice(..));
+        pass.set_vertex_buffer(1, self.colors.slice(..));
+        pass.set_vertex_buffer(2, self.light.slice(..));
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..self.model.indices.len() as u32, 0, 0..1);
+    }
+}
+
+/// The corners of the phone's screen, with it at `pose`.
+fn hole(pose: &Pose) -> Vec<u8> {
+    let corners = [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)].map(|(x, y)| {
+        let at = Vec2::new(x, y) * (scene::PHONE_SCREEN - HOLE_INSET);
+        let p = pose.at(at.extend(0.0));
+        [p.x, p.y, p.z, at.x, at.y]
+    });
+    floats(corners.into_iter().flatten())
 }
 
 pub(super) struct Renderer {
     model: Model,
-    slab: Slab,
+    phone: Slab,
+    /// The phone's screen.
+    hole: wgpu::Buffer,
+    mouse: Slab,
+    /// As `Model::surfaces`, for the mouse.
+    mouse_surface: wgpu::Buffer,
+    mouse_textures: Option<wgpu::BindGroup>,
     /// What the screen last showed.
     patches: scene::Patches,
     light: Vec<Vec3>,
@@ -255,7 +311,12 @@ fn attachment(xr: &Device, format: wgpu::TextureFormat) -> wgpu::TextureView {
 }
 
 impl Renderer {
-    pub(super) fn new(xr: &Device, mixed: bool, monitor: Monitor) -> Result<Self> {
+    pub(super) fn new(
+        xr: &Device,
+        mixed: bool,
+        monitor: Monitor,
+        keyboard: Keyboard,
+    ) -> Result<Self> {
         let device = &xr.device;
         let quad = |z: f32, margin: f32| {
             let half = scene::SCREEN_SIZE * 0.5 + margin;
@@ -316,34 +377,38 @@ impl Renderer {
             ],
         });
         let eye = || -> Result<Eye> {
-            let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("eye"),
-                size: 112,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
+            let uniforms = [(); 2].map(|_| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("eye"),
+                    size: 112,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
             });
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("eye"),
-                layout: &layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: uniforms.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&dirt),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::Sampler(&sampler),
-                    },
-                ],
+            let bind_groups = uniforms.each_ref().map(|uniforms| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("eye"),
+                    layout: &layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: uniforms.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(&dirt),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::Sampler(&sampler),
+                        },
+                    ],
+                })
             });
             Ok(Eye {
                 target: Target::new(xr, xr.eye_size)?,
                 uniforms,
-                bind_group,
+                bind_groups,
             })
         };
 
@@ -428,9 +493,15 @@ impl Renderer {
             ..Default::default()
         };
 
+        let mouse = scene::Loose::mouse();
+        let mouse_surface = mouse.surface(Quat::IDENTITY);
         let mut renderer = Self {
-            model: Model::new(device, mixed, monitor),
-            slab: Slab::new(device),
+            model: Model::new(device, mixed, monitor, keyboard),
+            phone: Slab::new(device, scene::Loose::phone()),
+            hole: changing(device, 4 * 20),
+            mouse: Slab::new(device, mouse),
+            mouse_surface: changing(device, mouse_surface.len() as u64 * 36),
+            mouse_textures: None,
             patches: Default::default(),
             light: Vec::new(),
             glass: buffer(
@@ -488,6 +559,7 @@ impl Renderer {
             depth: attachment(xr, DEPTH),
         };
         renderer.load_textures(xr)?;
+        renderer.mouse_textures = Some(renderer.textures(xr, scene::MOUSE)?);
         Ok(renderer)
     }
 
@@ -495,16 +567,31 @@ impl Renderer {
         &self.model.scene.keys
     }
 
+    /// Have the left and the right button of the mouse down, or not.
+    pub(super) fn press_mouse(&mut self, pressed: [bool; 2]) {
+        if self.mouse.model.pressed != pressed {
+            self.mouse.model.pressed = pressed;
+            self.mouse.at = None;
+        }
+    }
+
+    /// The light is for where the keyboard is.
+    #[cfg(test)]
+    pub(super) fn is_lit(&self) -> bool {
+        self.model.baked.keyboard.is_near(&self.model.keyboard)
+    }
+
     #[cfg(test)]
     pub(super) fn depth(&self, key: usize) -> f32 {
         self.model.depths[key]
     }
 
+    /// The key along a ray, with the keyboard where it starts.
     pub(super) fn hit_key(&self, from: Vec3, dir: Vec3) -> Option<(usize, f32)> {
         self.model.scene.hit_key(from, dir)
     }
 
-    /// Move the C64's keys on by `seconds` towards how far down each is to be.
+    /// Move the keys on by `seconds` towards how far down each is to be.
     pub(super) fn move_keys(
         &mut self,
         queue: &wgpu::Queue,
@@ -533,13 +620,20 @@ impl Renderer {
         }
     }
 
-    /// Draw the monitor and the C64 alone, or the whole room. It is unlit until
+    /// Draw the monitor and the keyboard alone, or the whole room. It is unlit until
     /// `set_light`.
-    pub(super) fn set_scene(&mut self, xr: &Device, mixed: bool, monitor: Monitor) -> Result<()> {
-        self.model = Model::new(&xr.device, mixed, monitor);
+    pub(super) fn set_scene(
+        &mut self,
+        xr: &Device,
+        mixed: bool,
+        monitor: Monitor,
+        keyboard: Keyboard,
+    ) -> Result<()> {
+        self.model = Model::new(&xr.device, mixed, monitor, keyboard);
         self.load_textures(xr)?;
         self.mixed = mixed;
-        self.slab.at = None;
+        self.phone.at = None;
+        self.mouse.at = None;
         Ok(())
     }
 
@@ -590,38 +684,59 @@ impl Renderer {
     /// times the usual in a real one.
     pub(super) fn set_light(&mut self, queue: &wgpu::Queue, patches: &scene::Patches, level: f32) {
         self.level = if self.mixed { level } else { 1.0 };
-        self.model.scene.light(patches, self.level, &mut self.light);
-        self.dirt_light = scene::dirt_light(patches, self.mixed, self.level);
-        queue.write_buffer(&self.model.light, 0, &vectors(&self.light));
         self.patches = *patches;
-        self.light_phone(queue);
+        self.light_scene(queue);
+        self.dirt_light = scene::dirt_light(patches, self.mixed, self.level);
+        for slab in [&self.phone, &self.mouse] {
+            slab.set_light(queue, patches, self.level, &mut self.light);
+        }
     }
 
-    fn light_phone(&mut self, queue: &wgpu::Queue) {
-        let slab = &self.slab;
-        slab.phone.light(&self.patches, self.level, &mut self.light);
-        queue.write_buffer(&slab.light, 0, &vectors(&self.light));
+    fn light_scene(&mut self, queue: &wgpu::Queue) {
+        let baked = &self.model.baked;
+        baked.light(&self.patches, self.level, &mut self.light);
+        queue.write_buffer(&self.model.light, 0, &vectors(&self.light));
     }
 
-    /// Draw what `views` see of the scene at `place` and the phone at
-    /// `phone`, with or without a picture on the screen, or with the screen `off`.
+    /// Draw what `views` see of the scene at `place`, the phone, the
+    /// mouse and the keyboard, with or without a picture on the screen, or with the screen `off`.
     pub(super) fn draw(
         &mut self,
         xr: &Device,
         views: &[View],
         place: &Pose,
-        phone: &Pose,
+        [phone, mouse, keyboard]: [Pose; 3],
         picture: bool,
         off: bool,
     ) -> Result<()> {
-        if self.slab.place(&xr.queue, phone.within(place), self.mixed) {
-            self.light_phone(&xr.queue);
+        let queue = &xr.queue;
+        let (phone, mouse) = (phone.within(place), mouse.within(place));
+        if self.model.place_keyboard(keyboard.within(place)) {
+            self.light_scene(queue);
         }
-        let place = Mat4::from_scale_rotation_translation(
-            Vec3::splat(place.scale),
-            place.rotation,
-            place.position,
-        );
+        if self.phone.place(queue, phone, self.mixed) {
+            queue.write_buffer(&self.hole, 0, &hole(&phone));
+            self.phone
+                .set_light(queue, &self.patches, self.level, &mut self.light);
+        }
+        let turned = self.mouse.at.map(|at| at.rotation) != Some(mouse.rotation);
+        if self.mouse.place(queue, mouse, self.mixed) {
+            if turned {
+                let surface = self.mouse.model.surface(mouse.rotation);
+                let surface = floats(surface.into_iter().flatten());
+                queue.write_buffer(&self.mouse_surface, 0, &surface);
+            }
+            self.mouse
+                .set_light(queue, &self.patches, self.level, &mut self.light);
+        }
+        let matrix = |pose: &Pose| {
+            Mat4::from_scale_rotation_translation(
+                Vec3::splat(pose.scale),
+                pose.rotation,
+                pose.position,
+            )
+        };
+        let (place, keyboard) = (matrix(place), matrix(&keyboard));
         let inverse = place.inverse();
         let background = if self.mixed {
             wgpu::Color::TRANSPARENT
@@ -629,22 +744,23 @@ impl Renderer {
             wgpu::Color::BLACK
         };
         for (eye, view) in self.eyes.iter_mut().zip(views) {
-            let matrix =
-                scene::view_projection(view.position, view.rotation, view.tan, NEAR) * place;
+            let matrix = scene::view_projection(view.position, view.rotation, view.tan, NEAR);
             let size = scene::SCREEN_SIZE;
             let screen = [size.x, size.y, picture as u32 as f32, off as u32 as f32];
             let at = inverse.transform_point3(view.position);
             let eye_at = at.extend(self.mixed as u32 as f32).to_array();
             let dirt_light = self.dirt_light.extend(self.level).to_array();
-            let matrix = matrix.to_cols_array();
-            let uniforms = floats(
-                matrix
-                    .into_iter()
-                    .chain(screen)
-                    .chain(eye_at)
-                    .chain(dirt_light),
-            );
-            xr.queue.write_buffer(&eye.uniforms, 0, &uniforms);
+            for (buffer, place) in eye.uniforms.iter().zip([place, keyboard]) {
+                let matrix = (matrix * place).to_cols_array();
+                let uniforms = floats(
+                    matrix
+                        .into_iter()
+                        .chain(screen)
+                        .chain(eye_at)
+                        .chain(dirt_light),
+                );
+                xr.queue.write_buffer(buffer, 0, &uniforms);
+            }
 
             let mut encoder = xr.device.create_command_encoder(&Default::default());
             eye.target.draw(|target| {
@@ -672,7 +788,7 @@ impl Renderer {
                         occlusion_query_set: None,
                         multiview_mask: None,
                     });
-                    pass.set_bind_group(0, &eye.bind_group, &[]);
+                    pass.set_bind_group(0, &eye.bind_groups[0], &[]);
                     pass.set_pipeline(&self.pipeline);
                     let model = &self.model;
                     pass.set_vertex_buffer(0, model.positions.slice(..));
@@ -686,6 +802,10 @@ impl Renderer {
                     pass.set_pipeline(&self.textured_pipeline);
                     let textures = self.textures.iter().zip(&model.surfaces);
                     for (surface, ((_, textures), vertices)) in surfaces.iter().zip(textures) {
+                        // The last is the keyboard.
+                        if surface.indices.end == count {
+                            pass.set_bind_group(0, &eye.bind_groups[1], &[]);
+                        }
                         let first = surface.first as u64 * 12;
                         pass.set_bind_group(1, textures, &[]);
                         pass.set_vertex_buffer(0, model.positions.slice(first..));
@@ -695,15 +815,14 @@ impl Renderer {
                         let base = -(surface.first as i32);
                         pass.draw_indexed(surface.indices.clone(), base, 0..1);
                     }
-                    let slab = &self.slab;
+                    pass.set_bind_group(0, &eye.bind_groups[0], &[]);
+                    pass.set_bind_group(1, &self.mouse_textures, &[]);
+                    pass.set_vertex_buffer(3, self.mouse_surface.slice(..));
+                    self.mouse.draw(&mut pass);
                     pass.set_pipeline(&self.pipeline);
-                    pass.set_vertex_buffer(0, slab.positions.slice(..));
-                    pass.set_vertex_buffer(1, slab.colors.slice(..));
-                    pass.set_vertex_buffer(2, slab.light.slice(..));
-                    pass.set_index_buffer(slab.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..slab.phone.indices.len() as u32, 0, 0..1);
+                    self.phone.draw(&mut pass);
                     pass.set_pipeline(&self.hole_pipeline);
-                    pass.set_vertex_buffer(0, slab.hole.slice(..));
+                    pass.set_vertex_buffer(0, self.hole.slice(..));
                     pass.draw(0..4, 0..1);
                     pass.set_pipeline(&self.glass_pipeline);
                     pass.set_vertex_buffer(0, self.glass.slice(..));

@@ -642,6 +642,15 @@ impl Ui {
                                     theme.picker.info,
                                 );
                                 new.monitor = new.monitor.step(by);
+                                let by = step_row(
+                                    ui,
+                                    ["<", ">"],
+                                    new.keyboard.name().into(),
+                                    "The keyboard in VR",
+                                    theme.picker.text,
+                                    theme.picker.info,
+                                );
+                                new.keyboard = new.keyboard.step(by);
                             }
                             if let Some(updated) = &self.db_updated {
                                 let label = "Update databases";

@@ -40,6 +40,8 @@ struct Bindings {
     select: xr::Action<bool>,
     back: xr::Action<bool>,
     grip: xr::Action<bool>,
+    /// The mouse's left and right button.
+    clicks: [xr::Action<bool>; 2],
     stick: xr::Action<xr::Vector2f>,
     summon: xr::Action<bool>,
     hands: [HandPath; 2],
@@ -57,6 +59,10 @@ impl Bindings {
         let select = set.create_action::<bool>("select", "Select", &[left, right])?;
         let back = set.create_action::<bool>("back", "Back", &[])?;
         let grip = set.create_action::<bool>("grip", "Pick up", &[left, right])?;
+        let clicks = [
+            set.create_action::<bool>("left_click", "Left mouse button", &[left, right])?,
+            set.create_action::<bool>("right_click", "Right mouse button", &[left, right])?,
+        ];
         let stick = set.create_action::<xr::Vector2f>("stick", "Turn and push", &[left, right])?;
         let summon = set.create_action::<bool>("summon", "Bring here", &[])?;
         let path = |path| instance.string_to_path(path);
@@ -69,6 +75,10 @@ impl Bindings {
                 xr::Binding::new(&select, path("/user/hand/right/input/trigger/value")?),
                 xr::Binding::new(&back, path("/user/hand/left/input/y/click")?),
                 xr::Binding::new(&back, path("/user/hand/right/input/b/click")?),
+                xr::Binding::new(&clicks[0], path("/user/hand/left/input/x/click")?),
+                xr::Binding::new(&clicks[0], path("/user/hand/right/input/a/click")?),
+                xr::Binding::new(&clicks[1], path("/user/hand/left/input/y/click")?),
+                xr::Binding::new(&clicks[1], path("/user/hand/right/input/b/click")?),
                 xr::Binding::new(&grip, path("/user/hand/left/input/squeeze/value")?),
                 xr::Binding::new(&grip, path("/user/hand/right/input/squeeze/value")?),
                 xr::Binding::new(&stick, path("/user/hand/left/input/thumbstick")?),
@@ -108,6 +118,7 @@ impl Bindings {
             select,
             back,
             grip,
+            clicks,
             stick,
             summon,
         })
@@ -133,11 +144,15 @@ impl Bindings {
             }
             let grip = self.grip.state(&xr.session, hand.path)?;
             let stick = self.stick.state(&xr.session, hand.path)?.current_state;
+            let click = |i: usize| -> Result<bool> {
+                Ok(self.clicks[i].state(&xr.session, hand.path)?.current_state)
+            };
             *now = Hand {
                 aim: spaces.locate(&hand.aim, time)?,
                 select: self.select.state(&xr.session, hand.path)?.current_state,
                 grip: grip.current_state,
                 tracked: grip.is_active,
+                clicks: [click(0)?, click(1)?],
                 stick: Vec2::new(stick.x, stick.y),
             };
         }
@@ -207,6 +222,8 @@ impl Spaces {
             .session
             .create_reference_space(kind, xr::Posef::IDENTITY)?;
         room.phone = None;
+        room.mouse = None;
+        room.keyboard = None;
         room.place = self
             .headlock
             .or_else(|| (!room.mixed).then_some(Pose::IDENTITY));
@@ -510,9 +527,8 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
         let eyes = views.iter().map(eye_view).collect::<Vec<_>>();
         if let Some(place) = &place {
             let off = !room.picture;
-            let phone = room.phone(place);
-            room.renderer
-                .draw(&xr, &eyes, place, &phone, picture, off)?;
+            let loose = room.loose(place);
+            room.renderer.draw(&xr, &eyes, place, loose, picture, off)?;
         }
         let projections = projections(&room.renderer, &views);
         let projection = xr::CompositionLayerProjection::new()

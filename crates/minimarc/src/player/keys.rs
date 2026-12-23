@@ -284,6 +284,63 @@ pub(super) fn c64_key(name: &str) -> Option<libretro::retro_key> {
     })
 }
 
+/// What amiberry has for the key `name` of the A1200's model.
+#[cfg(any(test, feature = "quest"))]
+pub(super) fn a1200_key(name: &str) -> Option<libretro::retro_key> {
+    use libretro::*;
+    Some(match name {
+        "ESC" => RETROK_ESCAPE,
+        "BACKQUOTE" => RETROK_BACKQUOTE,
+        "MINUS" => RETROK_MINUS,
+        "EQUALS" => RETROK_EQUALS,
+        // The key above Return has what a PC calls backslash.
+        "BACKSLASH" => RETROK_F11,
+        "INTL_HASH" => RETROK_BACKSLASH,
+        "INTL_LEFT" => RETROK_OEM_102,
+        "BACKSPACE" => RETROK_BACKSPACE,
+        "TAB" => RETROK_TAB,
+        "LBRACKET" => RETROK_LEFTBRACKET,
+        "RBRACKET" => RETROK_RIGHTBRACKET,
+        "RETURN" => RETROK_RETURN,
+        "CTRL" => RETROK_LCTRL,
+        "CAPS_LOCK" => RETROK_CAPSLOCK,
+        "SEMICOLON" => RETROK_SEMICOLON,
+        "QUOTE" => RETROK_QUOTE,
+        "LSHIFT" => RETROK_LSHIFT,
+        "RSHIFT" => RETROK_RSHIFT,
+        "COMMA" => RETROK_COMMA,
+        "PERIOD" => RETROK_PERIOD,
+        "SLASH" => RETROK_SLASH,
+        "LALT" => RETROK_LALT,
+        "RALT" => RETROK_RALT,
+        "LAMIGA" => RETROK_LSUPER,
+        "RAMIGA" => RETROK_RSUPER,
+        "SPACE" => RETROK_SPACE,
+        "DEL" => RETROK_DELETE,
+        "HELP" => RETROK_PAGEDOWN,
+        "UP" => RETROK_UP,
+        "DOWN" => RETROK_DOWN,
+        "LEFT" => RETROK_LEFT,
+        "RIGHT" => RETROK_RIGHT,
+        // The core does not take these two yet.
+        "KP_LPAREN" => RETROK_F14,
+        "KP_RPAREN" => RETROK_F15,
+        "KP_DIVIDE" => RETROK_KP_DIVIDE,
+        "KP_MULTIPLY" => RETROK_KP_MULTIPLY,
+        "KP_MINUS" => RETROK_KP_MINUS,
+        "KP_PLUS" => RETROK_KP_PLUS,
+        "KP_ENTER" => RETROK_KP_ENTER,
+        "KP_PERIOD" => RETROK_KP_PERIOD,
+        name => match name.as_bytes() {
+            [c @ (b'A'..=b'Z' | b'0'..=b'9')] => c.to_ascii_lowercase() as retro_key,
+            [b'K', b'P', b'_', c @ b'0'..=b'9'] => RETROK_KP0 + (c - b'0') as retro_key,
+            [b'F', c @ b'1'..=b'9'] => RETROK_F1 + (c - b'1') as retro_key,
+            b"F10" => RETROK_F10,
+            _ => return None,
+        },
+    })
+}
+
 /// The C64's own key that `key` presses, with or without shift.
 #[cfg(any(test, feature = "quest"))]
 pub(super) fn unshifted(key: libretro::retro_key) -> libretro::retro_key {

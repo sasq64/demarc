@@ -45,6 +45,9 @@ const FLY_KEYS: [KeyCode; 8] = [
     KeyCode::ShiftRight,
 ];
 
+/// The left and the right button of the mouse in the room, while it is held.
+const CLICK_KEYS: [KeyCode; 2] = [KeyCode::KeyZ, KeyCode::KeyX];
+
 pub(super) struct Device {
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
@@ -313,6 +316,7 @@ impl Flight {
             select: self.select,
             grip: self.grip,
             tracked: true,
+            clicks: CLICK_KEYS.map(|key| self.held.contains(&key)),
             stick: std::mem::take(&mut self.stick) / seconds.max(1e-3),
         };
         Actions {
@@ -407,7 +411,9 @@ impl<'a> World<'a> {
             let typing = self.app.ui.soft_keyboard || self.modifiers.ctrl || self.modifiers.alt;
             if !typing && down {
                 match code {
-                    code if FLY_KEYS.contains(&code) => {
+                    code if FLY_KEYS.contains(&code)
+                        || self.controls.has_mouse() && CLICK_KEYS.contains(&code) =>
+                    {
                         self.flight.held.insert(code);
                         return;
                     }
@@ -448,6 +454,8 @@ impl<'a> World<'a> {
         } = self;
         if room.place.is_none() {
             room.phone = None;
+            room.mouse = None;
+            room.keyboard = None;
             if room.mixed {
                 room.first_place(head);
             } else {
@@ -467,9 +475,9 @@ impl<'a> World<'a> {
             tan,
         };
         let off = !room.picture;
-        let phone = room.phone(&place);
+        let loose = room.loose(&place);
         room.renderer
-            .draw(device, &[eye], &place, &phone, picture, off)?;
+            .draw(device, &[eye], &place, loose, picture, off)?;
 
         let matrix = scene::view_projection(head.position, head.rotation, tan, render::NEAR);
         let clear = if room.mixed { REAL } else { wgpu::Color::BLACK };

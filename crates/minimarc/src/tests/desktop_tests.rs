@@ -218,6 +218,9 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
 
     // The phone turns with the hand, and leaves the monitor where it is.
     let place = world.room.place.unwrap();
+    // It went alone.
+    let keyboard = world.room.keyboard(&place);
+    assert!(keyboard.position.distance(before) < 1e-5);
     let before = world.room.phone(&place);
     look_at(&mut world.flight, before.position);
     run(&mut world, 2);
@@ -258,6 +261,144 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     look_at(&mut world.flight, place.at(Vec3::new(0.0, -0.37, -0.6)));
     run(&mut world, 5);
     save(&world, "keyboard");
+
+    // The trigger slides the mouse on the table, and the emulator's with it.
+    let mouse = |world: &World| world.room.mouse(&world.room.place.unwrap());
+    let before = mouse(&world);
+    world.flight.position = before.position + Vec3::new(-0.1, 0.25, 0.3);
+    look_at(&mut world.flight, before.at(Vec3::Y * 0.015));
+    run(&mut world, 2);
+    save(&world, "mouse");
+    world.app.mouse_rest = (0.0, 0.0);
+    world.flight.select = true;
+    run(&mut world, 2);
+    world.flight.look(100.0, 30.0);
+    run(&mut world, 2);
+    let slid = mouse(&world);
+    assert!(slid.position.x > before.position.x + 0.02);
+    assert_eq!(slid.position.y, before.position.y);
+    assert_eq!(slid.rotation, before.rotation);
+    assert!(world.app.mouse_rest != (0.0, 0.0));
+    // Its buttons work while it is held, and the right one is not Back then.
+    world.flight.held.extend(CLICK_KEYS);
+    world.flight.back = true;
+    world.app.ui.emulator_keys = true;
+    run(&mut world, 2);
+    assert_eq!(world.app.clicks, [true; 2]);
+    assert!(world.app.ui.emulator_keys);
+    save(&world, "mouse_down");
+    world.flight.select = false;
+    run(&mut world, 2);
+    assert_eq!(world.app.clicks, [false; 2]);
+    world.flight.held.clear();
+    world.flight.look(-50.0, 0.0);
+    run(&mut world, 2);
+    assert_eq!(mouse(&world), slid);
+    save(&world, "mouse_slid");
+    // The grip carries it, and leaves the emulator's alone.
+    world.flight.position = slid.position + Vec3::new(0.3, 0.3, 0.3);
+    look_at(&mut world.flight, slid.at(Vec3::Y * 0.015));
+    world.app.mouse_rest = (0.0, 0.0);
+    world.flight.grip = true;
+    run(&mut world, 2);
+    world.flight.look(200.0, -300.0);
+    run(&mut world, 2);
+    world.flight.grip = false;
+    run(&mut world, 2);
+    assert!(mouse(&world).position.y > slid.position.y + 0.05);
+    assert!(world.controls.grab.is_none() && world.app.mouse_rest == (0.0, 0.0));
+    save(&world, "mouse_carried");
+    world.room.mouse = None;
+    world.flight.position = place.at(Vec3::new(0.0, -0.05, -0.25));
+
+    // The keyboard too, and its light follows.
+    let wait = |world: &mut World| {
+        for _ in 0..500 {
+            run(world, 1);
+            if world.room.renderer.is_lit() {
+                return;
+            }
+        }
+        panic!("no new light");
+    };
+    let carry = |world: &mut World| {
+        let home = Pose::IDENTITY;
+        world.flight.position = Vec3::new(0.0, 0.1, -0.1);
+        look_at(
+            &mut world.flight,
+            scene::KEYBOARD_FOOT + Vec3::new(0.0, 0.03, 0.09),
+        );
+        world.flight.grip = true;
+        run(world, 2);
+        assert!(matches!(world.controls.grab, Some((Thing::Keyboard, _))));
+        world.flight.look(-150.0, 60.0);
+        run(world, 2);
+        world.flight.grip = false;
+        run(world, 3);
+        let keyboard = world.room.keyboard(&home);
+        assert!(keyboard.position.distance(home.position) > 0.05);
+        // On the table still.
+        assert!((keyboard.at(scene::KEYBOARD_FOOT).y - scene::KEYBOARD_FOOT.y).abs() < 1e-5);
+        assert_eq!(world.room.place, Some(home));
+        wait(world);
+        world.flight.position = Vec3::new(0.0, 0.1, -0.1);
+        look_at(&mut world.flight, keyboard.at(scene::KEYBOARD_FOOT));
+        run(world, 2);
+    };
+    carry(&mut world);
+    save(&world, "keyboard_moved");
+    // A key where it is now.
+    let press = |world: &mut World, code, name: &str| {
+        let keys = world.room.renderer.keys();
+        let i = keys.iter().position(|key| key.code == code).unwrap();
+        let at = keys[i].pose.at(Vec3::Y * 0.007);
+        let at = world.room.keyboard(&Pose::IDENTITY).at(at);
+        look_at(&mut world.flight, at);
+        run(world, 2);
+        world.flight.select = true;
+        run(world, 15);
+        assert_eq!(world.controls.keys, [Some(i), None]);
+        save(world, name);
+        i
+    };
+    press(&mut world, libretro::RETROK_h, "moved_key");
+    assert!(world.app.keys_down.contains_key(&libretro::RETROK_h));
+
+    // Another keyboard comes to the same place, and nothing stays down.
+    let mut settings = crate::settings::get();
+    settings.keyboard = Keyboard::A1200;
+    crate::settings::set(settings);
+    run(&mut world, 2);
+    assert_eq!(world.controls.keys, [None; 2]);
+    world.flight.select = false;
+    run(&mut world, 10);
+    assert!(world.app.keys_down.is_empty());
+    wait(&mut world);
+    world.room.keyboard = None;
+    wait(&mut world);
+    world.flight.position = Vec3::new(0.0, 0.3, 0.6);
+    look_at(&mut world.flight, scene::SCREEN_CENTER);
+    run(&mut world, 2);
+    save(&world, "a1200_room");
+    world.flight.position = Vec3::new(0.0, 0.0, -0.2);
+    look_at(&mut world.flight, scene::KEYBOARD_FOOT);
+    run(&mut world, 2);
+    save(&world, "a1200");
+    press(&mut world, libretro::RETROK_CAPSLOCK, "a1200_caps");
+    world.flight.select = false;
+    run(&mut world, 10);
+    let up = press(&mut world, libretro::RETROK_UP, "a1200_up");
+    assert_eq!(world.room.renderer.depth(up), scene::Key::TRAVEL);
+    world.flight.select = false;
+    run(&mut world, 10);
+    world.app.shift_lock = false;
+    carry(&mut world);
+    save(&world, "a1200_moved");
+    world.room.keyboard = None;
+    settings.keyboard = Keyboard::C64;
+    crate::settings::set(settings);
+    run(&mut world, 2);
+    world.flight.position = place.at(Vec3::new(0.0, -0.05, -0.25));
 
     // Its keys go down, one for each hand.
     let key = |world: &World, code| {

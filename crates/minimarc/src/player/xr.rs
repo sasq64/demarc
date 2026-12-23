@@ -8,7 +8,7 @@ use glam::{Quat, Vec2, Vec3};
 use super::pace::Pace;
 use super::panel::{Grab, Panel, Pose, in_front, inside};
 use super::*;
-use crate::settings::Monitor;
+use crate::settings::{Keyboard, Monitor};
 use crt::Crt;
 #[cfg(not(target_os = "android"))]
 use desktop::{Device, Target};
@@ -49,6 +49,9 @@ const TOUCH_PIXELS: (f32, f32) = (1280.0, 960.0);
 /// Where the phone starts: beside the monitor, and nearer.
 const PHONE_CENTER: Vec3 = Vec3::new(0.21, -0.14, -0.34);
 
+/// What an emulator's mouse counts when the one on the table moves a metre.
+const MOUSE_COUNTS: f32 = 3000.0;
+
 /// How long the beam is when it points at nothing.
 const BEAM_LENGTH: f32 = 1.0;
 
@@ -73,6 +76,19 @@ enum Screen {
     Ui,
 }
 
+/// What the grip can take.
+#[derive(Clone, Copy, PartialEq)]
+enum Thing {
+    Monitor,
+    Keyboard,
+    Phone,
+    Mouse,
+}
+
+impl Thing {
+    const ALL: [Self; 4] = [Self::Phone, Self::Mouse, Self::Keyboard, Self::Monitor];
+}
+
 /// What a controller or a hand does now.
 #[derive(Clone, Copy, Default)]
 struct Hand {
@@ -81,6 +97,8 @@ struct Hand {
     grip: bool,
     /// Whether `grip` is known.
     tracked: bool,
+    /// A or X, and B or Y: the mouse's buttons, for the hand that has it.
+    clicks: [bool; 2],
     stick: Vec2,
 }
 
@@ -90,8 +108,8 @@ struct Actions {
     hands: [Hand; 2],
     head: Option<Pose>,
     back: bool,
-    /// Put the monitor in front of the eyes again, and the phone beside it,
-    /// both in their real size.
+    /// Put the monitor in front of the eyes again, and the rest around it,
+    /// all in their real size.
     summon: bool,
     /// How long the frame is.
     seconds: f32,
@@ -116,14 +134,23 @@ struct Controls {
     active: usize,
     /// The panel the trigger was pulled on, until it is let go.
     held: Option<Screen>,
-    /// The C64's key that each hand has down.
+    /// The keyboard's key that each hand has down.
     keys: [Option<usize>; 2],
-    /// The monitor or the phone, in the active hand.
-    grab: Option<(Screen, Grab)>,
+    /// What is in the active hand.
+    grab: Option<(Thing, Grab)>,
+    /// The active hand slides the mouse with the trigger.
+    slide: Option<Grab>,
     /// Where that finger is, in the UI's pixels.
     pos: (f64, f64),
     /// It has moved from where it came down.
     dragging: bool,
+}
+
+impl Controls {
+    /// The active hand slides the mouse, or carries it.
+    fn has_mouse(&self) -> bool {
+        self.slide.is_some() || matches!(self.grab, Some((Thing::Mouse, _)))
+    }
 }
 
 /// Where the active hand points.
@@ -136,18 +163,22 @@ struct Pointer {
 }
 
 struct Room {
-    /// The real room shows around the monitor, which can be moved. The phone
+    /// The real room shows around the monitor, which can be moved. The rest
     /// always can.
     mixed: bool,
     /// Where the scene is, once the head has been found.
     place: Option<Pose>,
-    /// And the phone, once it or the monitor has been moved.
+    /// And the phone, once anything has been moved.
     phone: Option<Pose>,
+    mouse: Option<Pose>,
+    /// Where the scene would be for the keyboard to start where it is.
+    keyboard: Option<Pose>,
     /// Where the monitor was left, if it stays there.
     place_file: Option<PathBuf>,
     /// The setting as last drawn.
     brightness: i32,
     monitor: Monitor,
+    keyboard_model: Keyboard,
     /// The part of the screen with the picture on it.
     emulator: Panel,
     ui: Panel,
@@ -188,14 +219,19 @@ impl Room {
             tracing::warn!("{e}");
         }
         let mixed = Self::wants_mixed(xr);
-        let monitor = crate::settings::get().monitor;
+        let crate::settings::Settings {
+            monitor, keyboard, ..
+        } = crate::settings::get();
         Ok(Self {
             mixed,
             place: None,
             phone: None,
+            mouse: None,
+            keyboard: None,
             place_file: None,
             brightness: crate::settings::get().room_brightness,
             monitor,
+            keyboard_model: keyboard,
             emulator: Panel {
                 center: scene::SCREEN_CENTER,
                 rotation: Quat::IDENTITY,
@@ -213,7 +249,7 @@ impl Room {
             level: 0,
             drawn_level: 0,
             picture_size: crt::PIXELS,
-            renderer: Renderer::new(xr, mixed, monitor)?,
+            renderer: Renderer::new(xr, mixed, monitor, keyboard)?,
         })
     }
 
@@ -224,32 +260,40 @@ impl Room {
     /// Follow the settings. Whether they had changed.
     fn update_scene(&mut self, xr: &Device) -> Result<bool> {
         let mixed = Self::wants_mixed(xr);
-        let monitor = crate::settings::get().monitor;
-        if mixed == self.mixed && monitor == self.monitor {
+        let crate::settings::Settings {
+            monitor, keyboard, ..
+        } = crate::settings::get();
+        if mixed == self.mixed && monitor == self.monitor && keyboard == self.keyboard_model {
             return Ok(false);
         }
         self.monitor = monitor;
-        self.renderer.set_scene(xr, mixed, monitor)?;
+        self.keyboard_model = keyboard;
+        self.renderer.set_scene(xr, mixed, monitor, keyboard)?;
         self.mixed = mixed;
         Ok(true)
     }
 
-    fn phone_file(&self) -> Option<PathBuf> {
-        Some(self.place_file.as_ref()?.with_file_name("phone.json"))
+    /// The file beside `place_file` for something else.
+    fn file(&self, name: &str) -> Option<PathBuf> {
+        Some(self.place_file.as_ref()?.with_file_name(name))
     }
 
     /// Put the monitor where it was left, else in front of the head, and the
-    /// phone where that was.
+    /// rest where that was.
     fn first_place(&mut self, head: Pose) {
         let saved = |file: Option<PathBuf>| read_place(&std::fs::read(file?).ok()?, head.position);
         self.place = saved(self.place_file.clone()).or(Some(head.upright()));
-        self.phone = saved(self.phone_file());
+        self.phone = saved(self.file("phone.json"));
+        self.mouse = saved(self.file("mouse.json"));
+        self.keyboard = saved(self.file("keyboard.json"));
     }
 
     fn save_places(&self) {
         let files = [
             (self.place_file.clone(), self.place),
-            (self.phone_file(), self.phone),
+            (self.file("phone.json"), self.phone),
+            (self.file("mouse.json"), self.mouse),
+            (self.file("keyboard.json"), self.keyboard),
         ];
         for (file, pose) in files {
             let Some(file) = file else { continue };
@@ -272,6 +316,33 @@ impl Room {
         })
     }
 
+    /// Where the mouse is, with the scene at `place`.
+    fn mouse(&self, place: &Pose) -> Pose {
+        self.mouse.unwrap_or_else(|| Pose {
+            position: place.at(scene::MOUSE_AT),
+            ..*place
+        })
+    }
+
+    /// `Room::keyboard`, with the scene at `place`.
+    fn keyboard(&self, place: &Pose) -> Pose {
+        self.keyboard.unwrap_or(*place)
+    }
+
+    /// What the renderer needs besides `place`.
+    fn loose(&self, place: &Pose) -> [Pose; 3] {
+        [self.phone(place), self.mouse(place), self.keyboard(place)]
+    }
+
+    fn pose(&self, place: &Pose, thing: Thing) -> Pose {
+        match thing {
+            Thing::Monitor => *place,
+            Thing::Phone => self.phone(place),
+            Thing::Mouse => self.mouse(place),
+            Thing::Keyboard => self.keyboard(place),
+        }
+    }
+
     fn panel(&self, place: &Pose, screen: Screen) -> Panel {
         match screen {
             Screen::Emulator => place.panel(&self.emulator),
@@ -279,35 +350,40 @@ impl Room {
         }
     }
 
-    /// How far along a ray the monitor with its C64, or the phone, is, with
-    /// `margin` around them.
-    fn hit(&self, place: &Pose, screen: Screen, margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
-        let pose = match screen {
-            Screen::Emulator => *place,
-            Screen::Ui => self.phone(place),
-        };
+    /// How far along a ray a thing is, with `margin` around it.
+    fn hit(&self, place: &Pose, thing: Thing, margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
+        let pose = self.pose(place, thing);
         let (from, dir) = (pose.find(from), pose.rotation.inverse() * dir);
-        let distance = match screen {
-            Screen::Emulator => {
-                let monitor = scene::hit_monitor(self.monitor, margin, from, dir);
-                let c64 = scene::hit_c64(margin, from, dir);
-                monitor.into_iter().chain(c64).min_by(f32::total_cmp)
-            }
-            Screen::Ui => scene::hit_phone(margin, from, dir),
+        let distance = match thing {
+            Thing::Monitor => scene::hit_monitor(self.monitor, margin, from, dir),
+            Thing::Keyboard => scene::hit_keyboard(self.keyboard_model, margin, from, dir),
+            Thing::Phone => scene::hit_phone(margin, from, dir),
+            Thing::Mouse => scene::hit_mouse(margin, from, dir),
         };
         Some(distance? * pose.scale)
     }
 
-    /// The C64's key that a ray gets to, and how far that is.
+    /// The keyboard's key that a ray gets to, and how far that is.
     fn hit_key(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<(usize, f32)> {
-        let phone = self.hit(place, Screen::Ui, 0.0, from, dir);
-        let (from, dir) = (place.find(from), place.rotation.inverse() * dir);
+        let others = [Thing::Phone, Thing::Mouse, Thing::Monitor]
+            .map(|thing| self.hit(place, thing, 0.0, from, dir));
+        let keyboard = self.keyboard(place);
+        let (from, dir) = (keyboard.find(from), keyboard.rotation.inverse() * dir);
         let (key, distance) = self.renderer.hit_key(from, dir)?;
-        let monitor = scene::hit_monitor(self.monitor, 0.0, from, dir);
-        let distance = distance * place.scale;
-        let hidden = phone.is_some_and(|d| d < distance)
-            || monitor.is_some_and(|d| d * place.scale < distance);
+        let distance = distance * keyboard.scale;
+        let hidden = others.into_iter().flatten().any(|d| d < distance);
         (!hidden).then_some((key, distance))
+    }
+
+    /// Whether a ray gets to the mouse before anything else.
+    fn hits_mouse(&self, place: &Pose, from: Vec3, dir: Vec3) -> bool {
+        let hit = |thing| self.hit(place, thing, 0.0, from, dir);
+        let Some(distance) = hit(Thing::Mouse) else {
+            return false;
+        };
+        let others = [Thing::Phone, Thing::Monitor, Thing::Keyboard].map(hit);
+        others.into_iter().flatten().all(|other| other > distance)
+            && self.hit_key(place, from, dir).is_none()
     }
 
     /// The layers that show through the holes in the scene, the nearest last.
@@ -460,7 +536,7 @@ impl App {
         (x as f64, y as f64)
     }
 
-    /// Press a key of the C64, or let it go.
+    /// Press a key of the keyboard, or let it go.
     fn xr_key(&mut self, room: &Room, key: usize, down: bool) {
         let Some(key) = room.renderer.keys().get(key) else {
             return;
@@ -473,12 +549,20 @@ impl App {
         }
     }
 
-    /// Show which of the C64's keys are down, whoever pressed them.
+    /// Show which of the keyboard's keys are down, whoever pressed them.
     fn move_keys(&self, room: &mut Room, controls: &Controls, seconds: f32) {
         let Some(gfx) = self.gfx.as_ref() else {
             return;
         };
-        let typed: Vec<_> = self.keys_down.keys().map(|key| unshifted(*key)).collect();
+        let keys = room.renderer.keys();
+        let own = |code| {
+            if keys.iter().any(|key| key.code == code) {
+                code
+            } else {
+                unshifted(code)
+            }
+        };
+        let typed: Vec<_> = self.keys_down.keys().map(|key| own(*key)).collect();
         room.renderer.move_keys(&gfx.queue, seconds, |i, key| {
             if controls.keys.contains(&Some(i)) || typed.contains(&key.code) {
                 scene::Key::TRAVEL
@@ -499,6 +583,16 @@ impl App {
         actions: &Actions,
     ) -> Option<Pointer> {
         let pointer = self.point(room, controls, input, actions);
+        let clicks = if controls.has_mouse() {
+            actions.hands[controls.active].clicks
+        } else {
+            [false; 2]
+        };
+        if clicks != self.clicks {
+            self.clicks = clicks;
+            self.update_mouse_buttons();
+        }
+        room.renderer.press_mouse(clicks);
         self.move_keys(room, controls, actions.seconds);
         pointer
     }
@@ -510,10 +604,12 @@ impl App {
         input: &mut Input,
         actions: &Actions,
     ) -> Option<Pointer> {
-        if actions.back {
+        // B and Y are also the mouse's right button.
+        if actions.back && !controls.has_mouse() {
             self.xr_back();
         }
         if controls.grab.is_none()
+            && controls.slide.is_none()
             && actions.summon
             && let Some(head) = actions.head
         {
@@ -521,6 +617,8 @@ impl App {
                 room.place = Some(head.upright());
             }
             room.phone = None;
+            room.mouse = None;
+            room.keyboard = None;
             room.save_places();
         }
         for (held, now) in controls.keys.iter_mut().zip(&actions.hands) {
@@ -549,7 +647,9 @@ impl App {
         for (i, (hand, now)) in controls.hands.iter_mut().zip(&actions.hands).enumerate() {
             let down = now.select;
             let gripping = now.grip && (hand.open || hand.gripping);
-            if controls.held.is_none() && controls.grab.is_none() && !pulled && !gripped {
+            let busy =
+                controls.held.is_some() || controls.grab.is_some() || controls.slide.is_some();
+            if !busy && !pulled && !gripped {
                 pulled = down && !hand.down;
                 gripped = gripping && !hand.gripping && !pulled;
                 if pulled || gripped {
@@ -566,6 +666,9 @@ impl App {
             room.save_places();
         }
         let now = &actions.hands[controls.active];
+        if (!hand.down || now.aim.is_none()) && controls.slide.take().is_some() {
+            room.save_places();
+        }
         let Some(aim) = now.aim else {
             if let Some(screen) = controls.held.take() {
                 self.xr_touch(input, screen, TouchPhase::Cancelled, controls.pos);
@@ -574,23 +677,35 @@ impl App {
         };
         let from = aim.position;
         let dir = aim.rotation * Vec3::NEG_Z;
-        // In the drawn room only the phone comes off its place.
-        let nearest = [Screen::Ui, Screen::Emulator]
-            .into_iter()
-            .filter(|screen| *screen == Screen::Ui || room.mixed)
-            .filter_map(|screen| Some((screen, room.hit(&place, screen, GRIP_MARGIN, from, dir)?)))
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        if gripped && let Some((screen, _)) = nearest {
-            let phone = room.phone(&place);
-            // It does not go along with the monitor.
-            room.phone = Some(phone);
-            let grab = match screen {
-                Screen::Emulator => Grab::new(&aim, &place, scene::SCREEN_CENTER),
-                Screen::Ui => Grab::new(&aim, &phone, Vec3::ZERO).free(),
-            };
-            controls.grab = Some((screen, grab));
+        if pulled && room.hits_mouse(&place, from, dir) {
+            controls.slide = Some(Grab::new(&aim, &room.mouse(&place), Vec3::ZERO));
         }
-        if let Some((screen, grab)) = &mut controls.grab {
+        if let Some(slide) = &controls.slide {
+            let to = self.slide_mouse(room, &place, slide.follow(&aim).position);
+            return Some(Pointer { from, to, on: None });
+        }
+        // In the drawn room the monitor stays in its place.
+        let nearest = Thing::ALL
+            .into_iter()
+            .filter(|thing| *thing != Thing::Monitor || room.mixed)
+            .filter_map(|thing| Some((thing, room.hit(&place, thing, GRIP_MARGIN, from, dir)?)))
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if gripped && let Some((thing, _)) = nearest {
+            let phone = room.phone(&place);
+            // They do not go along with the monitor.
+            room.phone = Some(phone);
+            room.mouse = Some(room.mouse(&place));
+            let keyboard = room.keyboard(&place);
+            room.keyboard = Some(keyboard);
+            let grab = match thing {
+                Thing::Monitor => Grab::new(&aim, &place, scene::SCREEN_CENTER),
+                Thing::Keyboard => Grab::new(&aim, &keyboard, scene::KEYBOARD_FOOT),
+                Thing::Phone => Grab::new(&aim, &phone, Vec3::ZERO).free(),
+                Thing::Mouse => Grab::new(&aim, &room.mouse(&place), Vec3::ZERO),
+            };
+            controls.grab = Some((thing, grab));
+        }
+        if let Some((thing, grab)) = &mut controls.grab {
             let push = |v: f32| {
                 if v.abs() < DEAD_ZONE {
                     0.0
@@ -607,14 +722,28 @@ impl App {
             let other = actions.hands[other].aim.filter(|_| gripping);
             grab.stretch(other.map(|other| other.position.distance(from)));
             let held = grab.follow(&aim);
-            let to = match screen {
-                Screen::Emulator => {
+            let to = match thing {
+                Thing::Monitor => {
                     room.place = Some(held);
                     held.at(scene::SCREEN_CENTER)
                 }
-                Screen::Ui => {
+                Thing::Phone => {
                     room.phone = Some(held);
                     held.position
+                }
+                Thing::Keyboard => {
+                    let foot = held.at(scene::KEYBOARD_FOOT);
+                    let at = scene::put_down(place.find(foot), room.mixed);
+                    let to = place.at(at);
+                    let position = held.position + to - foot;
+                    room.keyboard = Some(Pose { position, ..held });
+                    to
+                }
+                Thing::Mouse => {
+                    let at = scene::put_down(place.find(held.position), room.mixed);
+                    let position = place.at(at);
+                    room.mouse = Some(Pose { position, ..held });
+                    position
                 }
             };
             return Some(Pointer { from, to, on: None });
@@ -633,15 +762,18 @@ impl App {
             .flatten()
             .filter(|(_, _, uv)| inside(*uv))
             .filter(|&(screen, distance, _)| {
-                let other = match screen {
-                    Screen::Emulator => Screen::Ui,
-                    Screen::Ui => Screen::Emulator,
+                let own = match screen {
+                    Screen::Emulator => Thing::Monitor,
+                    Screen::Ui => Thing::Phone,
                 };
-                let other = room.hit(&place, other, 0.0, from, dir);
+                let mut others = Thing::ALL
+                    .into_iter()
+                    .filter(|thing| *thing != own)
+                    .filter_map(|thing| room.hit(&place, thing, 0.0, from, dir));
                 let key = room
                     .hit_key(&place, from, dir)
                     .map(|(_, distance)| distance);
-                other.is_none_or(|other| other > distance) && key.is_none_or(|key| key > distance)
+                others.all(|other| other > distance) && key.is_none_or(|key| key > distance)
             })
             .min_by(|a, b| a.1.total_cmp(&b.1)),
         };
@@ -673,7 +805,7 @@ impl App {
             None => room.hit_key(&place, from, dir).map(|(key, distance)| {
                 let key = room.renderer.keys()[key].pose.rotation;
                 let up = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
-                (distance, place.rotation * key * up)
+                (distance, room.keyboard(&place).rotation * key * up)
             }),
         };
         let distance = on
@@ -687,6 +819,18 @@ impl App {
         })
     }
 
+    /// Slide the mouse towards `to` on what it is on, and the emulator's with
+    /// it. Where it got.
+    fn slide_mouse(&mut self, room: &mut Room, place: &Pose, to: Vec3) -> Vec3 {
+        let mouse = room.mouse(place);
+        let at = scene::slide(place.find(mouse.position), place.find(to), room.mixed);
+        let position = place.at(at);
+        let moved = mouse.find(position) * MOUSE_COUNTS;
+        self.move_mouse(moved.x as f64, moved.z as f64);
+        room.mouse = Some(Pose { position, ..mouse });
+        position
+    }
+
     /// Follow the settings, and draw what is out of date.
     fn refresh_room(
         &mut self,
@@ -696,8 +840,16 @@ impl App {
         crt: &Crt,
         input: &mut Input,
     ) -> Result<()> {
+        if crate::settings::get().keyboard != room.keyboard_model {
+            for held in &mut controls.keys {
+                if let Some(key) = held.take() {
+                    self.xr_key(room, key, false);
+                }
+            }
+        }
         if room.update_scene(xr)? {
             controls.grab = None;
+            controls.slide = None;
             self.redraw();
         }
         let brightness = crate::settings::get().room_brightness;

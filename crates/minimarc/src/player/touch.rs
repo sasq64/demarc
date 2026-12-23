@@ -409,8 +409,8 @@ impl App {
 
     pub(super) fn update_mouse_buttons(&mut self) {
         let held = self.mouse.map(|(_, b)| b);
-        let left = self.click.is_some() || held == Some(Button::MouseLeft);
-        let right = held == Some(Button::MouseRight);
+        let left = self.click.is_some() || held == Some(Button::MouseLeft) || self.clicks[0];
+        let right = held == Some(Button::MouseRight) || self.clicks[1];
         if let Some(core) = self.core.as_mut() {
             Backend::set_mouse_buttons(core, left, right, false);
         }

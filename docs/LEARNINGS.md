@@ -2250,3 +2250,9 @@
   in enlarged crops instead. A photo on a cutting mat gives the scale.
 
 - Several Cycles renders at once each take every core (load 110 on 24). Give each `blender -t 5` and run four.
+
+- Modelling from photos: guessed parts (2 mm feet on the A1200) go wrong unseen. Draw the model's outline over every
+  photo, and let `verify.py` check that nothing is below the table.
+
+- Blender booleans: with `EXACT`, joined cutters that overlap break the result, `use_self` fixes that but is slow, and
+  unions left folded triangles that showed as back faces. `MANIFOLD` for all but the overlapping cutters had none.

@@ -35,6 +35,14 @@ fn the_c64s_keys_are_on_its_case() {
 }
 
 #[test]
+fn the_mouse_has_its_textures() {
+    let file = include_bytes!("../../../../models/a1352/a1352.glb");
+    assert_eq!(mesh(file).unwrap().parts.len(), 3);
+    let textures = textures(file).unwrap();
+    assert_eq!((textures.color_size, textures.normal_size), (2048, 2048));
+}
+
+#[test]
 fn every_level_of_a_texture_is_half_the_last() {
     let image: Vec<u8> = (0..4 * 4)
         .flat_map(|i| [if i % 4 < 2 { 0 } else { 200 }, 8, 0, 255])

@@ -47,10 +47,11 @@ place of OpenXR (`xr/headset.rs`). Mixed Reality shows grey for the real room.
 |---|---|
 | Click in the window, Esc | catch the mouse, let it go |
 | Mouse, WASD, E and Q | look, fly, up and down; Shift is faster |
-| Left button | the trigger: click, press a key of the C64, or hold and look to drag |
-| Right button | the grip: carry the monitor or the phone; the wheel pushes it, Shift and the wheel turn it |
+| Left button | the trigger: click, press a key of the keyboard, or hold and look to drag, or to slide the mouse |
+| Right button | the grip: carry the monitor, the keyboard, the phone or the mouse; the wheel pushes it, Shift and the wheel turn it |
+| Z and X | the left and the right button of the mouse, while it is held |
 | B | Back, in the navigator |
-| F or the middle button | the monitor in front of you, the phone beside it |
+| F or the middle button | the monitor in front of you, the rest around it |
 | Tab | the keyboard types, in the emulator or a text field, or flies again |
 
 Keys that do not fly always go to the app. Resizing the monitor takes two hands, so not here.
@@ -165,8 +166,8 @@ The settings page chooses between the Commodore 1084, a "Color Display CM-14" an
 
 ### The C64 (built 2026-12-23, only seen in the desktop window)
 
-In front of the monitor, at its scale, in the dark room and in mixed reality. There the grip carries the two
-together, by either. `models/c64/c64.glb` in the repo's root is embedded as it is.
+In front of the monitor, at its scale, in the dark room and in mixed reality. `models/c64/c64.glb` in the repo's
+root is embedded as it is.
 
 - **Its keys can be pressed** with the trigger, one for each hand, so that shift, Ctrl and RUN/STOP with RESTORE
   work. A key stays down until the trigger is let go. SHIFT LOCK latches, in the core and halfway down.
@@ -183,6 +184,22 @@ together, by either. `models/c64/c64.glb` in the repo's root is embedded as it i
 - **To check in the headset:** that the keys are easy to hit, with hands too, that the legends can be read, and what
   it costs in mixed reality.
 
+### The Amiga 1200, and moving the keyboard (built 2026-12-23, only seen in the desktop window)
+
+The settings page chooses between the C64 and an Amiga 1200, `models/a1200/a1200.glb` in the repo's root
+(`settings::Keyboard`). It does not follow the machine that runs.
+
+- `keys::a1200_key` has the key of each for amiberry. The keypad's two brackets do nothing: amiberry has them on F14 and
+  F15, which its libretro keyboard callback does not pass on. The caps lock's LED does not light up.
+- **The grip carries it alone**, in the dark room too, upright, and puts it down as it does the mouse. Once anything is
+  carried, nothing goes along with the monitor. `Room::keyboard` is where the scene would be for the keyboard to start
+  where it is; `None` until something is moved. Its place is kept in `<data>/keyboard.json`, in mixed reality.
+- It stays part of the scene, with a matrix of its own (`Eye::uniforms`), so carrying it costs nothing. Its light and its
+  shadow stay behind until it lies still: then `Scene::bake` runs again on half of the cores, in a thread
+  (`Model::place_keyboard`).
+- Another one needs a `Keyboard`, its `stand_in` blocks, its boxes in `hit_keyboard` and its keys.
+- **To check in the headset:** whether the display misses frames while it bakes, and how long that takes.
+
 ### The glass (built 2026-12-20)
 
 A panel 5 mm in front of the picture, blended over the hole: dirt, and a faint
@@ -197,7 +214,7 @@ shine of the room that grows at a slant.
 
 ### Mixed reality (built 2026-12-20)
 
-With `XR_FB_passthrough` only the monitor and the C64 are drawn, in the real room; without it, or with
+With `XR_FB_passthrough` only the monitor and the keyboard are drawn, in the real room; without it, or with
 the Mixed Reality setting off, the dark room is.
 
 - The grip picks the monitor up by the ray, or by hand when close. It stays upright and
@@ -232,12 +249,29 @@ the place of a tablet, whose model (`models/tablet.blend`) is no longer used.
 - **The UI stays in the navigator** (`Ui::one_page`): there is no emulator page to scroll to, and a picked demo
   leaves the list as it is. Below it is always
   one row of the key bar: disk, stop, reset, pause, warp, previous, next and back a folder. The keys of its other
-  row are on the C64; the mouse buttons and the input lock of an Amiga or ST are nowhere, so neither is its mouse.
+  row are on the C64; the mouse buttons and the input lock of an Amiga or ST are nowhere.
 - The keyboard goes to what was clicked last, the monitor or the phone (`Ui::emulator_keys`). Escape gives it back to
   the phone; there Escape and Back go back a folder.
 - A drag on the monitor no longer plays the next release: that is in the key bar.
 - **To check in the headset:** the size of the text and of the key bar, how it sits in the hand, what carrying it
   and the picker always being drawn cost.
+
+### The mouse (built 2026-12-23, only seen in the desktop window)
+
+An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on the table to the right of the keyboard.
+
+- **The trigger slides it** on the level it is at, and the emulator's mouse with it (`App::slide_mouse`), whatever the
+  machine. It goes as far as the hand would carry it, not to where the ray meets the table: that point runs away when
+  the ray is flat. In the dark room it stops at the table's edge. `MOUSE_COUNTS` is its speed.
+- **A and B are its buttons**, left and right, on the controller that slides or carries it; X and Y on the left one. B and Y
+  are not Back then (`Controls::has_mouse`). Tracked hands have no buttons.
+- **The grip carries it** as it does the monitor, upright, and in the dark room too. Within 4 cm of the table, or of
+  the level the monitor stands on in mixed reality, it is put down there (`scene::put_down`), and
+  it does not go through the drawn table.
+- It goes along with the monitor until anything is carried (`Room::mouse`). Clicking the stick puts it back. Its place is
+  kept in `<data>/mouse.json`, in mixed reality.
+- It is lit as the phone is (`scene::Loose`), when it moves. Its textures are another 43 MB, uncompressed.
+- **To check in the headset:** the speed, how steady it is, and what sliding it costs.
 
 ### Hand tracking (built 2026-12-20, not yet tried with hands)
 

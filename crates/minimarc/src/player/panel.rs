@@ -38,6 +38,13 @@ impl Pose {
         }
     }
 
+    /// Whether the difference cannot be seen.
+    pub(super) fn is_near(&self, other: &Pose) -> bool {
+        self.position.abs_diff_eq(other.position, 1e-4)
+            && self.rotation.dot(other.rotation).abs() > 1.0 - 1e-6
+            && (self.scale - other.scale).abs() < 1e-4
+    }
+
     pub(super) fn panel(&self, panel: &Panel) -> Panel {
         Panel {
             center: self.at(panel.center),

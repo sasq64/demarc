@@ -141,6 +141,9 @@ pub struct App {
     /// The finger holding a mouse button on the key bar, apart from `gesture`
     /// so another finger can move the mouse meanwhile.
     mouse: Option<(u64, Button)>,
+    /// The left and the right button of the mouse in the VR room are down.
+    #[cfg_attr(not(feature = "quest"), allow(dead_code))]
+    clicks: [bool; 2],
     /// The core frame a tap's left click ends on.
     click: Option<u64>,
     /// Mouse movement not yet a whole mouse unit.
@@ -216,6 +219,7 @@ impl App {
             meta: 0,
             touchpads: HashMap::new(),
             mouse: None,
+            clicks: [false; 2],
             click: None,
             pinch: None,
             gesture: Gesture::None,

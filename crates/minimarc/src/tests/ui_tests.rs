@@ -505,8 +505,10 @@ fn the_settings_scroll_by_a_drag_that_changes_none() {
 }
 
 #[test]
-fn the_monitors_go_around() {
-    use crate::settings::Monitor;
+fn the_monitors_and_keyboards_go_around() {
+    use crate::settings::{Keyboard, Monitor};
+    assert_eq!(Keyboard::C64.step(1), Keyboard::A1200);
+    assert_eq!(Keyboard::A1200.step(1), Keyboard::C64);
     assert_eq!(Monitor::Commodore.step(1), Monitor::Cm14);
     assert_eq!(Monitor::Tv.step(1), Monitor::Commodore);
     assert_eq!(Monitor::Commodore.step(-1), Monitor::Tv);
