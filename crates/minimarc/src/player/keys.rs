@@ -242,6 +242,63 @@ pub(super) fn alt_symbol(key: KeyCode) -> Option<(libretro::retro_key, bool)> {
     })
 }
 
+/// What VICE's positional keymap has for the key `name` of the C64's model.
+#[cfg(any(test, feature = "quest"))]
+pub(super) fn c64_key(name: &str) -> Option<libretro::retro_key> {
+    use libretro::*;
+    Some(match name {
+        "LEFTARROW" => RETROK_BACKQUOTE,
+        "PLUS" => RETROK_MINUS,
+        "MINUS" => RETROK_EQUALS,
+        "POUND" => RETROK_INSERT,
+        "CLR_HOME" => RETROK_HOME,
+        "INST_DEL" => RETROK_BACKSPACE,
+        "CTRL" => RETROK_TAB,
+        "AT" => RETROK_LEFTBRACKET,
+        "ASTERISK" => RETROK_RIGHTBRACKET,
+        "UPARROW" => RETROK_DELETE,
+        "RESTORE" => RETROK_PAGEUP,
+        "RUN_STOP" => RETROK_ESCAPE,
+        "SHIFT_LOCK" => RETROK_CAPSLOCK,
+        "COLON" => RETROK_SEMICOLON,
+        "SEMICOLON" => RETROK_QUOTE,
+        "EQUALS" => RETROK_BACKSLASH,
+        "RETURN" => RETROK_RETURN,
+        "COMMODORE" => RETROK_LCTRL,
+        "LSHIFT" => RETROK_LSHIFT,
+        "RSHIFT" => RETROK_RSHIFT,
+        "COMMA" => RETROK_COMMA,
+        "PERIOD" => RETROK_PERIOD,
+        "SLASH" => RETROK_SLASH,
+        "CRSR_UD" => RETROK_DOWN,
+        "CRSR_LR" => RETROK_RIGHT,
+        "SPACE" => RETROK_SPACE,
+        "F1" => RETROK_F1,
+        "F3" => RETROK_F3,
+        "F5" => RETROK_F5,
+        "F7" => RETROK_F7,
+        name => match name.as_bytes() {
+            [c @ (b'A'..=b'Z' | b'0'..=b'9')] => c.to_ascii_lowercase() as retro_key,
+            _ => return None,
+        },
+    })
+}
+
+/// The C64's own key that `key` presses, with or without shift.
+#[cfg(any(test, feature = "quest"))]
+pub(super) fn unshifted(key: libretro::retro_key) -> libretro::retro_key {
+    use libretro::*;
+    match key {
+        RETROK_UP => RETROK_DOWN,
+        RETROK_LEFT => RETROK_RIGHT,
+        RETROK_F2 => RETROK_F1,
+        RETROK_F4 => RETROK_F3,
+        RETROK_F6 => RETROK_F5,
+        RETROK_F8 => RETROK_F7,
+        key => key,
+    }
+}
+
 impl App {
     pub(super) fn press(&mut self, key: libretro::retro_key, down: bool, mods: u16) {
         // atari800 only looks at the right hand ones.
@@ -252,6 +309,8 @@ impl App {
             libretro::RETROK_LCTRL if self.platform == Platform::AtariXl => libretro::RETROK_RCTRL,
             key => key,
         };
+        // The core latches it.
+        self.shift_lock ^= down && key == libretro::RETROK_CAPSLOCK;
         self.key_queue.push_back((key, down, mods));
         self.flush_keys();
     }

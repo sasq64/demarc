@@ -3,5 +3,10 @@
 [profile.default]
 default-filter = "not (package(frameconv) | test(/^crinkler::/))"
 
+# These bake light on every core, which starves the tests that go by the clock.
+[[profile.default.overrides]]
+filter = "package(minimarc) & test(/scene::tests::/)"
+threads-required = "num-cpus"
+
 [profile.full]
 default-filter = "all()"

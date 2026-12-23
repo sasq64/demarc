@@ -107,6 +107,7 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   A failed load shows its error there too (`Ui::load_error`), until the next load. A finger belongs to
   the page it came down on (`App::ui_touches`). On the emulator the left mouse
   button is a finger (`App::mouse_event`).
+- In VR there is no emulator page (`Ui::one_page`), see `docs/QUEST.md`.
 - Folders are pages too: entering one, or going back, scrolls (`Ui::lists`
   over two `Picker`s, `Ui::show_changed`). Only the lists move
   (`Picker::list_dx`), not the title and search box. A drag right in the picker goes back, a drag left

@@ -456,7 +456,7 @@ impl App {
     }
 
     pub(super) fn toggle_keys(&mut self) {
-        self.ui.keys_open = !self.ui.keys_open;
+        self.ui.keys_open = !self.ui.keys_open && !self.ui.one_page;
         self.ui.soft_keyboard = false;
     }
 
@@ -514,6 +514,7 @@ impl App {
             Button::Stop => self.stop(),
             Button::Next => self.skip(1),
             Button::Prev => self.skip(-1),
+            Button::Back if self.ui.one_page => self.ui.back(),
             Button::Back => self.ui.open(),
             Button::Csdb => self.open_web(),
             Button::Favorite => self.ui.toggle_favorite(),
@@ -563,7 +564,9 @@ impl App {
             return;
         }
         let running = self.has_page();
-        if dx.abs() <= dy.abs() || !self.can_pan() || !self.ui.pan_start(dx, running) {
+        // The emulator's own screen does not scroll the UI.
+        let apart = self.ui.one_page && matches!(self.gesture, Gesture::Swipe { .. });
+        if apart || dx.abs() <= dy.abs() || !self.can_pan() || !self.ui.pan_start(dx, running) {
             self.set_gesture(Gesture::None);
             return;
         }

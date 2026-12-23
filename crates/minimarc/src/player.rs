@@ -106,6 +106,8 @@ pub struct App {
     queue_avg: f64,
     alt: bool,
     shift: bool,
+    /// The C64's, which stays down.
+    shift_lock: bool,
     ctrl: bool,
     /// Android's meta state, which winit does not pass on.
     meta: i32,
@@ -198,6 +200,7 @@ impl App {
             queue_avg: QUEUE as f64,
             alt: false,
             shift: false,
+            shift_lock: false,
             ctrl: false,
             pressed: HashMap::new(),
             key_queue: VecDeque::new(),
@@ -308,6 +311,7 @@ impl App {
         self.pressed.clear();
         self.key_queue.clear();
         self.keys_down.clear();
+        self.shift_lock = false;
         self.last_key_frame = None;
         self.reveal = false;
         self.click = None;
@@ -416,6 +420,7 @@ impl App {
     fn stop(&mut self) {
         self.unload();
         self.ui.playing = None;
+        self.ui.emulator_keys = false;
         self.ui.info("");
         self.ui.open();
     }
@@ -468,6 +473,9 @@ impl App {
     fn reveal(&mut self) {
         if self.reveal && self.gfx.as_ref().is_some_and(|g| g.has_frame) {
             self.reveal = false;
+            if self.ui.one_page {
+                return;
+            }
             self.ui.close_menu();
             self.cancel_touch();
             self.ui.close();
@@ -696,6 +704,11 @@ impl App {
                 } else if self.ui.has_settings() {
                     self.ui.close_settings();
                     self.redraw();
+                } else if self.ui.one_page {
+                    if !std::mem::take(&mut self.ui.emulator_keys) {
+                        self.ui.back();
+                    }
+                    self.redraw();
                 } else if !self.ui.is_open() {
                     self.cancel_touch();
                     self.ui.open();
@@ -707,6 +720,7 @@ impl App {
             return true;
         }
         if self.ui.is_open()
+            && self.ui.takes_input()
             && !self.ui.has_menu()
             && let PhysicalKey::Code(code @ (KeyCode::ArrowLeft | KeyCode::ArrowRight)) =
                 physical_key
@@ -725,7 +739,13 @@ impl App {
     fn ui_touch(&mut self, t: &Touch) -> Option<Touch> {
         if t.phase == TouchPhase::Started {
             self.ui_touches.retain(|id| *id != t.id);
-            if !self.ui.takes_input() {
+            // In VR the key bar is below the picker.
+            let to_egui = if self.ui.one_page {
+                self.ui.key_at(t.location.x, t.location.y).is_none()
+            } else {
+                self.ui.takes_input()
+            };
+            if !to_egui {
                 return None;
             }
             self.ui_touches.push(t.id);

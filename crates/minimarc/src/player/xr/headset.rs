@@ -206,7 +206,7 @@ impl Spaces {
         self.space = xr
             .session
             .create_reference_space(kind, xr::Posef::IDENTITY)?;
-        room.tablet = None;
+        room.phone = None;
         room.place = self
             .headlock
             .or_else(|| (!room.mixed).then_some(Pose::IDENTITY));
@@ -373,6 +373,7 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
         UI_PIXELS,
         UI_SCALE,
     ));
+    app.ui.one_page = true;
     let crt = match &app.gfx {
         Some(gfx) => Crt::new(&xr, gfx),
         None => return Ok(()),
@@ -509,9 +510,9 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
         let eyes = views.iter().map(eye_view).collect::<Vec<_>>();
         if let Some(place) = &place {
             let off = !room.picture;
-            let tablet = room.tablet(place);
+            let phone = room.phone(place);
             room.renderer
-                .draw(&xr, &eyes, place, &tablet, picture, off)?;
+                .draw(&xr, &eyes, place, &phone, picture, off)?;
         }
         let projections = projections(&room.renderer, &views);
         let projection = xr::CompositionLayerProjection::new()
@@ -520,8 +521,7 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
             .views(&projections);
 
         let mut layers = Vec::new();
-        let shown = place.unwrap_or(Pose::IDENTITY);
-        let screens = place.map_or(Vec::new(), |place| room.screens(&place, picture));
+        let screens = place.map_or(Vec::new(), |place| room.screens(&place));
         for (screen, panel) in &screens {
             if *screen == Screen::Emulator {
                 let (w, h) = room.picture_size;
@@ -543,12 +543,11 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
             if let Some(beam) = beam(from, to, BEAM_WIDTH, eye) {
                 layers.push(spaces.layer(&beam, &dot_target, dot));
             }
-            if let Some((screen, uv)) = on {
-                let panel = room.panel(&shown, screen);
+            if let Some((center, rotation)) = on {
                 let panel = Panel {
-                    center: panel.at(uv),
+                    center,
+                    rotation,
                     size: Vec2::splat(DOT_SIZE),
-                    ..panel
                 };
                 layers.push(spaces.layer(&panel, &dot_target, dot));
             }

@@ -75,9 +75,12 @@ fn textured_vertex(
 // is for its own normal, so this only tells it from the texture's.
 const FROM: vec3<f32> = vec3<f32>(-0.15, 0.4, 0.15);
 
+// Mip levels finer than usual, for the legends of the C64's keys.
+const SHARPEN: f32 = -0.75;
+
 @fragment
 fn textured_fragment(in: Textured) -> @location(0) vec4<f32> {
-    let color = textureSample(colors, dirt_sampler, in.uv);
+    let color = textureSampleBias(colors, dirt_sampler, in.uv, SHARPEN);
     let bump = textureSample(normals, dirt_sampler, in.uv).xy * 2.0 - 1.0;
     let normal = normalize(in.normal);
     let bitangent = cross(in.normal, in.tangent.xyz) * in.tangent.w;

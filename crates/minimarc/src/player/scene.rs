@@ -1,5 +1,5 @@
 //! The VR room: a monitor on a table, lit by its screen, or in mixed reality
-//! the monitor alone. In metres, the eyes start at the origin and look along
+//! the monitor and the C64 alone. In metres, the eyes start at the origin and look along
 //! -z.
 //!
 //! Nothing but the picture changes, so how much of each part of the screen
@@ -11,11 +11,13 @@ use std::sync::LazyLock;
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 
 use super::glb;
+use super::keys::c64_key;
 use super::panel::Pose;
 use crate::settings::Monitor;
+use retro_core::libretro;
 
-/// How much larger the monitor is than a real one, which looks small in VR.
-const MONITOR_SCALE: f32 = 1.3;
+/// How much larger the monitor and the C64 are than real ones.
+const MONITOR_SCALE: f32 = 1.0;
 const DESK: f32 = -0.45;
 /// From the monitor's foot to the middle of its screen.
 const FOOT: f32 = 0.1745;
@@ -93,6 +95,27 @@ const fn tv_sized([x, y, z]: [f32; 3]) -> [f32; 3] {
     [x * TV_SCALE, y * TV_SCALE, z * TV_SCALE]
 }
 
+/// Part of the C64, in its model's own size.
+const fn c64(min: [f32; 3], max: [f32; 3]) -> Block {
+    Block {
+        stand_in: true,
+        ..block(
+            c64_placed(min),
+            c64_placed(max),
+            BEIGE,
+            0.025 * MONITOR_SCALE,
+        )
+    }
+}
+
+const fn c64_placed([x, y, z]: [f32; 3]) -> [f32; 3] {
+    [
+        C64_AT.x + x * MONITOR_SCALE,
+        C64_AT.y + y * MONITOR_SCALE,
+        C64_AT.z + z * MONITOR_SCALE,
+    ]
+}
+
 const fn placed([x, y, z]: [f32; 3]) -> [f32; 3] {
     [
         SCREEN_CENTER.x + x * MONITOR_SCALE,
@@ -101,20 +124,23 @@ const fn placed([x, y, z]: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-/// A Commodore 1084 around the screen's centre, from `models/export.py`.
-const COMMODORE: &[u8] = include_bytes!("../../models/monitor.bin");
-/// A monitor with textures, around the screen's centre too.
-const CM14: &[u8] = include_bytes!("../../models/crt.glb");
-const TV: &[u8] = include_bytes!("../../models/tv.glb");
+/// The monitors, around their screen's centre.
+static COMMODORE: &[u8] = include_bytes!("../../../../models/1084/1084.glb");
+static CM14: &[u8] = include_bytes!("../../models/crt.glb");
+static TV: &[u8] = include_bytes!("../../models/tv.glb");
 /// Its screen is larger than `SCREEN_SIZE`.
 const TV_SCALE: f32 = 0.79;
 
+/// Around the middle of its front edge, 1.6 mm above the table.
+static C64: &[u8] = include_bytes!("../../../../models/c64/c64.glb");
+const C64_AT: Vec3 = Vec3::new(0.0, DESK + 0.0016 * MONITOR_SCALE, -0.54);
+
 /// Around the centre of its screen, from `models/export.py`.
-const TABLET: &[u8] = include_bytes!("../../models/tablet.bin");
-pub(super) const TABLET_SCREEN: Vec2 = Vec2::new(0.36, 0.225);
-/// Each patch counts as this many points squared for the tablet, which is lit
+const PHONE: &[u8] = include_bytes!("../../models/phone.bin");
+pub(super) const PHONE_SCREEN: Vec2 = Vec2::new(0.071, 0.1538);
+/// Each patch counts as this many points squared for the phone, which is lit
 /// anew whenever it moves.
-const TABLET_POINTS: usize = 2;
+const PHONE_POINTS: usize = 2;
 
 const WALLS: Vec3 = Vec3::new(0.42, 0.40, 0.42);
 const WOOD: Vec3 = Vec3::new(0.36, 0.20, 0.10);
@@ -122,7 +148,6 @@ const BEIGE: Vec3 = Vec3::new(0.55, 0.49, 0.38);
 /// The monitor's frame around the glass.
 const FRAME: Vec3 = Vec3::new(0.33, 0.295, 0.245);
 const BLACK: Vec3 = Vec3::new(0.018, 0.018, 0.018);
-const KEYS: Vec3 = Vec3::new(0.16, 0.13, 0.11);
 
 /// Seen from the inside.
 const ROOM: Block = block([-2.2, -1.2, -2.2], [2.2, 1.3, 1.8], WALLS, 0.15);
@@ -134,25 +159,25 @@ const BLOCKS: &[Block] = &[
     block([0.82, -1.2, -1.38], [0.88, -0.48, -1.32], WOOD, 0.1),
     block([-0.88, -1.2, -0.5], [-0.82, -0.48, -0.44], WOOD, 0.1),
     block([0.82, -1.2, -0.5], [0.88, -0.48, -0.44], WOOD, 0.1),
-    // Keyboard
-    block([-0.23, -0.45, -0.72], [0.23, -0.425, -0.54], BEIGE, 0.02),
-    block([-0.21, -0.425, -0.705], [0.21, -0.415, -0.675], KEYS, 0.02),
-    block([-0.21, -0.425, -0.665], [0.21, -0.415, -0.635], KEYS, 0.02),
-    block([-0.21, -0.425, -0.625], [0.21, -0.415, -0.595], KEYS, 0.02),
-    block([-0.13, -0.425, -0.585], [0.13, -0.415, -0.555], KEYS, 0.02),
-    // Mouse
-    block([0.31, -0.45, -0.68], [0.37, -0.42, -0.57], BEIGE, 0.015),
+];
+
+const C64_BLOCKS: &[Block] = &[
+    c64([-0.19, 0.005, -0.06], [0.19, 0.041, -0.012]),
+    c64([-0.19, 0.005, -0.122], [0.19, 0.046, -0.06]),
+    c64([-0.19, 0.005, -0.19], [0.19, 0.063, -0.122]),
 ];
 
 const COMMODORE_BLOCKS: &[Block] = &[
-    // The back, the body, the front and its frame
-    stand_in([-0.154, -0.141, -0.295], [0.154, 0.041, -0.159], BEIGE),
-    stand_in([-0.163, -0.154, -0.159], [0.163, 0.104, -0.045], BEIGE),
-    stand_in([-0.17, -0.159, -0.045], [0.17, 0.138, -0.005], BEIGE),
-    stand_in([-0.17, -0.159, -0.005], [-0.154, 0.138, 0.009], FRAME),
-    stand_in([0.154, -0.159, -0.005], [0.17, 0.138, 0.009], FRAME),
-    stand_in([-0.154, 0.116, -0.005], [0.154, 0.138, 0.009], FRAME),
-    stand_in([-0.154, -0.159, -0.005], [0.154, -0.118, 0.018], FRAME),
+    // The neck, the back above the sockets and below, the body, the front
+    stand_in([-0.07, -0.085, -0.368], [0.07, 0.018, -0.316], BEIGE),
+    stand_in([-0.155, -0.105, -0.316], [0.155, 0.055, -0.236], BEIGE),
+    stand_in([-0.155, -0.155, -0.29], [0.155, -0.105, -0.236], BEIGE),
+    stand_in([-0.162, -0.155, -0.236], [0.162, 0.085, -0.145], BEIGE),
+    stand_in([-0.168, -0.155, -0.145], [0.168, 0.13, -0.005], BEIGE),
+    stand_in([-0.17, -0.112, -0.005], [-0.148, 0.114, 0.018], FRAME),
+    stand_in([0.148, -0.112, -0.005], [0.17, 0.114, 0.018], FRAME),
+    stand_in([-0.17, 0.114, -0.005], [0.17, 0.13, 0.018], FRAME),
+    stand_in([-0.17, -0.148, -0.005], [0.17, -0.112, 0.02], BEIGE),
 ];
 
 const CM14_BLOCKS: &[Block] = &[
@@ -186,15 +211,6 @@ fn monitor_blocks(monitor: Monitor) -> &'static [Block] {
     }
 }
 
-/// The file with the textures, if it has any.
-pub(super) fn textured(monitor: Monitor) -> Option<&'static [u8]> {
-    match monitor {
-        Monitor::Commodore => None,
-        Monitor::Cm14 => Some(CM14),
-        Monitor::Tv => Some(TV),
-    }
-}
-
 /// The light of a real room from `dir`, which nothing here measures.
 fn real_light(dir: Vec3) -> Vec3 {
     Vec3::splat(0.5 + 0.3 * dir.y)
@@ -206,32 +222,42 @@ pub(super) fn dirt_light(patches: &Patches, mixed: bool, level: f32) -> Vec3 {
     room * level + patches.iter().sum::<Vec3>() * (DIRT_GLOW / PATCH_COUNT as f32)
 }
 
-/// How far along a ray the box is, with some room around it for a hand.
-fn hit_box(min: [f32; 3], max: [f32; 3], from: Vec3, dir: Vec3) -> Option<f32> {
-    const MARGIN: f32 = 0.03;
+/// How far along a ray the box is, with `margin` around it.
+fn hit_box(min: [f32; 3], max: [f32; 3], margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
     let around = Block {
-        min: Vec3::from_array(min) - MARGIN,
-        max: Vec3::from_array(max) + MARGIN,
+        min: Vec3::from_array(min) - margin,
+        max: Vec3::from_array(max) + margin,
         ..ROOM
     };
     let (near, far, _, _) = cross(&around, from, inverse(dir));
     (near < far && far > 0.0).then_some(near.max(0.0))
 }
 
-pub(super) fn hit_tablet(from: Vec3, dir: Vec3) -> Option<f32> {
-    hit_box([-0.193, -0.126, -0.014], [0.193, 0.127, 0.0], from, dir)
+pub(super) fn hit_phone(margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
+    let (min, max) = ([-0.0394, -0.082, -0.0112], [0.0394, 0.082, 0.0001]);
+    hit_box(min, max, margin, from, dir)
 }
 
-pub(super) fn hit_monitor(monitor: Monitor, from: Vec3, dir: Vec3) -> Option<f32> {
+/// The C64's case, below its keys.
+pub(super) fn hit_c64(margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
+    let front = ([-0.204, -0.0017, -0.12], [0.204, 0.053, 0.001]);
+    let back = ([-0.204, -0.0017, -0.205], [0.204, 0.077, -0.12]);
+    [front, back]
+        .into_iter()
+        .filter_map(|(min, max)| hit_box(c64_placed(min), c64_placed(max), margin, from, dir))
+        .min_by(f32::total_cmp)
+}
+
+pub(super) fn hit_monitor(monitor: Monitor, margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
     let (min, max) = match monitor {
-        Monitor::Commodore => ([-0.175, -0.1745, -0.327], [0.175, 0.143, 0.035]),
+        Monitor::Commodore => ([-0.178, -0.1745, -0.3743], [0.178, 0.1435, 0.0249]),
         Monitor::Cm14 => ([-0.1785, -0.1735, -0.3602], [0.1785, 0.1295, 0.0369]),
         Monitor::Tv => (
             tv_sized([-0.2355, -0.2205, -0.3782]),
             tv_sized([0.2355, 0.179, 0.034]),
         ),
     };
-    hit_box(placed(min), placed(max), from, dir)
+    hit_box(placed(min), placed(max), margin, from, dir)
 }
 
 /// One side of a block, as a grid of vertices.
@@ -241,21 +267,47 @@ struct Face {
     axes: [usize; 2],
 }
 
-/// What a textured surface needs besides, from the vertex `first` on.
+/// What a textured surface needs besides.
 pub(super) struct Surface {
+    /// The file with the textures.
+    pub(super) model: &'static [u8],
+    /// Its first vertex.
     pub(super) first: usize,
-    pub(super) first_index: usize,
+    pub(super) indices: std::ops::Range<u32>,
     /// For each vertex the normal, the texture's u and v, and the tangent.
     pub(super) vertices: Vec<[f32; 9]>,
 }
 
+/// A key of the C64.
+pub(super) struct Key {
+    pub(super) code: libretro::retro_key,
+    /// Of the scene.
+    pub(super) vertices: std::ops::Range<usize>,
+    /// Its middle, with +y the way it comes up.
+    pub(super) pose: Pose,
+    /// Its size, as `pose` has it.
+    min: [f32; 3],
+    max: [f32; 3],
+}
+
+impl Key {
+    /// How far it goes down, in the model's own size.
+    pub(super) const TRAVEL: f32 = 0.004;
+
+    fn hit(&self, from: Vec3, dir: Vec3) -> Option<f32> {
+        let (from, dir) = (self.pose.find(from), self.pose.rotation.inverse() * dir);
+        Some(hit_box(self.min, self.max, 0.0, from, dir)? * self.pose.scale)
+    }
+}
+
 pub(super) struct Scene {
+    pub(super) keys: Vec<Key>,
     pub(super) positions: Vec<Vec3>,
     /// What a textured surface gives off by itself instead.
     pub(super) colors: Vec<Vec3>,
     pub(super) indices: Vec<u32>,
     /// The last of the vertices and indices.
-    pub(super) surface: Option<Surface>,
+    pub(super) surfaces: Vec<Surface>,
     normals: Vec<Vec3>,
     blocks: Vec<Block>,
     /// Without the room and its furniture.
@@ -362,14 +414,21 @@ fn parallel<T: Send + Clone + Default>(len: usize, f: impl Fn(usize) -> T + Sync
 
 impl Scene {
     pub(super) fn new(mixed: bool, monitor: Monitor) -> Self {
+        let mut scene = Self::unlit(mixed, monitor);
+        scene.bake();
+        scene
+    }
+
+    fn unlit(mixed: bool, monitor: Monitor) -> Self {
         let furniture = if mixed { &[] } else { BLOCKS };
         let mut scene = Self {
-            blocks: [furniture, monitor_blocks(monitor)].concat(),
+            keys: Vec::new(),
+            blocks: [furniture, C64_BLOCKS, monitor_blocks(monitor)].concat(),
             mixed,
             positions: Vec::new(),
             colors: Vec::new(),
             indices: Vec::new(),
-            surface: None,
+            surfaces: Vec::new(),
             normals: Vec::new(),
             faces: Vec::new(),
             transfer: Vec::new(),
@@ -382,11 +441,11 @@ impl Scene {
             scene.add(&ROOM, -1.0);
         }
         match monitor {
-            Monitor::Commodore => scene.add_model(COMMODORE, SCREEN_CENTER, MONITOR_SCALE),
+            Monitor::Commodore => scene.add_textured(COMMODORE, SCREEN_CENTER, MONITOR_SCALE),
             Monitor::Cm14 => scene.add_textured(CM14, SCREEN_CENTER, MONITOR_SCALE),
             Monitor::Tv => scene.add_textured(TV, SCREEN_CENTER, MONITOR_SCALE * TV_SCALE),
         }
-        scene.bake();
+        scene.add_textured(C64, C64_AT, MONITOR_SCALE);
         scene
     }
 
@@ -430,18 +489,7 @@ impl Scene {
         }
     }
 
-    fn add_model(&mut self, model: &[u8], center: Vec3, scale: f32) {
-        let first = self.positions.len() as u32;
-        let (vertices, indices) = read_model(model);
-        for [position, normal, color] in vertices {
-            self.positions.push(center + position * scale);
-            self.normals.push(normal);
-            self.colors.push(color);
-        }
-        self.indices.extend(indices.map(|i| first + i));
-    }
-
-    fn add_textured(&mut self, model: &[u8], center: Vec3, scale: f32) {
+    fn add_textured(&mut self, model: &'static [u8], center: Vec3, scale: f32) {
         let mesh = glb::mesh(model).expect("an embedded model");
         let first = self.positions.len();
         let first_index = self.indices.len();
@@ -455,11 +503,39 @@ impl Scene {
             let (n, uv, t) = (v.normal, v.uv, v.tangent);
             vertices.push([n.x, n.y, n.z, uv.x, uv.y, t.x, t.y, t.z, t.w]);
         }
-        self.surface = Some(Surface {
+        for part in &mesh.parts {
+            let Some(code) = part.name.strip_prefix("Key_").and_then(c64_key) else {
+                continue;
+            };
+            let turn = part.rotation.inverse();
+            let own = mesh.vertices[part.vertices.clone()].iter();
+            let own = own.map(|v| turn * (v.position - part.position));
+            let (min, max) = own.fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p)));
+            self.keys.push(Key {
+                code,
+                vertices: first + part.vertices.start..first + part.vertices.end,
+                pose: Pose {
+                    position: center + part.position * scale,
+                    rotation: part.rotation,
+                    scale,
+                },
+                min: min.to_array(),
+                max: max.to_array(),
+            });
+        }
+        self.surfaces.push(Surface {
+            model,
             first,
-            first_index,
+            indices: first_index as u32..self.indices.len() as u32,
             vertices,
         });
+    }
+
+    /// The first of `keys` along a ray, and how far that is.
+    pub(super) fn hit_key(&self, from: Vec3, dir: Vec3) -> Option<(usize, f32)> {
+        let keys = self.keys.iter().enumerate();
+        keys.filter_map(|(i, key)| Some((i, key.hit(from, dir)?)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
     /// The vertex nearest to what a ray hits.
@@ -596,9 +672,9 @@ fn read_model(model: &[u8]) -> (impl Iterator<Item = [Vec3; 3]>, impl Iterator<I
     (vertices, indices)
 }
 
-/// The tablet with the UI. It moves about, so its light is not baked: no
+/// The phone with the UI. It moves about, so its light is not baked: no
 /// shadows but its own, and no bounces.
-pub(super) struct Tablet {
+pub(super) struct Phone {
     /// Position, normal and colour.
     model: Vec<[Vec3; 3]>,
     pub(super) indices: Vec<u32>,
@@ -609,9 +685,9 @@ pub(super) struct Tablet {
     mixed: bool,
 }
 
-impl Tablet {
+impl Phone {
     pub(super) fn new() -> Self {
-        let (model, indices) = read_model(TABLET);
+        let (model, indices) = read_model(PHONE);
         Self {
             model: model.collect(),
             indices: indices.collect(),
@@ -635,7 +711,7 @@ impl Tablet {
         for [position, normal, _] in &self.model {
             let (at, normal) = (pose.at(*position), pose.rotation * *normal);
             self.positions.push(at);
-            self.transfer.push(share(&[], at, normal, TABLET_POINTS));
+            self.transfer.push(share(&[], at, normal, PHONE_POINTS));
             self.ambient.push(if mixed {
                 // `real_light` over the half sphere.
                 real_light(normal * (2.0 / 3.0))

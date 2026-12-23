@@ -47,10 +47,10 @@ place of OpenXR (`xr/headset.rs`). Mixed Reality shows grey for the real room.
 |---|---|
 | Click in the window, Esc | catch the mouse, let it go |
 | Mouse, WASD, E and Q | look, fly, up and down; Shift is faster |
-| Left button | the trigger: click, or hold and look to drag |
-| Right button | the grip: carry the monitor or the tablet; the wheel pushes it, Shift and the wheel turn it |
-| B | Back |
-| F or the middle button | the monitor in front of you, the tablet beside it |
+| Left button | the trigger: click, press a key of the C64, or hold and look to drag |
+| Right button | the grip: carry the monitor or the phone; the wheel pushes it, Shift and the wheel turn it |
+| B | Back, in the navigator |
+| F or the middle button | the monitor in front of you, the phone beside it |
 | Tab | the keyboard types, in the emulator or a text field, or flies again |
 
 Keys that do not fly always go to the app. Resizing the monitor takes two hands, so not here.
@@ -97,8 +97,7 @@ cargo feature.
 - `player/xr.rs`: the session, the frame loop and the layers: the emulator,
   the UI, the pointer's beam and dot. `player/panel.rs` has the
   geometry, `player/xr/input.rs` touches and keys without winit.
-- The trigger is a finger, on the UI as on the phone. On the emulator it is one
-  too, or closes the picker when that is open. B or Y is Back.
+- The trigger is a finger, on the UI and on the emulator. B or Y is Back.
 - The emulator and UI layers are only drawn again when the app has something new; the
   compositor keeps the last image.
 
@@ -127,8 +126,8 @@ ray and buttons, whether the panels sit well, a Bluetooth keyboard.
 ### The room (built 2026-12-19, only seen in screenshots)
 
 A Commodore 1084 on a table, in a dark room that the demo lights. All but the
-monitor and the tablet are boxes. It is 1.3 times the real size (`MONITOR_SCALE`), which looked too
-small: the screen is 35x27 cm, 0.8 m ahead and 0.22 m below the eyes.
+monitor, the C64 and the phone are boxes. The monitor and the C64 have their real size
+(`MONITOR_SCALE`): 1.3 times that was too large next to real things. The screen is 27x20 cm, 0.8 m ahead and 0.28 m below the eyes.
 
 - `player/scene.rs`: the boxes (`BLOCKS`) and their light. The screen shines as
   4x3 patches. How much of each gets to every vertex, with shadows and two
@@ -138,11 +137,8 @@ small: the screen is 35x27 cm, 0.8 m ahead and 0.22 m below the eyes.
   cuts the hole with its round corners. The picture's layer is a little larger
   than the hole (`OVERSCAN`) and has the black bars of a picture that is not 4:3.
 - C64 demo: 72/72 fps, GPU at 25%, render 1.3 ms.
-- **Models** (`crates/minimarc/models`): `monitor.blend` is the source, and
-  `blender -b monitor.blend --python export.py -- monitor.bin` writes what the app
-  embeds. No textures: the material's viewport colour goes into the vertices,
-  with the shadows of the nearest 2 cm, and the lettering is geometry. The
-  monitor is 4.5k vertices and 5.6k triangles, in the room's one draw call.
+- **The 1084** is `models/1084/1084.glb` in the repo's root, embedded as it is and textured since 2026-12-23 (only
+  seen in the desktop window). It was `crates/minimarc/models/monitor.bin`, without textures, before.
   - A vertex costs CPU for each emulated frame, not only GPU: keep them where
     the light changes, as around the glass, and leave flat parts coarse.
   - `trace` and `blocked` only know boxes: a model needs a few `stand_in`
@@ -154,18 +150,38 @@ The settings page chooses between the Commodore 1084, a "Color Display CM-14" an
 "Color Television CT-17" (`settings::Monitor`).
 
 - `models/crt.glb` and `tv.glb`, as Blender exports them, are embedded and read by `player/glb.rs`. Only meshes with a
-  texture are taken, so its own glass is left out. Node transforms are ignored: apply them before the export.
+  texture are taken, so its own glass is left out. Nodes may be moved and turned, but not scaled.
   The origin is the middle of the screen, which has to be 272x204 mm, as `SCREEN_SIZE` is for all monitors.
   The television's is 345x260 mm, so it is drawn at 79% (`TV_SCALE`), which puts its foot right too.
 - Colour with the occlusion as alpha is 4096 squared, the normals half that: 107 MB with their smaller copies.
   Uncompressed; ASTC would be a quarter or less. They are loaded when the
-  monitor is chosen, and only the last one's are kept.
+  monitor is chosen, and only those of what is in the scene are kept.
 - The light is per vertex, as for the rest; the normal map only shades it (`FROM` in `scene.wgsl`).
   Emission works (the LED), roughness and metalness are not used.
 - Another one needs a `Monitor`, its `stand_in` blocks and its size in `hit_monitor`.
 - On the headset loading the textures takes 0.43 s and the bake 0.15 s, and the display stands still for both.
   In the picker at 72/72 fps the GPU is at 39% with the CM-14 and 44% with the television, 38% with the 1084.
 - **To check in the headset:** how they look, the switch in the settings, and a demo at 100 Hz.
+
+### The C64 (built 2026-12-23, only seen in the desktop window)
+
+In front of the monitor, at its scale, in the dark room and in mixed reality. There the grip carries the two
+together, by either. `models/c64/c64.glb` in the repo's root is embedded as it is.
+
+- **Its keys can be pressed** with the trigger, one for each hand, so that shift, Ctrl and RUN/STOP with RESTORE
+  work. A key stays down until the trigger is let go. SHIFT LOCK latches, in the core and halfway down.
+- `keys::c64_key` has the libretro key of each, as VICE's positional keymap wants it, found by pressing them in the
+  core and reading $CB. Other machines get the same ones, so there some of the legends are wrong.
+- Keys move for typing and the key bar too: `App::move_keys` goes by what the core has down (`App::keys_down`).
+- `glb.rs` keeps the nodes apart (`Mesh::parts`), `scene::Key` has each key's vertices and its box for the ray, and
+  `Renderer::move_keys` rewrites the positions of those that move. Their light stays as it was baked.
+- The legends blurred at a slant: the models' textures have 4x anisotropic filtering (`ANISOTROPY`) and a mip bias
+  (`SHARPEN` in `scene.wgsl`). A stronger bias would shimmer as the head moves.
+- Its textures are another 109 MB, uncompressed. `c64-ktx2.glb` would be 32, but needs a transcoder.
+- On the headset the bake took 0.63 s with it in the dark room (36k vertices), and its textures 0.50 s. Mixed
+  reality now has them as well, and the light of its 20k vertices for each emulated frame.
+- **To check in the headset:** that the keys are easy to hit, with hands too, that the legends can be read, and what
+  it costs in mixed reality.
 
 ### The glass (built 2026-12-20)
 
@@ -181,7 +197,7 @@ shine of the room that grows at a slant.
 
 ### Mixed reality (built 2026-12-20)
 
-With `XR_FB_passthrough` only the monitor is drawn, in the real room; without it, or with
+With `XR_FB_passthrough` only the monitor and the C64 are drawn, in the real room; without it, or with
 the Mixed Reality setting off, the dark room is.
 
 - The grip picks the monitor up by the ray, or by hand when close. It stays upright and
@@ -190,27 +206,38 @@ the Mixed Reality setting off, the dark room is.
 - `panel.rs` has `Pose` and `Grab`. `Room::place` is where the scene is; it starts at
   the head, and everything in `scene.rs` is relative to it.
 - The space is STAGE, meant to stay put when the view is reset; LOCAL moves.
-- `Scene::new(true)` bakes the monitor alone, in a made up light (`real_light`);
+- `Scene::new(true)` bakes those alone, in a made up light (`real_light`);
   `MIXED_GAIN` is how strongly the screen lights its frame.
 - Seen in screenshots: passthrough, the monitor and picker, a C64 demo at 72/72 fps with
   the GPU at 34%, the controller's ray. **To check in the headset:** the grab, the stick,
   resetting the view.
 - Not there yet: real things in front do not hide the monitor, and it does not snap to tables.
 
-### The tablet (built 2026-12-20, only seen in the desktop window)
+### The phone (built 2026-12-23, only seen in the desktop window)
 
-The UI is on the screen of a tablet, 36x22.5 cm, which starts to the right of the monitor and nearer.
+The UI is on the screen of a phone, as large as a large iPhone (78x163 mm), which
+starts to the right of the monitor and nearer. It took
+the place of a tablet, whose model (`models/tablet.blend`) is no longer used.
 
-- `models/tablet.blend`, written to `tablet.bin` by `export.py` as the 1084 is. The origin is the middle of the
-  screen, which has to be `TABLET_SCREEN`.
+- `models/phone.blend`, written to `phone.bin` by `export.py` as the first 1084 was: no textures, the material's viewport colour goes into the vertices. The origin is the middle of the
+  screen, which has to be `PHONE_SCREEN`. The glass has an opening there: it would flicker against the hole.
+- The text has the same size on the desktop as in the headset (`UI_POINT`).
 - The grip picks it up as it does the monitor, with the stick and both hands too, but it turns every way with the
   hand (`Grab::free`). It can be moved in the dark room as well, where the monitor cannot.
-- `Room::tablet` is where it is, `None` until something is moved: then it is beside the monitor. Clicking the
-  stick puts it back there. Its place is kept in `<data>/tablet.json`, in mixed reality.
+- `Room::phone` is where it is, `None` until something is moved: then it is beside the monitor. Clicking the
+  stick puts it back there. Its place is kept in `<data>/phone.json`, in mixed reality.
 - The UI's layer is under the room, seen through a hole, as the picture is, so that the monitor can hide it.
-  `Room::screens` has the two in order. With the picker closed the tablet's screen is black.
-- Its light is worked out when it moves (`scene::Tablet`), without bounces or the shadows of other things.
-- **To check in the headset:** the size of the text, how it sits in the hand, what carrying it costs in CPU.
+  `Room::screens` has the two in order.
+- Its light is worked out when it moves (`scene::Phone`), without bounces or the shadows of other things.
+- **The UI stays in the navigator** (`Ui::one_page`): there is no emulator page to scroll to, and a picked demo
+  leaves the list as it is. Below it is always
+  one row of the key bar: disk, stop, reset, pause, warp, previous, next and back a folder. The keys of its other
+  row are on the C64; the mouse buttons and the input lock of an Amiga or ST are nowhere, so neither is its mouse.
+- The keyboard goes to what was clicked last, the monitor or the phone (`Ui::emulator_keys`). Escape gives it back to
+  the phone; there Escape and Back go back a folder.
+- A drag on the monitor no longer plays the next release: that is in the key bar.
+- **To check in the headset:** the size of the text and of the key bar, how it sits in the hand, what carrying it
+  and the picker always being drawn cost.
 
 ### Hand tracking (built 2026-12-20, not yet tried with hands)
 
@@ -288,7 +315,8 @@ the phosphors look when leaning in, that the mip levels blend (no visible step),
   passthrough camera was tried and dropped: it follows what the head is turned to, not the room. The Quest has
   no light sensor for apps, and its runtime no light estimation that we found.
 - **Resizing:** with the monitor held, the other grip or fist takes hold too, and the distance between the
-  hands scales it, 0.4 to 4 times (`Grab::stretch`). `Pose::scale` has it.
+  hands scales it, 0.4 to 4 times (`Grab::stretch`). `Pose::scale` has it. It is kept between starts; clicking
+  the stick goes back to the real size.
 - **The place is remembered**, size included, in `<data>/monitor.json`, saved when it is let go
   or brought back with the stick. It is in STAGE coordinates, so a boundary drawn anew moves it. More than
   5 m from the head it is ignored, and clicking the stick always brings it back. Spatial anchors
@@ -320,7 +348,7 @@ scrolling, and the keyboard opening with `KeyboardView` as its target (the sessi
 
 - Several screens at once, as demarc's grid. The cores have CPU to spare, but
   Android loads each core in place, so two C64s would share globals.
-- Real models for the keyboard, the mouse and the room.
+- Real models for the room.
 - Horizon Store: own listing and review, the bundled C64 ROMs and GPL cores to
   clear first. Sideloading needs none of it.
 

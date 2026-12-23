@@ -493,3 +493,19 @@ fn only_a_lasting_change_of_the_queue_settles() {
     }
     assert_eq!(waiting, 4);
 }
+
+#[test]
+fn a_c64_key_moves_for_what_presses_it() {
+    use libretro::*;
+    assert_eq!(c64_key("Q"), Some(RETROK_q));
+    assert_eq!(c64_key("0"), Some(RETROK_0));
+    assert_eq!(c64_key("RESTORE"), Some(RETROK_PAGEUP));
+    assert_eq!(c64_key("Body"), None);
+    // Typing goes to the key with that legend.
+    for (c, name) in [('+', "PLUS"), ('-', "MINUS"), (':', "COLON"), ('=', "EQUALS")] {
+        let (key, shift) = release_io::c64::char_key(c).unwrap();
+        assert_eq!((c64_key(name), shift), (Some(key), false));
+    }
+    assert_eq!(Some(unshifted(RETROK_UP)), c64_key("CRSR_UD"));
+    assert_eq!(Some(unshifted(RETROK_F8)), c64_key("F7"));
+}

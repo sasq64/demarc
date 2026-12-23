@@ -7,9 +7,31 @@ fn only_the_textured_meshes_are_taken() {
     let mesh = mesh(CRT).unwrap();
     assert_eq!(mesh.vertices.len(), 15152 + 93);
     assert_eq!(mesh.indices.len(), 44802 + 276);
-    assert!(mesh.indices.iter().all(|&i| (i as usize) < mesh.vertices.len()));
+    assert!(
+        mesh.indices
+            .iter()
+            .all(|&i| (i as usize) < mesh.vertices.len())
+    );
     let glowing = mesh.vertices.iter().filter(|v| v.glow.y > 0.5);
     assert_eq!(glowing.count(), 93);
+}
+
+#[test]
+fn the_c64s_keys_are_on_its_case() {
+    let c64 = mesh(include_bytes!("../../../../models/c64/c64.glb")).unwrap();
+    assert_eq!(c64.vertices.len(), 19616);
+    assert_eq!(c64.parts.len(), 67);
+    assert_eq!(c64.parts.last().unwrap().vertices.end, 19616);
+    let space = c64.parts.iter().find(|p| p.name == "Key_SPACE").unwrap();
+    assert!((space.rotation * Vec3::Y).z > 0.1);
+    let top = c64.vertices.iter().map(|v| v.position.y);
+    // The number row, on the tilted plate.
+    assert!((top.fold(0.0, f32::max) - 0.0804).abs() < 1e-3);
+    assert!(
+        c64.vertices
+            .iter()
+            .all(|v| (v.normal.length() - 1.0).abs() < 1e-3)
+    );
 }
 
 #[test]

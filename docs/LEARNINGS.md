@@ -2227,3 +2227,26 @@
 
 - minimarc's feature `quest` also builds on the desktop, so `cfg(feature = "quest")` means the VR app, not the
   headset. What depends on the hardware (`VIDEO_DELAY`) needs `target_os = "android"` too; a test caught it.
+
+- A device model for the VR room needs an opening where its screen is: glass in the plane of the hole that
+  `render.rs` draws z-fights with it, and black patches cover the UI. The tablet had one, the first phone did not.
+
+- To find which libretro key VICE wants for a C64 key, press them all in the core over ctypes and read $CB and $028D.
+  Leave out RETROK_END: it resets the machine, and the keys after it then look unmapped.
+
+- Solving cameras and dimensions from photos together can give a consistent but wrong shape (the 1084 leaned 85 mm).
+  Add photos from other sides, focal lengths from EXIF and known planes (feet on the table), then leave out the picks
+  of one photo at a time to see if the result holds.
+
+- Quest: the monitor was still too large after `MONITOR_SCALE` went to 1.0, as `files/monitor.json` had a resize of
+  1.62. Read the saved places (`adb shell run-as se.minnberg.demarc.quest.dev cat files/monitor.json`) before tuning sizes.
+
+- Quest: "garbage rectangles" were taken for undrawn mip levels, and the fix made them worse. `Tear` in VrApi's
+  log, with one suspect switched off at a time, found the cause. A `screencap` proves nothing here: it catches the
+  display halfway, so with black frames it always shows parts of two frames.
+
+- Modelling from photos: some product photos are stretched in one direction (two of the Amiga mouse by 7 and 14 %), so
+  solve a stretch for each. A guess given to the solver as a weight hid a wrong height (4 mm for 7): measure the edge
+  in enlarged crops instead. A photo on a cutting mat gives the scale.
+
+- Several Cycles renders at once each take every core (load 110 on 24). Give each `blender -t 5` and run four.

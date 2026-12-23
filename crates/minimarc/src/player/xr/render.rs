@@ -11,9 +11,13 @@ use crate::player::glb;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
 pub(super) const NEAR: f32 = 0.05;
-/// How much smaller the tablet's hole is than the UI, or what is behind shows
+/// How much smaller the phone's hole is than the UI, or what is behind shows
 /// between them.
 const HOLE_INSET: f32 = 0.001;
+/// The C64's keys are seen at a slant.
+const ANISOTROPY: u16 = 4;
+/// The larger, the faster a key of the C64 gets where it goes.
+const KEY_SPEED: f32 = 45.0;
 
 /// The dirt on the glass, from `models/glass.py`.
 const DIRT: &[u8] = include_bytes!("../../../models/glass.png");
@@ -37,10 +41,12 @@ struct Model {
     scene: Scene,
     light: wgpu::Buffer,
     positions: wgpu::Buffer,
+    /// How far down each of the C64's keys is.
+    depths: Vec<f32>,
     colors: wgpu::Buffer,
     indices: wgpu::Buffer,
-    /// What `Scene::surface` has.
-    surface: Option<wgpu::Buffer>,
+    /// What each of `Scene::surfaces` has.
+    surfaces: Vec<wgpu::Buffer>,
 }
 
 impl Model {
@@ -61,21 +67,30 @@ impl Model {
                 usage: vertex | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
-            positions: buffer(device, &vectors(&scene.positions), vertex),
+            positions: buffer(
+                device,
+                &vectors(&scene.positions),
+                vertex | wgpu::BufferUsages::COPY_DST,
+            ),
+            depths: vec![0.0; scene.keys.len()],
             colors: buffer(device, &vectors(&scene.colors), vertex),
             indices: buffer(device, &indices, wgpu::BufferUsages::INDEX),
-            surface: scene.surface.as_ref().map(|surface| {
-                let values = surface.vertices.iter().flatten().copied();
-                buffer(device, &floats(values), vertex)
-            }),
+            surfaces: scene
+                .surfaces
+                .iter()
+                .map(|surface| {
+                    let values = surface.vertices.iter().flatten().copied();
+                    buffer(device, &floats(values), vertex)
+                })
+                .collect(),
             scene,
         }
     }
 }
 
-/// The tablet, in the scene's own coordinates.
+/// The phone, in the scene's own coordinates.
 struct Slab {
-    tablet: scene::Tablet,
+    phone: scene::Phone,
     /// Where it was last drawn.
     at: Option<Pose>,
     positions: wgpu::Buffer,
@@ -88,17 +103,13 @@ struct Slab {
 
 impl Slab {
     fn new(device: &wgpu::Device) -> Self {
-        let tablet = scene::Tablet::new();
+        let phone = scene::Phone::new();
         let vertex = wgpu::BufferUsages::VERTEX;
-        let colors = vectors(&tablet.colors());
-        let indices: Vec<u8> = tablet
-            .indices
-            .iter()
-            .flat_map(|i| i.to_ne_bytes())
-            .collect();
+        let colors = vectors(&phone.colors());
+        let indices: Vec<u8> = phone.indices.iter().flat_map(|i| i.to_ne_bytes()).collect();
         let changing = |size| {
             device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("tablet"),
+                label: Some("phone"),
                 size,
                 usage: vertex | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
@@ -111,7 +122,7 @@ impl Slab {
             hole: changing(4 * 20),
             colors: buffer(device, &colors, vertex),
             indices: buffer(device, &indices, wgpu::BufferUsages::INDEX),
-            tablet,
+            phone,
         }
     }
 
@@ -121,10 +132,10 @@ impl Slab {
             return false;
         }
         self.at = Some(pose);
-        self.tablet.place(&pose, mixed);
-        queue.write_buffer(&self.positions, 0, &vectors(&self.tablet.positions));
+        self.phone.place(&pose, mixed);
+        queue.write_buffer(&self.positions, 0, &vectors(&self.phone.positions));
         let hole = [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)].map(|(x, y)| {
-            let at = Vec2::new(x, y) * (scene::TABLET_SCREEN - HOLE_INSET);
+            let at = Vec2::new(x, y) * (scene::PHONE_SCREEN - HOLE_INSET);
             let p = pose.at(at.extend(0.0));
             [p.x, p.y, p.z, at.x, at.y]
         });
@@ -144,8 +155,8 @@ pub(super) struct Renderer {
     pipeline: wgpu::RenderPipeline,
     textured_pipeline: wgpu::RenderPipeline,
     texture_layout: wgpu::BindGroupLayout,
-    /// The last that a monitor had, as they take a while to load.
-    textures: Option<(Monitor, wgpu::BindGroup)>,
+    /// Those of each of the model's surfaces.
+    textures: Vec<(&'static [u8], wgpu::BindGroup)>,
     glass_pipeline: wgpu::RenderPipeline,
     hole_pipeline: wgpu::RenderPipeline,
     panel_pipeline: wgpu::RenderPipeline,
@@ -264,6 +275,7 @@ impl Renderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: ANISOTROPY,
             ..Default::default()
         });
 
@@ -446,7 +458,7 @@ impl Renderer {
                 None,
             ),
             texture_layout,
-            textures: None,
+            textures: Vec::new(),
             glass_pipeline: pipeline(
                 "glass_vertex",
                 "glass_fragment",
@@ -475,29 +487,79 @@ impl Renderer {
             color: attachment(xr, FORMAT),
             depth: attachment(xr, DEPTH),
         };
-        renderer.load_textures(xr, monitor)?;
+        renderer.load_textures(xr)?;
         Ok(renderer)
     }
 
-    /// Draw the monitor alone, or the whole room. It is unlit until
+    pub(super) fn keys(&self) -> &[scene::Key] {
+        &self.model.scene.keys
+    }
+
+    #[cfg(test)]
+    pub(super) fn depth(&self, key: usize) -> f32 {
+        self.model.depths[key]
+    }
+
+    pub(super) fn hit_key(&self, from: Vec3, dir: Vec3) -> Option<(usize, f32)> {
+        self.model.scene.hit_key(from, dir)
+    }
+
+    /// Move the C64's keys on by `seconds` towards how far down each is to be.
+    pub(super) fn move_keys(
+        &mut self,
+        queue: &wgpu::Queue,
+        seconds: f32,
+        goal: impl Fn(usize, &scene::Key) -> f32,
+    ) {
+        let Model {
+            scene,
+            depths,
+            positions,
+            ..
+        } = &mut self.model;
+        for (i, (key, depth)) in scene.keys.iter().zip(depths).enumerate() {
+            let goal = goal(i, key);
+            if *depth == goal {
+                continue;
+            }
+            *depth += (goal - *depth) * (1.0 - (-seconds * KEY_SPEED).exp());
+            if (goal - *depth).abs() < 1e-5 {
+                *depth = goal;
+            }
+            let down = key.pose.rotation * Vec3::NEG_Y * *depth * key.pose.scale;
+            let moved = scene.positions[key.vertices.clone()].iter();
+            let moved: Vec<_> = moved.map(|p| *p + down).collect();
+            queue.write_buffer(positions, key.vertices.start as u64 * 12, &vectors(&moved));
+        }
+    }
+
+    /// Draw the monitor and the C64 alone, or the whole room. It is unlit until
     /// `set_light`.
     pub(super) fn set_scene(&mut self, xr: &Device, mixed: bool, monitor: Monitor) -> Result<()> {
-        self.load_textures(xr, monitor)?;
         self.model = Model::new(&xr.device, mixed, monitor);
+        self.load_textures(xr)?;
         self.mixed = mixed;
         self.slab.at = None;
         Ok(())
     }
 
-    fn load_textures(&mut self, xr: &Device, monitor: Monitor) -> Result<()> {
-        let Some(file) = scene::textured(monitor) else {
-            return Ok(());
-        };
-        if self.textures.as_ref().is_some_and(|t| t.0 == monitor) {
-            return Ok(());
+    /// Keeps those that are still in use, as they take a while to load.
+    fn load_textures(&mut self, xr: &Device) -> Result<()> {
+        let mut old = std::mem::take(&mut self.textures);
+        for surface in &self.model.scene.surfaces {
+            let model = surface.model;
+            let textures = match old.iter().position(|t| std::ptr::eq(t.0, model)) {
+                Some(i) => old.swap_remove(i),
+                None => (model, self.textures(xr, model)?),
+            };
+            self.textures.push(textures);
         }
+        Ok(())
+    }
+
+    fn textures(&self, xr: &Device, model: &[u8]) -> Result<wgpu::BindGroup> {
         let started = Instant::now();
-        let textures = glb::textures(file)?;
+        let textures = glb::textures(model)?;
         let view = |size, format, data: &[u8]| texture(xr, (size, size), format, data);
         let views = [
             view(
@@ -521,8 +583,7 @@ impl Renderer {
             entries: &[entry(0), entry(1)],
         });
         info!("loaded textures in {:?}", started.elapsed());
-        self.textures = Some((monitor, group));
-        Ok(())
+        Ok(group)
     }
 
     /// Light the room by what the screen shows, and its own light, at `level`
@@ -533,29 +594,28 @@ impl Renderer {
         self.dirt_light = scene::dirt_light(patches, self.mixed, self.level);
         queue.write_buffer(&self.model.light, 0, &vectors(&self.light));
         self.patches = *patches;
-        self.light_tablet(queue);
+        self.light_phone(queue);
     }
 
-    fn light_tablet(&mut self, queue: &wgpu::Queue) {
+    fn light_phone(&mut self, queue: &wgpu::Queue) {
         let slab = &self.slab;
-        slab.tablet
-            .light(&self.patches, self.level, &mut self.light);
+        slab.phone.light(&self.patches, self.level, &mut self.light);
         queue.write_buffer(&slab.light, 0, &vectors(&self.light));
     }
 
-    /// Draw what `views` see of the scene at `place` and the tablet at
-    /// `tablet`, with or without a picture on the screen, or with the screen `off`.
+    /// Draw what `views` see of the scene at `place` and the phone at
+    /// `phone`, with or without a picture on the screen, or with the screen `off`.
     pub(super) fn draw(
         &mut self,
         xr: &Device,
         views: &[View],
         place: &Pose,
-        tablet: &Pose,
+        phone: &Pose,
         picture: bool,
         off: bool,
     ) -> Result<()> {
-        if self.slab.place(&xr.queue, tablet.within(place), self.mixed) {
-            self.light_tablet(&xr.queue);
+        if self.slab.place(&xr.queue, phone.within(place), self.mixed) {
+            self.light_phone(&xr.queue);
         }
         let place = Mat4::from_scale_rotation_translation(
             Vec3::splat(place.scale),
@@ -619,21 +679,21 @@ impl Renderer {
                     pass.set_vertex_buffer(1, model.colors.slice(..));
                     pass.set_vertex_buffer(2, model.light.slice(..));
                     pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    let (surface, count) = (&model.scene.surface, model.scene.indices.len());
-                    let plain = surface.as_ref().map_or(count, |s| s.first_index);
-                    pass.draw_indexed(0..plain as u32, 0, 0..1);
-                    if let (Some(surface), Some(vertices), Some((_, textures))) =
-                        (surface, &model.surface, &self.textures)
-                    {
+                    let surfaces = &model.scene.surfaces;
+                    let count = model.scene.indices.len() as u32;
+                    let plain = surfaces.first().map_or(count, |s| s.indices.start);
+                    pass.draw_indexed(0..plain, 0, 0..1);
+                    pass.set_pipeline(&self.textured_pipeline);
+                    let textures = self.textures.iter().zip(&model.surfaces);
+                    for (surface, ((_, textures), vertices)) in surfaces.iter().zip(textures) {
                         let first = surface.first as u64 * 12;
-                        pass.set_pipeline(&self.textured_pipeline);
                         pass.set_bind_group(1, textures, &[]);
                         pass.set_vertex_buffer(0, model.positions.slice(first..));
                         pass.set_vertex_buffer(1, model.colors.slice(first..));
                         pass.set_vertex_buffer(2, model.light.slice(first..));
                         pass.set_vertex_buffer(3, vertices.slice(..));
                         let base = -(surface.first as i32);
-                        pass.draw_indexed(plain as u32..count as u32, base, 0..1);
+                        pass.draw_indexed(surface.indices.clone(), base, 0..1);
                     }
                     let slab = &self.slab;
                     pass.set_pipeline(&self.pipeline);
@@ -641,7 +701,7 @@ impl Renderer {
                     pass.set_vertex_buffer(1, slab.colors.slice(..));
                     pass.set_vertex_buffer(2, slab.light.slice(..));
                     pass.set_index_buffer(slab.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..slab.tablet.indices.len() as u32, 0, 0..1);
+                    pass.draw_indexed(0..slab.phone.indices.len() as u32, 0, 0..1);
                     pass.set_pipeline(&self.hole_pipeline);
                     pass.set_vertex_buffer(0, slab.hole.slice(..));
                     pass.draw(0..4, 0..1);

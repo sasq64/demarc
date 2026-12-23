@@ -1,8 +1,8 @@
-//! Just enough of glTF for the monitors: the textured meshes of a `.glb` whose
-//! nodes are not moved, all with the same textures.
+//! Just enough of glTF for the models: the textured meshes of a `.glb`, all with
+//! the same textures. Nodes may be moved and turned, but not scaled.
 
 use anyhow::{Context, Result, ensure};
-use glam::{Vec2, Vec3, Vec4};
+use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use image::RgbImage;
 use serde_json::Value;
 
@@ -16,8 +16,17 @@ pub(super) struct Vertex {
     pub(super) glow: Vec3,
 }
 
+/// One of the file's nodes.
+pub(super) struct Part {
+    pub(super) name: String,
+    pub(super) position: Vec3,
+    pub(super) rotation: Quat,
+    pub(super) vertices: std::ops::Range<usize>,
+}
+
 #[derive(Default)]
 pub(super) struct Mesh {
+    pub(super) parts: Vec<Part>,
     pub(super) vertices: Vec<Vertex>,
     pub(super) indices: Vec<u32>,
 }
@@ -31,6 +40,9 @@ pub(super) struct Textures {
     pub(super) normal: Vec<u8>,
     pub(super) normal_size: u32,
 }
+
+/// Normals larger than this are halved.
+const NORMAL_SIZE: u32 = 2048;
 
 struct Glb<'a> {
     json: Value,
@@ -90,17 +102,44 @@ impl<'a> Glb<'a> {
         })
     }
 
-    /// The primitives with a texture, and their materials.
-    fn textured(&self) -> impl Iterator<Item = (&Value, &Value)> {
-        let meshes = self.json["meshes"].as_array().into_iter().flatten();
+    /// The nodes with a mesh below `nodes`, and where they are.
+    fn place<'b>(&'b self, nodes: &Value, parent: Mat4, out: &mut Vec<(&'b Value, Mat4)>) {
+        for node in nodes.as_array().into_iter().flatten() {
+            let node = &self.json["nodes"][node.as_u64().unwrap_or(u64::MAX) as usize];
+            let float = |key, i: usize| node[key][i].as_f64().map(|v| v as f32);
+            let moved = Vec3::from_array([0, 1, 2].map(|i| float("translation", i).unwrap_or(0.0)));
+            let turned = Quat::from_array(
+                [0, 1, 2, 3].map(|i| float("rotation", i).unwrap_or(Quat::IDENTITY.to_array()[i])),
+            );
+            let at = parent * Mat4::from_rotation_translation(turned, moved);
+            if node["mesh"].is_u64() {
+                out.push((node, at));
+            }
+            self.place(&node["children"], at, out);
+        }
+    }
+
+    /// The primitives with a texture, their materials, nodes and where they are.
+    fn textured(&self) -> impl Iterator<Item = (&Value, &Value, &Value, Mat4)> {
+        let mut meshes = Vec::new();
+        self.place(
+            &self.json["scenes"][0]["nodes"],
+            Mat4::IDENTITY,
+            &mut meshes,
+        );
         meshes
-            .flat_map(|mesh| mesh["primitives"].as_array().into_iter().flatten())
-            .filter_map(|primitive| {
+            .into_iter()
+            .flat_map(|(node, at)| {
+                let mesh = node["mesh"].as_u64().unwrap_or(u64::MAX) as usize;
+                let primitives = self.json["meshes"][mesh]["primitives"].as_array();
+                primitives.into_iter().flatten().map(move |p| (p, node, at))
+            })
+            .filter_map(|(primitive, node, at)| {
                 let material = primitive["material"].as_u64()? as usize;
                 let material = &self.json["materials"][material];
                 material["pbrMetallicRoughness"]
                     .get("baseColorTexture")
-                    .map(|_| (primitive, material))
+                    .map(|_| (primitive, material, node, at))
             })
     }
 
@@ -122,7 +161,7 @@ impl<'a> Glb<'a> {
 pub(super) fn mesh(file: &[u8]) -> Result<Mesh> {
     let glb = Glb::new(file)?;
     let mut mesh = Mesh::default();
-    for (primitive, material) in glb.textured() {
+    for (primitive, material, node, at) in glb.textured() {
         let attributes = &primitive["attributes"];
         let positions = glb.floats::<3>(&attributes["POSITION"])?;
         let normals = glb.floats::<3>(&attributes["NORMAL"])?;
@@ -132,15 +171,29 @@ pub(super) fn mesh(file: &[u8]) -> Result<Mesh> {
             material["emissiveFactor"][i].as_f64().unwrap_or(0.0) as f32
         }));
         let first = mesh.vertices.len() as u32;
-        let vertices = positions.iter().zip(&normals).zip(uvs.iter().zip(&tangents));
+        let vertices = positions
+            .iter()
+            .zip(&normals)
+            .zip(uvs.iter().zip(&tangents));
         mesh.vertices
-            .extend(vertices.map(|((p, n), (uv, tangent))| Vertex {
-                position: Vec3::from_array(*p),
-                normal: Vec3::from_array(*n),
-                uv: Vec2::from_array(*uv),
-                tangent: Vec4::from_array(*tangent),
-                glow,
+            .extend(vertices.map(|((p, n), (uv, tangent))| {
+                Vertex {
+                    position: at.transform_point3(Vec3::from_array(*p)),
+                    normal: at.transform_vector3(Vec3::from_array(*n)),
+                    uv: Vec2::from_array(*uv),
+                    tangent: at
+                        .transform_vector3(Vec4::from_array(*tangent).truncate())
+                        .extend(tangent[3]),
+                    glow,
+                }
             }));
+        let (_, rotation, position) = at.to_scale_rotation_translation();
+        mesh.parts.push(Part {
+            name: node["name"].as_str().unwrap_or_default().to_owned(),
+            position,
+            rotation,
+            vertices: first as usize..mesh.vertices.len(),
+        });
         let indices = glb.indices(&primitive["indices"])?;
         mesh.indices.extend(indices.iter().map(|i| first + i));
     }
@@ -149,24 +202,30 @@ pub(super) fn mesh(file: &[u8]) -> Result<Mesh> {
 
 pub(super) fn textures(file: &[u8]) -> Result<Textures> {
     let glb = Glb::new(file)?;
-    let (_, material) = glb.textured().next().context("no textures")?;
+    let (_, material, _, _) = glb.textured().next().context("no textures")?;
     let load = |texture: &Value| glb.image(texture);
     let (color, normal) = std::thread::scope(|scope| {
         let open = scope.spawn(|| load(&material["occlusionTexture"]));
         let normal = scope.spawn(|| -> Result<_> {
             let normal = load(&material["normalTexture"])?;
-            let size = normal.width() / 2;
+            let size = normal.width();
             let full = rgba(&normal, |_| 255);
-            // Half the size is enough for them.
-            Ok((with_levels(halve(&full, size * 2), size), size))
+            if size <= NORMAL_SIZE {
+                return Ok((with_levels(full, size), size));
+            }
+            Ok((with_levels(halve(&full, size), size / 2), size / 2))
         });
         let color = load(&material["pbrMetallicRoughness"]["baseColorTexture"]);
         let open = open.join().unwrap();
         let color = color.and_then(|color| {
             let (size, open) = (color.width(), open?);
-            ensure!(open.width() == size, "textures of different sizes");
-            let open = open.as_raw();
-            Ok((with_levels(rgba(&color, |i| open[i * 3]), size), size))
+            ensure!(open.width() <= size, "more occlusion than colour");
+            let shrink = size / open.width();
+            let open = |i: usize| {
+                let (x, y) = (i as u32 % size, i as u32 / size);
+                open.get_pixel(x / shrink, y / shrink)[0]
+            };
+            Ok((with_levels(rgba(&color, open), size), size))
         });
         (color, normal.join().unwrap())
     });

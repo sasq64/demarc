@@ -555,3 +555,30 @@ fn the_brightness_steps_and_stops_at_its_ends() {
     assert_eq!((0..12).map(|_| click("-")).last(), Some(0));
     assert_eq!((0..20).map(|_| click("+")).last(), Some(MAX_BRIGHTNESS));
 }
+
+#[test]
+fn in_vr_the_picker_stays() {
+    let mut ui = browse();
+    ui.one_page = true;
+    settle(&mut ui);
+    assert!(!ui.pan_start(-10.0, true));
+    ui.close();
+    settle(&mut ui);
+    assert!(ui.is_open());
+    assert_eq!(ui.pager.pos(), 0.0);
+    ui.emulator_keys = true;
+    assert!(!ui.takes_input());
+    ui.load_error("no");
+    assert!(ui.takes_input() && !ui.load_failed);
+}
+
+#[test]
+fn in_vr_one_row_of_keys_is_always_there() {
+    let mut ui = browse();
+    ui.one_page = true;
+    frame(&mut ui, vec![]);
+    frame(&mut ui, vec![]);
+    let row: Vec<_> = ui.key_rects.iter().map(|(b, _)| *b).collect();
+    assert_eq!(row, ROWS[1]);
+    assert!(ui.key_rects.iter().all(|(_, r)| r.max.y <= SIZE.y));
+}

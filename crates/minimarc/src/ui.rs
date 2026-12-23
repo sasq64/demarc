@@ -222,6 +222,10 @@ pub struct Ui {
     /// The pan moves `lists`, not `pager`.
     pan_lists: bool,
     pager: Pager,
+    /// The emulator has a screen of its own, in VR, and no page here.
+    pub one_page: bool,
+    /// With `one_page`, whether the keyboard is the emulator's.
+    pub emulator_keys: bool,
     hud: Hud,
     navigator: Navigator,
     start: Instant,
@@ -379,6 +383,8 @@ impl Ui {
             lists: Pager::new(),
             pan_lists: false,
             pager: Pager::new(),
+            one_page: false,
+            emulator_keys: false,
             hud: {
                 let mut hud = Hud::scaled(HUD_SCALE);
                 hud.error_scale = 2.0;
@@ -827,7 +833,7 @@ impl Ui {
             self.pager.grab_quit(now);
             return true;
         }
-        if on_picker && !running {
+        if on_picker && (!running || self.one_page) {
             return false;
         }
         if !self.is_open() {
@@ -900,6 +906,9 @@ impl Ui {
     }
 
     pub fn close(&mut self) {
+        if self.one_page {
+            return;
+        }
         self.soft_keyboard = false;
         self.pager.go(Page::Emulator, Instant::now());
     }
@@ -983,12 +992,17 @@ impl Ui {
 
     /// Whether input goes to egui.
     pub fn takes_input(&self) -> bool {
-        self.is_open() || self.has_message()
+        (self.is_open() && !self.emulator_keys) || self.has_message()
     }
 
     /// Show a failed load on the emulator's page, until the next load.
     pub fn load_error(&mut self, text: &str) {
         self.info("");
+        if self.one_page {
+            self.emulator_keys = false;
+            self.error(text);
+            return;
+        }
         self.load_failed = true;
         self.error_on_page = true;
         self.hud_text(HudLocation::Error, text, FOREVER);
@@ -1012,7 +1026,7 @@ impl Ui {
     }
 
     fn bar_visible(&self) -> bool {
-        self.keys_open && !self.is_open()
+        self.one_page || (self.keys_open && !self.is_open())
     }
 
     fn show(&mut self, list: navigator::ShowList) {
@@ -1061,8 +1075,17 @@ impl Ui {
     fn draw_keys(&mut self, ctx: &egui::Context) {
         self.key_rects.clear();
         let gap = ctx.global_style().spacing.item_spacing.x;
-        let area = egui::Area::new(egui::Id::new("key_bar"));
+        let order = if self.one_page {
+            egui::Order::Tooltip
+        } else {
+            egui::Order::Middle
+        };
+        let area = egui::Area::new(egui::Id::new("key_bar")).order(order);
         let area = match self.bar_top {
+            _ if self.one_page => area
+                .pivot(egui::Align2::CENTER_BOTTOM)
+                .constrain_to(ctx.viewport_rect())
+                .fixed_pos(ctx.viewport_rect().center_bottom() - egui::vec2(0.0, gap)),
             Some(top) => area
                 .pivot(egui::Align2::CENTER_TOP)
                 .fixed_pos(egui::pos2(ctx.content_rect().center().x, top + gap)),
@@ -1076,11 +1099,12 @@ impl Ui {
                 _ if self.atari_xl => ATARI_XL_ROWS,
                 _ => ROWS,
             };
+            let rows = if self.one_page { &rows[1..] } else { &rows[..] };
             for row in rows {
                 let width = ctx.content_rect().width() / row.len() as f32 - gap;
                 let size = egui::vec2(width, KEY_SIZE * 2.0);
                 ui.horizontal(|ui| {
-                    for &button in row {
+                    for &button in *row {
                         let mut text = egui::RichText::new(button.label(self.paused, self.amiga))
                             .font(retro_ui::picker_font(ctx, KEY_SIZE));
                         if button == Button::Back {
@@ -1200,7 +1224,7 @@ impl Ui {
             .with_min_y(ctx.content_rect().min.y + margin);
         self.hud.info_place = Some((place, egui::Align2::RIGHT_TOP));
         let show = self.bar_visible();
-        let show_info = show && !self.touch_input;
+        let show_info = show && !self.touch_input && !self.one_page;
         if show_info != self.info_shown {
             self.set_info(show_info);
         }
@@ -1238,7 +1262,8 @@ impl Ui {
         let info_rect = self.hud.show(ctx, self.now(), bytes_in_progress(), None);
         if show {
             self.draw_keys(ctx);
-            if let Some(info) = info_rect
+            if !self.one_page
+                && let Some(info) = info_rect
                 && self.playing.is_some()
             {
                 self.draw_heart(ctx, info);

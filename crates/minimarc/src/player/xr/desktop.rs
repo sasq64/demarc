@@ -363,6 +363,7 @@ impl<'a> World<'a> {
         let crt = Crt::new(&device, &gfx);
         app.gfx = Some(gfx);
         app.visible = true;
+        app.ui.one_page = true;
         Ok(Self {
             app,
             layers: Layers::new(&device.device, format),
@@ -446,7 +447,7 @@ impl<'a> World<'a> {
             app, device, room, ..
         } = self;
         if room.place.is_none() {
-            room.tablet = None;
+            room.phone = None;
             if room.mixed {
                 room.first_place(head);
             } else {
@@ -466,9 +467,9 @@ impl<'a> World<'a> {
             tan,
         };
         let off = !room.picture;
-        let tablet = room.tablet(&place);
+        let phone = room.phone(&place);
         room.renderer
-            .draw(device, &[eye], &place, &tablet, picture, off)?;
+            .draw(device, &[eye], &place, &phone, picture, off)?;
 
         let matrix = scene::view_projection(head.position, head.rotation, tan, render::NEAR);
         let clear = if room.mixed { REAL } else { wgpu::Color::BLACK };
@@ -478,7 +479,7 @@ impl<'a> World<'a> {
             let mut pass = begin_pass(&mut encoder, view, clear);
             let layers = &self.layers;
             pass.set_pipeline(&layers.pipeline);
-            for (screen, panel) in room.screens(&place, picture) {
+            for (screen, panel) in room.screens(&place) {
                 let (target, size) = match screen {
                     Screen::Emulator => (&room.emulator_target, room.picture_size),
                     Screen::Ui => (&room.ui_target, room.ui_target.size),

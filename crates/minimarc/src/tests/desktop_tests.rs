@@ -156,6 +156,52 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     look_at(&mut world.flight, scene::SCREEN_CENTER);
     run(&mut world, 100);
     save(&world, "playing");
+    assert!(world.app.ui.is_open() && world.app.ui.scroll_pos() == 0.0);
+
+    // A click on the monitor takes the keyboard, and leaves the key bar.
+    let click = |world: &mut World| {
+        world.flight.select = true;
+        run(world, 3);
+        world.flight.select = false;
+        run(world, 3);
+    };
+    assert!(world.app.ui.takes_input());
+    let bar = world.app.ui.key_bar_height();
+    click(&mut world);
+    assert!(bar > 0.0 && world.app.ui.key_bar_height() == bar);
+    assert!(!world.app.ui.takes_input());
+    let phone = world.room.phone(&world.room.place.unwrap());
+    let head = std::mem::replace(&mut world.flight.position, phone.at(Vec3::Z * 0.2));
+    look_at(&mut world.flight, phone.position);
+    run(&mut world, 3);
+    save(&world, "key_bar");
+    let bar = Vec2::new(0.45, 0.98);
+    let pos = App::xr_pos(Screen::Ui, bar);
+    let button = world.app.ui.key_at(pos.0, pos.1).expect("no key bar");
+    let at = world
+        .room
+        .panel(&world.room.place.unwrap(), Screen::Ui)
+        .at(bar);
+    look_at(&mut world.flight, at);
+    run(&mut world, 2);
+    world.flight.select = true;
+    run(&mut world, 3);
+    assert_eq!(world.app.gesture.held(), Some(button));
+    // Let go beside it.
+    look_at(&mut world.flight, phone.position);
+    run(&mut world, 3);
+    world.flight.select = false;
+    run(&mut world, 3);
+    assert!(!world.app.ui.takes_input());
+    click(&mut world);
+    assert!(world.app.ui.takes_input());
+    world.flight.position = phone.at(Vec3::new(0.12, 0.06, -0.2));
+    look_at(&mut world.flight, phone.position);
+    run(&mut world, 3);
+    save(&world, "phone_back");
+    world.flight.position = head;
+    look_at(&mut world.flight, scene::SCREEN_CENTER);
+    run(&mut world, 3);
 
     let before = world.room.place.unwrap().position;
     world.flight.grip = true;
@@ -170,9 +216,9 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     assert!(after.distance(before) > 0.2);
     assert!(world.controls.grab.is_none());
 
-    // The tablet turns with the hand, and leaves the monitor where it is.
+    // The phone turns with the hand, and leaves the monitor where it is.
     let place = world.room.place.unwrap();
-    let before = world.room.tablet(&place);
+    let before = world.room.phone(&place);
     look_at(&mut world.flight, before.position);
     run(&mut world, 2);
     world.flight.grip = true;
@@ -182,8 +228,8 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     run(&mut world, 2);
     world.flight.grip = false;
     run(&mut world, 2);
-    let after = world.room.tablet(&place);
-    save(&world, "tablet");
+    let after = world.room.phone(&place);
+    save(&world, "phone");
     assert!(after.position.distance(before.position) > 0.1);
     let slant = |pose: &Pose| (pose.rotation * Vec3::Z).y;
     assert!((slant(&after) - slant(&before)).abs() > 0.05);
@@ -191,13 +237,13 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
 
     // Behind the monitor it is hidden.
     let behind = place.at(scene::SCREEN_CENTER + Vec3::new(0.15, 0.1, -0.7));
-    world.room.tablet = Some(Pose {
+    world.room.phone = Some(Pose {
         position: behind,
         ..after
     });
     run(&mut world, 2);
     save(&world, "behind");
-    world.room.tablet = None;
+    world.room.phone = None;
 
     world.flight.position = Vec3::new(0.0, 0.3, 0.6);
     let mut settings = crate::settings::get();
@@ -207,5 +253,60 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     look_at(&mut world.flight, scene::SCREEN_CENTER);
     run(&mut world, 5);
     save(&world, "room");
+    let place = world.room.place.unwrap();
+    world.flight.position = place.at(Vec3::new(0.0, -0.05, -0.25));
+    look_at(&mut world.flight, place.at(Vec3::new(0.0, -0.37, -0.6)));
+    run(&mut world, 5);
+    save(&world, "keyboard");
+
+    // Its keys go down, one for each hand.
+    let key = |world: &World, code| {
+        let keys = world.room.renderer.keys();
+        let i = keys.iter().position(|key| key.code == code).unwrap();
+        (i, keys[i].pose.at(Vec3::Y * 0.012))
+    };
+    let (space, at) = key(&world, libretro::RETROK_SPACE);
+    look_at(&mut world.flight, at);
+    run(&mut world, 2);
+    world.flight.select = true;
+    run(&mut world, 15);
+    assert_eq!(world.controls.keys, [Some(space), None]);
+    assert!(world.app.keys_down.contains_key(&libretro::RETROK_SPACE));
+    assert!(world.app.ui.emulator_keys);
+    assert_eq!(world.room.renderer.depth(space), scene::Key::TRAVEL);
+    save(&world, "key_down");
+    // It stays with the hand that pressed it.
+    let (lock, at) = key(&world, libretro::RETROK_CAPSLOCK);
+    look_at(&mut world.flight, at);
+    run(&mut world, 2);
+    assert_eq!(world.controls.keys, [Some(space), None]);
+    world.flight.select = false;
+    run(&mut world, 30);
+    assert!(world.app.keys_down.is_empty());
+    assert_eq!(world.room.renderer.depth(space), 0.0);
+    // Shift lock stays halfway.
+    click(&mut world);
+    run(&mut world, 30);
+    assert_eq!(world.room.renderer.depth(lock), scene::Key::TRAVEL / 2.0);
+    // Typed ones move too.
+    world.app.key(KeyCode::KeyG, None, true);
+    run(&mut world, 15);
+    let (g, _) = key(&world, libretro::RETROK_g);
+    assert_eq!(world.room.renderer.depth(g), scene::Key::TRAVEL);
+    save(&world, "typed");
+    world.app.key(KeyCode::KeyG, None, false);
     assert!(!world.room.mixed);
+}
+
+#[test]
+fn only_newer_files_keep_a_size() {
+    let pose = Pose {
+        scale: 1.5,
+        ..Pose::IDENTITY
+    };
+    let read = |file: String| read_place(file.as_bytes(), Vec3::ZERO);
+    assert_eq!(read(written_place(Some(pose))), Some(pose));
+    let old = serde_json::json!(pose.to_saved()).to_string();
+    assert_eq!(read(old), Some(Pose::IDENTITY));
+    assert_eq!(read(written_place(None)), None);
 }

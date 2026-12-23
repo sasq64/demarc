@@ -265,14 +265,17 @@ impl Gfx {
         mut input: egui::RawInput,
     ) -> (UiFrame, egui::PlatformOutput, Option<EmuFile>) {
         let scale = self.scale as f32;
-        input.safe_area_insets = Some(egui::SafeAreaInsets(
-            self.safe_area / ui.ctx.pixels_per_point(),
-        ));
+        let mut insets = self.safe_area / ui.ctx.pixels_per_point();
+        if ui.one_page {
+            // The key bar is always there, below the picker.
+            insets.bottom += ui.key_bar_height();
+        }
+        input.safe_area_insets = Some(egui::SafeAreaInsets(insets));
         let ppp = ui.ctx.pixels_per_point();
         let bar = ui.key_bar_height() * ppp;
         let (frame_rect, _) = self.frame_rect(self.size, bar, 0.0);
         let portrait = self.size.1 > self.size.0;
-        ui.bar_top = (portrait && self.has_frame).then(|| (frame_rect.1 + frame_rect.3) / ppp);
+        ui.bar_top = (portrait && self.has_frame && !ui.one_page).then(|| (frame_rect.1 + frame_rect.3) / ppp);
         let ctx = ui.ctx.clone();
         let mut picked = None;
         let mut output = ctx.run_ui(input, |egui_ui| {
