@@ -2262,3 +2262,24 @@
 
 - Timing minimarc's VR loop: the per-vertex light changes only when the picture does, so a still picture makes
   `set_light` look cheap. Pick a demo that moves, and count the calls that did the work.
+
+- Blender lightmap bake (`models/room`): a light placed at a bulb's centre is shut in by the bulb's own mesh
+  (`visible_shadow = False` on it), Cycles does not denoise bakes (send the image through a compositor Denoise node),
+  and glTF imports without `merge_vertices` make every grid cell its own lightmap island, with a seam around each.
+  A first trial at 1024 and 24 samples showed all three in four minutes; the full bake takes sixteen.
+
+- Blender's glTF exporter fails with "Could not calculate tangents" on n-gons: triangulate first. Three of five
+  agents modelling the room's parts found that separately, as they did that Blender writes `__pycache__` beside an
+  imported `layout.py` (`sys.dont_write_bytecode = True` before the import).
+
+- Parallel agents fetching reference photos from one IP got Wikimedia's API and Openverse rate-limited within
+  minutes. `Special:FilePath/<name>?width=1000` and category pages kept working; give each agent its own source.
+
+- Blender cloth for bedding: simulate one sheet and add the thickness afterwards (pressure makes a balloon), put a
+  solid box under pillows (cloth falls through thin cloth), and leave 5-6 cm in the plan for whatever hangs.
+
+- Render lights copied from a 40 cm model's scene overexpose a desk or a bed about threefold; set the exposure
+  before judging a material's colour.
+
+- A subagent with "iterate until it looks right" and no time limit ran for 110 minutes on the window while four
+  others were done in 25 to 60. Give each a limit and ask for the report by then.

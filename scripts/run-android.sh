@@ -95,6 +95,13 @@ rm -f "$ASSETS/csdb.txt" "$ASSETS/demozoo-mini.txt" "$ASSETS/demozoo-amiga.txt"
 rm -f "$ASSETS/amiga.zip"
 (cd system && zip -qr "../$ASSETS/amiga.zip" ami13 amihdd amiga/WHDBoot amiga/floppy_sounds)
 
+if [[ "$FLAVOR" == quest ]]; then
+    POSTERS=android/app/src/quest/assets/posters
+    rm -rf "$POSTERS"
+    mkdir -p "$POSTERS"
+    cp models/posters/*.* "$POSTERS/"
+fi
+
 echo "==> cargo ndk ($ABI, API $API)"
 cargo ndk -t "$ABI" -P "$API" -o android/app/src/main/jniLibs \
     build -p minimarc --lib --profile android "${FEATURES[@]}"

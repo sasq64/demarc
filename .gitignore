@@ -22,6 +22,7 @@ __pycache__/
 /android/local.properties
 /android/app/src/main/jniLibs/
 /android/app/src/main/assets/
+/android/app/src/quest/assets/
 /perf.data*
 /flamegraph.svg
 /demodb/*.txt
@@ -32,3 +33,4 @@ __pycache__/
 /ios/provision/Provision.xcodeproj/project.xcworkspace/
 /ios/provision/Provision.xcodeproj/xcuserdata/
 demozoo.key
+/models/

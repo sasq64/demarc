@@ -38,35 +38,39 @@ fn device() -> Option<(Device, Shot)> {
 
 impl Shot {
     fn read(&self, device: &Device) -> image::RgbaImage {
-        let size = (SIZE.0 * SIZE.1 * 4) as u64;
-        let buffer = device.device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.device.create_command_encoder(&Default::default());
-        encoder.copy_texture_to_buffer(
-            self.texture.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(SIZE.0 * 4),
-                    rows_per_image: None,
-                },
-            },
-            self.texture.size(),
-        );
-        device.queue.submit([encoder.finish()]);
-        buffer.slice(..).map_async(wgpu::MapMode::Read, |_| ());
-        device
-            .device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .unwrap();
-        let data = buffer.slice(..).get_mapped_range().unwrap().to_vec();
-        image::RgbaImage::from_raw(SIZE.0, SIZE.1, data).unwrap()
+        read(&self.texture, device)
     }
+}
+
+fn read(texture: &wgpu::Texture, device: &Device) -> image::RgbaImage {
+    let size = (SIZE.0 * SIZE.1 * 4) as u64;
+    let buffer = device.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(SIZE.0 * 4),
+                rows_per_image: None,
+            },
+        },
+        texture.size(),
+    );
+    device.queue.submit([encoder.finish()]);
+    buffer.slice(..).map_async(wgpu::MapMode::Read, |_| ());
+    device
+        .device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let data = buffer.slice(..).get_mapped_range().unwrap().to_vec();
+    image::RgbaImage::from_raw(SIZE.0, SIZE.1, data).unwrap()
 }
 
 fn look_at(flight: &mut Flight, point: Vec3) {
@@ -400,6 +404,45 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     run(&mut world, 2);
     world.flight.position = place.at(Vec3::new(0.0, -0.05, -0.25));
 
+    // The monitor is carried like the keyboard, and what it shows goes along.
+    let home = Pose::IDENTITY;
+    let screen = |world: &World| world.room.panel(&home, Screen::Emulator).center;
+    let before = screen(&world);
+    world.flight.position = Vec3::new(0.0, 0.1, 0.0);
+    look_at(&mut world.flight, before);
+    world.flight.grip = true;
+    run(&mut world, 2);
+    assert!(matches!(world.controls.grab, Some((Thing::Monitor, _))));
+    world.flight.look(200.0, 0.0);
+    run(&mut world, 2);
+    world.flight.grip = false;
+    run(&mut world, 3);
+    let monitor = world.room.monitor(&home);
+    assert!(screen(&world).distance(before) > 0.1 && world.room.place == Some(home));
+    assert!((monitor.at(scene::MONITOR_FOOT).y - scene::MONITOR_FOOT.y).abs() < 1e-5);
+    assert_eq!(world.room.keyboard(&home), home);
+    wait(&mut world);
+    world.flight.position = Vec3::new(0.0, 0.2, 0.1);
+    look_at(&mut world.flight, scene::KEYBOARD_FOOT);
+    run(&mut world, 2);
+    save(&world, "monitor_moved");
+
+    // A click on the lamp turns it off, and one more on.
+    look_at(&mut world.flight, Vec3::new(-0.317, 0.08, -0.847));
+    run(&mut world, 2);
+    let on = save(&world, "lamp_on");
+    click(&mut world);
+    assert!(!world.room.lamp && world.room.renderer.is_lit());
+    let off = save(&world, "lamp_off");
+    let sum = |image: &image::RgbaImage| image.pixels().map(|p| p[0] as u64).sum::<u64>();
+    assert!(sum(&off) * 2 < sum(&on));
+    click(&mut world);
+    assert!(world.room.lamp);
+    world.room.monitor = None;
+    run(&mut world, 2);
+    wait(&mut world);
+    world.flight.position = place.at(Vec3::new(0.0, -0.05, -0.25));
+
     // Its keys go down, one for each hand.
     let key = |world: &World, code| {
         let keys = world.room.renderer.keys();
@@ -437,6 +480,118 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     save(&world, "typed");
     world.app.key(KeyCode::KeyG, None, false);
     assert!(!world.room.mixed);
+}
+
+/// As the last one, of the drawn room, with how long it takes.
+#[test]
+#[ignore]
+fn the_drawn_room_from_all_sides() {
+    let (device, _) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    crate::settings::set(settings);
+    let started = Instant::now();
+    let mut renderer = Renderer::new(&device, false, settings.monitor, settings.keyboard).unwrap();
+    println!("loaded in {:?}", started.elapsed());
+    let place = Pose::IDENTITY;
+    let phone = Pose {
+        position: PHONE_CENTER,
+        ..place
+    };
+    let mouse = Pose {
+        position: scene::MOUSE_AT,
+        ..place
+    };
+    let views = [
+        ("seat", Vec3::ZERO, Vec3::new(0.0, -0.3, -0.8)),
+        (
+            "lamp",
+            Vec3::new(0.2, 0.0, -0.4),
+            Vec3::new(-0.4, -0.3, -1.0),
+        ),
+        (
+            "desk",
+            Vec3::new(0.1, 0.35, -0.1),
+            Vec3::new(0.0, -0.45, -0.8),
+        ),
+        (
+            "window",
+            Vec3::new(-0.8, 0.2, 0.2),
+            Vec3::new(-1.35, 0.25, -1.24),
+        ),
+        ("bed", Vec3::new(0.4, 0.4, -0.8), Vec3::new(-1.8, -0.7, 1.4)),
+        (
+            "door",
+            Vec3::new(-1.0, 0.2, -0.6),
+            Vec3::new(0.2, -0.2, 2.36),
+        ),
+        (
+            "above",
+            Vec3::new(0.6, 1.0, 2.2),
+            Vec3::new(-0.7, -0.6, -0.6),
+        ),
+        ("left", Vec3::new(0.3, 0.3, 0.6), Vec3::new(-2.2, 0.3, 0.6)),
+        ("right", Vec3::new(-1.2, 0.3, 0.3), Vec3::new(0.8, 0.3, 0.3)),
+    ];
+    let blue = Vec3::new(0.2, 0.3, 0.9);
+    let lights = [
+        ("dark", Vec3::ZERO, 1.0),
+        ("lit", blue, 1.0),
+        ("night", Vec3::ZERO, 0.0),
+        ("night_lit", blue, 0.0),
+    ];
+    for (light, patch, level) in lights {
+        renderer.set_light(&device.queue, &[patch; 12], level);
+        for (name, from, to) in views {
+            let mut flight = Flight {
+                position: from,
+                ..Default::default()
+            };
+            look_at(&mut flight, to);
+            let up = TAN_UP;
+            let side = up * SIZE.0 as f32 / SIZE.1 as f32;
+            let view = render::View {
+                position: from,
+                rotation: Quat::from_euler(glam::EulerRot::YXZ, flight.yaw, flight.pitch, 0.0),
+                tan: [-side, side, up, -up],
+            };
+            let started = Instant::now();
+            const FRAMES: u32 = 50;
+            for _ in 0..FRAMES {
+                renderer
+                    .draw(
+                        &device,
+                        std::slice::from_ref(&view),
+                        &place,
+                        [phone, mouse, place, place],
+                        false,
+                        true,
+                    )
+                    .unwrap();
+            }
+            let cpu = started.elapsed() / FRAMES;
+            device
+                .device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .unwrap();
+            println!(
+                "{name}: {cpu:?} of the CPU, {:?} in all",
+                started.elapsed() / FRAMES
+            );
+            let target = renderer.targets().next().unwrap();
+            let image = read(target.image.texture(), &device);
+            if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+                image
+                    .save(Path::new(&dir).join(format!("room_{name}_{light}.png")))
+                    .unwrap();
+            }
+            // It fills the view.
+            assert!(
+                image.pixels().filter(|p| p.0[..3] != [0; 3]).count() > 400_000,
+                "{name}"
+            );
+        }
+    }
 }
 
 #[test]

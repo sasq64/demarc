@@ -41,6 +41,10 @@ mod pace;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod panel;
 #[cfg(any(test, feature = "quest"))]
+mod room;
+#[cfg(feature = "quest")]
+mod posters;
+#[cfg(any(test, feature = "quest"))]
 mod scene;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod startup;

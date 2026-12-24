@@ -5,13 +5,18 @@ struct Uniforms {
     screen: vec4<f32>,
     // Where the eye is, and 1 in the real room.
     eye: vec4<f32>,
-    // And how strong the room's own light is, 1 being the usual.
+    // And how strong the room's own light is, 1 being the usual. In the drawn room the
+    // lamp's, on or off.
     dirt_light: vec4<f32>,
+    // The colour of each part of the screen, as a lamp.
+    patches: array<vec4<f32>, 12>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var dirt: texture_2d<f32>;
 @group(0) @binding(2) var dirt_sampler: sampler;
+@group(0) @binding(3) var repeat_sampler: sampler;
+@group(0) @binding(4) var desk_shade: texture_2d<f32>;
 
 struct Surface {
     @builtin(position) position: vec4<f32>,
@@ -88,6 +93,73 @@ fn textured_fragment(in: Textured) -> @location(0) vec4<f32> {
     let bumped = normalize(bump.x * in.tangent.xyz + bump.y * bitangent + up * normal);
     let relief = (1.0 + dot(bumped, FROM)) / (1.0 + dot(normal, FROM));
     return surface(color.rgb * color.a * relief * in.light + in.glow, in.position.xy);
+}
+
+@group(1) @binding(1) var lightmap: texture_2d<f32>;
+
+struct Interior {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) baked_uv: vec2<f32>,
+    // The screen's, and how much of the lightmap's is left.
+    @location(2) light: vec4<f32>,
+    @location(3) at: vec3<f32>,
+};
+
+@vertex
+fn room_vertex(
+    @location(0) position: vec3<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) baked_uv: vec2<f32>,
+    @location(3) a: vec4<f32>,
+    @location(4) b: vec4<f32>,
+    @location(5) c: vec4<f32>,
+    @location(6) lamp: vec2<f32>,
+) -> Interior {
+    var light = vec3<f32>(0.0);
+    for (var i = 0; i < 4; i++) {
+        light += a[i] * u.patches[i].rgb + b[i] * u.patches[i + 4].rgb + c[i] * u.patches[i + 8].rgb;
+    }
+    let at = u.view_projection * vec4<f32>(position, 1.0);
+    return Interior(at, uv, baked_uv, vec4<f32>(light, lamp.x), position);
+}
+
+// What 1 in the lightmap stands for, from `models/room/build_room.py`.
+const LIGHT_MAX: f32 = 4.0;
+
+fn room(in: Interior, color: vec4<f32>, lamp: f32) -> vec4<f32> {
+    // The street's has none of these shadows.
+    let left = LIGHT_MAX * mix(1.0, lamp, u.dirt_light.w);
+    let baked = textureSample(lightmap, repeat_sampler, in.baked_uv).rgb * left;
+    return surface(color.rgb * (baked + color.a * in.light.rgb), in.position.xy);
+}
+
+@fragment
+fn room_fragment(in: Interior) -> @location(0) vec4<f32> {
+    return room(in, textureSample(colors, repeat_sampler, in.uv), in.light.a);
+}
+
+// Its opposite edges must not mix.
+@fragment
+fn poster_fragment(in: Interior) -> @location(0) vec4<f32> {
+    return room(in, textureSample(colors, dirt_sampler, in.uv), in.light.a);
+}
+
+// `TABLE` in `scene.rs`: its back left corner, how high it is, and its size.
+const DESK: vec3<f32> = vec3<f32>(-0.7, -0.45, -1.23);
+const DESK_SIZE: vec2<f32> = vec2<f32>(1.4, 0.75);
+
+@fragment
+fn desk_fragment(in: Interior) -> @location(0) vec4<f32> {
+    let shade = textureSample(desk_shade, dirt_sampler, (in.at.xz - DESK.xz) / DESK_SIZE).r;
+    let color = textureSample(colors, repeat_sampler, in.uv);
+    return room(in, color, select(in.light.a, shade, in.at.y > DESK.y - 0.004));
+}
+
+// The street and the bulb: as they look.
+@fragment
+fn unlit_fragment(in: Interior) -> @location(0) vec4<f32> {
+    return vec4<f32>(dither(textureSample(colors, repeat_sampler, in.uv).rgb, in.position.xy), 1.0);
 }
 
 struct Glass {

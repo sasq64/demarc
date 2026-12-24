@@ -86,7 +86,9 @@ impl Target {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let view = |level| {
@@ -458,6 +460,7 @@ impl<'a> World<'a> {
             room.phone = None;
             room.mouse = None;
             room.keyboard = None;
+            room.monitor = None;
             if room.mixed {
                 room.first_place(head);
             } else {
@@ -683,6 +686,7 @@ fn open_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue)> {
     Ok(pollster::block_on(adapter.request_device(
         &wgpu::DeviceDescriptor {
             label: Some("vr"),
+            required_features: adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_ASTC,
             required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
             ..Default::default()
         },

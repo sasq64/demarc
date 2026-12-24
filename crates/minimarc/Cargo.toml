@@ -11,7 +11,7 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 # The VR app for Meta Quest, or in a window on the desktop, see docs/QUEST.md.
-quest = ["dep:openxr", "dep:ash", "dep:glam", "dep:bytemuck", "dep:libc", "dep:hrtf"]
+quest = ["dep:openxr", "dep:ash", "dep:glam", "dep:bytemuck", "dep:libc", "dep:hrtf", "dep:texture2ddecoder"]
 
 [dependencies]
 database = { path = "../database", default-features = false }
@@ -54,6 +54,10 @@ jni = "0.21"
 openxr = { version = "0.23", optional = true }
 ash = { version = "0.38", default-features = false, features = ["loaded"], optional = true }
 libc = { workspace = true, optional = true }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+# For the VR room's ASTC on a desktop GPU.
+texture2ddecoder = { version = "0.1", optional = true }
 
 [dev-dependencies]
 glam = "0.32"

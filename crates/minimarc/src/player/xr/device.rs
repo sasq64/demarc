@@ -152,7 +152,8 @@ pub(super) fn open(app: &AndroidApp) -> Result<Device> {
         let exposed = hal_instance
             .expose_adapter(vk::PhysicalDevice::from_raw(physical_device as _))
             .context("wgpu cannot use the GPU")?;
-        let features = wgpu::Features::empty();
+        // For the room's textures.
+        let features = wgpu::Features::TEXTURE_COMPRESSION_ASTC;
         let limits = wgpu::Limits::downlevel_defaults()
             .using_resolution(exposed.capabilities.limits.clone());
         let extensions = exposed.adapter.required_device_extensions(features);

@@ -218,6 +218,7 @@ impl Spaces {
         room.phone = None;
         room.mouse = None;
         room.keyboard = None;
+        room.monitor = None;
         room.place = self
             .headlock
             .or_else(|| (!room.mixed).then_some(Pose::IDENTITY));

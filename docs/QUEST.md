@@ -47,7 +47,7 @@ place of OpenXR (`xr/headset.rs`). Mixed Reality shows grey for the real room.
 |---|---|
 | Click in the window, Esc | catch the mouse, let it go |
 | Mouse, WASD, E and Q | look, fly, up and down; Shift is faster |
-| Left button | the trigger: click, press a key of the keyboard, or hold and look to drag, or to slide the mouse |
+| Left button | the trigger: click, turn the desk lamp off and on, press a key of the keyboard, or hold and look to drag, or to slide the mouse |
 | Right button | the grip: carry the monitor, the keyboard, the phone or the mouse; the wheel pushes it, Shift and the wheel turn it |
 | Z and X | the left and the right button of the mouse, while it is held |
 | B | Back, in the navigator |
@@ -124,20 +124,50 @@ ray and buttons, whether the panels sit well, a Bluetooth keyboard.
   black. One that stays black is a system panel that forbids captures: look for
   `secure layer detected` in the log. `adb logcat -s VrApi` has the frame rate and the layer count (`LCnt`).
 
-### The room (built 2026-12-19, only seen in screenshots)
+### The room (built 2026-12-24, only seen in screenshots of the desktop build)
 
-A Commodore 1084 on a table, in a dark room that the demo lights. All but the
-monitor, the C64 and the phone are boxes. The monitor and the C64 have their real size
+A boy's room of the 80s at night: `models/room`, with the desk, lamp, bed and window of their own directories. Without
+Mixed Reality only. It took the place of a table of boxes in an empty room. The monitor and the C64 have their real size
 (`MONITOR_SCALE`): 1.3 times that was too large next to real things. The screen is 27x20 cm, 0.8 m ahead and 0.28 m below the eyes.
 
-- `player/scene.rs`: the boxes (`BLOCKS`) and their light. The screen shines as
-  4x3 patches. How much of each gets to every vertex, with shadows and two
-  bounces, is baked at launch (0.35 s for 20k vertices); a frame's light is then
-  a weighted sum on the CPU. `SCREEN_GAIN` and `CEILING` set the levels.
+- **`models/room/room.pack`** is what is embedded, written from `room.glb` by `pack_room.py`: one mesh, already in the
+  scene's coordinates, and ASTC textures. `player/room.rs` reads it; a GPU without ASTC gets them decoded.
+- **What keeps it light:**
+  - Textures: 40 MB with their smaller copies, where `room.glb`'s are about 300 uncompressed. Nothing to decode at launch.
+  - Two texture lookups a pixel. The normal maps are left out, as the lightmap has the shape's light in it, and the
+    lamp's lightmap has the street's added to it. With the lamp off the street's own takes its place.
+  - 54k triangles, 47k vertices, 10 draws an eye. `pack_room.py` splits long edges near the screen.
+    `room_tests.rs` has limits for these.
+  - The screen's light on it is added up in the vertex shader (`room_vertex`), so it costs the CPU nothing for an
+    emulated frame. The boxes, now all stand-ins, are left out of the CPU's sum: that takes 0.20 ms where it was 0.28, on the desktop.
+  - What bounces onto it is evened out along the mesh (`Room::smooth`), or the few rays show as blotches on the walls.
+  - It gets fewer rays than the rest (`ROOM_POINTS`, `ROOM_RAY_STEP`): the bake takes about 40% longer with it.
+- **Light:** the lightmap, plus the screen's light. How much of each part of the screen gets to every vertex, with shadows
+  and two bounces, is baked at launch. The things that can be moved are lit by the same lamp (`lamp` in `scene.rs`, as
+  `build_room.py` has it), and their shadow takes from the lightmap (`Scene::lamp_left`): in a texture on the desk's top, by the vertex elsewhere.
+- `BLOCKS` and `ROOM` in `scene.rs` are its boxes, for shadows and bounces, and where things are put down. They
+  follow `models/room/plan.py` by hand.
 - `player/xr/render.rs` and `scene.wgsl`: draws it for each eye, 4x MSAA, and
   cuts the hole with its round corners. The picture's layer is a little larger
   than the hole (`OVERSCAN`) and has the black bars of a picture that is not 4:3.
-- C64 demo: 72/72 fps, GPU at 25%, render 1.3 ms.
+- **The trigger on the desk lamp turns it off and on** (`Room::lamp`, `scene::hit_lamp`), until the next start. Off, there is the
+  street's light and the screen's. Nothing is baked anew: the lightmap is another, and the lamp's light on the rest (`Baked::ambient`) is left out.
+- **The grip carries the monitor**, as the keyboard: upright, put down on the desk or the floor, resized with both hands, alone.
+  `Room::monitor` is where the scene would be for it to start where it is. The picture's layer, the sound and the screen's light go
+  with it; the light and the shadows once it lies still (`Scene::bake` with `scene::Placed`). Clicking the stick puts it back, and
+  so does a restart or switching Mixed Reality.
+- **The posters** are the pictures (jpg, png, gif, bmp, tga, tiff) of a directory, read when the room is loaded (`player/posters.rs`):
+  `models/posters` on the desktop, `posters/` of the app's external files dir on the headset. The APK's (those of
+  `models/posters`) are put there when there is no such directory, so later changes to it are the user's.
+  - Each goes to the free slot of `models/room/posters.json` nearest its shape, then nearest the desk, and is cropped to it.
+    There are eleven; one without a picture is blank paper.
+  - They are converted to ASTC 4x4, 1024 squared (1.4 MB each), by an encoder of our own (`posters::block`), and kept in the
+    release cache under `posters`, by what is in the file. Each picture is one more draw an eye.
+  - **To check in the headset:** that the APK's are unpacked, and how long the first start takes.
+- Left out: the window's glass, and moving the lamp or opening the drawers. The phone and the mouse throw no shadow.
+- The ignored test `the_drawn_room_from_all_sides` saves pictures of it in `$MINIMARC_SHOTS`.
+- **To check in the headset:** the frame rate and the GPU's share, how long loading takes, the size of the room
+  around a real seat, whether the dark walls band, more so with the lamp off, and that the lamp is easy to hit.
 - **The 1084** is `models/1084/1084.glb` in the repo's root, embedded as it is and textured since 2026-12-23 (only
   seen in the desktop window). It was `crates/minimarc/models/monitor.bin`, without textures, before.
   - A vertex costs CPU for each emulated frame, not only GPU: keep them where
@@ -244,7 +274,7 @@ the place of a tablet, whose model (`models/tablet.blend`) is no longer used.
   screen, which has to be `PHONE_SCREEN`. The glass has an opening there: it would flicker against the hole.
 - The text has the same size on the desktop as in the headset (`UI_POINT`).
 - The grip picks it up as it does the monitor, with the stick and both hands too, but it turns every way with the
-  hand (`Grab::free`). It can be moved in the dark room as well, where the monitor cannot.
+  hand (`Grab::free`). It can be moved in the dark room as well.
 - `Room::phone` is where it is, `None` until something is moved: then it is beside the monitor. Clicking the
   stick puts it back there. Its place is kept in `<data>/phone.json`, in mixed reality.
 - The UI's layer is under the room, seen through a hole, as the picture is, so that the monitor can hide it.
@@ -419,7 +449,6 @@ scrolling, and the keyboard opening with `KeyboardView` as its target (the sessi
 
 - Several screens at once, as demarc's grid. The cores have CPU to spare, but
   Android loads each core in place, so two C64s would share globals.
-- Real models for the room.
 - Horizon Store: own listing and review, the bundled C64 ROMs and GPL cores to
   clear first. Sideloading needs none of it.
 

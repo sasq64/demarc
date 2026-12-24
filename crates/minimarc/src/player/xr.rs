@@ -164,21 +164,25 @@ struct Pointer {
 }
 
 struct Room {
-    /// The real room shows around the monitor, which can be moved. The rest
-    /// always can.
+    /// The real room shows around the monitor.
     mixed: bool,
-    /// Where the scene is, once the head has been found.
+    /// The desk lamp of the drawn room is on.
+    lamp: bool,
+    /// Where the scene is, once the head has been found. In the real room it
+    /// goes with the monitor.
     place: Option<Pose>,
     /// And the phone, once anything has been moved.
     phone: Option<Pose>,
     mouse: Option<Pose>,
     /// Where the scene would be for the keyboard to start where it is.
     keyboard: Option<Pose>,
+    /// The same for the monitor, in the drawn room.
+    monitor: Option<Pose>,
     /// Where the monitor was left, if it stays there.
     place_file: Option<PathBuf>,
     /// The setting as last drawn.
     brightness: i32,
-    monitor: Monitor,
+    monitor_model: Monitor,
     keyboard_model: Keyboard,
     /// The part of the screen with the picture on it.
     emulator: Panel,
@@ -225,13 +229,15 @@ impl Room {
         } = crate::settings::get();
         Ok(Self {
             mixed,
+            lamp: true,
             place: None,
             phone: None,
             mouse: None,
             keyboard: None,
+            monitor: None,
             place_file: None,
             brightness: crate::settings::get().room_brightness,
-            monitor,
+            monitor_model: monitor,
             keyboard_model: keyboard,
             emulator: Panel {
                 center: scene::SCREEN_CENTER,
@@ -264,10 +270,10 @@ impl Room {
         let crate::settings::Settings {
             monitor, keyboard, ..
         } = crate::settings::get();
-        if mixed == self.mixed && monitor == self.monitor && keyboard == self.keyboard_model {
+        if mixed == self.mixed && monitor == self.monitor_model && keyboard == self.keyboard_model {
             return Ok(false);
         }
-        self.monitor = monitor;
+        self.monitor_model = monitor;
         self.keyboard_model = keyboard;
         self.renderer.set_scene(xr, mixed, monitor, keyboard)?;
         self.mixed = mixed;
@@ -330,14 +336,32 @@ impl Room {
         self.keyboard.unwrap_or(*place)
     }
 
+    /// `Room::monitor`, with the scene at `place`.
+    fn monitor(&self, place: &Pose) -> Pose {
+        self.monitor.unwrap_or(*place)
+    }
+
     /// What the renderer needs besides `place`.
-    fn loose(&self, place: &Pose) -> [Pose; 3] {
-        [self.phone(place), self.mouse(place), self.keyboard(place)]
+    fn loose(&self, place: &Pose) -> [Pose; 4] {
+        [
+            self.phone(place),
+            self.mouse(place),
+            self.keyboard(place),
+            self.monitor(place),
+        ]
+    }
+
+    /// Where `held` gets with its `foot`, when that is near something to stand on.
+    fn put_down(&self, place: &Pose, held: Pose, foot: Vec3) -> Pose {
+        let foot = held.at(foot);
+        let at = scene::put_down(place.find(foot), self.mixed);
+        let position = held.position + place.at(at) - foot;
+        Pose { position, ..held }
     }
 
     fn pose(&self, place: &Pose, thing: Thing) -> Pose {
         match thing {
-            Thing::Monitor => *place,
+            Thing::Monitor => self.monitor(place),
             Thing::Phone => self.phone(place),
             Thing::Mouse => self.mouse(place),
             Thing::Keyboard => self.keyboard(place),
@@ -346,7 +370,7 @@ impl Room {
 
     fn panel(&self, place: &Pose, screen: Screen) -> Panel {
         match screen {
-            Screen::Emulator => place.panel(&self.emulator),
+            Screen::Emulator => self.monitor(place).panel(&self.emulator),
             Screen::Ui => self.phone(place).panel(&self.ui),
         }
     }
@@ -356,7 +380,7 @@ impl Room {
         let pose = self.pose(place, thing);
         let (from, dir) = (pose.find(from), pose.rotation.inverse() * dir);
         let distance = match thing {
-            Thing::Monitor => scene::hit_monitor(self.monitor, margin, from, dir),
+            Thing::Monitor => scene::hit_monitor(self.monitor_model, margin, from, dir),
             Thing::Keyboard => scene::hit_keyboard(self.keyboard_model, margin, from, dir),
             Thing::Phone => scene::hit_phone(margin, from, dir),
             Thing::Mouse => scene::hit_mouse(margin, from, dir),
@@ -374,6 +398,19 @@ impl Room {
         let distance = distance * keyboard.scale;
         let hidden = others.into_iter().flatten().any(|d| d < distance);
         (!hidden).then_some((key, distance))
+    }
+
+    /// How far along a ray the desk lamp is, if nothing is before it.
+    fn hit_lamp(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<f32> {
+        if self.mixed {
+            return None;
+        }
+        let (at, turned) = (place.find(from), place.rotation.inverse() * dir);
+        let distance = scene::hit_lamp(at, turned)? * place.scale;
+        let mut others = Thing::ALL
+            .into_iter()
+            .filter_map(|thing| self.hit(place, thing, 0.0, from, dir));
+        others.all(|other| other > distance).then_some(distance)
     }
 
     /// Whether a ray gets to the mouse before anything else.
@@ -405,7 +442,7 @@ impl Room {
 
     /// With the black bars of a picture that does not fill it.
     fn whole_screen(&self, place: &Pose) -> Panel {
-        place.panel(&Panel {
+        self.monitor(place).panel(&Panel {
             size: scene::SCREEN_SIZE * OVERSCAN,
             ..self.emulator
         })
@@ -413,7 +450,8 @@ impl Room {
 
     /// Where the monitor's speakers are for a `head`.
     fn heard(&self, head: Option<Pose>) -> Option<[sound::Heard; 2]> {
-        Some(sound::speakers(&head?, &self.place?, scene::SCREEN_CENTER))
+        let monitor = self.monitor(&self.place?);
+        Some(sound::speakers(&head?, &monitor, scene::SCREEN_CENTER))
     }
 
     /// Choose the level of the picture for a `head`. Whether one that was not
@@ -489,8 +527,12 @@ impl App {
                     patches = colors.patches(size, rect, crop);
                 }
             }
-            // Squared, for steps that look even.
-            let level = (room.brightness as f32 / 100.0).powi(2);
+            let level = if room.mixed {
+                // Squared, for steps that look even.
+                (room.brightness as f32 / 100.0).powi(2)
+            } else {
+                room.lamp as u32 as f32
+            };
             room.renderer.set_light(&gfx.queue, &patches, level);
             Ok(())
         })?;
@@ -625,6 +667,7 @@ impl App {
             room.phone = None;
             room.mouse = None;
             room.keyboard = None;
+            room.monitor = None;
             room.save_places();
         }
         for (held, now) in controls.keys.iter_mut().zip(&actions.hands) {
@@ -683,6 +726,12 @@ impl App {
         };
         let from = aim.position;
         let dir = aim.rotation * Vec3::NEG_Z;
+        let lamp = room.hit_lamp(&place, from, dir);
+        if pulled && lamp.is_some() {
+            room.lamp ^= true;
+            self.redraw();
+            pulled = false;
+        }
         if pulled && room.hits_mouse(&place, from, dir) {
             controls.slide = Some(Grab::new(&aim, &room.mouse(&place), Vec3::ZERO));
         }
@@ -690,10 +739,8 @@ impl App {
             let to = self.slide_mouse(room, &place, slide.follow(&aim).position);
             return Some(Pointer { from, to, on: None });
         }
-        // In the drawn room the monitor stays in its place.
         let nearest = Thing::ALL
             .into_iter()
-            .filter(|thing| *thing != Thing::Monitor || room.mixed)
             .filter_map(|thing| Some((thing, room.hit(&place, thing, GRIP_MARGIN, from, dir)?)))
             .min_by(|a, b| a.1.total_cmp(&b.1));
         if gripped && let Some((thing, _)) = nearest {
@@ -704,7 +751,7 @@ impl App {
             let keyboard = room.keyboard(&place);
             room.keyboard = Some(keyboard);
             let grab = match thing {
-                Thing::Monitor => Grab::new(&aim, &place, scene::SCREEN_CENTER),
+                Thing::Monitor => Grab::new(&aim, &room.monitor(&place), scene::SCREEN_CENTER),
                 Thing::Keyboard => Grab::new(&aim, &keyboard, scene::KEYBOARD_FOOT),
                 Thing::Phone => Grab::new(&aim, &phone, Vec3::ZERO).free(),
                 Thing::Mouse => Grab::new(&aim, &room.mouse(&place), Vec3::ZERO),
@@ -729,8 +776,13 @@ impl App {
             grab.stretch(other.map(|other| other.position.distance(from)));
             let held = grab.follow(&aim);
             let to = match thing {
-                Thing::Monitor => {
+                Thing::Monitor if room.mixed => {
                     room.place = Some(held);
+                    held.at(scene::SCREEN_CENTER)
+                }
+                Thing::Monitor => {
+                    let held = room.put_down(&place, held, scene::MONITOR_FOOT);
+                    room.monitor = Some(held);
                     held.at(scene::SCREEN_CENTER)
                 }
                 Thing::Phone => {
@@ -738,18 +790,14 @@ impl App {
                     held.position
                 }
                 Thing::Keyboard => {
-                    let foot = held.at(scene::KEYBOARD_FOOT);
-                    let at = scene::put_down(place.find(foot), room.mixed);
-                    let to = place.at(at);
-                    let position = held.position + to - foot;
-                    room.keyboard = Some(Pose { position, ..held });
-                    to
+                    let held = room.put_down(&place, held, scene::KEYBOARD_FOOT);
+                    room.keyboard = Some(held);
+                    held.at(scene::KEYBOARD_FOOT)
                 }
                 Thing::Mouse => {
-                    let at = scene::put_down(place.find(held.position), room.mixed);
-                    let position = place.at(at);
-                    room.mouse = Some(Pose { position, ..held });
-                    position
+                    let held = room.put_down(&place, held, Vec3::ZERO);
+                    room.mouse = Some(held);
+                    held.position
                 }
             };
             return Some(Pointer { from, to, on: None });
@@ -766,7 +814,7 @@ impl App {
             ]
             .into_iter()
             .flatten()
-            .filter(|(_, _, uv)| inside(*uv))
+            .filter(|(_, _, uv)| lamp.is_none() && inside(*uv))
             .filter(|&(screen, distance, _)| {
                 let own = match screen {
                     Screen::Emulator => Thing::Monitor,
@@ -808,6 +856,10 @@ impl App {
         controls.pos = pos;
         let on = match on {
             Some((screen, distance, _)) => Some((distance, room.panel(&place, screen).rotation)),
+            None if lamp.is_some() => lamp.map(|distance| {
+                let towards = Quat::from_rotation_arc(Vec3::Z, -dir);
+                (distance, towards)
+            }),
             None => room.hit_key(&place, from, dir).map(|(key, distance)| {
                 let key = room.renderer.keys()[key].pose.rotation;
                 let up = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
