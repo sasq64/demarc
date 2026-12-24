@@ -28,6 +28,7 @@ mod input;
 #[cfg(target_os = "android")]
 mod keyboard;
 mod render;
+mod sound;
 
 #[cfg(not(target_os = "android"))]
 pub use desktop::run;
@@ -408,6 +409,11 @@ impl Room {
             size: scene::SCREEN_SIZE * OVERSCAN,
             ..self.emulator
         })
+    }
+
+    /// Where the monitor's speakers are for a `head`.
+    fn heard(&self, head: Option<Pose>) -> Option<[sound::Heard; 2]> {
+        Some(sound::speakers(&head?, &self.place?, scene::SCREEN_CENTER))
     }
 
     /// Choose the level of the picture for a `head`. Whether one that was not

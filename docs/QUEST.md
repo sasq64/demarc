@@ -277,6 +277,23 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
 - It is lit as the phone is (`scene::Loose`), when it moves. Its textures are another 43 MB, uncompressed.
 - **To check in the headset:** the speed, how steady it is, and what sliding it costs.
 
+### 3D audio (built 2026-12-23, not yet heard)
+
+The left and the right channel come out of two speakers beside the screen (`SPEAKER` in `xr/sound.rs`), each heard
+from where it is, and fainter from further off: as loud as without it at 0.8 m (`FULL`), at most twice that.
+A setting, on.
+
+- The `hrtf` crate convolves each with the responses of a measured head, `crates/minimarc/models/IRC_1002_C.bin`:
+  listener 1002 of IRCAM's Listen database, from mrDIMAS/hrir_sphere_builder. It wants the way from the head to
+  the source, with x to the right and -z ahead, as `Pose` has it.
+- It runs in the audio callback (`AudioSink::set_filter`), after the ring, so a turn of the head is only as late as
+  the output is. `Sound::update` hands it the speakers once a display frame.
+- A block is 512 frames, what AAudio's callback asks for, so nothing is added to the latency there. On the desktop
+  one takes 0.18 ms.
+- Nothing is in the way of the sound, and no room answers.
+- **To check in the headset:** that left and right are not swapped, that it stays put when the head turns, the
+  level against the picker's silence, and what a block costs (it is in the audio thread, not in `perf:`).
+
 ### Hand tracking (built 2026-12-20, not yet tried with hands)
 
 - A setting, off: the system switches to the hands by itself when the controllers lie still, and

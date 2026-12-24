@@ -402,6 +402,8 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
     // The system's keyboard was asked for.
     let mut keyboard = false;
 
+    let mut sound = sound::Sound::default();
+
     let mut events = xr::EventDataBuffer::new();
     // Between the session's begin and end, when there are frames to wait for.
     let mut running = false;
@@ -506,6 +508,7 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
             room.first_place(head);
         }
         let pointer = app.controls(&mut room, &mut controls, &mut input, &actions);
+        sound.update(&app.audio, room.heard(actions.head));
         if let Some(head) = &actions.head {
             app.redraw |= room.pick_level(head);
         }

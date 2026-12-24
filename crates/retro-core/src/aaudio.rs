@@ -10,7 +10,7 @@ use ndk::audio::{
 use ringbuf::{HeapCons, traits::*};
 use tracing::{info, warn};
 
-use crate::audio::{STREAM_DEAD_ERRORS, Volume, finish_buffer};
+use crate::audio::{STREAM_DEAD_ERRORS, SharedFilter, Volume, finish_buffer, run_filter};
 
 const RATE: i32 = 44100;
 const FRAMES: i32 = 512;
@@ -40,6 +40,7 @@ fn latency_ms(stream: &AudioStream) -> Option<u32> {
 pub fn open(
     mut consumer: HeapCons<f32>,
     volume: Volume,
+    filter: SharedFilter,
     errors: Arc<AtomicU32>,
     latency: Arc<AtomicU32>,
 ) -> Result<(f32, AudioStream)> {
@@ -58,6 +59,7 @@ pub fn open(
                 unsafe { std::slice::from_raw_parts_mut(data.cast::<f32>(), frames as usize * 2) };
             let count = consumer.pop_slice(output);
             finish_buffer(output, count, volume.get());
+            run_filter(&filter, output);
             calls = calls.wrapping_add(1);
             if calls.is_multiple_of(LATENCY_PERIOD)
                 && let Some(ms) = latency_ms(stream)

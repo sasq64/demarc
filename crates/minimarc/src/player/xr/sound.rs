@@ -1,0 +1,151 @@
+//! The sound comes out of the monitor's two speakers: each is heard from
+//! where it is, by a measured head (HRTF), and fainter from further off.
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+
+use glam::Vec3;
+use hrtf::{HrirSphere, HrtfContext, HrtfProcessor};
+use retro_core::audio::AudioSink;
+
+use super::Pose;
+
+/// Listener 1002 of IRCAM's Listen database, as `hrtf` wants it.
+static HEAD: &[u8] = include_bytes!("../../../models/IRC_1002_C.bin");
+
+/// The left one, from the middle of the screen; the right one mirrors it.
+const SPEAKER: Vec3 = Vec3::new(-0.16, -0.02, 0.0);
+/// How far off it is as loud as without all this.
+const FULL: f32 = 0.8;
+/// How many times louder it gets up close.
+const LOUDEST: f32 = 2.0;
+/// Frames worked on at a time: what Android's callback asks for.
+const BLOCK: usize = 512;
+
+/// Where a speaker is heard from, as the head sees it, and how loud.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) struct Heard {
+    towards: Vec3,
+    gain: f32,
+}
+
+impl Heard {
+    pub(super) fn new(head: &Pose, speaker: Vec3) -> Self {
+        let from = head.rotation.inverse() * (speaker - head.position);
+        let distance = from.length();
+        Self {
+            towards: from.try_normalize().unwrap_or(Vec3::NEG_Z),
+            gain: (FULL / distance.max(1e-3)).min(LOUDEST),
+        }
+    }
+
+    fn vector(&self) -> hrtf::Vec3 {
+        hrtf::Vec3::new(self.towards.x, self.towards.y, self.towards.z)
+    }
+}
+
+/// The two speakers, for a monitor whose screen has its middle at `screen`.
+pub(super) fn speakers(head: &Pose, monitor: &Pose, screen: Vec3) -> [Heard; 2] {
+    let mirrored = Vec3::new(-SPEAKER.x, SPEAKER.y, SPEAKER.z);
+    [SPEAKER, mirrored].map(|at| Heard::new(head, monitor.at(screen + at)))
+}
+
+pub(super) struct Spatial {
+    processor: HrtfProcessor,
+    heard: Arc<Mutex<[Heard; 2]>>,
+    last: [Heard; 2],
+    history: [Vec<f32>; 2],
+    /// What is still short of a block, for each speaker.
+    input: [Vec<f32>; 2],
+    block: Vec<(f32, f32)>,
+    /// What is done and not yet played.
+    ready: VecDeque<f32>,
+}
+
+impl Spatial {
+    pub(super) fn new(rate: u32, heard: Arc<Mutex<[Heard; 2]>>) -> Option<Self> {
+        let sphere = HrirSphere::new(HEAD, rate)
+            .inspect_err(|e| tracing::warn!("HRTF: {e:?}"))
+            .ok()?;
+        let last = *heard.lock().unwrap();
+        Some(Self {
+            processor: HrtfProcessor::new(sphere, BLOCK),
+            heard,
+            last,
+            history: Default::default(),
+            input: Default::default(),
+            block: vec![(0.0, 0.0); BLOCK],
+            ready: VecDeque::new(),
+        })
+    }
+
+    /// Interleaved stereo, in place. Late by what did not fill a block.
+    pub(super) fn run(&mut self, output: &mut [f32]) {
+        for frame in output.chunks_exact(2) {
+            self.input[0].push(frame[0]);
+            self.input[1].push(frame[1]);
+        }
+        let heard = self.heard.try_lock().map_or(self.last, |heard| *heard);
+        while self.input[0].len() >= BLOCK {
+            self.block.fill((0.0, 0.0));
+            for i in 0..2 {
+                self.processor.process_samples(HrtfContext {
+                    source: &self.input[i][..BLOCK],
+                    output: &mut self.block,
+                    new_sample_vector: heard[i].vector(),
+                    prev_sample_vector: self.last[i].vector(),
+                    new_gain: heard[i].gain,
+                    prev_gain: self.last[i].gain,
+                    history: &mut self.history[i],
+                });
+                self.input[i].drain(..BLOCK);
+            }
+            self.last = heard;
+            for (left, right) in &self.block {
+                self.ready
+                    .extend([left.clamp(-1.0, 1.0), right.clamp(-1.0, 1.0)]);
+            }
+        }
+        let short = output.len().saturating_sub(self.ready.len());
+        output[..short].fill(0.0);
+        for sample in &mut output[short..] {
+            *sample = self.ready.pop_front().unwrap_or(0.0);
+        }
+    }
+}
+
+/// Keeps the sink's filter as the setting and the stream have it.
+#[derive(Default)]
+pub(super) struct Sound {
+    heard: Option<Arc<Mutex<[Heard; 2]>>>,
+    /// What the filter was made for.
+    rate: u32,
+}
+
+impl Sound {
+    pub(super) fn update(&mut self, audio: &AudioSink, heard: Option<[Heard; 2]>) {
+        let rate = audio.sample_rate() as u32;
+        let heard = heard.filter(|_| crate::settings::get().spatial_audio && rate > 0);
+        let Some(heard) = heard else {
+            if self.heard.take().is_some() {
+                audio.set_filter(None);
+            }
+            return;
+        };
+        if let Some(shared) = self.heard.as_ref().filter(|_| rate == self.rate) {
+            *shared.lock().unwrap() = heard;
+            return;
+        }
+        let shared = Arc::new(Mutex::new(heard));
+        let spatial = Spatial::new(rate, Arc::clone(&shared));
+        self.heard = spatial.is_some().then_some(shared);
+        self.rate = rate;
+        audio.set_filter(spatial.map(|mut spatial| {
+            Box::new(move |output: &mut [f32]| spatial.run(output)) as retro_core::audio::Filter
+        }));
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/sound_tests.rs"]
+mod tests;

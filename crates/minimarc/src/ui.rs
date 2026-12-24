@@ -601,6 +601,11 @@ impl Ui {
                                 "Hand Tracking",
                                 "Pinch to select, make a fist to move the monitor, two to resize it",
                             ));
+                            rows.push((
+                                &mut new.spatial_audio,
+                                "3D Audio",
+                                "The sound comes from the monitor",
+                            ));
                         }
                         let list = egui::ScrollArea::vertical()
                             .max_height(rect.height() - 32.0 - SETTINGS_ROW_HEIGHT)

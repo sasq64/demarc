@@ -251,6 +251,19 @@ impl Default for Volume {
     }
 }
 
+/// Changes what a sink plays, in its callback: interleaved stereo, in place.
+pub type Filter = Box<dyn FnMut(&mut [f32]) + Send>;
+
+pub(crate) type SharedFilter = Arc<Mutex<Option<Filter>>>;
+
+pub(crate) fn run_filter(filter: &SharedFilter, output: &mut [f32]) {
+    if let Ok(mut filter) = filter.try_lock()
+        && let Some(filter) = filter.as_mut()
+    {
+        filter(output);
+    }
+}
+
 /// Ready one callback buffer: `count` samples came out of the ring, so scale
 /// those to `level` and silence whatever is left. The tail matters — cpal hands
 /// out the previous callback's buffer, so an underrun that left it alone would
@@ -272,6 +285,7 @@ pub(crate) const STREAM_DEAD_ERRORS: u32 = 100;
 pub fn init_audio_stream(
     mut consumer: HeapCons<f32>,
     volume: Volume,
+    filter: SharedFilter,
     errors: Arc<AtomicU32>,
 ) -> Result<(f32, cpal::Stream)> {
     let host = cpal::default_host();
@@ -321,6 +335,7 @@ pub fn init_audio_stream(
                 debug!("Audio drop");
             }
             finish_buffer(output, count, volume.get());
+            run_filter(&filter, output);
         },
         move |err| {
             if matches!(err, cpal::StreamError::BufferUnderrun) {
@@ -445,6 +460,8 @@ pub struct AudioSink {
     /// Survives [`AudioSink::deactivate`], so a level set while the sink is
     /// closed is still in force when it opens again.
     volume: Volume,
+    /// Survives it too.
+    filter: SharedFilter,
     state: Arc<Mutex<SinkState>>,
     errors: Arc<AtomicU32>,
     /// Output latency in ms, see [`AudioSink::latency`].
@@ -465,10 +482,12 @@ impl AudioSink {
         self.errors = Arc::default();
         self.latency = Arc::default();
         let (volume, errors) = (self.volume.clone(), Arc::clone(&self.errors));
+        let filter = Arc::clone(&self.filter);
         #[cfg(target_os = "android")]
-        let opened = crate::aaudio::open(consumer, volume, errors, Arc::clone(&self.latency));
+        let opened =
+            crate::aaudio::open(consumer, volume, filter, errors, Arc::clone(&self.latency));
         #[cfg(not(target_os = "android"))]
-        let opened = init_audio_stream(consumer, volume, errors);
+        let opened = init_audio_stream(consumer, volume, filter, errors);
         let Ok((sample_rate, stream)) = opened else {
             error!("Could not init audio");
             return;
@@ -523,6 +542,10 @@ impl AudioSink {
 
     pub fn volume(&self) -> f32 {
         self.volume.get()
+    }
+
+    pub fn set_filter(&self, filter: Option<Filter>) {
+        *self.filter.lock().unwrap() = filter;
     }
 
     pub fn start_recording(&mut self, path: impl Into<std::path::PathBuf>, opts: RecorderOptions) {

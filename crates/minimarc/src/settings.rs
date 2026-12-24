@@ -70,6 +70,8 @@ pub struct Settings {
     pub keyboard: Keyboard,
     /// In VR: hands work when the controllers are put down.
     pub hand_tracking: bool,
+    /// In VR: the sound comes from the monitor.
+    pub spatial_audio: bool,
 }
 
 impl Settings {
@@ -86,6 +88,7 @@ impl Settings {
         monitor: Monitor::Commodore,
         keyboard: Keyboard::C64,
         hand_tracking: false,
+        spatial_audio: true,
     };
 }
 
@@ -148,7 +151,7 @@ mod android {
         }
     }
 
-    fn fields(s: &mut Settings) -> [(&'static str, &mut bool); 9] {
+    fn fields(s: &mut Settings) -> [(&'static str, &mut bool); 10] {
         [
             ("hide_ai", &mut s.hide_ai),
             ("autoplay", &mut s.autoplay),
@@ -159,6 +162,7 @@ mod android {
             ("bright", &mut s.bright),
             ("mixed_reality", &mut s.mixed_reality),
             ("hand_tracking", &mut s.hand_tracking),
+            ("spatial_audio", &mut s.spatial_audio),
         ]
     }
 

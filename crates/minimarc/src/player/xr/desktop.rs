@@ -346,6 +346,7 @@ struct World<'a> {
     input: Input,
     flight: Flight,
     pace: Pace,
+    sound: sound::Sound,
     modifiers: egui::Modifiers,
     /// The picture shows in the next frame, see `Settings::black_frames`.
     lit: bool,
@@ -378,6 +379,7 @@ impl<'a> World<'a> {
             input: Input::new(),
             flight: Flight::default(),
             pace: Pace::default(),
+            sound: Default::default(),
             modifiers: Default::default(),
             lit: true,
             began: Instant::now(),
@@ -463,6 +465,7 @@ impl<'a> World<'a> {
             }
         }
         app.controls(room, &mut self.controls, &mut self.input, &actions);
+        self.sound.update(&app.audio, room.heard(Some(head)));
         let place = room.place.unwrap_or(Pose::IDENTITY);
         app.redraw |= room.pick_level(&head);
         let picture = room.picture && self.lit;
