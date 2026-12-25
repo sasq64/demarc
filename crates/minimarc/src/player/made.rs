@@ -1,0 +1,190 @@
+//! Media made while the app runs: a cassette, a floppy or a cartridge of `models/media`, in a
+//! colour and with text on its label.
+
+use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
+use anyhow::Result;
+use database::emu_file::EmuFile;
+use glam::Vec3;
+
+use super::objects::Object;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(dead_code)]
+pub(super) enum Kind {
+    Cassette,
+    Floppy525,
+    Floppy35,
+    Cartridge,
+}
+
+impl Kind {
+    /// The file in `models/packs`.
+    pub(super) fn model(self) -> &'static str {
+        match self {
+            Self::Cassette => "cassette",
+            Self::Floppy525 => "floppy525",
+            Self::Floppy35 => "floppy35",
+            Self::Cartridge => "cartridge",
+        }
+    }
+
+    /// Width and height of its label, in mm.
+    fn label(self) -> (f32, f32) {
+        match self {
+            Self::Cassette => (89.0, 39.0),
+            Self::Floppy525 => (101.6, 38.1),
+            Self::Floppy35 => (70.0, 54.0),
+            Self::Cartridge => (54.3, 13.2),
+        }
+    }
+
+    /// How wide, thick and long it is, lying on its back.
+    fn size(self) -> Vec3 {
+        match self {
+            Self::Cassette => Vec3::new(0.1004, 0.012, 0.0638),
+            Self::Floppy525 => Vec3::new(0.13335, 0.0016, 0.13335),
+            Self::Floppy35 => Vec3::new(0.09, 0.0036, 0.094),
+            Self::Cartridge => Vec3::new(0.0685, 0.02, 0.089),
+        }
+    }
+}
+
+/// The picture on a label: sRGB with an alpha of 1, with all of its smaller copies.
+pub(super) struct Label {
+    pub(super) size: (u32, u32),
+    pub(super) pixels: Vec<u8>,
+}
+
+const LABEL_WIDTH: u32 = 512;
+const PAPER: [u8; 3] = [236, 232, 220];
+const INK: [u8; 3] = [28, 28, 36];
+/// Around the text, of the label's height.
+const MARGIN: f32 = 0.09;
+/// The size of the lines after the first, of its.
+const SMALL: f32 = 0.62;
+/// From one line to the next, of its size.
+const LEADING: f32 = 1.12;
+
+impl Label {
+    /// `lines` in `font`, the first one larger, each as wide as fits.
+    fn new(kind: Kind, font: &[u8], lines: &[String]) -> Result<Self> {
+        let font = FontRef::try_from_slice(font)?;
+        let (wide, high) = kind.label();
+        let (width, height) = (LABEL_WIDTH, (LABEL_WIDTH as f32 * high / wide / 4.0).round() as u32 * 4);
+        let mut pixels = PAPER
+            .iter()
+            .chain(&[255])
+            .copied()
+            .cycle()
+            .take((width * height * 4) as usize)
+            .collect::<Vec<_>>();
+        let margin = height as f32 * MARGIN;
+        let room = (width as f32 - 2.0 * margin, height as f32 - 2.0 * margin);
+        let share = |i: usize| if i == 0 { 1.0 } else { SMALL };
+        let shares: f32 = (0..lines.len()).map(share).sum();
+        let first = room.1 / (shares * LEADING).max(1.0);
+        let mut top = margin;
+        for (i, line) in lines.iter().enumerate() {
+            let size = first * share(i);
+            let long = |size: f32| {
+                let font = font.as_scaled(PxScale::from(size));
+                line.chars().map(|c| font.h_advance(font.glyph_id(c))).sum::<f32>()
+            };
+            let scale = PxScale::from(size * (room.0 / long(size).max(1.0)).min(1.0));
+            let scaled = font.as_scaled(scale);
+            let mut x = margin;
+            for c in line.chars() {
+                let id = scaled.glyph_id(c);
+                let glyph = id.with_scale_and_position(scale, ab_glyph::point(x, top + scaled.ascent()));
+                x += scaled.h_advance(id);
+                let Some(outline) = font.outline_glyph(glyph) else {
+                    continue;
+                };
+                let bounds = outline.px_bounds();
+                outline.draw(|gx, gy, cover| {
+                    let (px, py) = (bounds.min.x as i32 + gx as i32, bounds.min.y as i32 + gy as i32);
+                    if px < 0 || py < 0 || px >= width as i32 || py >= height as i32 {
+                        return;
+                    }
+                    let at = ((py as u32 * width + px as u32) * 4) as usize;
+                    for (pixel, ink) in pixels[at..at + 3].iter_mut().zip(INK) {
+                        *pixel = (*pixel as f32 + (ink as f32 - *pixel as f32) * cover.min(1.0)) as u8;
+                    }
+                });
+            }
+            top += size * LEADING;
+        }
+        Ok(Self {
+            size: (width, height),
+            pixels: with_levels(pixels, width, height),
+        })
+    }
+}
+
+/// `pixels` and each half of it down to the last, as a texture has them.
+fn with_levels(mut pixels: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
+    let (mut w, mut h) = (width as usize, height as usize);
+    let mut last = pixels.clone();
+    for _ in 0..width.min(height).ilog2() {
+        let (nw, nh) = (w / 2, h / 2);
+        let mut next = Vec::with_capacity(nw * nh * 4);
+        for y in 0..nh {
+            for x in 0..nw {
+                for c in 0..4 {
+                    let at = |dx: usize, dy: usize| last[((y * 2 + dy) * w + x * 2 + dx) * 4 + c] as u32;
+                    next.push(((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4) as u8);
+                }
+            }
+        }
+        pixels.extend_from_slice(&next);
+        (w, h, last) = (nw, nh, next);
+    }
+    pixels
+}
+
+/// What is needed to put one in the room.
+pub(super) struct Made {
+    pub(super) kind: Kind,
+    /// Of its plastic, linear. The 5.25" floppy has none: it is always black.
+    pub(super) color: Vec3,
+    pub(super) label: Label,
+}
+
+impl Made {
+    /// A `kind` in `color` (sRGB), with `lines` on its label in `font`, a TrueType file.
+    pub(super) fn new(kind: Kind, color: [u8; 3], font: &[u8], lines: &[String]) -> Result<Self> {
+        let linear = |v: u8| (v as f32 / 255.0).powf(2.2);
+        Ok(Self {
+            kind,
+            color: Vec3::from_array(color.map(linear)),
+            label: Label::new(kind, font, lines)?,
+        })
+    }
+
+    /// A floppy for a release, with what the db says of it.
+    pub(super) fn of(file: &EmuFile) -> Result<Self> {
+        let info = &file.game_info;
+        let year = match info.year() {
+            0 => String::new(),
+            year => year.to_string(),
+        };
+        let platform = file.platforms.first().copied().unwrap_or("");
+        let rest = [platform, info.category, &year].into_iter().filter(|s| !s.is_empty());
+        let lines = [info.title.to_owned(), info.group.to_owned(), rest.collect::<Vec<_>>().join("  ")];
+        let lines: Vec<_> = lines.into_iter().filter(|line| !line.is_empty()).collect();
+        Self::new(Kind::Floppy525, [0; 3], crate::ui::FONT, &lines)
+    }
+
+    /// The thing itself, as the `count`th that is made: it starts on the desk, left of the book.
+    pub(super) fn object(&self, count: usize) -> &'static Object {
+        let size = self.kind.size();
+        let at = Vec3::new(-0.6, super::scene::DESK + count as f32 * size.y, -0.58);
+        let half = Vec3::new(size.x, 0.0, size.z) / 2.0;
+        let id = format!("{}{count}", Object::MADE);
+        Box::leak(Box::new(Object::made(id, self.kind.model(), at, -half, half.with_y(size.y))))
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/made_tests.rs"]
+mod tests;

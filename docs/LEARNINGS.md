@@ -2322,3 +2322,10 @@
 
 - A `.glb` with several clips, imported into Blender, does not have its nodes at rest: a render had one button black,
   sunk twice. Pose every moving node from `layout.py` after `animation_data_clear()`.
+
+- The Bash tool runs zsh, which does not split `$j` into words: `set -- $j` in a loop gave every Blender render one
+  argument and six failed runs. Write `${=j}`. And PIL cannot `GaussianBlur` a float (`F`) image; blur in numpy.
+
+- Modelling from photos (`models/1541`): a photo of a flat side, made straight with four corner picks and drawn with a
+  10 mm grid, gave the whole front and back in two pictures; no camera needed solving. And a recess deeper than the
+  part it is in shows whatever is behind that part (the case's own front, through the bezel's pockets): open it there.

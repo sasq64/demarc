@@ -45,6 +45,8 @@ mod objects;
 #[cfg(any(test, feature = "quest"))]
 mod room;
 #[cfg(feature = "quest")]
+mod made;
+#[cfg(feature = "quest")]
 mod posters;
 #[cfg(any(test, feature = "quest"))]
 mod scene;

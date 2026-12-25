@@ -84,6 +84,37 @@ pub(super) fn chosen(monitor: Monitor, keyboard: Keyboard) -> Vec<&'static Objec
 }
 
 impl Object {
+    /// What the id of one that was made at runtime starts with.
+    #[cfg(feature = "quest")]
+    pub(super) const MADE: &str = "made";
+
+    /// One that is carried every way, of all of `model`, with one box.
+    #[cfg(feature = "quest")]
+    pub(super) fn made(id: String, model: &str, at: Vec3, min: Vec3, max: Vec3) -> Self {
+        Self {
+            id,
+            model: model.to_owned(),
+            node: None,
+            slot: None,
+            role: Role::Plain,
+            start: Start { at, turn: Quat::IDENTITY },
+            origin: Vec3::ZERO,
+            scale: 1.0,
+            hits: vec![Bounds { min, max }],
+            blocks: Vec::new(),
+            pivot: Vec3::ZERO,
+            foot: None,
+            grab: Hold::Free,
+            rests: true,
+            mixed: true,
+        }
+    }
+
+    #[cfg(feature = "quest")]
+    pub(super) fn is_made(&self) -> bool {
+        self.id.starts_with(Self::MADE)
+    }
+
     pub(super) fn start(&self) -> Pose {
         Pose {
             position: self.start.at,

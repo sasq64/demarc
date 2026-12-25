@@ -11,7 +11,7 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 # The VR app for Meta Quest, or in a window on the desktop, see docs/QUEST.md.
-quest = ["dep:openxr", "dep:ash", "dep:glam", "dep:bytemuck", "dep:libc", "dep:hrtf", "dep:texture2ddecoder"]
+quest = ["dep:openxr", "dep:ash", "dep:glam", "dep:bytemuck", "dep:libc", "dep:hrtf", "dep:texture2ddecoder", "dep:ab_glyph"]
 
 [dependencies]
 database = { path = "../database", default-features = false }
@@ -45,6 +45,8 @@ wgpu = "30"
 glam = { version = "0.32", features = ["bytemuck", "serde"], optional = true }
 bytemuck = { version = "1", optional = true }
 hrtf = { version = "0.10", optional = true }
+# The text on what is made in the VR room.
+ab_glyph = { version = "0.2", optional = true }
 winit.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]

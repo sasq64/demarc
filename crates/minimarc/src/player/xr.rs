@@ -5,6 +5,7 @@
 
 use glam::{Quat, Vec2, Vec3};
 
+use super::made::Made;
 use super::objects::{self, Hold, Object, Role};
 use super::pace::Pace;
 use super::panel::{Grab, Panel, Pose, in_front, inside};
@@ -340,9 +341,19 @@ impl Room {
         }
     }
 
-    /// The monitor has none: in the real room it is where the scene is.
+    /// Put what was made in the room, where it starts.
+    fn add(&mut self, xr: &Device, made: &Made) -> Result<()> {
+        let count = self.things.iter().filter(|thing| thing.object.is_made()).count();
+        let object = made.object(count);
+        self.renderer.add(xr, object, made)?;
+        self.things.push(Thing { object, pose: None });
+        Ok(())
+    }
+
+    /// The monitor has none: in the real room it is where the scene is. Nor has what was made,
+    /// which is gone at the next start.
     fn thing_file(&self, thing: &Thing) -> Option<PathBuf> {
-        let kept = thing.object.role != Role::Screen;
+        let kept = thing.object.role != Role::Screen && !thing.object.is_made();
         self.file(&format!("{}.json", thing.object.name())).filter(|_| kept)
     }
 
@@ -1057,6 +1068,11 @@ impl App {
                     self.xr_key(room, key, false);
                 }
             }
+        }
+        if let Some(file) = self.ui.created.take()
+            && let Err(e) = Made::of(&file).and_then(|made| room.add(xr, &made))
+        {
+            self.ui.error(&format!("{e:#}"));
         }
         if room.update_scene(xr)? {
             controls.grab = None;

@@ -14,7 +14,7 @@ use retro_ui::message_box::MessageBox;
 use retro_ui::popup_menu::PopupMenu;
 use retro_ui::{Hud, HudLocation, Picker, TitleClick};
 
-const FONT: &[u8] = include_bytes!("../../../system/font.ttf");
+pub(crate) const FONT: &[u8] = include_bytes!("../../../system/font.ttf");
 
 /// What a key bar button does.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -165,6 +165,7 @@ const OPEN: &str = "\u{f0770} Open...";
 const ADD_FAVORITE: &str = "\u{f02d1} Add Favorite";
 const WEBPAGE: &str = "\u{f059f} Goto Webpage";
 const DELETE: &str = "\u{f1f8} Delete";
+const CREATE: &str = "\u{f0c7} Create";
 const CANCEL: &str = "\u{f073a} Cancel";
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum MenuAction {
@@ -172,6 +173,7 @@ enum MenuAction {
     AddFavorite,
     Webpage,
     Delete,
+    Create,
     Cancel,
 }
 
@@ -182,6 +184,7 @@ impl MenuAction {
             MenuAction::AddFavorite => ADD_FAVORITE,
             MenuAction::Webpage => WEBPAGE,
             MenuAction::Delete => DELETE,
+            MenuAction::Create => CREATE,
             MenuAction::Cancel => CANCEL,
         }
     }
@@ -258,6 +261,8 @@ pub struct Ui {
     /// The entry `menu` is for, its item and the list it is in.
     menu_target: Option<(String, usize, EmuFile)>,
     menu_actions: Vec<MenuAction>,
+    /// The entry to make a floppy of in the VR room.
+    pub created: Option<EmuFile>,
     /// Where Open... goes once [`Ui::fetch_request`] is downloaded.
     pending_open: Option<Vec<String>>,
     /// A download Open... needs.
@@ -408,6 +413,7 @@ impl Ui {
             info_text: String::new(),
             info_shown: false,
             favorites: None,
+            created: None,
             playing: None,
             message: MessageBox::default(),
             menu: PopupMenu::default(),
@@ -723,6 +729,9 @@ impl Ui {
         }
         if list == FAVORITES || list == LOCAL {
             actions.push(MenuAction::Delete);
+        }
+        if self.one_page {
+            actions.push(MenuAction::Create);
         }
         if actions.is_empty() {
             return;
@@ -1262,6 +1271,7 @@ impl Ui {
                     file.get_meta("release_css"),
                 ),
                 Some(MenuAction::Delete) => self.delete(&list, &file),
+                Some(MenuAction::Create) => self.created = Some(file),
                 _ => {}
             }
         }

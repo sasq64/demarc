@@ -330,6 +330,15 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
 - It is lit as the phone is, when it moves.
 - **To check in the headset:** the speed, how steady it is, and what sliding it costs.
 
+### Made media (built 2026-12-25, only seen in a test's screenshot)
+
+`player/made.rs` makes a cassette, a floppy or a cartridge of `models/media` while the app runs:
+`Made::new(kind, color, font, lines)` gives the colour of the plastic and the label's picture, the text drawn with
+`ab_glyph`, and `Made::object` the thing itself. `Renderer::add` draws it: the model's own textures, `Uniforms::tint`
+on its `Shell`, and the label's indices with the picture. Create in the picker's long-press menu (in VR only) puts a
+5.25" floppy on the desk with the release's title, group, platform, kind and year. At most 32, and they are gone at
+the next start. Not done: a clear cassette, its window, saving them.
+
 ### 3D audio (built 2026-12-23, not yet heard)
 
 The left and the right channel come out of two speakers beside the screen (`SPEAKER` in `xr/sound.rs`), each heard

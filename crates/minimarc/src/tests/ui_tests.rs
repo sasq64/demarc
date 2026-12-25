@@ -584,3 +584,15 @@ fn in_vr_one_row_of_keys_is_always_there() {
     assert_eq!(row, ROWS[1]);
     assert!(ui.key_rects.iter().all(|(_, r)| r.max.y <= SIZE.y));
 }
+
+#[test]
+fn a_long_press_offers_to_create_in_vr_only() {
+    for vr in [false, true] {
+        let mut ui = browse();
+        ui.one_page = vr;
+        enter(&mut ui, "All");
+        settle(&mut ui);
+        long_press(&mut ui, egui::pos2(200.0, 250.0));
+        assert_eq!(ui.menu_actions.contains(&MenuAction::Create), vr);
+    }
+}

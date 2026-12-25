@@ -207,7 +207,7 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   picked to the Local folder (`local/` of the external files dir).
 - A long press on an entry opens a menu (`Ui::open_menu`, `retro_ui::popup_menu`):
   Open... (`Navigator::open`: pick a download, a file in it, a program on a D64),
-  Add Favorite, and Delete in Favorites or Local.
+  Add Favorite, Delete in Favorites or Local, and in VR Create (a floppy for it in the room, `player/made.rs`).
 - ZX Spectrum: an entry whose platform is "ZX Spectrum" runs in the buildbot's fuse
   (`release_io::spectrum`: a tape or a TR-DOS disk). Fuse switches from the 128K to a
   Scorpion for a disk, whose ROMs (`FUSE_ROMS`) go from the APK to `<data>/fuse`. The

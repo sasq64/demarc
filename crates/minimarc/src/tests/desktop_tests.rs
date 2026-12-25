@@ -780,3 +780,55 @@ fn only_newer_files_keep_a_size() {
     assert_eq!(read(old), Some(Pose::IDENTITY));
     assert_eq!(read(written_place(None)), None);
 }
+
+/// Needs a GPU. A floppy made for a release, seen from the seat, in `MINIMARC_SHOTS`.
+#[test]
+#[ignore]
+fn a_made_floppy_lies_on_the_desk() {
+    let (device, _) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    crate::settings::set(settings);
+    let objects = objects::chosen(settings.monitor, settings.keyboard);
+    let mut renderer = Renderer::new(&device, false, objects.clone()).unwrap();
+    let lines = ["Edge of Disgrace", "Booze Design", "C64  Demo  2008"].map(String::from);
+    let made = Made::new(made::Kind::Floppy525, [0; 3], crate::ui::FONT, &lines).unwrap();
+    let floppy = made.object(0);
+    renderer.add(&device, floppy, &made).unwrap();
+    let tape = Made::new(made::Kind::Cassette, [200, 40, 30], crate::ui::FONT, &lines).unwrap();
+    let cassette = tape.object(4);
+    renderer.add(&device, cassette, &tape).unwrap();
+    let mut poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
+    poses.push(floppy.start());
+    poses.push(Pose {
+        position: floppy.start().position + Vec3::new(0.0, 0.0, 0.12),
+        ..cassette.start()
+    });
+    renderer.set_light(&[Vec3::new(0.2, 0.3, 0.9); 12], 1.0);
+    let from = Vec3::new(-0.45, -0.1, -0.2);
+    let mut flight = Flight {
+        position: from,
+        ..Default::default()
+    };
+    look_at(&mut flight, floppy.start().position);
+    let up = TAN_UP * 0.5;
+    let side = up * SIZE.0 as f32 / SIZE.1 as f32;
+    let view = render::View {
+        position: from,
+        rotation: Quat::from_euler(glam::EulerRot::YXZ, flight.yaw, flight.pitch, 0.0),
+        tan: [-side, side, up, -up],
+    };
+    for _ in 0..3 {
+        renderer
+            .draw(&device, std::slice::from_ref(&view), &Pose::IDENTITY, &poses, false, true)
+            .unwrap();
+    }
+    device.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let image = read(renderer.targets().next().unwrap().image.texture(), &device);
+    if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+        image.save(Path::new(&dir).join("made.png")).unwrap();
+    }
+    // The label's paper.
+    let paper = image.pixels().filter(|p| p.0[0] > 150 && p.0[1] > 140 && p.0[2] > 120);
+    assert!(paper.count() > 2000);
+}

@@ -17,6 +17,8 @@ struct Uniforms {
     night: vec4<f32>,
     // How much more of it comes from where, as the thing that is drawn sees it.
     towards: vec4<f32>,
+    // The colour of what is drawn, where its plastic takes one.
+    tint: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -48,6 +50,8 @@ struct Object {
     @location(2) normal: vec3<f32>,
     @location(3) uv: vec2<f32>,
     @location(4) tangent: vec4<f32>,
+    // 1 where `Uniforms::tint` colours it.
+    @location(5) tinted: f32,
 };
 
 // What 1 in `ambient` stands for, as in `scene.rs`.
@@ -69,7 +73,7 @@ fn object_vertex(
     let own = ambient.rgb * AMBIENT_MAX * u.dirt_light.w;
     let light = u.night.rgb + own + tint.rgb * from_screen(a, b, c);
     let at = u.view_projection * vec4<f32>(position, 1.0);
-    return Object(at, glow.rgb, light, normal.xyz, uv, tangent);
+    return Object(at, glow.rgb, light, normal.xyz, uv, tangent, normal.w);
 }
 
 fn from_screen(a: vec4<f32>, b: vec4<f32>, c: vec4<f32>) -> vec3<f32> {
@@ -99,7 +103,8 @@ fn object_fragment(in: Object) -> @location(0) vec4<f32> {
     let bumped = normalize(bump.x * in.tangent.xyz + bump.y * bitangent + up * normal);
     // The light of a vertex is for its own normal, so this only tells it from the texture's.
     let relief = (1.0 + dot(bumped, u.towards.xyz)) / (1.0 + dot(normal, u.towards.xyz));
-    return surface(color.rgb * color.a * relief * in.light + in.glow, in.position.xy);
+    let own = color.rgb * mix(vec3<f32>(1.0), u.tint.rgb, in.tinted);
+    return surface(own * color.a * relief * in.light + in.glow, in.position.xy);
 }
 
 @group(1) @binding(1) var lightmap: texture_2d<f32>;

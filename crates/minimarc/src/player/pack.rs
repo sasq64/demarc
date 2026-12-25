@@ -101,8 +101,9 @@ macro_rules! files {
     };
 }
 
-static FILES: [(&str, &[u8]); 9] = files!(
-    "phone", "mouse", "tac2", "books", "c64", "a1200", "1084", "cm14", "tv"
+static FILES: [(&str, &[u8]); 13] = files!(
+    "phone", "mouse", "tac2", "books", "c64", "a1200", "1084", "cm14", "tv", "cassette", "floppy525", "floppy35",
+    "cartridge"
 );
 
 fn load(model: &str) -> Result<(Head, &'static [u8])> {
@@ -148,6 +149,16 @@ impl Mesh {
         });
         mesh.normals = normals.collect();
         Ok(mesh)
+    }
+}
+
+impl Mesh {
+    /// The indices of its labels, which are its last parts: their picture is not the model's.
+    #[cfg(feature = "quest")]
+    pub(super) fn label(&self) -> Option<Range<u32>> {
+        let first = self.parts.iter().find(|part| part.name.starts_with("Label"))?.vertices[0];
+        let start = self.indices.partition_point(|i| (*i as usize) < first);
+        Some(start as u32..self.indices.len() as u32)
     }
 }
 

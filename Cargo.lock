@@ -5239,6 +5239,7 @@ dependencies = [
 name = "minimarc"
 version = "1.9.1"
 dependencies = [
+ "ab_glyph",
  "anyhow",
  "ash",
  "bytemuck",

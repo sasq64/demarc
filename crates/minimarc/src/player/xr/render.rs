@@ -15,7 +15,9 @@ use objects::{Object, Role};
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
 /// Bytes of the shader's `Uniforms`.
-const UNIFORMS: u64 = 368;
+const UNIFORMS: u64 = 384;
+/// How many things can be made after the start.
+const SPARE: u64 = 32;
 /// From one thing's to the next one's.
 const STRIDE: u64 = 512;
 pub(super) const NEAR: f32 = 0.02;
@@ -225,6 +227,10 @@ struct Shown {
     light: wgpu::Buffer,
     /// What `light` is for, if it is not a body: where it is, and the monitor.
     lit: Option<(Pose, Pose)>,
+    /// The colour of its plastic.
+    tint: Vec3,
+    /// Its own picture, and the indices that are drawn with it.
+    label: Option<(wgpu::BindGroup, Range<u32>)>,
 }
 
 impl Shown {
@@ -257,6 +263,8 @@ impl Shown {
             ),
             light: changing(device, light),
             lit: None,
+            tint: Vec3::ONE,
+            label: None,
             mesh,
         })
     }
@@ -282,12 +290,19 @@ impl Shown {
         queue.write_buffer(&self.light, 0, bytemuck::cast_slice(&light));
     }
 
+    /// All but its label, then that with its own picture.
     fn draw(&self, pass: &mut wgpu::RenderPass) {
         pass.set_vertex_buffer(0, self.positions.slice(..));
         pass.set_vertex_buffer(1, self.surface.slice(..));
         pass.set_vertex_buffer(2, self.light.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
-        pass.draw_indexed(0..self.mesh.indices.len() as u32, 0, 0..1);
+        let all = self.mesh.indices.len() as u32;
+        let rest = self.label.as_ref().map_or(all, |(_, label)| label.start);
+        pass.draw_indexed(0..rest, 0, 0..1);
+        if let Some((picture, label)) = &self.label {
+            pass.set_bind_group(1, picture, &[]);
+            pass.draw_indexed(label.clone(), 0, 0..1);
+        }
     }
 }
 
@@ -531,7 +546,7 @@ impl Renderer {
         let eye = || -> Result<Eye> {
             let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("eye"),
-                size: STRIDE * (objects.len() as u64 + 1),
+                size: STRIDE * (objects.len() as u64 + 1 + SPARE),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -951,6 +966,34 @@ impl Renderer {
         Ok(())
     }
 
+    /// Have one more thing, the last of them, which is drawn until the app ends.
+    pub(super) fn add(&mut self, xr: &Device, object: &'static Object, made: &Made) -> Result<()> {
+        let spare = self.things.iter().filter(|thing| thing.object.is_made());
+        anyhow::ensure!((spare.count() as u64) < SPARE, "No room for more");
+        let mut thing = Shown::new(&xr.device, object)?;
+        thing.tint = made.color;
+        let label = thing.mesh.label().context("no label")?;
+        let color = wgpu::TextureFormat::Rgba8UnormSrgb;
+        // No relief: x and y of a normal map are its red and alpha.
+        let flat = [128, 128, 255, 128];
+        let views = [
+            texture(xr, made.label.size, color, &made.label.pixels),
+            texture(xr, (1, 1), wgpu::TextureFormat::Rgba8Unorm, &flat),
+        ];
+        let entry = |binding| wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::TextureView(&views[binding as usize]),
+        };
+        let picture = xr.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("label"),
+            layout: &self.texture_layout,
+            entries: &[entry(0), entry(1)],
+        });
+        thing.label = Some((picture, label));
+        self.things.push(thing);
+        self.load_textures(xr)
+    }
+
     /// Keeps those that are still in use, as they take a while to load.
     fn load_textures(&mut self, xr: &Device) -> Result<()> {
         let models: Vec<_> = self
@@ -1074,7 +1117,8 @@ impl Renderer {
             let shown = [size.x, size.y, picture as u32 as f32, off as u32 as f32];
             let dirt_light = self.dirt_light.extend(self.level).to_array();
             let mut uniforms = Vec::with_capacity(STRIDE as usize * (poses.len() + 1));
-            for pose in std::iter::once(place).chain(poses) {
+            let tints = std::iter::once(Vec3::ONE).chain(self.things.iter().map(|thing| thing.tint));
+            for (pose, tint) in std::iter::once(place).chain(poses).zip(tints) {
                 let own = Mat4::from_scale_rotation_translation(
                     Vec3::splat(pose.scale),
                     pose.rotation,
@@ -1091,7 +1135,8 @@ impl Renderer {
                         .chain(dirt_light)
                         .chain(patches.iter().chain(&desk).flat_map(|p| p.to_array()))
                         .chain(night.extend(0.0).to_array())
-                        .chain(from.extend(0.0).to_array()),
+                        .chain(from.extend(0.0).to_array())
+                        .chain(tint.extend(0.0).to_array()),
                 ));
                 uniforms.resize(uniforms.len().next_multiple_of(STRIDE as usize), 0);
             }
