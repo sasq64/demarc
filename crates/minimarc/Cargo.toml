@@ -42,7 +42,7 @@ psid64 = { path = "../psid64" }
 tempfile.workspace = true
 image.workspace = true
 wgpu = "30"
-glam = { version = "0.32", features = ["bytemuck"], optional = true }
+glam = { version = "0.32", features = ["bytemuck", "serde"], optional = true }
 bytemuck = { version = "1", optional = true }
 hrtf = { version = "0.10", optional = true }
 winit.workspace = true
@@ -60,7 +60,7 @@ libc = { workspace = true, optional = true }
 texture2ddecoder = { version = "0.1", optional = true }
 
 [dev-dependencies]
-glam = "0.32"
+glam = { version = "0.32", features = ["serde"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"

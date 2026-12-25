@@ -417,7 +417,7 @@ impl<'a> World<'a> {
             if !typing && down {
                 match code {
                     code if FLY_KEYS.contains(&code)
-                        || self.controls.has_mouse() && CLICK_KEYS.contains(&code) =>
+                        || self.controls.has_mouse(&self.room) && CLICK_KEYS.contains(&code) =>
                     {
                         self.flight.held.insert(code);
                         return;
@@ -479,9 +479,9 @@ impl<'a> World<'a> {
             tan,
         };
         let off = !room.picture;
-        let (loose, books) = (room.loose(&place), room.books(&place));
+        let poses = room.poses(&place);
         room.renderer
-            .draw(device, &[eye], &place, loose, books, picture, off)?;
+            .draw(device, &[eye], &place, &poses, picture, off)?;
 
         let matrix = scene::view_projection(head.position, head.rotation, tan, render::NEAR);
         let clear = if room.mixed { REAL } else { wgpu::Color::BLACK };

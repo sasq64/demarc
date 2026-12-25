@@ -640,10 +640,10 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
         let eyes = views.iter().map(eye_view).collect::<Vec<_>>();
         if let Some(place) = &place {
             let off = !room.picture;
-            let (loose, books) = (room.loose(place), room.books(place));
+            let poses = room.poses(place);
             let joints = bindings.hands.each_ref().map(|hand| hand.joints);
             room.renderer.move_hands(&xr.queue, place, joints);
-            room.renderer.draw(&xr, &eyes, place, loose, books, picture, off)?;
+            room.renderer.draw(&xr, &eyes, place, &poses, picture, off)?;
         }
         let projections = projections(&room.renderer, &views);
         let projection = xr::CompositionLayerProjection::new()

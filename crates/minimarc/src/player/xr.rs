@@ -5,6 +5,7 @@
 
 use glam::{Quat, Vec2, Vec3};
 
+use super::objects::{self, Hold, Object, Role};
 use super::pace::Pace;
 use super::panel::{Grab, Panel, Pose, in_front, inside};
 use super::*;
@@ -48,8 +49,6 @@ const UI_SCALE: f64 = 1.8;
 const UI_POINT: f32 = 1.2;
 /// What the monitor's screen counts as for a finger on it.
 const TOUCH_PIXELS: (f32, f32) = (1280.0, 960.0);
-/// Where the phone starts: beside the monitor, and nearer.
-const PHONE_CENTER: Vec3 = Vec3::new(0.21, -0.14, -0.34);
 
 /// What an emulator's mouse counts when the one on the table moves a metre.
 const MOUSE_COUNTS: f32 = 3000.0;
@@ -88,28 +87,22 @@ enum Screen {
     Ui,
 }
 
-/// What the grip can take.
-#[derive(Clone, Copy, PartialEq)]
-enum Thing {
-    Monitor,
-    Keyboard,
-    Phone,
-    Mouse,
-    /// One of those in the drawn room.
-    Book(usize),
+/// One of the things in the room.
+struct Thing {
+    object: &'static Object,
+    /// Where it was left, once it or something else has been moved. For what is in a slot, where
+    /// the scene would be for it to start there.
+    pose: Option<Pose>,
 }
 
-impl Thing {
-    const ALL: [Self; 4 + scene::BOOK_COUNT] = [
-        Self::Phone,
-        Self::Mouse,
-        Self::Book(0),
-        Self::Book(1),
-        Self::Book(2),
-        Self::Book(3),
-        Self::Keyboard,
-        Self::Monitor,
-    ];
+impl Screen {
+    /// What it is on.
+    fn role(self) -> Role {
+        match self {
+            Self::Emulator => Role::Screen,
+            Self::Ui => Role::Ui,
+        }
+    }
 }
 
 /// What a controller or a tracked hand does now. A hand only has its `tip`.
@@ -175,8 +168,8 @@ struct Controls {
     held: Option<Screen>,
     /// The keyboard's key that each hand has down.
     keys: [Option<usize>; 2],
-    /// What is in the active hand.
-    grab: Option<(Thing, Grab)>,
+    /// Which of `Room::things` is in the active hand.
+    grab: Option<(usize, Grab)>,
     /// The active hand slides the mouse with the trigger.
     slide: Option<Grab>,
     /// Where that finger is, in the UI's pixels.
@@ -193,8 +186,9 @@ struct Controls {
 
 impl Controls {
     /// The active hand slides the mouse, or carries it.
-    fn has_mouse(&self) -> bool {
-        self.slide.is_some() || matches!(self.grab, Some((Thing::Mouse, _)))
+    fn has_mouse(&self, room: &Room) -> bool {
+        let grab = self.grab.as_ref();
+        self.slide.is_some() || grab.is_some_and(|(i, _)| room.things[*i].object.role == Role::Mouse)
     }
 }
 
@@ -215,15 +209,7 @@ struct Room {
     /// Where the scene is, once the head has been found. In the real room it
     /// goes with the monitor.
     place: Option<Pose>,
-    /// And the phone, once anything has been moved.
-    phone: Option<Pose>,
-    mouse: Option<Pose>,
-    /// Those that have been moved.
-    books: [Option<Pose>; scene::BOOK_COUNT],
-    /// Where the scene would be for the keyboard to start where it is.
-    keyboard: Option<Pose>,
-    /// The same for the monitor, in the drawn room.
-    monitor: Option<Pose>,
+    things: Vec<Thing>,
     /// Where the monitor was left, if it stays there.
     place_file: Option<PathBuf>,
     /// The setting as last drawn.
@@ -273,15 +259,13 @@ impl Room {
         let crate::settings::Settings {
             monitor, keyboard, ..
         } = crate::settings::get();
+        let objects = objects::chosen(monitor, keyboard);
+        let things = objects.iter().map(|object| Thing { object, pose: None });
         Ok(Self {
             mixed,
             lamp: true,
             place: None,
-            phone: None,
-            mouse: None,
-            books: [None; scene::BOOK_COUNT],
-            keyboard: None,
-            monitor: None,
+            things: things.collect(),
             place_file: None,
             brightness: crate::settings::get().room_brightness,
             monitor_model: monitor,
@@ -303,7 +287,7 @@ impl Room {
             level: 0,
             drawn_level: 0,
             picture_size: crt::PIXELS,
-            renderer: Renderer::new(xr, mixed, monitor, keyboard)?,
+            renderer: Renderer::new(xr, mixed, objects)?,
         })
     }
 
@@ -322,7 +306,11 @@ impl Room {
         }
         self.monitor_model = monitor;
         self.keyboard_model = keyboard;
-        self.renderer.set_scene(xr, mixed, monitor, keyboard)?;
+        let objects = objects::chosen(monitor, keyboard);
+        for (thing, object) in self.things.iter_mut().zip(&objects) {
+            thing.object = object;
+        }
+        self.renderer.set_scene(xr, mixed, objects)?;
         self.mixed = mixed;
         Ok(true)
     }
@@ -337,22 +325,21 @@ impl Room {
     fn first_place(&mut self, head: Pose) {
         let saved = |file: Option<PathBuf>| read_place(&std::fs::read(file?).ok()?, head.position);
         self.place = saved(self.place_file.clone()).or(Some(head.upright()));
-        self.phone = saved(self.file("phone.json"));
-        self.mouse = saved(self.file("mouse.json"));
-        self.books = std::array::from_fn(|i| saved(self.file(&format!("book{i}.json"))));
-        self.keyboard = saved(self.file("keyboard.json"));
+        for i in 0..self.things.len() {
+            self.things[i].pose = saved(self.thing_file(&self.things[i]));
+        }
+    }
+
+    /// The monitor has none: in the real room it is where the scene is.
+    fn thing_file(&self, thing: &Thing) -> Option<PathBuf> {
+        let kept = thing.object.role != Role::Screen;
+        self.file(&format!("{}.json", thing.object.name())).filter(|_| kept)
     }
 
     fn save_places(&self) {
-        let files = [
-            (self.place_file.clone(), self.place),
-            (self.file("phone.json"), self.phone),
-            (self.file("mouse.json"), self.mouse),
-            (self.file("keyboard.json"), self.keyboard),
-        ];
-        let books = self.books.iter().enumerate();
-        let books = books.map(|(i, book)| (self.file(&format!("book{i}.json")), *book));
-        for (file, pose) in files.into_iter().chain(books) {
+        let things = self.things.iter();
+        let things = things.map(|thing| (self.thing_file(thing), thing.pose));
+        for (file, pose) in things.chain([(self.place_file.clone(), self.place)]) {
             let Some(file) = file else { continue };
             let saved = written_place(pose);
             if let Err(e) = std::fs::write(&file, saved) {
@@ -361,67 +348,38 @@ impl Room {
         }
     }
 
-    /// Where the phone is, with the scene at `place`.
-    fn phone(&self, place: &Pose) -> Pose {
-        self.phone.unwrap_or_else(|| {
-            let start = place.panel(&Panel::facing_eyes(PHONE_CENTER, Vec2::ONE));
+    /// Everything goes back to where it starts.
+    fn forget_places(&mut self) {
+        for thing in &mut self.things {
+            thing.pose = None;
+        }
+    }
+
+    /// Which of `things` does that.
+    fn index(&self, role: Role) -> usize {
+        let index = self.things.iter().position(|thing| thing.object.role == role);
+        index.expect("one of each")
+    }
+
+    /// Where a thing is, with the scene at `place`.
+    fn pose(&self, place: &Pose, thing: usize) -> Pose {
+        let Thing { object, pose } = &self.things[thing];
+        pose.unwrap_or_else(|| {
+            let start = object.start();
             Pose {
-                position: start.center,
-                rotation: start.rotation,
+                position: place.at(start.position),
+                rotation: place.rotation * start.rotation,
                 scale: place.scale,
             }
         })
     }
 
-    /// Where the mouse is, with the scene at `place`.
-    fn mouse(&self, place: &Pose) -> Pose {
-        self.mouse.unwrap_or_else(|| Pose {
-            position: place.at(scene::MOUSE_AT),
-            ..*place
-        })
+    fn poses(&self, place: &Pose) -> Vec<Pose> {
+        (0..self.things.len()).map(|i| self.pose(place, i)).collect()
     }
 
-    /// Where a book is, with the scene at `place`.
-    fn book(&self, place: &Pose, book: usize) -> Pose {
-        let start = scene::book_start(book);
-        self.books[book].unwrap_or(Pose {
-            position: place.at(start.position),
-            rotation: place.rotation * start.rotation,
-            scale: place.scale,
-        })
-    }
-
-    fn books(&self, place: &Pose) -> [Pose; scene::BOOK_COUNT] {
-        std::array::from_fn(|i| self.book(place, i))
-    }
-
-    /// Everything goes back to where it starts.
-    fn forget_places(&mut self) {
-        self.phone = None;
-        self.mouse = None;
-        self.books = [None; scene::BOOK_COUNT];
-        self.keyboard = None;
-        self.monitor = None;
-    }
-
-    /// `Room::keyboard`, with the scene at `place`.
-    fn keyboard(&self, place: &Pose) -> Pose {
-        self.keyboard.unwrap_or(*place)
-    }
-
-    /// `Room::monitor`, with the scene at `place`.
-    fn monitor(&self, place: &Pose) -> Pose {
-        self.monitor.unwrap_or(*place)
-    }
-
-    /// What the renderer needs besides `place`.
-    fn loose(&self, place: &Pose) -> [Pose; 4] {
-        [
-            self.phone(place),
-            self.mouse(place),
-            self.keyboard(place),
-            self.monitor(place),
-        ]
+    fn pose_of(&self, place: &Pose, role: Role) -> Pose {
+        self.pose(place, self.index(role))
     }
 
     /// Where `held` gets with its `foot`, when that is near something to stand on.
@@ -432,49 +390,61 @@ impl Room {
         Pose { position, ..held }
     }
 
-    fn pose(&self, place: &Pose, thing: Thing) -> Pose {
-        match thing {
-            Thing::Monitor => self.monitor(place),
-            Thing::Phone => self.phone(place),
-            Thing::Mouse => self.mouse(place),
-            Thing::Book(book) => self.book(place, book),
-            Thing::Keyboard => self.keyboard(place),
-        }
-    }
-
     fn panel(&self, place: &Pose, screen: Screen) -> Panel {
-        match screen {
-            Screen::Emulator => self.monitor(place).panel(&self.emulator),
-            Screen::Ui => self.phone(place).panel(&self.ui),
-        }
+        let panel = match screen {
+            Screen::Emulator => &self.emulator,
+            Screen::Ui => &self.ui,
+        };
+        self.pose_of(place, screen.role()).panel(panel)
     }
 
     /// How far along a ray a thing is, with `margin` around it.
-    fn hit(&self, place: &Pose, thing: Thing, margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
+    fn hit(&self, place: &Pose, thing: usize, margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
+        let object = self.things[thing].object;
+        if self.mixed && !object.mixed {
+            return None;
+        }
         let pose = self.pose(place, thing);
         let (from, dir) = (pose.find(from), pose.rotation.inverse() * dir);
-        let distance = match thing {
-            Thing::Monitor => scene::hit_monitor(self.monitor_model, margin, from, dir),
-            Thing::Keyboard => scene::hit_keyboard(self.keyboard_model, margin, from, dir),
-            Thing::Phone => scene::hit_phone(margin, from, dir),
-            Thing::Mouse => scene::hit_mouse(margin, from, dir),
-            Thing::Book(_) if self.mixed => None,
-            Thing::Book(book) => scene::hit_book(book, margin, from, dir),
-        };
-        Some(distance? * pose.scale)
+        Some(object.hit(margin, from, dir)? * pose.scale)
+    }
+
+    /// The first thing along a ray but for `skip`, and how far that is.
+    fn nearest(
+        &self,
+        place: &Pose,
+        skip: Option<Role>,
+        margin: f32,
+        from: Vec3,
+        dir: Vec3,
+    ) -> Option<(usize, f32)> {
+        let things = self.things.iter().enumerate();
+        let things = things.filter(|(_, thing)| Some(thing.object.role) != skip);
+        things
+            .filter_map(|(i, _)| Some((i, self.hit(place, i, margin, from, dir)?)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// Whether a thing but for `skip` is in front of what a ray gets to at `distance`.
+    fn hidden(
+        &self,
+        place: &Pose,
+        skip: Option<Role>,
+        distance: f32,
+        from: Vec3,
+        dir: Vec3,
+    ) -> bool {
+        let nearest = self.nearest(place, skip, 0.0, from, dir);
+        nearest.is_some_and(|(_, other)| other <= distance)
     }
 
     /// The keyboard's key that a ray gets to, and how far that is.
     fn hit_key(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<(usize, f32)> {
-        let others = Thing::ALL.into_iter().filter(|thing| *thing != Thing::Keyboard);
-        let others: Vec<_> = others
-            .map(|thing| self.hit(place, thing, 0.0, from, dir))
-            .collect();
-        let keyboard = self.keyboard(place);
-        let (from, dir) = (keyboard.find(from), keyboard.rotation.inverse() * dir);
-        let (key, distance) = self.renderer.hit_key(from, dir)?;
+        let keyboard = self.pose_of(place, Role::Keys);
+        let (at, turned) = (keyboard.find(from), keyboard.rotation.inverse() * dir);
+        let (key, distance) = self.renderer.hit_key(at, turned)?;
         let distance = distance * keyboard.scale;
-        let hidden = others.into_iter().flatten().any(|d| d < distance);
+        let hidden = self.hidden(place, Some(Role::Keys), distance, from, dir);
         (!hidden).then_some((key, distance))
     }
 
@@ -485,20 +455,15 @@ impl Room {
         }
         let (at, turned) = (place.find(from), place.rotation.inverse() * dir);
         let distance = scene::hit_lamp(at, turned)? * place.scale;
-        let mut others = Thing::ALL
-            .into_iter()
-            .filter_map(|thing| self.hit(place, thing, 0.0, from, dir));
-        others.all(|other| other > distance).then_some(distance)
+        (!self.hidden(place, None, distance, from, dir)).then_some(distance)
     }
 
     /// Whether a ray gets to the mouse before anything else.
     fn hits_mouse(&self, place: &Pose, from: Vec3, dir: Vec3) -> bool {
-        let hit = |thing| self.hit(place, thing, 0.0, from, dir);
-        let Some(distance) = hit(Thing::Mouse) else {
+        let Some(distance) = self.hit(place, self.index(Role::Mouse), 0.0, from, dir) else {
             return false;
         };
-        let mut others = Thing::ALL.into_iter().filter(|thing| *thing != Thing::Mouse);
-        others.all(|thing| hit(thing).is_none_or(|other| other > distance))
+        !self.hidden(place, Some(Role::Mouse), distance, from, dir)
             && self.hit_key(place, from, dir).is_none()
     }
 
@@ -520,7 +485,7 @@ impl Room {
 
     /// With the black bars of a picture that does not fill it.
     fn whole_screen(&self, place: &Pose) -> Panel {
-        self.monitor(place).panel(&Panel {
+        self.pose_of(place, Role::Screen).panel(&Panel {
             size: scene::SCREEN_SIZE * OVERSCAN,
             ..self.emulator
         })
@@ -528,7 +493,7 @@ impl Room {
 
     /// Where the monitor's speakers are for a `head`.
     fn heard(&self, head: Option<Pose>) -> Option<[sound::Heard; 2]> {
-        let monitor = self.monitor(&self.place?);
+        let monitor = self.pose_of(&self.place?, Role::Screen);
         Some(sound::speakers(&head?, &monitor, scene::SCREEN_CENTER))
     }
 
@@ -710,7 +675,7 @@ impl App {
     ) -> Option<Pointer> {
         let pointer = self.point(room, controls, input, actions);
         self.touch_things(room, controls, input, actions);
-        let clicks = if controls.has_mouse() {
+        let clicks = if controls.has_mouse(room) {
             actions.hands[controls.active].clicks
         } else {
             [false; 2]
@@ -732,7 +697,7 @@ impl App {
         actions: &Actions,
     ) -> Option<Pointer> {
         // B and Y are also the mouse's right button.
-        if actions.back && !controls.has_mouse() {
+        if actions.back && !controls.has_mouse(room) {
             self.xr_back();
         }
         if controls.grab.is_none()
@@ -810,29 +775,26 @@ impl App {
             pulled = false;
         }
         if pulled && room.hits_mouse(&place, from, dir) {
-            controls.slide = Some(Grab::new(&aim, &room.mouse(&place), Vec3::ZERO));
+            controls.slide = Some(Grab::new(&aim, &room.pose_of(&place, Role::Mouse), Vec3::ZERO));
         }
         if let Some(slide) = &controls.slide {
             let to = self.slide_mouse(room, &place, slide.follow(&aim).position);
             return Some(Pointer { from, to, on: None });
         }
-        let nearest = Thing::ALL
-            .into_iter()
-            .filter_map(|thing| Some((thing, room.hit(&place, thing, GRIP_MARGIN, from, dir)?)))
-            .min_by(|a, b| a.1.total_cmp(&b.1));
+        let nearest = room.nearest(&place, None, GRIP_MARGIN, from, dir);
         if gripped && let Some((thing, _)) = nearest {
-            let phone = room.phone(&place);
             // They do not go along with the monitor.
-            room.phone = Some(phone);
-            room.mouse = Some(room.mouse(&place));
-            let keyboard = room.keyboard(&place);
-            room.keyboard = Some(keyboard);
-            let grab = match thing {
-                Thing::Monitor => Grab::new(&aim, &room.monitor(&place), scene::SCREEN_CENTER),
-                Thing::Keyboard => Grab::new(&aim, &keyboard, scene::KEYBOARD_FOOT),
-                Thing::Phone => Grab::new(&aim, &phone, Vec3::ZERO).free(),
-                Thing::Mouse => Grab::new(&aim, &room.mouse(&place), Vec3::ZERO),
-                Thing::Book(book) => Grab::new(&aim, &room.book(&place, book), Vec3::ZERO).free(),
+            for (i, pose) in room.poses(&place).into_iter().enumerate() {
+                let Thing { object, pose: left } = &mut room.things[i];
+                if object.mixed && object.role != Role::Screen {
+                    *left = Some(pose);
+                }
+            }
+            let object = room.things[thing].object;
+            let grab = Grab::new(&aim, &room.pose(&place, thing), object.pivot);
+            let grab = match object.grab {
+                Hold::Upright => grab,
+                Hold::Free => grab.free(),
             };
             controls.grab = Some((thing, grab));
         }
@@ -852,38 +814,18 @@ impl App {
             let gripping = controls.hands[other].gripping;
             let other = actions.hands[other].aim.filter(|_| gripping);
             grab.stretch(other.map(|other| other.position.distance(from)));
-            let held = grab.follow(&aim);
-            let to = match thing {
-                Thing::Monitor if room.mixed => {
-                    room.place = Some(held);
-                    held.at(scene::SCREEN_CENTER)
-                }
-                Thing::Monitor => {
-                    let held = room.put_down(&place, held, scene::MONITOR_FOOT);
-                    room.monitor = Some(held);
-                    held.at(scene::SCREEN_CENTER)
-                }
-                Thing::Phone => {
-                    room.phone = Some(held);
-                    held.position
-                }
-                Thing::Keyboard => {
-                    let held = room.put_down(&place, held, scene::KEYBOARD_FOOT);
-                    room.keyboard = Some(held);
-                    held.at(scene::KEYBOARD_FOOT)
-                }
-                Thing::Mouse => {
-                    let held = room.put_down(&place, held, Vec3::ZERO);
-                    room.mouse = Some(held);
-                    held.position
-                }
-                Thing::Book(book) => {
+            let mut held = grab.follow(&aim);
+            let object = room.things[*thing].object;
+            if room.mixed && object.role == Role::Screen {
+                room.place = Some(held);
+            } else {
+                if object.rests {
                     let turned = place.rotation.inverse() * held.rotation;
-                    let held = room.put_down(&place, held, scene::book_foot(*book, turned));
-                    room.books[*book] = Some(held);
-                    held.position
+                    held = room.put_down(&place, held, object.foot(turned));
                 }
-            };
+                room.things[*thing].pose = Some(held);
+            }
+            let to = held.at(object.pivot);
             return Some(Pointer { from, to, on: None });
         }
         let hit = |screen| {
@@ -900,18 +842,9 @@ impl App {
             .flatten()
             .filter(|(_, _, uv)| lamp.is_none() && inside(*uv))
             .filter(|&(screen, distance, _)| {
-                let own = match screen {
-                    Screen::Emulator => Thing::Monitor,
-                    Screen::Ui => Thing::Phone,
-                };
-                let mut others = Thing::ALL
-                    .into_iter()
-                    .filter(|thing| *thing != own)
-                    .filter_map(|thing| room.hit(&place, thing, 0.0, from, dir));
-                let key = room
-                    .hit_key(&place, from, dir)
-                    .map(|(_, distance)| distance);
-                others.all(|other| other > distance) && key.is_none_or(|key| key > distance)
+                let key = room.hit_key(&place, from, dir);
+                !room.hidden(&place, Some(screen.role()), distance, from, dir)
+                    && key.is_none_or(|(_, key)| key > distance)
             })
             .min_by(|a, b| a.1.total_cmp(&b.1)),
         };
@@ -948,7 +881,7 @@ impl App {
             None => room.hit_key(&place, from, dir).map(|(key, distance)| {
                 let key = room.renderer.keys()[key].pose.rotation;
                 let up = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
-                (distance, room.keyboard(&place).rotation * key * up)
+                (distance, room.pose_of(&place, Role::Keys).rotation * key * up)
             }),
         };
         let distance = on
@@ -975,7 +908,7 @@ impl App {
             return;
         };
         let phone = room.panel(&place, Screen::Ui);
-        let keyboard = room.keyboard(&place);
+        let keyboard = room.pose_of(&place, Role::Keys);
         for (i, now) in actions.hands.iter().enumerate() {
             let last = std::mem::replace(&mut controls.tips[i], now.tip);
             controls.dots[i] = now.tip;
@@ -1055,12 +988,13 @@ impl App {
     /// Slide the mouse towards `to` on what it is on, and the emulator's with
     /// it. Where it got.
     fn slide_mouse(&mut self, room: &mut Room, place: &Pose, to: Vec3) -> Vec3 {
-        let mouse = room.mouse(place);
+        let index = room.index(Role::Mouse);
+        let mouse = room.pose(place, index);
         let at = scene::slide(place.find(mouse.position), place.find(to), room.mixed);
         let position = place.at(at);
         let moved = mouse.find(position) * MOUSE_COUNTS;
         self.move_mouse(moved.x as f64, moved.z as f64);
-        room.mouse = Some(Pose { position, ..mouse });
+        room.things[index].pose = Some(Pose { position, ..mouse });
         position
     }
 

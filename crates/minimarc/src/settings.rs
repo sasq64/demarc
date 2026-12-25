@@ -22,6 +22,16 @@ impl Monitor {
         }
     }
 
+    /// In `models/objects.json`.
+    #[cfg(any(test, feature = "quest"))]
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Commodore => "1084",
+            Self::Cm14 => "cm14",
+            Self::Tv => "tv",
+        }
+    }
+
     /// The one `by` places further on, around the end.
     pub fn step(self, by: i32) -> Self {
         Self::ALL[(self as i32 + by).rem_euclid(Self::ALL.len() as i32) as usize]
@@ -42,6 +52,15 @@ impl Keyboard {
         match self {
             Self::C64 => "Commodore 64",
             Self::A1200 => "Amiga 1200",
+        }
+    }
+
+    /// In `models/objects.json`.
+    #[cfg(any(test, feature = "quest"))]
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::C64 => "c64",
+            Self::A1200 => "a1200",
         }
     }
 

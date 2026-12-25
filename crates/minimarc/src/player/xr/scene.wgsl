@@ -10,6 +10,9 @@ struct Uniforms {
     dirt_light: vec4<f32>,
     // The colour of each part of the screen, as a lamp.
     patches: array<vec4<f32>, 12>,
+    // The desk's top: its back left corner and how high it is, and its size.
+    desk: vec4<f32>,
+    desk_size: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -145,15 +148,11 @@ fn poster_fragment(in: Interior) -> @location(0) vec4<f32> {
     return room(in, textureSample(colors, dirt_sampler, in.uv), in.light.a);
 }
 
-// `TABLE` in `scene.rs`: its back left corner, how high it is, and its size.
-const DESK: vec3<f32> = vec3<f32>(-0.7, -0.45, -1.23);
-const DESK_SIZE: vec2<f32> = vec2<f32>(1.4, 0.75);
-
 @fragment
 fn desk_fragment(in: Interior) -> @location(0) vec4<f32> {
-    let shade = textureSample(desk_shade, dirt_sampler, (in.at.xz - DESK.xz) / DESK_SIZE).r;
+    let shade = textureSample(desk_shade, dirt_sampler, (in.at.xz - u.desk.xz) / u.desk_size.xz).r;
     let color = textureSample(colors, repeat_sampler, in.uv);
-    return room(in, color, select(in.light.a, shade, in.at.y > DESK.y - 0.004));
+    return room(in, color, select(in.light.a, shade, in.at.y > u.desk.y - 0.004));
 }
 
 // The street and the bulb: as they look.

@@ -1,8 +1,13 @@
 //! The drawn room, as `models/room/pack_room.py` wrote it.
 
+use std::sync::LazyLock;
+
 use anyhow::{Context, Result, ensure};
 use glam::Vec3;
 use serde::Deserialize;
+
+use super::objects::Bounds;
+use super::scene::Block;
 
 const PACK: &[u8] = include_bytes!("../../../../models/room/room.pack");
 
@@ -30,10 +35,58 @@ struct Image {
     data: Span,
 }
 
+/// The desk lamp's light. Half the cone's angle, how much of that fades, and the light at a metre.
+#[derive(Deserialize)]
+pub(super) struct Bulb {
+    pub(super) at: Vec3,
+    pub(super) aim: Vec3,
+    pub(super) angle: f32,
+    pub(super) blend: f32,
+    pub(super) light: Vec3,
+    /// For the edges of shadows.
+    pub(super) size: f32,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Rod {
+    pub(super) from: Vec3,
+    pub(super) to: Vec3,
+    pub(super) radius: f32,
+}
+
+/// The room as boxes, for the light and for what is put down.
+#[derive(Deserialize)]
+pub(super) struct Shapes {
+    /// Seen from the inside.
+    pub(super) room: Block,
+    /// The furniture, the desk's top first.
+    pub(super) blocks: Vec<Block>,
+    pub(super) bulb: Bulb,
+    /// The arms and the shade of the lamp.
+    pub(super) lamp: Vec<Rod>,
+    pub(super) lamp_foot: Bounds,
+}
+
+impl Shapes {
+    pub(super) fn table(&self) -> &Block {
+        &self.blocks[0]
+    }
+}
+
+pub(super) static SHAPES: LazyLock<Shapes> =
+    LazyLock::new(|| head().expect("the embedded room").0.shapes);
+
+fn head() -> Result<(Head, &'static [u8])> {
+    ensure!(PACK.starts_with(b"ROOM"), "not a room");
+    let end = 8 + u32::from_le_bytes(PACK[4..8].try_into()?) as usize;
+    Ok((serde_json::from_slice(&PACK[8..end])?, &PACK[end..]))
+}
+
 #[derive(Deserialize)]
 struct Head {
     #[cfg_attr(not(test), allow(dead_code))]
     light_max: f32,
+    shapes: Shapes,
     surfaces: Vec<Surface>,
     vertices: Span,
     normals: Span,
@@ -67,10 +120,7 @@ fn vector(bytes: &[u8]) -> Vec3 {
 
 impl Room {
     pub(super) fn new() -> Result<Self> {
-        ensure!(PACK.starts_with(b"ROOM"), "not a room");
-        let end = 8 + u32::from_le_bytes(PACK[4..8].try_into()?) as usize;
-        let head: Head = serde_json::from_slice(&PACK[8..end])?;
-        let data = &PACK[end..];
+        let (head, data) = head()?;
         let part = |[start, end]: Span| data.get(start..end).context("the room is cut off");
         let positions = part(head.vertices)?.chunks_exact(VERTEX_SIZE);
         let normals = part(head.normals)?.chunks_exact(12);

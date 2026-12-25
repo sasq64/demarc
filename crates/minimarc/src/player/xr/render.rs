@@ -10,11 +10,12 @@ use glam::Mat4;
 use super::scene::{self, Baked, Placed, Scene};
 use super::*;
 use crate::player::{glb, posters, room};
+use objects::{Object, Role};
 
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
 /// Bytes of the shader's `Uniforms`.
-const UNIFORMS: u64 = 304;
+const UNIFORMS: u64 = 336;
 pub(super) const NEAR: f32 = 0.02;
 /// How much smaller the phone's hole is than the UI, or what is behind shows
 /// between them.
@@ -67,9 +68,10 @@ struct Model {
 }
 
 impl Model {
-    fn new(device: &wgpu::Device, mixed: bool, monitor: Monitor, keyboard: Keyboard) -> Self {
+    fn new(device: &wgpu::Device, mixed: bool, objects: &[&'static Object]) -> Self {
         let started = Instant::now();
-        let scene = Scene::new(mixed, monitor, keyboard);
+        let of = |role| objects.iter().find(|object| object.role == role).unwrap();
+        let scene = Scene::new(mixed, of(Role::Screen), of(Role::Keys));
         let baked = scene.bake(Placed::HOME, scene::cores());
         info!(
             "baked {} vertices in {:?}",
@@ -284,14 +286,17 @@ impl Slab {
 /// A `Slab` with textures: the mouse, or a book.
 struct Prop {
     slab: Slab,
+    model: &'static [u8],
     /// As `Model::surfaces`.
     surface: wgpu::Buffer,
 }
 
 impl Prop {
-    fn new(device: &wgpu::Device, model: scene::Loose) -> Self {
+    fn new(device: &wgpu::Device, object: &Object) -> Self {
+        let model = scene::Loose::new(object);
         let size = model.surface(Quat::IDENTITY).len() as u64 * 36;
         Self {
+            model: scene::model(object).expect("a model with textures"),
             slab: Slab::new(device, model),
             surface: changing(device, size),
         }
@@ -343,14 +348,13 @@ pub(super) struct Renderer {
     room_pipelines: [wgpu::RenderPipeline; 5],
     /// `Baked::desk`.
     desk_shade: wgpu::Texture,
+    /// What there is, as in `Room::things`.
+    objects: Vec<&'static Object>,
     phone: Slab,
     /// The phone's screen.
     hole: wgpu::Buffer,
-    mouse: Prop,
-    mouse_textures: Option<wgpu::BindGroup>,
-    /// Those of the drawn room.
-    books: [Prop; scene::BOOK_COUNT],
-    book_textures: Option<wgpu::BindGroup>,
+    /// Those of `objects` that are neither in the model nor the phone.
+    props: Vec<(usize, Prop)>,
     /// What the screen last showed, once the scene is lit by it.
     patches: scene::Patches,
     lit: bool,
@@ -360,7 +364,7 @@ pub(super) struct Renderer {
     pipeline: wgpu::RenderPipeline,
     textured_pipeline: wgpu::RenderPipeline,
     texture_layout: wgpu::BindGroupLayout,
-    /// Those of each of the model's surfaces.
+    /// Those of each file in use.
     textures: Vec<(&'static [u8], wgpu::BindGroup)>,
     hands: [Option<Hand>; 2],
     /// How far away they are, then how they look: only the nearest of a hand shows.
@@ -391,6 +395,15 @@ fn floats(values: impl IntoIterator<Item = f32>) -> Vec<u8> {
 
 fn vectors(values: &[Vec3]) -> &[u8] {
     bytemuck::cast_slice(values)
+}
+
+/// Those of a file.
+fn textures_of<'a>(
+    textures: &'a [(&'static [u8], wgpu::BindGroup)],
+    file: &[u8],
+) -> Option<&'a wgpu::BindGroup> {
+    let mut textures = textures.iter();
+    Some(&textures.find(|(own, _)| std::ptr::eq(*own, file))?.1)
 }
 
 /// With smaller copies, or the specks flicker as the head moves.
@@ -466,8 +479,7 @@ impl Renderer {
     pub(super) fn new(
         xr: &Device,
         mixed: bool,
-        monitor: Monitor,
-        keyboard: Keyboard,
+        objects: Vec<&'static Object>,
     ) -> Result<Self> {
         let device = &xr.device;
         let quad = |z: f32, margin: f32| {
@@ -714,8 +726,12 @@ impl Renderer {
             operation: wgpu::BlendOperation::Add,
         };
 
+        let props = objects.iter().enumerate();
+        let props = props.filter(|(_, o)| o.blocks.is_empty() && o.role != Role::Ui);
+        let props = props.map(|(i, object)| (i, Prop::new(device, object))).collect();
+        let phone = objects.iter().find(|o| o.role == Role::Ui).unwrap();
         let mut renderer = Self {
-            model: Model::new(device, mixed, monitor, keyboard),
+            model: Model::new(device, mixed, &objects),
             room: None,
             room_pipelines: [
                 room_pipeline("room_fragment", culled),
@@ -725,12 +741,10 @@ impl Renderer {
                 room_pipeline("poster_fragment", culled),
             ],
             desk_shade,
-            phone: Slab::new(device, scene::Loose::phone()),
+            phone: Slab::new(device, scene::Loose::new(phone)),
+            objects,
             hole: changing(device, 4 * 20),
-            mouse: Prop::new(device, scene::Loose::mouse()),
-            mouse_textures: None,
-            books: std::array::from_fn(|i| Prop::new(device, scene::Loose::book(i).0)),
-            book_textures: None,
+            props,
             patches: Default::default(),
             lit: false,
             light: Vec::new(),
@@ -798,8 +812,6 @@ impl Renderer {
         };
         renderer.load_textures(xr)?;
         renderer.load_room(xr)?;
-        renderer.mouse_textures = Some(renderer.textures(xr, scene::MOUSE)?);
-        renderer.book_textures = Some(renderer.textures(xr, scene::BOOKS)?);
         Ok(renderer)
     }
 
@@ -841,9 +853,12 @@ impl Renderer {
 
     /// Have the left and the right button of the mouse down, or not.
     pub(super) fn press_mouse(&mut self, pressed: [bool; 2]) {
-        if self.mouse.slab.model.pressed != pressed {
-            self.mouse.slab.model.pressed = pressed;
-            self.mouse.slab.at = None;
+        for (i, mouse) in &mut self.props {
+            let mouse = &mut mouse.slab;
+            if self.objects[*i].role == Role::Mouse && mouse.model.pressed != pressed {
+                mouse.model.pressed = pressed;
+                mouse.at = None;
+            }
         }
     }
 
@@ -898,16 +913,16 @@ impl Renderer {
         &mut self,
         xr: &Device,
         mixed: bool,
-        monitor: Monitor,
-        keyboard: Keyboard,
+        objects: Vec<&'static Object>,
     ) -> Result<()> {
-        self.model = Model::new(&xr.device, mixed, monitor, keyboard);
+        self.model = Model::new(&xr.device, mixed, &objects);
+        self.objects = objects;
         self.load_textures(xr)?;
         self.load_room(xr)?;
         self.mixed = mixed;
         self.lit = false;
         self.phone.at = None;
-        for prop in self.books.iter_mut().chain([&mut self.mouse]) {
+        for (_, prop) in &mut self.props {
             prop.slab.at = None;
         }
         Ok(())
@@ -915,14 +930,15 @@ impl Renderer {
 
     /// Keeps those that are still in use, as they take a while to load.
     fn load_textures(&mut self, xr: &Device) -> Result<()> {
-        let mut old = std::mem::take(&mut self.textures);
-        for surface in &self.model.scene.surfaces {
-            let model = surface.model;
-            let textures = match old.iter().position(|t| std::ptr::eq(t.0, model)) {
-                Some(i) => old.swap_remove(i),
-                None => (model, self.textures(xr, model)?),
-            };
-            self.textures.push(textures);
+        let surfaces = self.model.scene.surfaces.iter().map(|surface| surface.model);
+        let props = self.props.iter().map(|(_, prop)| prop.model);
+        let models: Vec<_> = surfaces.chain(props).collect();
+        let used = |file: &[u8]| models.iter().any(|model| std::ptr::eq(*model, file));
+        self.textures.retain(|(file, _)| used(file));
+        for model in models {
+            if textures_of(&self.textures, model).is_none() {
+                self.textures.push((model, self.textures(xr, model)?));
+            }
         }
         Ok(())
     }
@@ -991,8 +1007,8 @@ impl Renderer {
         self.patches = *patches;
         self.light_scene(queue);
         self.dirt_light = scene::dirt_light(patches, self.mixed, self.level);
-        let props = self.books.iter().chain([&self.mouse]);
-        for slab in props.map(|prop| &prop.slab).chain([&self.phone]) {
+        let props = self.props.iter().map(|(_, prop)| &prop.slab);
+        for slab in props.chain([&self.phone]) {
             slab.set_light(queue, patches, self.level, &mut self.light);
         }
     }
@@ -1004,21 +1020,24 @@ impl Renderer {
         queue.write_buffer(&self.model.light, first as u64 * 12, vectors(&self.light));
     }
 
-    /// Draw what `views` see of the scene at `place`, the phone, the
-    /// mouse, the keyboard, the monitor and the books, with or without a picture on the screen, or with the
-    /// screen `off`.
+    /// Draw what `views` see of the scene at `place` and of its things at `poses`, with or without
+    /// a picture on the screen, or with the screen `off`.
     pub(super) fn draw(
         &mut self,
         xr: &Device,
         views: &[View],
         place: &Pose,
-        [phone, mouse, keyboard, monitor]: [Pose; 4],
-        books: [Pose; scene::BOOK_COUNT],
+        poses: &[Pose],
         picture: bool,
         off: bool,
     ) -> Result<()> {
         let queue = &xr.queue;
-        let (phone, mouse) = (phone.within(place), mouse.within(place));
+        let of = |role| {
+            let i = self.objects.iter().position(|object| object.role == role);
+            i.map_or(*place, |i| poses[i])
+        };
+        let [phone, keyboard, monitor] = [Role::Ui, Role::Keys, Role::Screen].map(of);
+        let phone = phone.within(place);
         let placed = Placed {
             monitor: monitor.within(place),
             keyboard: keyboard.within(place),
@@ -1032,8 +1051,8 @@ impl Renderer {
             self.phone
                 .set_light(queue, &self.patches, self.level, &mut self.light);
         }
-        let books = self.books.iter_mut().zip(books.map(|book| book.within(place)));
-        for (prop, pose) in books.chain([(&mut self.mouse, mouse)]) {
+        for (i, prop) in &mut self.props {
+            let pose = poses[*i].within(place);
             if prop.place(queue, pose, placed.monitor, self.mixed) {
                 prop.slab
                     .set_light(queue, &self.patches, self.level, &mut self.light);
@@ -1054,6 +1073,8 @@ impl Renderer {
             wgpu::Color::BLACK
         };
         let patches = self.patches.map(|p| (p * scene::SCREEN_GAIN).extend(0.0));
+        let table = room::SHAPES.table();
+        let desk = [table.min.with_y(table.max.y), table.max - table.min].map(|v| v.extend(0.0));
         for (eye, view) in self.eyes.iter_mut().zip(views) {
             let matrix = scene::view_projection(view.position, view.rotation, view.tan, NEAR);
             let size = scene::SCREEN_SIZE;
@@ -1069,7 +1090,7 @@ impl Renderer {
                         .chain(screen)
                         .chain(eye_at)
                         .chain(dirt_light)
-                        .chain(patches.iter().flat_map(|p| p.to_array())),
+                        .chain(patches.iter().chain(&desk).flat_map(|p| p.to_array())),
                 );
                 xr.queue.write_buffer(buffer, 0, &uniforms);
             }
@@ -1106,13 +1127,12 @@ impl Renderer {
                     let surfaces = &model.scene.surfaces;
                     let count = model.scene.indices.len() as u32;
                     pass.set_pipeline(&self.textured_pipeline);
-                    let textures = self.textures.iter().zip(&model.surfaces);
-                    for (surface, ((_, textures), vertices)) in surfaces.iter().zip(textures) {
+                    for (surface, vertices) in surfaces.iter().zip(&model.surfaces) {
                         // The last is the keyboard.
                         let own = if surface.indices.end == count { 1 } else { 2 };
                         pass.set_bind_group(0, &eye.bind_groups[own], &[]);
                         let first = surface.first as u64 * 12;
-                        pass.set_bind_group(1, textures, &[]);
+                        pass.set_bind_group(1, textures_of(&self.textures, surface.model), &[]);
                         pass.set_vertex_buffer(0, model.positions.slice(first..));
                         pass.set_vertex_buffer(1, model.colors.slice(first..));
                         pass.set_vertex_buffer(2, model.light.slice(first..));
@@ -1121,12 +1141,10 @@ impl Renderer {
                         pass.draw_indexed(surface.indices.clone(), base, 0..1);
                     }
                     pass.set_bind_group(0, &eye.bind_groups[0], &[]);
-                    pass.set_bind_group(1, &self.mouse_textures, &[]);
-                    self.mouse.draw(&mut pass);
-                    if !self.mixed {
-                        pass.set_bind_group(1, &self.book_textures, &[]);
-                        for book in &self.books {
-                            book.draw(&mut pass);
+                    for (i, prop) in &self.props {
+                        if self.objects[*i].mixed || !self.mixed {
+                            pass.set_bind_group(1, textures_of(&self.textures, prop.model), &[]);
+                            prop.draw(&mut pass);
                         }
                     }
                     pass.set_pipeline(&self.pipeline);

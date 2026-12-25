@@ -73,6 +73,24 @@ fn read(texture: &wgpu::Texture, device: &Device) -> image::RgbaImage {
     image::RgbaImage::from_raw(SIZE.0, SIZE.1, data).unwrap()
 }
 
+/// Where a thing was left.
+fn left<'a>(world: &'a mut World, role: Role) -> &'a mut Option<Pose> {
+    let i = world.room.index(role);
+    &mut world.room.things[i].pose
+}
+
+fn holds(world: &World, role: Role) -> bool {
+    let grab = world.controls.grab.as_ref();
+    grab.is_some_and(|(i, _)| *i == world.room.index(role))
+}
+
+/// What the keyboard or the monitor stands on, where it starts.
+fn foot(role: Role) -> Vec3 {
+    let objects = objects::chosen(Monitor::Commodore, Keyboard::C64);
+    let object = objects.iter().find(|object| object.role == role);
+    object.unwrap().foot(Quat::IDENTITY)
+}
+
 fn look_at(flight: &mut Flight, point: Vec3) {
     let to = point - flight.position;
     flight.yaw = (-to.x).atan2(-to.z);
@@ -174,7 +192,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     click(&mut world);
     assert!(bar > 0.0 && world.app.ui.key_bar_height() == bar);
     assert!(!world.app.ui.takes_input());
-    let phone = world.room.phone(&world.room.place.unwrap());
+    let phone = world.room.pose_of(&world.room.place.unwrap(), Role::Ui);
     let head = std::mem::replace(&mut world.flight.position, phone.at(Vec3::Z * 0.2));
     look_at(&mut world.flight, phone.position);
     run(&mut world, 3);
@@ -223,9 +241,9 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     // The phone turns with the hand, and leaves the monitor where it is.
     let place = world.room.place.unwrap();
     // It went alone.
-    let keyboard = world.room.keyboard(&place);
+    let keyboard = world.room.pose_of(&place, Role::Keys);
     assert!(keyboard.position.distance(before) < 1e-5);
-    let before = world.room.phone(&place);
+    let before = world.room.pose_of(&place, Role::Ui);
     look_at(&mut world.flight, before.position);
     run(&mut world, 2);
     world.flight.grip = true;
@@ -235,7 +253,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     run(&mut world, 2);
     world.flight.grip = false;
     run(&mut world, 2);
-    let after = world.room.phone(&place);
+    let after = world.room.pose_of(&place, Role::Ui);
     save(&world, "phone");
     assert!(after.position.distance(before.position) > 0.1);
     let slant = |pose: &Pose| (pose.rotation * Vec3::Z).y;
@@ -244,13 +262,13 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
 
     // Behind the monitor it is hidden.
     let behind = place.at(scene::SCREEN_CENTER + Vec3::new(0.15, 0.1, -0.7));
-    world.room.phone = Some(Pose {
+    *left(&mut world, Role::Ui) = Some(Pose {
         position: behind,
         ..after
     });
     run(&mut world, 2);
     save(&world, "behind");
-    world.room.phone = None;
+    *left(&mut world, Role::Ui) = None;
 
     world.flight.position = Vec3::new(0.0, 0.3, 0.6);
     let mut settings = crate::settings::get();
@@ -267,7 +285,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     save(&world, "keyboard");
 
     // The trigger slides the mouse on the table, and the emulator's with it.
-    let mouse = |world: &World| world.room.mouse(&world.room.place.unwrap());
+    let mouse = |world: &World| world.room.pose_of(&world.room.place.unwrap(), Role::Mouse);
     let before = mouse(&world);
     world.flight.position = before.position + Vec3::new(-0.1, 0.25, 0.3);
     look_at(&mut world.flight, before.at(Vec3::Y * 0.015));
@@ -312,7 +330,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     assert!(mouse(&world).position.y > slid.position.y + 0.05);
     assert!(world.controls.grab.is_none() && world.app.mouse_rest == (0.0, 0.0));
     save(&world, "mouse_carried");
-    world.room.mouse = None;
+    *left(&mut world, Role::Mouse) = None;
     world.flight.position = place.at(Vec3::new(0.0, -0.05, -0.25));
 
     // The keyboard too, and its light follows.
@@ -330,23 +348,23 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
         world.flight.position = Vec3::new(0.0, 0.1, -0.1);
         look_at(
             &mut world.flight,
-            scene::KEYBOARD_FOOT + Vec3::new(0.0, 0.03, 0.09),
+            foot(Role::Keys) + Vec3::new(0.0, 0.03, 0.09),
         );
         world.flight.grip = true;
         run(world, 2);
-        assert!(matches!(world.controls.grab, Some((Thing::Keyboard, _))));
+        assert!(holds(world, Role::Keys));
         world.flight.look(-150.0, 60.0);
         run(world, 2);
         world.flight.grip = false;
         run(world, 3);
-        let keyboard = world.room.keyboard(&home);
+        let keyboard = world.room.pose_of(&home, Role::Keys);
         assert!(keyboard.position.distance(home.position) > 0.05);
         // On the table still.
-        assert!((keyboard.at(scene::KEYBOARD_FOOT).y - scene::KEYBOARD_FOOT.y).abs() < 1e-5);
+        assert!((keyboard.at(foot(Role::Keys)).y - foot(Role::Keys).y).abs() < 1e-5);
         assert_eq!(world.room.place, Some(home));
         wait(world);
         world.flight.position = Vec3::new(0.0, 0.1, -0.1);
-        look_at(&mut world.flight, keyboard.at(scene::KEYBOARD_FOOT));
+        look_at(&mut world.flight, keyboard.at(foot(Role::Keys)));
         run(world, 2);
     };
     carry(&mut world);
@@ -356,7 +374,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
         let keys = world.room.renderer.keys();
         let i = keys.iter().position(|key| key.code == code).unwrap();
         let at = keys[i].pose.at(Vec3::Y * 0.007);
-        let at = world.room.keyboard(&Pose::IDENTITY).at(at);
+        let at = world.room.pose_of(&Pose::IDENTITY, Role::Keys).at(at);
         look_at(&mut world.flight, at);
         run(world, 2);
         world.flight.select = true;
@@ -378,14 +396,14 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     run(&mut world, 10);
     assert!(world.app.keys_down.is_empty());
     wait(&mut world);
-    world.room.keyboard = None;
+    *left(&mut world, Role::Keys) = None;
     wait(&mut world);
     world.flight.position = Vec3::new(0.0, 0.3, 0.6);
     look_at(&mut world.flight, scene::SCREEN_CENTER);
     run(&mut world, 2);
     save(&world, "a1200_room");
     world.flight.position = Vec3::new(0.0, 0.0, -0.2);
-    look_at(&mut world.flight, scene::KEYBOARD_FOOT);
+    look_at(&mut world.flight, foot(Role::Keys));
     run(&mut world, 2);
     save(&world, "a1200");
     press(&mut world, libretro::RETROK_CAPSLOCK, "a1200_caps");
@@ -398,7 +416,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     world.app.shift_lock = false;
     carry(&mut world);
     save(&world, "a1200_moved");
-    world.room.keyboard = None;
+    *left(&mut world, Role::Keys) = None;
     settings.keyboard = Keyboard::C64;
     crate::settings::set(settings);
     run(&mut world, 2);
@@ -412,18 +430,18 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     look_at(&mut world.flight, before);
     world.flight.grip = true;
     run(&mut world, 2);
-    assert!(matches!(world.controls.grab, Some((Thing::Monitor, _))));
+    assert!(holds(&world, Role::Screen));
     world.flight.look(200.0, 0.0);
     run(&mut world, 2);
     world.flight.grip = false;
     run(&mut world, 3);
-    let monitor = world.room.monitor(&home);
+    let monitor = world.room.pose_of(&home, Role::Screen);
     assert!(screen(&world).distance(before) > 0.1 && world.room.place == Some(home));
-    assert!((monitor.at(scene::MONITOR_FOOT).y - scene::MONITOR_FOOT.y).abs() < 1e-5);
-    assert_eq!(world.room.keyboard(&home), home);
+    assert!((monitor.at(foot(Role::Screen)).y - foot(Role::Screen).y).abs() < 1e-5);
+    assert_eq!(world.room.pose_of(&home, Role::Keys), home);
     wait(&mut world);
     world.flight.position = Vec3::new(0.0, 0.2, 0.1);
-    look_at(&mut world.flight, scene::KEYBOARD_FOOT);
+    look_at(&mut world.flight, foot(Role::Keys));
     run(&mut world, 2);
     save(&world, "monitor_moved");
 
@@ -438,7 +456,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     assert!(sum(&off) * 2 < sum(&on));
     click(&mut world);
     assert!(world.room.lamp);
-    world.room.monitor = None;
+    *left(&mut world, Role::Screen) = None;
     run(&mut world, 2);
     wait(&mut world);
     world.flight.position = place.at(Vec3::new(0.0, -0.05, -0.25));
@@ -617,7 +635,7 @@ fn a_finger_touches_the_phone_and_the_keys_only() {
     assert_eq!(shoot(&mut world, Some(-0.03)), without);
 
     let room = &world.room;
-    assert!(room.phone.is_none() && room.keyboard.is_none() && room.monitor.is_none());
+    assert!(room.things.iter().all(|thing| thing.pose.is_none()));
 }
 
 /// As the last one, of the drawn room, with how long it takes.
@@ -628,18 +646,12 @@ fn the_drawn_room_from_all_sides() {
     let mut settings = crate::settings::get();
     settings.mixed_reality = false;
     crate::settings::set(settings);
+    let objects = objects::chosen(settings.monitor, settings.keyboard);
     let started = Instant::now();
-    let mut renderer = Renderer::new(&device, false, settings.monitor, settings.keyboard).unwrap();
+    let mut renderer = Renderer::new(&device, false, objects.clone()).unwrap();
     println!("loaded in {:?}", started.elapsed());
     let place = Pose::IDENTITY;
-    let phone = Pose {
-        position: PHONE_CENTER,
-        ..place
-    };
-    let mouse = Pose {
-        position: scene::MOUSE_AT,
-        ..place
-    };
+    let poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
     let views = [
         ("seat", Vec3::ZERO, Vec3::new(0.0, -0.3, -0.8)),
         ("books", Vec3::ZERO, Vec3::new(-2.0, -0.1, -0.7)),
@@ -703,8 +715,7 @@ fn the_drawn_room_from_all_sides() {
                         &device,
                         std::slice::from_ref(&view),
                         &place,
-                        [phone, mouse, place, place],
-                        std::array::from_fn(scene::book_start),
+                        &poses,
                         false,
                         true,
                     )

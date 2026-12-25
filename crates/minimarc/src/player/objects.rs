@@ -1,0 +1,119 @@
+//! What stands in the room and is not baked into it, as `models/objects.py` has it.
+
+use std::sync::LazyLock;
+
+use glam::{BVec3, Quat, Vec3};
+use serde::Deserialize;
+
+use super::panel::Pose;
+use super::scene::{Block, hit_box};
+use crate::settings::{Keyboard, Monitor};
+
+const FILE: &str = include_str!("../../../../models/objects.json");
+static ALL: LazyLock<Vec<Object>> =
+    LazyLock::new(|| serde_json::from_str(FILE).expect("the embedded objects"));
+
+/// What an object does besides being carried.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Role {
+    /// Shows the emulator's picture.
+    Screen,
+    /// Shows the UI.
+    Ui,
+    Keys,
+    Mouse,
+    Plain,
+}
+
+/// How it is carried.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Hold {
+    Upright,
+    /// It turns every way with the hand.
+    Free,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub(super) struct Bounds {
+    pub(super) min: Vec3,
+    pub(super) max: Vec3,
+}
+
+#[derive(Debug, Deserialize)]
+struct Start {
+    at: Vec3,
+    turn: Quat,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct Object {
+    pub(super) id: String,
+    /// The file it is in, and which of its nodes, if not all.
+    pub(super) model: String,
+    pub(super) node: Option<String>,
+    /// One of those with the same is there, as the settings have it.
+    pub(super) slot: Option<String>,
+    pub(super) role: Role,
+    start: Start,
+    /// Where the model is from there, and its size.
+    pub(super) origin: Vec3,
+    pub(super) scale: f32,
+    /// What a ray hits.
+    hits: Vec<Bounds>,
+    /// For the shadows and bounces.
+    pub(super) blocks: Vec<Block>,
+    /// Where it is held.
+    pub(super) pivot: Vec3,
+    /// What it stands on, else its lowest corner.
+    foot: Option<Vec3>,
+    pub(super) grab: Hold,
+    /// It comes to rest on what is near.
+    pub(super) rests: bool,
+    /// It is there in mixed reality too.
+    pub(super) mixed: bool,
+}
+
+/// What is in the room with these settings, always as many and in the same order.
+pub(super) fn chosen(monitor: Monitor, keyboard: Keyboard) -> Vec<&'static Object> {
+    let ids = [monitor.id(), keyboard.id()];
+    let chosen = |o: &&Object| o.slot.is_none() || ids.contains(&o.id.as_str());
+    ALL.iter().filter(chosen).collect()
+}
+
+impl Object {
+    pub(super) fn start(&self) -> Pose {
+        Pose {
+            position: self.start.at,
+            rotation: self.start.turn.normalize(),
+            scale: 1.0,
+        }
+    }
+
+    /// What its place is kept as.
+    pub(super) fn name(&self) -> &str {
+        self.slot.as_ref().unwrap_or(&self.id)
+    }
+
+    /// How far along a ray it is, with `margin` around it.
+    pub(super) fn hit(&self, margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
+        let hits = self.hits.iter();
+        hits.filter_map(|b| hit_box(b.min, b.max, margin, from, dir))
+            .min_by(f32::total_cmp)
+    }
+
+    /// What it stands on when it is turned by `rotation`.
+    pub(super) fn foot(&self, rotation: Quat) -> Vec3 {
+        let corners = self.hits.iter().flat_map(|b| {
+            (0..8).map(|i| Vec3::select(BVec3::new(i & 1 > 0, i & 2 > 0, i & 4 > 0), b.max, b.min))
+        });
+        let height = |p: &Vec3| (rotation * *p).y;
+        let lowest = || corners.min_by(|a, b| height(a).total_cmp(&height(b)));
+        self.foot.or_else(lowest).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/objects_tests.rs"]
+mod tests;
