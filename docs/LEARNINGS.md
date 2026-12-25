@@ -2339,3 +2339,7 @@
 
 - A drop zone's "nearest side" was first the nearer of two quaternions, which ties when the floppy is held turned
   half around (as it starts on the desk, seen from the drive): compare which face is up instead (`Zone::flipped`).
+
+- `debug.minimarc.*` properties stay set until the headset restarts. A benchmark script that only
+  cleared some of them measured six configurations with two switches left on from the batch
+  before. Clear every one before each run, and `headlock` when done.

@@ -22,6 +22,8 @@ struct Uniforms {
     // The lamp's bulb and the middle of the screen, as the thing that is drawn sees them.
     bulb: vec4<f32>,
     screen_at: vec4<f32>,
+    // The mean of `patches`.
+    picture: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -100,34 +102,40 @@ fn plain_fragment(in: Object) -> @location(0) vec4<f32> {
 // What plastic mirrors seen from straight on, and along it: it is not smooth.
 const F0: f32 = 0.04;
 const F90: f32 = 0.2;
-// How narrow the lamp's highlight is and how strong, and the screen's.
-const LAMP_SHINE: vec2<f32> = vec2<f32>(64.0, 2.0);
+// How strong the lamp's highlight is, and the screen's, which is wider.
+const LAMP_SHINE: f32 = 2.0;
 const LAMP_CAP: f32 = 3.0;
 // How bright the room is in metal, away from the light and how much more towards it, and its highlights against plastic's.
 const METAL_ROOM: vec2<f32> = vec2<f32>(1.3, 3.0);
 const METAL_SHINE: f32 = 6.0;
-const SCREEN_SHINE: vec2<f32> = vec2<f32>(16.0, 0.05);
+const SCREEN_SHINE: f32 = 0.05;
+
+// Cheaper than `pow`: up close this is for half of what is seen.
+fn pow4(x: f32) -> f32 {
+    let y = x * x;
+    return y * y;
+}
 
 // What a surface mirrors: the light around it, more at a slant, and a highlight of the lamp and of the screen.
 fn shine(in: Object, normal: vec3<f32>, color: vec3<f32>) -> vec3<f32> {
     let view = normalize(u.eye.xyz - in.at);
     let facing = max(dot(normal, view), 0.0);
-    let fresnel = F0 + (F90 - F0) * pow(1.0 - facing, 5.0);
-    let lamp = pow(max(dot(normal, normalize(view + normalize(u.bulb.xyz - in.at))), 0.0), LAMP_SHINE.x);
+    let fresnel = F0 + (F90 - F0) * pow4(1.0 - facing) * (1.0 - facing);
+    let lamp = pow4(pow4(pow4(max(dot(normal, normalize(view + normalize(u.bulb.xyz - in.at))), 0.0))));
     let to_screen = normalize(u.screen_at.xyz - in.at);
     let lit = smoothstep(0.0, 0.2, dot(normal, to_screen));
-    let screen = pow(max(dot(normal, normalize(view + to_screen)), 0.0), SCREEN_SHINE.x) * lit;
-    var picture = vec3<f32>(0.0);
-    for (var i = 0; i < 12; i++) {
-        picture += u.patches[i].rgb;
-    }
+    let screen = pow4(pow4(max(dot(normal, normalize(view + to_screen)), 0.0))) * lit;
     // What is lit brightly does not have as bright a room to mirror.
     let lamp_light = in.lamp / (1.0 + LAMP_CAP * dot(in.lamp, vec3<f32>(0.3, 0.6, 0.1)));
     let around = in.light - in.lamp + lamp_light;
-    let plastic = fresnel * around + lamp * LAMP_SHINE.y * lamp_light + screen * SCREEN_SHINE.y * picture / 12.0;
+    let highlights = lamp * LAMP_SHINE * lamp_light + screen * SCREEN_SHINE * u.picture.rgb;
+    let plastic = fresnel * around + highlights;
+    if in.metal == 0.0 {
+        return plastic;
+    }
     // Metal mirrors in its own colour, and the room is brighter where the light comes from.
-    let room = METAL_ROOM.x + METAL_ROOM.y * pow(max(dot(reflect(-view, normal), normalize(u.towards.xyz)), 0.0), 4.0);
-    let metal = color * (room * around + METAL_SHINE * (lamp * LAMP_SHINE.y * lamp_light + screen * SCREEN_SHINE.y * picture / 12.0));
+    let room = METAL_ROOM.x + METAL_ROOM.y * pow4(max(dot(reflect(-view, normal), normalize(u.towards.xyz)), 0.0));
+    let metal = color * (room * around + METAL_SHINE * highlights);
     return mix(plastic, metal, in.metal);
 }
 

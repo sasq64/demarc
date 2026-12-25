@@ -15,7 +15,7 @@ use objects::{Object, Role};
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
 /// Bytes of the shader's `Uniforms`.
-const UNIFORMS: u64 = 416;
+const UNIFORMS: u64 = 432;
 /// How many things can be made after the start.
 const SPARE: u64 = 32;
 /// From one thing's to the next one's.
@@ -1121,6 +1121,7 @@ impl Renderer {
             wgpu::Color::BLACK
         };
         let (patches, night) = scene::shine(&self.patches, self.mixed);
+        let mean = patches.iter().sum::<Vec3>() / patches.len() as f32;
         let patches = patches.map(|p| p.extend(0.0));
         let table = room::SHAPES.table();
         let desk = [table.min.with_y(table.max.y), table.max - table.min].map(|v| v.extend(0.0));
@@ -1153,7 +1154,8 @@ impl Renderer {
                         .chain(from.extend(0.0).to_array())
                         .chain(tint.extend(0.0).to_array())
                         .chain(bulb.extend(0.0).to_array())
-                        .chain(screen_at.extend(0.0).to_array()),
+                        .chain(screen_at.extend(0.0).to_array())
+                        .chain(mean.extend(0.0).to_array()),
                 ));
                 uniforms.resize(uniforms.len().next_multiple_of(STRIDE as usize), 0);
             }

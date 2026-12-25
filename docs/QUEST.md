@@ -471,6 +471,24 @@ Measured 2026-12-23, head locked on the desk (`headlock`), mixed reality, 1084 a
 - Nothing is short: no stale frames, and the GPU is two levels below its top clock. The app's own share of the GPU is
   about a third; the rest is the compositor's, with passthrough.
 
+Measured 2026-12-25, head locked, the dark room, 1084 and C64, a C64 demo at 100 Hz with black frames. The app's
+GPU time, of 10 ms:
+
+| From the screen | before | after |
+|---|---|---|
+| 80 cm | 5.7 ms at 492 MHz | 4.7 ms at 545 MHz |
+| 30 cm | 8.6 ms at 640 MHz, 94%, 10 stale frames a second | 6.6 ms at 599 MHz, 81%, none |
+| 15 cm | 7.0 ms at 640 MHz | 6.1 ms at 545 MHz |
+
+- A stale frame shows a black one twice, or a lit one: that is the flicker when leaning in.
+- 30 cm is the worst: the keyboard fills the lower half of both eyes, and nearer the screen hides it.
+- It was `shine` in `scene.wgsl`: the C64 alone took about 3.8 ms, most of it there. It added up the 12 patches
+  for every pixel (now `Uniforms::picture`), had four `pow` and worked out metal for plastic too.
+- What the rest cost there before, by leaving it out, and at least, as the GPU was full: the room 1.3 ms, the
+  monitor 0.8, the picture and the UI 0.7 together, the glass nothing. One sample instead of four saved 1.4 ms,
+  eyes at the recommended size (`debug.minimarc.eye 1.0`) about 2.6.
+- The CPU is at 16-23% of a core for the main thread.
+
 **To check in the headset:** that a scroller is smooth and the raster does not shimmer, how
 the phosphors look when leaning in, that the mip levels blend (no visible step), lip sync.
 
