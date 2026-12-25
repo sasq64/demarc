@@ -6,7 +6,7 @@ fn lines() -> Vec<String> {
 
 #[test]
 fn a_label_has_its_text_and_all_levels() {
-    let made = Made::new(Kind::Floppy525, [0; 3], crate::ui::FONT, &lines()).unwrap();
+    let made = Made::new(Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], crate::ui::FONT, &lines()).unwrap();
     let (width, height) = made.label.size;
     assert_eq!((width, height), (512, 192));
     let levels = (0..=height.ilog2()).map(|level| (width >> level) * (height >> level) * 4);
@@ -21,7 +21,7 @@ fn a_label_has_its_text_and_all_levels() {
 #[test]
 fn a_long_title_stays_on_its_label() {
     let long = vec!["A title that goes on and on, far past what a label has room for".to_owned()];
-    let made = Made::new(Kind::Cartridge, [200, 30, 30], crate::ui::FONT, &long).unwrap();
+    let made = Made::new(Kind::Cartridge, [200, 30, 30], LabelType::Blank, [0; 3], crate::ui::FONT, &long).unwrap();
     let (width, height) = made.label.size;
     let dark = |x: u32, y: u32| made.label.pixels[((y * width + x) * 4) as usize] < 100;
     assert!((0..height).all(|y| !dark(width - 1, y)) && (0..width).any(|x| (0..height).any(|y| dark(x, y))));
@@ -29,9 +29,31 @@ fn a_long_title_stays_on_its_label() {
 }
 
 #[test]
+fn a_ruled_label_has_its_bar_and_a_rule_under_each_line() {
+    let red = [200, 45, 40];
+    let is = |made: &Made, x: u32, y: u32| {
+        let at = ((y * made.label.size.0 + x) * 4) as usize;
+        made.label.pixels[at..at + 3] == red
+    };
+    for kind in [Kind::Floppy525, Kind::Floppy35] {
+        let left = Made::new(kind, [0; 3], LabelType::LinesLeft, red, crate::ui::FONT, &lines()).unwrap();
+        let top = Made::new(kind, [0; 3], LabelType::LinesTop, red, crate::ui::FONT, &lines()).unwrap();
+        let (width, height) = left.label.size;
+        assert!((0..height).all(|y| is(&left, 0, y)) && !is(&left, width - 1, 0), "{kind:?}");
+        assert!((0..width).all(|x| is(&top, x, 0)) && !is(&top, 0, height - 1), "{kind:?}");
+        for made in [&left, &top] {
+            let rules = (1..height).filter(|&y| is(made, width - 1, y) && !is(made, width - 1, y - 1));
+            assert!(rules.count() >= lines().len(), "{kind:?}");
+            let ink = made.label.pixels[..(width * height * 4) as usize].chunks_exact(4);
+            assert!(ink.filter(|p| p[0] < 100).count() > 1000, "{kind:?}");
+        }
+    }
+}
+
+#[test]
 fn every_kind_has_a_model_with_a_label() {
     for kind in [Kind::Cassette, Kind::Floppy525, Kind::Floppy35, Kind::Cartridge] {
-        let made = Made::new(kind, [0; 3], crate::ui::FONT, &lines()).unwrap();
+        let made = Made::new(kind, [0; 3], LabelType::Blank, [0; 3], crate::ui::FONT, &lines()).unwrap();
         let object = made.object(1);
         let mesh = super::super::pack::Mesh::new(object).unwrap();
         let label = mesh.label().unwrap();
@@ -55,7 +77,7 @@ fn a_hand_has_every_letter_of_what_it_writes() {
     assert!(some.iter().all(|font| HANDS.contains(font)) && !HANDS.iter().all(|font| some.contains(font)));
     assert_eq!(hand(&["\u{4e16}\u{754c}".to_owned()], 3), crate::ui::FONT);
     for (pick, font) in HANDS.iter().enumerate() {
-        Made::new(Kind::Floppy525, [0; 3], font, &plain).unwrap_or_else(|e| panic!("{pick}: {e}"));
+        Made::new(Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], font, &plain).unwrap_or_else(|e| panic!("{pick}: {e}"));
     }
 }
 

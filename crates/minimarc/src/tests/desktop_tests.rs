@@ -792,10 +792,10 @@ fn a_made_floppy_lies_on_the_desk() {
     let objects = objects::chosen(settings.monitor, settings.keyboard);
     let mut renderer = Renderer::new(&device, false, objects.clone()).unwrap();
     let lines = ["Edge of Disgrace", "Booze Design", "C64  Demo  2008"].map(String::from);
-    let made = Made::new(made::Kind::Floppy525, [0; 3], crate::ui::FONT, &lines).unwrap();
+    let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
     let floppy = made.object(0);
     renderer.add(&device, floppy, &made).unwrap();
-    let tape = Made::new(made::Kind::Cassette, [200, 40, 30], crate::ui::FONT, &lines).unwrap();
+    let tape = Made::new(made::Kind::Cassette, [200, 40, 30], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
     let cassette = tape.object(4);
     renderer.add(&device, cassette, &tape).unwrap();
     let mut poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
@@ -860,7 +860,7 @@ fn a_floppy_goes_into_the_drive_and_the_latch_gives_it_back() {
     };
     run(&mut world, 5);
     let lines = ["Edge of Disgrace", "Booze Design"].map(String::from);
-    let made = Made::new(made::Kind::Floppy525, [0; 3], crate::ui::FONT, &lines).unwrap();
+    let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
     world.room.add(&world.device, &made).unwrap();
     let floppy = world.room.things.len() - 1;
     let things = world.room.things.iter();

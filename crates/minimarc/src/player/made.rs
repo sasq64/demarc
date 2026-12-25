@@ -52,6 +52,17 @@ impl Kind {
     }
 }
 
+/// What is printed on a label.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(dead_code)]
+pub(super) enum LabelType {
+    Blank,
+    /// Ruled, with a solid bar down its left side.
+    LinesLeft,
+    /// Ruled, with a solid bar along its top.
+    LinesTop,
+}
+
 /// The picture on a label: sRGB with an alpha of 1, with all of its smaller copies.
 pub(super) struct Label {
     pub(super) size: (u32, u32),
@@ -67,10 +78,17 @@ const MARGIN: f32 = 0.09;
 const SMALL: f32 = 0.62;
 /// From one line to the next, of its size.
 const LEADING: f32 = 1.12;
+/// The bar on the left, of the label's width, and the one on top, of its height.
+const BAR: (f32, f32) = (0.1, 0.16);
+/// From one rule to the next, of the label's width.
+const ROW: f32 = 0.12;
+/// How thick a rule is.
+const RULE: u32 = 2;
 
 impl Label {
-    /// `lines` in `font`, the first one larger, each as wide as fits.
-    fn new(kind: Kind, font: &[u8], lines: &[String]) -> Result<Self> {
+    /// `lines` in `font`, each as wide as fits: the first one larger on a blank label, one to a
+    /// rule on the others, whose bar and rules are in `color` (sRGB).
+    fn new(kind: Kind, style: LabelType, color: [u8; 3], font: &[u8], lines: &[String]) -> Result<Self> {
         let font = FontRef::try_from_slice(font)?;
         let (wide, high) = kind.label();
         let (width, height) = (LABEL_WIDTH, (LABEL_WIDTH as f32 * high / wide / 4.0).round() as u32 * 4);
@@ -81,24 +99,54 @@ impl Label {
             .cycle()
             .take((width * height * 4) as usize)
             .collect::<Vec<_>>();
-        let margin = height as f32 * MARGIN;
-        let room = (width as f32 - 2.0 * margin, height as f32 - 2.0 * margin);
-        let share = |i: usize| if i == 0 { 1.0 } else { SMALL };
-        let shares: f32 = (0..lines.len()).map(share).sum();
-        let first = room.1 / (shares * LEADING).max(1.0);
-        let mut top = margin;
-        for (i, line) in lines.iter().enumerate() {
-            let size = first * share(i);
+        let mut fill = |xs: std::ops::Range<u32>, ys: std::ops::Range<u32>| {
+            for at in ys.flat_map(|y| xs.clone().map(move |x| ((y * width + x) * 4) as usize)) {
+                pixels[at..at + 3].copy_from_slice(&color);
+            }
+        };
+        let (w, h) = (width as f32, height as f32);
+        let (left, top) = match style {
+            LabelType::Blank => (0, 0),
+            LabelType::LinesLeft => ((w * BAR.0) as u32, 0),
+            LabelType::LinesTop => (0, (h * BAR.1) as u32),
+        };
+        fill(0..left.max(width * top.min(1)), 0..top.max(height * left.min(1)));
+        let margin = h * MARGIN;
+        let room = (w - left as f32 - 2.0 * margin, h - top as f32 - 2.0 * margin);
+        // Each line's size and where it goes: its top, or on a rule its baseline.
+        let places: Vec<(f32, f32)> = if style == LabelType::Blank {
+            let share = |i: usize| if i == 0 { 1.0 } else { SMALL };
+            let shares: f32 = (0..lines.len()).map(share).sum();
+            let first = room.1 / (shares * LEADING).max(1.0);
+            let sizes = (0..lines.len()).map(|i| first * share(i));
+            sizes
+                .scan(margin, |at, size| {
+                    *at += size * LEADING;
+                    Some((size, *at - size * LEADING))
+                })
+                .collect()
+        } else {
+            let high = h - top as f32;
+            let rows = ((high / (w * ROW)).round() as usize).max(lines.len()).max(1);
+            let pitch = high / (rows as f32 + 0.4);
+            let rule = |row: usize| top as f32 + pitch * row as f32;
+            for y in (1..=rows).map(|row| rule(row) as u32) {
+                fill(left..width, y..y + RULE);
+            }
+            (1..=lines.len()).map(|row| (pitch * 1.1, rule(row) - pitch * 0.1)).collect()
+        };
+        for (line, (size, at)) in lines.iter().zip(places) {
             let long = |size: f32| {
                 let font = font.as_scaled(PxScale::from(size));
                 line.chars().map(|c| font.h_advance(font.glyph_id(c))).sum::<f32>()
             };
             let scale = PxScale::from(size * (room.0 / long(size).max(1.0)).min(1.0));
             let scaled = font.as_scaled(scale);
-            let mut x = margin;
+            let base = if style == LabelType::Blank { at + scaled.ascent() } else { at };
+            let mut x = left as f32 + margin;
             for c in line.chars() {
                 let id = scaled.glyph_id(c);
-                let glyph = id.with_scale_and_position(scale, ab_glyph::point(x, top + scaled.ascent()));
+                let glyph = id.with_scale_and_position(scale, ab_glyph::point(x, base));
                 x += scaled.h_advance(id);
                 let Some(outline) = font.outline_glyph(glyph) else {
                     continue;
@@ -115,7 +163,6 @@ impl Label {
                     }
                 });
             }
-            top += size * LEADING;
         }
         Ok(Self {
             size: (width, height),
@@ -169,6 +216,9 @@ fn hand(lines: &[String], pick: usize) -> &'static [u8] {
 /// What a 3.5" floppy is made of, sRGB.
 const PLASTICS: [[u8; 3]; 5] = [[40, 70, 150], [120, 120, 125], [25, 25, 28], [170, 35, 35], [205, 170, 40]];
 
+/// What a label's bar and rules are printed in, sRGB.
+const PRINTS: [[u8; 3]; 5] = [[200, 45, 40], [45, 85, 180], [50, 140, 75], [130, 70, 150], [235, 140, 30]];
+
 /// What is needed to put one in the room.
 pub(super) struct Made {
     pub(super) kind: Kind,
@@ -180,19 +230,27 @@ pub(super) struct Made {
 }
 
 impl Made {
-    /// A `kind` in `color` (sRGB), with `lines` on its label in `font`, a TrueType file.
-    pub(super) fn new(kind: Kind, color: [u8; 3], font: &[u8], lines: &[String]) -> Result<Self> {
+    /// A `kind` in `color` (sRGB), with `lines` in `font`, a TrueType file, on a label of
+    /// `label` printed in `label_color` (sRGB).
+    pub(super) fn new(
+        kind: Kind,
+        color: [u8; 3],
+        label: LabelType,
+        label_color: [u8; 3],
+        font: &[u8],
+        lines: &[String],
+    ) -> Result<Self> {
         let linear = |v: u8| (v as f32 / 255.0).powf(2.2);
         Ok(Self {
             kind,
             color: Vec3::from_array(color.map(linear)),
-            label: Label::new(kind, font, lines)?,
+            label: Label::new(kind, label, label_color, font, lines)?,
             file: None,
         })
     }
 
     /// A floppy for a release, 3.5" for an Amiga's, with its title and who made it, written by
-    /// one of `HANDS`.
+    /// one of `HANDS` on a ruled label of either type.
     pub(super) fn of(file: &EmuFile) -> Result<Self> {
         let info = &file.game_info;
         let lines = [info.title, info.group].map(str::to_owned);
@@ -203,7 +261,9 @@ impl Made {
             true => (Kind::Floppy35, PLASTICS[(pick >> 8) % PLASTICS.len()]),
             false => (Kind::Floppy525, [0; 3]),
         };
-        let made = Self::new(kind, color, hand(&lines, pick), &lines)?;
+        let label = [LabelType::LinesLeft, LabelType::LinesTop][(pick >> 16) % 2];
+        let print = PRINTS[(pick >> 24) % PRINTS.len()];
+        let made = Self::new(kind, color, label, print, hand(&lines, pick), &lines)?;
         Ok(Self {
             file: Some(file.clone()),
             ..made
