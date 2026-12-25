@@ -127,8 +127,8 @@ ray and buttons, whether the panels sit well, a Bluetooth keyboard.
 ### The room (built 2026-12-24, only seen in screenshots of the desktop build)
 
 A boy's room of the 80s at night: `models/room`, with the desk, lamp, bed and window of their own directories. Without
-Mixed Reality only. It took the place of a table of boxes in an empty room. The monitor and the C64 have their real size
-: 1.3 times that was too large next to real things. The screen is 27x20 cm, 0.8 m ahead and 0.28 m below the eyes.
+Mixed Reality only. It took the place of a table of boxes in an empty room. The monitor and the C64 have their real
+size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 0.8 m ahead and 0.28 m below the eyes.
 
 - **`models/room/room.pack`** is what is embedded, written from `room.glb` by `pack_room.py`: one mesh, already in the
   scene's coordinates, and ASTC textures. `player/room.rs` reads it; a GPU without ASTC gets them decoded.
@@ -138,8 +138,8 @@ Mixed Reality only. It took the place of a table of boxes in an empty room. The 
     lamp's lightmap has the street's added to it. With the lamp off the street's own takes its place.
   - 60k triangles, 53k vertices, 12 draws an eye. `pack_room.py` splits long edges near the screen.
     `room_tests.rs` has limits for these.
-  - The screen's light on it is added up in the vertex shader (`room_vertex`), so it costs the CPU nothing for an
-    emulated frame. The boxes, now all stand-ins, are left out of the CPU's sum: that takes 0.20 ms where it was 0.28, on the desktop.
+  - The screen's light on it is added up in the vertex shader (`room_vertex`), as it is on the objects
+    (`object_vertex`), so it costs the CPU nothing for an emulated frame.
   - What bounces onto it is evened out along the mesh (`Room::smooth`), or the few rays show as blotches on the walls.
   - It gets fewer rays than the rest (`ROOM_POINTS`, `ROOM_RAY_STEP`): the bake takes about 40% longer with it.
 - **Light:** the lightmap, plus the screen's light. How much of each part of the screen gets to every vertex, with shadows
@@ -150,11 +150,18 @@ Mixed Reality only. It took the place of a table of boxes in an empty room. The 
 - **What is not baked into it** is in `models/objects.json`, which `models/objects.py` writes (`player/objects.rs`): the
   boxes, where each starts and how it is carried. `Room::things` in `xr.rs` has them in that order, and code that wants a
   particular one asks for its `Role`.
+  - Its model is `models/packs/<model>.pack`, which `models/pack_objects.py` writes from the `.glb` and `player/pack.rs` reads:
+    ASTC 4x4 textures with all their levels, deflated. The eight take about as much of the APK as the `.glb`s did, but a
+    4096 set is 28 MB on the GPU, not 107.
+  - Each is drawn by the matrix of its pose (`Shown` in `render.rs`; one uniform buffer an eye, a slot of `STRIDE` for each).
+  - One with `blocks` is a body of the `Scene`: it throws shadows, and its light is baked again once it lies still. One
+    without is lit when it or the monitor moves (`scene::light_alone`), with no shadows and no bounces.
+  - It is put down on the desk, the floor, or what `RESTS` in `plan.py` has: the bed and the bookcase's shelves.
 - `player/xr/render.rs` and `scene.wgsl`: draws it for each eye, 4x MSAA, and
   cuts the hole with its round corners. The picture's layer is a little larger
   than the hole (`OVERSCAN`) and has the black bars of a picture that is not 4:3.
 - **The trigger on the desk lamp turns it off and on** (`Room::lamp`, `scene::hit_lamp`), until the next start. Off, there is the
-  street's light and the screen's. Nothing is baked anew: the lightmap is another, and the lamp's light on the rest (`Baked::ambient`) is left out.
+  street's light and the screen's. Nothing is baked anew: the lightmap is another, and the lamp's light on the objects is left out by the shader.
 - **The grip carries the monitor**, as the keyboard: upright, put down on the desk or the floor, resized with both hands, alone.
   Its `Thing::pose` is where the scene would be for it to start where it is. The picture's layer, the sound and the screen's light go
   with it; the light and the shadows once it lies still (`Scene::bake` with `scene::Placed`). Clicking the stick puts it back, and
@@ -167,54 +174,52 @@ Mixed Reality only. It took the place of a table of boxes in an empty room. The 
   - They are converted to ASTC 4x4, 1024 squared (1.4 MB each), by an encoder of our own (`posters::block`), and kept in the
     release cache under `posters`, by what is in the file. Each picture is one more draw an eye.
   - **To check in the headset:** that the APK's are unpacked, and how long the first start takes.
-- **A bookcase and a cassette player** (2026-12-24, only seen in pictures from the test) are part of `room.pack`:
-  `models/bookcase` between the window and the bed, where a poster was, and `models/boombox` on the desk beside the monitor.
+- **A bookcase and a cassette player** (2026-12-24, only seen in pictures from the test): `models/bookcase` between
+  the window and the bed, where a poster was, is part of `room.pack`. `models/boombox` on the desk beside the monitor is an
+  object since 2026-12-25, but left out for now (`LEFT_OUT` in `models/objects.py`), as it does not fit on the desk.
 - **Four books can be carried** with the grip: three in the bookcase and one on the desk (`models/books/books.glb`, one node
-  a book, each where it starts). They are `Loose` as the mouse is, turn every way with the hand and
-  stay where they are let go; near the desk or the floor a book comes to rest on its lowest corner (`Object::foot`).
-  No shelf holds one up. Where they were left is kept in `book<n>.json`. Not in Mixed Reality.
+  a book, each where it starts). They turn every way with the hand and
+  stay where they are let go; near something to rest on a book does so on its lowest corner (`Object::foot`). Where they were left is kept in `book<n>.json`. Not in Mixed Reality.
   **To check in the headset:** that a book is easy to take out of the shelf and to lay flat.
 - Left out: the window's glass, and moving the lamp or opening the drawers. The phone, the mouse and the books throw no shadow.
 - The ignored test `the_drawn_room_from_all_sides` saves pictures of it in `$MINIMARC_SHOTS`.
 - **To check in the headset:** the frame rate and the GPU's share, how long loading takes, the size of the room
   around a real seat, whether the dark walls band, more so with the lamp off, and that the lamp is easy to hit.
-- **The 1084** is `models/1084/1084.glb` in the repo's root, embedded as it is and textured since 2026-12-23 (only
+- **The 1084** is `models/1084/1084.glb` in the repo's root, textured since 2026-12-23 (only
   seen in the desktop window). It was `crates/minimarc/models/monitor.bin`, without textures, before.
-  - A vertex costs CPU for each emulated frame, not only GPU: keep them where
-    the light changes, as around the glass, and leave flat parts coarse.
-  - `trace` and `blocked` only know boxes: a model needs a few of the `blocks`
-    blocks, not drawn and inside its surface, for its shadow and bounces.
+  - Vertices cost time in the bake: keep them where the light changes, as around the glass, and leave flat parts coarse.
+  - `trace` and `blocked` only know boxes: a model needs a few `blocks`, not drawn and inside its surface, for its
+    shadow and bounces.
 
 ### More monitors, with textures (built 2026-12-20)
 
 The settings page chooses between the Commodore 1084, a "Color Display CM-14" and a
 "Color Television CT-17" (`settings::Monitor`).
 
-- `models/crt.glb` and `tv.glb`, as Blender exports them, are embedded and read by `player/glb.rs`. Only meshes with a
+- `models/crt.glb` and `tv.glb`, as Blender exports them, are what their packs are made of. Only meshes with a
   texture are taken, so its own glass is left out. Nodes may be moved and turned, but not scaled.
   The origin is the middle of the screen, which has to be 272x204 mm, as `SCREEN_SIZE` is for all monitors.
   The television's is 345x260 mm, so it is drawn at 79% (in `objects.py`), which puts its foot right too.
-- Colour with the occlusion as alpha is 4096 squared, the normals half that: 107 MB with their smaller copies.
-  Uncompressed; ASTC would be a quarter or less. They are loaded when the
+- Colour with the occlusion as alpha is 4096 squared, the normals half that. They are loaded when the
   monitor is chosen, and only those of what is in the scene are kept.
 - The light is per vertex, as for the rest; the normal map only shades it (`FROM` in `scene.wgsl`).
   Emission works (the LED), roughness and metalness are not used.
 - Another one needs a `Monitor`, and an entry in `models/objects.py`.
-- On the headset loading the textures takes 0.43 s and the bake 0.15 s, and the display stands still for both.
+- On the headset loading the textures took 0.43 s (uncompressed, before the packs) and the bake 0.15 s, and the display stands still for both.
   In the picker at 72/72 fps the GPU is at 39% with the CM-14 and 44% with the television, 38% with the 1084.
 - **To check in the headset:** how they look, the switch in the settings, and a demo at 100 Hz.
 
 ### The C64 (built 2026-12-23, only seen in the desktop window)
 
 In front of the monitor, at its scale, in the dark room and in mixed reality. `models/c64/c64.glb` in the repo's
-root is embedded as it is.
+root is what its pack is made of.
 
 - **Its keys can be pressed** with the trigger, one for each hand, so that shift, Ctrl and RUN/STOP with RESTORE
   work. A key stays down until the trigger is let go. SHIFT LOCK latches, in the core and halfway down.
 - `keys::c64_key` has the libretro key of each, as VICE's positional keymap wants it, found by pressing them in the
   core and reading $CB. Other machines get the same ones, so there some of the legends are wrong.
 - Keys move for typing and the key bar too: `App::move_keys` goes by what the core has down (`App::keys_down`).
-- `glb.rs` keeps the nodes apart (`Mesh::parts`), `scene::Key` has each key's vertices and its box for the ray, and
+- `pack.rs` keeps the nodes apart (`Mesh::parts`), `scene::Key` has each key's vertices and its box for the ray, and
   `Renderer::move_keys` rewrites the positions of those that move. Their light stays as it was baked.
 - The legends blurred at a slant: the models' textures have 4x anisotropic filtering (`ANISOTROPY`) and a mip bias
   (`SHARPEN` in `scene.wgsl`). A stronger bias would shimmer as the head moves.
@@ -222,9 +227,8 @@ root is embedded as it is.
   recommends, 1680x1760, which is coarser than the display. Now 1.3 times that, 2184x2288 (`EYE_SCALE` in
   `xr/device.rs`); `adb shell setprop debug.minimarc.eye 1.5` tries another. In the picker at 72 Hz the app's GPU time
   went from 2.05 to 2.8 ms, and the GPU from 31% to 36%. Not yet seen in the headset.
-- Its textures are another 109 MB, uncompressed. `c64-ktx2.glb` would be 32, but needs a transcoder.
-- On the headset the bake took 0.63 s with it in the dark room (36k vertices), and its textures 0.50 s. Mixed
-  reality now has them as well, and the light of its 20k vertices for each emulated frame.
+- On the headset the bake took 0.63 s with it in the dark room (36k vertices), and its textures 0.50 s,
+  uncompressed. Mixed reality has them as well.
 - **To check in the headset:** that the keys are easy to hit, with a finger too, that the legends can be read, and what
   it costs in mixed reality.
 
@@ -238,9 +242,9 @@ The settings page chooses between the C64 and an Amiga 1200, `models/a1200/a1200
 - **The grip carries it alone**, in the dark room too, upright, and puts it down as it does the mouse. Once anything is
   carried, nothing goes along with the monitor. Its `Thing::pose` is where the scene would be for the keyboard to start
   where it is; `None` until something is moved. Its place is kept in `<data>/keyboard.json`, in mixed reality.
-- It stays part of the scene, with a matrix of its own (`Eye::uniforms`), so carrying it costs nothing. Its light and its
+- Carrying it costs nothing. Its light and its
   shadow stay behind until it lies still: then `Scene::bake` runs again on half of the cores, in a thread
-  (`Model::place_keyboard`).
+  (`Model::place`).
 - Another one needs a `Keyboard`, an entry in `models/objects.py` and its keys.
 - **To check in the headset:** whether the display misses frames while it bakes, and how long that takes.
 
@@ -289,7 +293,7 @@ the place of a tablet, whose model (`models/tablet.blend`) is no longer used.
   stick puts it back there. Its place is kept in `<data>/phone.json`, in mixed reality.
 - The UI's layer is under the room, seen through a hole, as the picture is, so that the monitor can hide it.
   `Room::screens` has the two in order.
-- Its light is worked out when it moves (`scene::Loose`), without bounces or the shadows of other things.
+- Its light is worked out when it moves (`scene::light_alone`), without bounces or the shadows of other things.
 - **The UI stays in the navigator** (`Ui::one_page`): there is no emulator page to scroll to, and a picked demo
   leaves the list as it is. Below it is always
   one row of the key bar: disk, stop, reset, pause, warp, previous, next and back a folder. The keys of its other
@@ -314,7 +318,7 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
   it does not go through the drawn table.
 - It goes along with the monitor until anything is carried (`Thing::pose`). Clicking the stick puts it back. Its place is
   kept in `<data>/mouse.json`, in mixed reality.
-- It is lit as the phone is (`scene::Loose`), when it moves. Its textures are another 43 MB, uncompressed.
+- It is lit as the phone is, when it moves.
 - **To check in the headset:** the speed, how steady it is, and what sliding it costs.
 
 ### 3D audio (built 2026-12-23, not yet heard)

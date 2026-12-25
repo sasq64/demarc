@@ -201,6 +201,12 @@ codegen-units = 1
 [profile.test.package.newsys]
 opt-level = 1
 
+# The VR room's textures, on a desktop GPU.
+[profile.dev.package.texture2ddecoder]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
 # Android: fat LTO and opt-level 3. Not panic=abort, minimarc catches panics.
 [profile.android]
 inherits = "release"

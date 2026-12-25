@@ -33,7 +33,7 @@ use release_io::workfile::WorkFile;
 mod gfx;
 mod keys;
 #[cfg(any(test, feature = "quest"))]
-mod glb;
+mod pack;
 #[cfg(any(test, feature = "quest"))]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod pace;

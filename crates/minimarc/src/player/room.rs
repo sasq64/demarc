@@ -2,11 +2,12 @@
 
 use std::sync::LazyLock;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use glam::Vec3;
 use serde::Deserialize;
 
 use super::objects::Bounds;
+use super::pack::{self, Image, Span, Texture, vector};
 use super::scene::Block;
 
 const PACK: &[u8] = include_bytes!("../../../../models/room/room.pack");
@@ -24,15 +25,6 @@ pub(super) struct Surface {
     /// It does not shine by itself.
     pub(super) lit: bool,
     pub(super) both_sides: bool,
-}
-
-type Span = [usize; 2];
-
-#[derive(Deserialize)]
-struct Image {
-    size: u32,
-    block: u32,
-    data: Span,
 }
 
 /// The desk lamp's light. Half the cone's angle, how much of that fades, and the light at a metre.
@@ -61,6 +53,8 @@ pub(super) struct Shapes {
     pub(super) room: Block,
     /// The furniture, the desk's top first.
     pub(super) blocks: Vec<Block>,
+    /// What else things are put down on.
+    pub(super) rests: Vec<Bounds>,
     pub(super) bulb: Bulb,
     /// The arms and the shade of the lamp.
     pub(super) lamp: Vec<Rod>,
@@ -77,9 +71,7 @@ pub(super) static SHAPES: LazyLock<Shapes> =
     LazyLock::new(|| head().expect("the embedded room").0.shapes);
 
 fn head() -> Result<(Head, &'static [u8])> {
-    ensure!(PACK.starts_with(b"ROOM"), "not a room");
-    let end = 8 + u32::from_le_bytes(PACK[4..8].try_into()?) as usize;
-    Ok((serde_json::from_slice(&PACK[8..end])?, &PACK[end..]))
+    pack::open(PACK, b"ROOM")
 }
 
 #[derive(Deserialize)]
@@ -94,15 +86,6 @@ struct Head {
     textures: std::collections::HashMap<String, Image>,
 }
 
-/// An ASTC texture with all of its levels, sRGB.
-#[derive(Clone, Copy)]
-pub(super) struct Texture<'a> {
-    pub(super) size: u32,
-    /// The side of a block, 4 or 8.
-    pub(super) block: u32,
-    pub(super) data: &'a [u8],
-}
-
 pub(super) struct Room {
     head: Head,
     data: &'static [u8],
@@ -112,16 +95,10 @@ pub(super) struct Room {
     pub(super) lit: usize,
 }
 
-fn vector(bytes: &[u8]) -> Vec3 {
-    Vec3::from_array(std::array::from_fn(|i| {
-        f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap())
-    }))
-}
-
 impl Room {
     pub(super) fn new() -> Result<Self> {
         let (head, data) = head()?;
-        let part = |[start, end]: Span| data.get(start..end).context("the room is cut off");
+        let part = |span| pack::part(data, span);
         let positions = part(head.vertices)?.chunks_exact(VERTEX_SIZE);
         let normals = part(head.normals)?.chunks_exact(12);
         part(head.indices)?;
@@ -232,29 +209,6 @@ impl Room {
             block: image.block,
             data: self.part(image.data),
         })
-    }
-}
-
-impl Texture<'_> {
-    /// RGBA, for a GPU without ASTC.
-    #[cfg(all(feature = "quest", not(target_os = "android")))]
-    pub(super) fn decode(&self) -> Result<Vec<u8>> {
-        let mut out = Vec::new();
-        let mut data = self.data;
-        for level in 0..=self.size.ilog2() {
-            let size = (self.size >> level) as usize;
-            let block = self.block as usize;
-            let (blocks, rest) = data.split_at(size.div_ceil(block).pow(2) * 16);
-            data = rest;
-            let mut pixels = vec![0; size * size];
-            texture2ddecoder::decode_astc(blocks, size, size, block, block, &mut pixels)
-                .map_err(anyhow::Error::msg)?;
-            for pixel in pixels {
-                let [b, g, r, a] = pixel.to_le_bytes();
-                out.extend_from_slice(&[r, g, b, a]);
-            }
-        }
-        Ok(out)
     }
 }
 

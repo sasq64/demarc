@@ -2310,3 +2310,14 @@
 - An ASTC block size has to divide the texture's size for wgpu (`create_texture` fails validation), so 6x6 cannot be
   used on a power-of-two texture: only 4 and 8. The desktop without ASTC decodes any block and the tests passed, so
   it showed only in the headset, as "blocks of 6" in logcat. `pack_room.py` now asserts it.
+- **The gutter of a lightmap has to be filled from the island beside it first.** `fill` in `models/room/build_room.py` coloured it
+  from coarser and coarser cells, and where such a cell ended right at an island's edge it had another island's light: a
+  poster with a glowing edge, in one layout of the UVs and not in the one before. Compare the test's pictures after every bake,
+  with the lamp off too; no test sees this.
+
+- Modelling from photos (`models/tac2`): four corner picks of a flat plate did not give a camera (the focal length came
+  out imaginary). Build the model roughly first, then solve the cameras of two photos and a few sizes together, and
+  draw the model's edges over the photos: that showed the base 9 mm too small at once.
+
+- A `.glb` with several clips, imported into Blender, does not have its nodes at rest: a render had one button black,
+  sunk twice. Pose every moving node from `layout.py` after `animation_data_clear()`.

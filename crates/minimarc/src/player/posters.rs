@@ -10,7 +10,7 @@ use release_io::cache::FileCache;
 use serde::Deserialize;
 use tracing::{info, warn};
 
-use super::room::Texture;
+use super::pack::Texture;
 
 /// A texture's side. The picture is squeezed into it.
 const SIZE: u32 = 1024;

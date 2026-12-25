@@ -576,7 +576,7 @@ impl App {
             } else {
                 room.lamp as u32 as f32
             };
-            room.renderer.set_light(&gfx.queue, &patches, level);
+            room.renderer.set_light(&patches, level);
             Ok(())
         })?;
         if let Some(perf) = self.perf.as_mut() {
@@ -684,7 +684,9 @@ impl App {
             self.clicks = clicks;
             self.update_mouse_buttons();
         }
-        room.renderer.press_mouse(clicks);
+        if let Some(gfx) = self.gfx.as_ref() {
+            room.renderer.press_mouse(&gfx.queue, clicks);
+        }
         self.move_keys(room, controls, actions.seconds);
         pointer
     }

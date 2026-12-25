@@ -9,13 +9,13 @@
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use glam::{Mat4, Quat, Vec2, Vec3, Vec3A, Vec4};
+use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use serde::Deserialize;
 
-use super::glb;
 use super::keys::{a1200_key, c64_key};
+use super::objects::{Bounds, Object, Role};
+use super::pack::Mesh;
 use super::panel::Pose;
-use super::objects::{Object, Role};
 use super::room::{Room, SHAPES};
 use retro_core::libretro;
 
@@ -78,40 +78,10 @@ pub(super) struct Block {
     cell: f32,
 }
 
-static COMMODORE: &[u8] = include_bytes!("../../../../models/1084/1084.glb");
-static CM14: &[u8] = include_bytes!("../../models/crt.glb");
-static TV: &[u8] = include_bytes!("../../models/tv.glb");
-static C64: &[u8] = include_bytes!("../../../../models/c64/c64.glb");
-static A1200: &[u8] = include_bytes!("../../../../models/a1200/a1200.glb");
-/// Around its middle, on the table, with the cable's end towards -z.
-static MOUSE: &[u8] = include_bytes!("../../../../models/a1352/a1352.glb");
-static BOOKS: &[u8] = include_bytes!("../../../../models/books/books.glb");
-
-/// The file that an object is in, but for the phone.
-pub(super) fn model(object: &Object) -> Option<&'static [u8]> {
-    Some(match object.model.as_str() {
-        "1084" => COMMODORE,
-        "cm14" => CM14,
-        "tv" => TV,
-        "c64" => C64,
-        "a1200" => A1200,
-        "mouse" => MOUSE,
-        "books" => BOOKS,
-        _ => return None,
-    })
-}
-
-/// Around the centre of its screen, from `models/export.py`.
-const PHONE: &[u8] = include_bytes!("../../models/phone.bin");
+/// The middle of it is where the phone's model starts.
 pub(super) const PHONE_SCREEN: Vec2 = Vec2::new(0.071, 0.1538);
-/// Each patch counts as this many points squared for the phone, which is lit
-/// anew whenever it moves.
-const PHONE_POINTS: usize = 2;
-
-/// It has more vertices than the phone, and moves more.
-const MOUSE_POINTS: usize = 1;
-/// How far a button of it turns when it is down.
-const MOUSE_PRESS: f32 = -1.6 * std::f32::consts::PI / 180.0;
+/// How far a button of the mouse turns when it is down.
+pub(super) const MOUSE_PRESS: f32 = -1.6 * std::f32::consts::PI / 180.0;
 
 /// How near a surface something is put down on it.
 const SNAP: f32 = 0.04;
@@ -130,13 +100,7 @@ pub(super) fn dirt_light(patches: &Patches, mixed: bool, level: f32) -> Vec3 {
 }
 
 /// How far along a ray the box is, with `margin` around it.
-pub(super) fn hit_box(
-    min: Vec3,
-    max: Vec3,
-    margin: f32,
-    from: Vec3,
-    dir: Vec3,
-) -> Option<f32> {
+pub(super) fn hit_box(min: Vec3, max: Vec3, margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
     let (near, far, _, _) = cross(min - margin, max + margin, from, inverse(dir));
     (near < far && far > 0.0).then_some(near.max(0.0))
 }
@@ -146,17 +110,25 @@ fn over_table(at: Vec3) -> bool {
     at.x >= table.min.x && at.x <= table.max.x && at.z >= table.min.z && at.z <= table.max.z
 }
 
-/// Where the foot of something goes when it is held at `at`: onto the table or the floor,
-/// if that is near. In mixed reality what the monitor stands on has no end.
+/// Where the foot of something goes when it is held at `at`: onto what is near.
+/// In mixed reality what the monitor stands on has no end.
 pub(super) fn put_down(at: Vec3, mixed: bool) -> Vec3 {
-    let height = if mixed || over_table(at) {
-        DESK
+    let near =
+        |height: f32, deep: f32| (at.y < height + SNAP && at.y > height - deep).then_some(height);
+    let height = if mixed {
+        near(DESK, SNAP)
     } else {
-        SHAPES.room.min.y
+        let desk = near(DESK, DEEP).filter(|_| over_table(at));
+        let over =
+            |b: &&Bounds| at.x >= b.min.x && at.x <= b.max.x && at.z >= b.min.z && at.z <= b.max.z;
+        let rests = SHAPES.rests.iter().filter(over);
+        rests
+            .filter_map(|b| near(b.max.y, SNAP))
+            .chain(desk)
+            .chain(near(SHAPES.room.min.y, DEEP))
+            .min_by(|a, b| (a - at.y).abs().total_cmp(&(b - at.y).abs()))
     };
-    let deep = if mixed { SNAP } else { DEEP };
-    let near = at.y < height + SNAP && at.y > height - deep;
-    Vec3::new(at.x, if near { height } else { at.y }, at.z)
+    at.with_y(height.unwrap_or(at.y))
 }
 
 /// Where the mouse gets when it slides from `at` towards `to`: not over the
@@ -202,21 +174,10 @@ struct Face {
     axes: [usize; 2],
 }
 
-/// What a textured surface needs besides.
-pub(super) struct Surface {
-    /// The file with the textures.
-    pub(super) model: &'static [u8],
-    /// Its first vertex.
-    pub(super) first: usize,
-    pub(super) indices: Range<u32>,
-    /// For each vertex the normal, the texture's u and v, and the tangent.
-    pub(super) vertices: Vec<[f32; 9]>,
-}
-
 /// A key of the keyboard.
 pub(super) struct Key {
     pub(super) code: libretro::retro_key,
-    /// Of the scene.
+    /// Of the keyboard's mesh.
     pub(super) vertices: Range<usize>,
     /// Its middle, with +y the way it comes up.
     pub(super) pose: Pose,
@@ -229,7 +190,7 @@ impl Key {
     /// How far it goes down, in the model's own size.
     pub(super) const TRAVEL: f32 = 0.004;
 
-    fn hit(&self, from: Vec3, dir: Vec3) -> Option<f32> {
+    pub(super) fn hit(&self, from: Vec3, dir: Vec3) -> Option<f32> {
         let (from, dir) = (self.pose.find(from), self.pose.rotation.inverse() * dir);
         Some(hit_box(self.min, self.max, 0.0, from, dir)? * self.pose.scale)
     }
@@ -246,21 +207,62 @@ impl Key {
     }
 }
 
+/// Those of a keyboard.
+pub(super) fn keys(object: &Object, mesh: &Mesh) -> Vec<Key> {
+    let mut keys: Vec<Key> = Vec::new();
+    let key_of = if object.id == "a1200" {
+        a1200_key
+    } else {
+        c64_key
+    };
+    for part in &mesh.parts {
+        // It is on its key.
+        if part.name == "LED_CapsLock"
+            && let Some(key) = keys.last_mut()
+        {
+            key.vertices.end = part.range().end;
+        }
+        let Some(code) = part.name.strip_prefix("Key_").and_then(key_of) else {
+            continue;
+        };
+        let pose = Pose {
+            position: part.position,
+            rotation: part.rotation,
+            scale: object.scale,
+        };
+        let own = mesh.positions[part.range()].iter().map(|p| pose.find(*p));
+        let (min, max) = own.fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p)));
+        keys.push(Key {
+            code,
+            vertices: part.range(),
+            pose,
+            min,
+            max,
+        });
+    }
+    keys
+}
+
+/// Something in the scene that throws shadows, and moves.
+struct Body {
+    /// Of `Scene::blocks`, and around them.
+    blocks: Range<usize>,
+    bounds: Bounds,
+    /// The vertices of those, and of its mesh.
+    faces: Range<usize>,
+    model: Range<usize>,
+}
+
 pub(super) struct Scene {
-    pub(super) keys: Vec<Key>,
-    pub(super) positions: Vec<Vec3>,
-    /// What a textured surface gives off by itself instead.
-    pub(super) colors: Vec<Vec3>,
-    pub(super) indices: Vec<u32>,
-    /// The last of the vertices and indices: the monitor, then the keyboard.
-    pub(super) surfaces: Vec<Surface>,
+    positions: Vec<Vec3>,
+    colors: Vec<Vec3>,
     normals: Vec<Vec3>,
+    /// The furniture, then those of `bodies`.
     blocks: Vec<Block>,
-    /// Those of `blocks` that are the keyboard's. The monitor's are after them.
-    keyboard: Range<usize>,
-    /// The vertices of both.
-    keyboard_faces: Range<usize>,
-    monitor_faces: Range<usize>,
+    furniture: usize,
+    bodies: Vec<Body>,
+    /// Which of them has the screen.
+    screen: usize,
     /// Without the room and its furniture.
     mixed: bool,
     /// The room itself, unless `mixed`.
@@ -269,36 +271,93 @@ pub(super) struct Scene {
     faces: Vec<Face>,
 }
 
-/// Where the scene would be for the monitor and the keyboard to start where they are.
-#[derive(Clone, Copy, PartialEq)]
-pub(super) struct Placed {
-    pub(super) monitor: Pose,
-    pub(super) keyboard: Pose,
-}
+/// Where each of a scene's bodies is.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Placed(pub(super) Vec<Pose>);
 
 impl Placed {
-    /// Where they start.
-    pub(super) const HOME: Self = Self {
-        monitor: Pose::IDENTITY,
-        keyboard: Pose::IDENTITY,
-    };
-
     pub(super) fn is_near(&self, other: &Self) -> bool {
-        self.monitor.is_near(&other.monitor) && self.keyboard.is_near(&other.keyboard)
+        self.0.iter().zip(&other.0).all(|(a, b)| a.is_near(b))
     }
 }
 
 /// The light on a scene's vertices.
 pub(super) struct Baked {
     pub(super) placed: Placed,
-    transfer: Vec<Transfer>,
-    ambient: Vec<Vec3>,
-    mixed: bool,
+    /// On the mesh of each of the bodies.
+    pub(super) bodies: Vec<Vec<Light>>,
     /// The light on `Room::lit`.
     pub(super) room: Vec<RoomLight>,
     /// How much of the lamp's light is left on the desk's top, whose vertices are too far apart
     /// for the edge of a shadow.
     pub(super) desk: Vec<u8>,
+    #[cfg(test)]
+    all: Vec<(Transfer, Vec3)>,
+}
+
+/// The light on a vertex of an object as 16 bit fractions: how much of each patch's gets there,
+/// the room's own out of `AMBIENT_MAX`, and the colour of the first as four bytes.
+pub(super) type Light = [u16; PATCH_COUNT + 6];
+/// `scene.wgsl` has it too.
+const AMBIENT_MAX: f32 = 16.0;
+
+fn fraction(v: f32) -> u16 {
+    (v.clamp(0.0, 1.0) * 65535.0).round() as u16
+}
+
+fn packed(transfer: &Transfer, ambient: Vec3) -> Light {
+    let sum = transfer.iter().sum::<Vec3>();
+    // At most 1 in each, for the bytes.
+    let most = sum.max_element();
+    let tint = if most > 0.0 { sum / most } else { Vec3::ONE };
+    let tint = tint
+        .extend(1.0)
+        .to_array()
+        .map(|v| (v * 255.0).round() as u8);
+    let mut out = [0; PATCH_COUNT + 6];
+    for (out, t) in out.iter_mut().zip(transfer) {
+        *out = fraction(t.max_element());
+    }
+    for (out, v) in out[PATCH_COUNT..].iter_mut().zip(ambient.to_array()) {
+        *out = fraction(v / AMBIENT_MAX);
+    }
+    out[PATCH_COUNT + 4] = u16::from_ne_bytes([tint[0], tint[1]]);
+    out[PATCH_COUNT + 5] = u16::from_ne_bytes([tint[2], tint[3]]);
+    out
+}
+
+/// What a screen that shows `patches` adds to the light, for the shader, and what is there with
+/// the lamp off.
+pub(super) fn shine(patches: &Patches, mixed: bool) -> (Patches, Vec3) {
+    let (gain, night) = if mixed {
+        (MIXED_GAIN, Vec3::ZERO)
+    } else {
+        (SCREEN_GAIN, NIGHT)
+    };
+    (patches.map(|p| p * gain), night)
+}
+
+/// The light on something small at `pose`, with the monitor at `monitor`: no shadows but its
+/// own, and no bounces.
+pub(super) fn light_alone(
+    mesh: &Mesh,
+    pose: &Pose,
+    monitor: &Pose,
+    mixed: bool,
+    points: usize,
+) -> Vec<Light> {
+    let vertices = mesh.positions.iter().zip(&mesh.normals);
+    let lights = vertices.map(|(position, normal)| {
+        let (at, normal) = (pose.at(*position), pose.rotation * *normal);
+        let ambient = if mixed {
+            // `real_light` over the half sphere.
+            real_light(normal * (2.0 / 3.0))
+        } else {
+            AMBIENT + lamp(|_, _| false, at, normal)
+        };
+        packed(&share(|_, _| false, monitor, at, normal, points), ambient)
+    });
+    lights.collect()
 }
 
 /// How much of each patch's light gets to a vertex of the room, and then how much of the lamp's
@@ -404,7 +463,10 @@ fn lamp(blocked: impl Fn(Vec3, Vec3) -> bool, at: Vec3, normal: Vec3) -> Vec3 {
     let (x, y) = aim.any_orthonormal_pair();
     let seen = (0..POINTS).filter(|i| {
         let angle = (*i as f32 + 0.5) / POINTS as f32 * std::f32::consts::TAU;
-        !blocked(at, bulb.at + (x * angle.cos() + y * angle.sin()) * bulb.size)
+        !blocked(
+            at,
+            bulb.at + (x * angle.cos() + y * angle.sin()) * bulb.size,
+        )
     });
     let seen = seen.count() as f32 / POINTS as f32;
     bulb.light * (cone * cone * (3.0 - 2.0 * cone) * cos * seen / way.length_squared())
@@ -450,37 +512,54 @@ fn parallel<T: Send + Clone + Default>(
 }
 
 impl Scene {
-    pub(super) fn new(mixed: bool, monitor: &Object, keyboard: &Object) -> Self {
+    /// With those of `objects` that have blocks as its bodies.
+    pub(super) fn new(mixed: bool, objects: &[(&Object, &Mesh)]) -> Self {
         let furniture: &[_] = if mixed { &[] } else { &SHAPES.blocks };
-        let keys = &keyboard.blocks;
         let mut scene = Self {
-            keys: Vec::new(),
-            blocks: [furniture, keys, &monitor.blocks].concat(),
-            keyboard: furniture.len()..furniture.len() + keys.len(),
-            keyboard_faces: 0..0,
-            monitor_faces: 0..0,
+            blocks: furniture.to_vec(),
+            furniture: furniture.len(),
+            bodies: Vec::new(),
+            screen: 0,
             mixed,
             room: (!mixed).then(|| Room::new().expect("the embedded room")),
             positions: Vec::new(),
             colors: Vec::new(),
-            indices: Vec::new(),
-            surfaces: Vec::new(),
             normals: Vec::new(),
             faces: Vec::new(),
         };
-        for block in scene.blocks.clone() {
-            scene.add(&block, 1.0);
+        for block in furniture {
+            scene.add(block, 1.0);
+        }
+        for (i, (object, _)) in objects.iter().enumerate() {
+            if object.role == Role::Screen {
+                scene.screen = i;
+            }
+            let (block, face) = (scene.blocks.len(), scene.positions.len());
+            let mut bounds = Bounds {
+                min: Vec3::MAX,
+                max: Vec3::MIN,
+            };
+            for block in &object.blocks {
+                scene.add(block, 1.0);
+                scene.blocks.push(*block);
+                bounds.min = bounds.min.min(block.min);
+                bounds.max = bounds.max.max(block.max);
+            }
+            scene.bodies.push(Body {
+                blocks: block..scene.blocks.len(),
+                bounds,
+                faces: face..scene.positions.len(),
+                model: 0..0,
+            });
         }
         if !mixed {
             scene.add(&SHAPES.room, -1.0);
         }
-        let first = |block: usize| scene.faces[block * 6].first;
-        let end = scene.faces.get(scene.blocks.len() * 6);
-        let end = end.map_or(scene.positions.len(), |face| face.first);
-        scene.keyboard_faces = first(scene.keyboard.start)..first(scene.keyboard.end);
-        scene.monitor_faces = scene.keyboard_faces.end..end;
-        for object in [monitor, keyboard] {
-            scene.add_textured(object);
+        for (body, (_, mesh)) in scene.bodies.iter_mut().zip(objects) {
+            let first = scene.positions.len();
+            scene.positions.extend(&mesh.positions);
+            scene.normals.extend(&mesh.normals);
+            body.model = first..scene.positions.len();
         }
         scene
     }
@@ -510,77 +589,10 @@ impl Scene {
         }
     }
 
-    fn add_textured(&mut self, object: &Object) {
-        let model = model(object).expect("a model with textures");
-        let (center, scale) = (object.origin, object.scale);
-        let mesh = glb::mesh(model).expect("an embedded model");
-        let first = self.positions.len();
-        let first_index = self.indices.len();
-        self.indices
-            .extend(mesh.indices.iter().map(|i| first as u32 + i));
-        let mut vertices = Vec::with_capacity(mesh.vertices.len());
-        for v in &mesh.vertices {
-            self.positions.push(center + v.position * scale);
-            self.normals.push(v.normal);
-            self.colors.push(v.glow);
-            vertices.push(surface_vertex(v, Quat::IDENTITY));
-        }
-        for part in &mesh.parts {
-            // It is on its key.
-            if part.name == "LED_CapsLock"
-                && let Some(key) = self.keys.last_mut()
-            {
-                key.vertices.end = first + part.vertices.end;
-            }
-            let code = if object.id == "a1200" {
-                a1200_key
-            } else {
-                c64_key
-            };
-            let Some(code) = part.name.strip_prefix("Key_").and_then(code) else {
-                continue;
-            };
-            let turn = part.rotation.inverse();
-            let own = mesh.vertices[part.vertices.clone()].iter();
-            let own = own.map(|v| turn * (v.position - part.position));
-            let (min, max) = own.fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p)));
-            self.keys.push(Key {
-                code,
-                vertices: first + part.vertices.start..first + part.vertices.end,
-                pose: Pose {
-                    position: center + part.position * scale,
-                    rotation: part.rotation,
-                    scale,
-                },
-                min,
-                max,
-            });
-        }
-        self.surfaces.push(Surface {
-            model,
-            first,
-            indices: first_index as u32..self.indices.len() as u32,
-            vertices,
-        });
-    }
-
-    /// The first of `keys` along a ray, and how far that is.
-    pub(super) fn hit_key(&self, from: Vec3, dir: Vec3) -> Option<(usize, f32)> {
-        let keys = self.keys.iter().enumerate();
-        keys.filter_map(|(i, key)| Some((i, key.hit(from, dir)?)))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-    }
-
     /// What a vertex moves with.
     fn mover<'a>(&self, i: usize, placed: &'a Placed) -> Option<&'a Pose> {
-        let first = |surface: usize| self.surfaces.get(surface).map_or(usize::MAX, |s| s.first);
-        if i >= first(1) || self.keyboard_faces.contains(&i) {
-            Some(&placed.keyboard)
-        } else if i >= first(0) || self.monitor_faces.contains(&i) {
-            Some(&placed.monitor)
-        } else {
-            None
-        }
+        let own = |body: &Body| body.faces.contains(&i) || body.model.contains(&i);
+        Some(&placed.0[self.bodies.iter().position(own)?])
     }
 
     /// Where a vertex is and faces.
@@ -593,54 +605,62 @@ impl Scene {
     }
 
     fn blocked(&self, placed: &Placed, from: Vec3, to: Vec3) -> bool {
-        let Range { start, end } = self.keyboard;
-        let by = |blocks, pose: &Pose| {
+        let by = |(body, pose): (&Body, &Pose)| {
             // Most of the time, and turning takes a while.
-            if *pose == Pose::IDENTITY {
-                blocked_by(blocks, from, to)
+            let (from, to) = if *pose == Pose::IDENTITY {
+                (from, to)
             } else {
-                blocked_by(blocks, pose.find(from), pose.find(to))
-            }
+                (pose.find(from), pose.find(to))
+            };
+            let (near, far, _, _) =
+                cross(body.bounds.min, body.bounds.max, from, inverse(to - from));
+            near < far
+                && near < 0.999
+                && far > 1e-4
+                && blocked_by(&self.blocks[body.blocks.clone()], from, to)
         };
-        blocked_by(&self.blocks[..start], from, to)
-            || by(&self.blocks[end..], &placed.monitor)
-            || by(&self.blocks[start..end], &placed.keyboard)
+        blocked_by(&self.blocks[..self.furniture], from, to)
+            || self.bodies.iter().zip(&placed.0).any(by)
     }
 
     /// The vertex nearest to what a ray hits.
     fn trace(&self, placed: &Placed, from: Vec3, dir: Vec3) -> Option<usize> {
         let room = &SHAPES.room;
         let ray = (from, dir, inverse(dir));
-        // As long as the other, so that distances are the same along all.
-        let [keyboard, monitor] = [&placed.keyboard, &placed.monitor].map(|pose| {
-            if *pose == Pose::IDENTITY {
-                return ray;
-            }
-            let turned = pose.rotation.inverse() * dir / pose.scale;
-            (pose.find(from), turned, inverse(turned))
-        });
-        let ray = |block: usize| {
-            if block < self.keyboard.start || block == self.blocks.len() {
-                ray
-            } else if block < self.keyboard.end {
-                keyboard
-            } else {
-                monitor
-            }
-        };
-        let (_, mut distance, _, mut axis) = cross(room.min, room.max, from, inverse(dir));
+        let (_, mut distance, _, mut axis) = cross(room.min, room.max, from, ray.2);
         let mut hit = self.blocks.len();
-        for (i, block) in self.blocks.iter().enumerate() {
-            let (from, _, inverse) = ray(i);
-            let (near, far, enter, _) = cross(block.min, block.max, from, inverse);
-            if near < far && far > 1e-4 && near < distance {
-                (distance, axis, hit) = (near.max(0.0), enter, i);
+        let mut own = ray;
+        let furniture = (0..self.furniture, None, ray);
+        let bodies = self.bodies.iter().zip(&placed.0).map(|(body, pose)| {
+            // As long as the other, so that distances are the same along all.
+            let ray = if *pose == Pose::IDENTITY {
+                ray
+            } else {
+                let turned = pose.rotation.inverse() * dir / pose.scale;
+                (pose.find(from), turned, inverse(turned))
+            };
+            (body.blocks.clone(), Some(body.bounds), ray)
+        });
+        for (blocks, bounds, ray) in std::iter::once(furniture).chain(bodies) {
+            let (from, _, inverse) = ray;
+            if let Some(Bounds { min, max }) = bounds {
+                let (near, far, _, _) = cross(min, max, from, inverse);
+                if near >= far || far <= 1e-4 || near >= distance {
+                    continue;
+                }
+            }
+            for i in blocks {
+                let block = &self.blocks[i];
+                let (near, far, enter, _) = cross(block.min, block.max, from, inverse);
+                if near < far && far > 1e-4 && near < distance {
+                    (distance, axis, hit, own) = (near.max(0.0), enter, i, ray);
+                }
             }
         }
         if self.mixed && hit == self.blocks.len() {
             return None;
         }
-        let (from, dir, _) = ray(hit);
+        let (from, dir, _) = own;
         // A block is entered by the side facing the ray, the room left by the
         // far one.
         let high = (dir[axis] > 0.0) == (hit == self.blocks.len());
@@ -654,14 +674,14 @@ impl Scene {
         Some(face.first + v * (face.cells[0] + 1) + u)
     }
 
-    /// Light it with the monitor and the keyboard at `placed`.
+    /// Light it with the bodies at `placed`.
     pub(super) fn bake(&self, placed: Placed, threads: usize) -> Baked {
         let len = self.positions.len();
         let direct = parallel(threads, len, |i| {
             let (at, normal) = self.vertex(i, &placed);
             direct(
                 |from, to| self.blocked(&placed, from, to),
-                &placed.monitor,
+                &placed.0[self.screen],
                 at,
                 normal,
             )
@@ -730,21 +750,26 @@ impl Scene {
             let at = table.min + (table.max - table.min) * Vec3::new(x, 1.0, z);
             (self.lamp_left(&placed, at, Vec3::Y) * 255.0).round() as u8
         });
-        let (transfer, ambient) = light.into_iter().unzip();
+        let bodies = self.bodies.iter().map(|body| {
+            let light = light[body.model.clone()].iter();
+            light
+                .map(|(transfer, ambient)| packed(transfer, *ambient))
+                .collect()
+        });
         Baked {
+            bodies: bodies.collect(),
             desk,
             room,
             placed,
-            transfer,
-            ambient,
-            mixed: self.mixed,
+            #[cfg(test)]
+            all: light,
         }
     }
 
-    /// The share of the light in the lightmap that gets past the monitor and the keyboard, as it
+    /// The share of the light in the lightmap that gets past the bodies, as it
     /// only has the furniture's shadows.
     fn lamp_left(&self, placed: &Placed, at: Vec3, normal: Vec3) -> f32 {
-        let furniture = &self.blocks[..self.keyboard.start];
+        let furniture = &self.blocks[..self.furniture];
         let bare = lamp(|from, to| blocked_by(furniture, from, to), at, normal);
         let left = lamp(|from, to| self.blocked(placed, from, to), at, normal);
         (brightness(left) + SHADOW) / (brightness(bare) + SHADOW)
@@ -788,9 +813,8 @@ impl Scene {
         let (at, normal) = (inside_room(room.positions[i]), room.normals[i]);
         let blocked = |from, to| self.blocked(placed, from, to);
         let from = at + normal * OFFSET;
-        let direct = share(blocked, &placed.monitor, from, normal, ROOM_POINTS);
+        let direct = share(blocked, &placed.0[self.screen], from, normal, ROOM_POINTS);
         let lamp = self.lamp_left(placed, at, normal);
-        let fraction = |v: f32| (v.clamp(0.0, 1.0) * 65535.0).round() as u16;
         std::array::from_fn(|i| match direct.get(i) {
             Some(direct) => fraction(direct.x + bounced[i]),
             None => fraction(lamp),
@@ -801,215 +825,6 @@ impl Scene {
 /// The window is in the wall.
 fn inside_room(at: Vec3) -> Vec3 {
     at.clamp(SHAPES.room.min + OFFSET, SHAPES.room.max - OFFSET)
-}
-
-impl Baked {
-    /// The light on the vertices from `first` on, with the screen showing `patches`, and the
-    /// room's own at `level` times the usual.
-    pub(super) fn light(&self, first: usize, patches: &Patches, level: f32, out: &mut Vec<Vec3>) {
-        add_up(
-            &self.transfer[first..],
-            &self.ambient[first..],
-            self.mixed,
-            patches,
-            level,
-            out,
-        );
-    }
-}
-
-/// What `Surface::vertices` has for `v`, turned.
-fn surface_vertex(v: &glb::Vertex, turn: Quat) -> [f32; 9] {
-    let (n, uv, t) = (turn * v.normal, v.uv, turn * v.tangent.truncate());
-    [n.x, n.y, n.z, uv.x, uv.y, t.x, t.y, t.z, v.tangent.w]
-}
-
-fn add_up(
-    transfer: &[Transfer],
-    ambient: &[Vec3],
-    mixed: bool,
-    patches: &Patches,
-    level: f32,
-    out: &mut Vec<Vec3>,
-) {
-    let gain = if mixed { MIXED_GAIN } else { SCREEN_GAIN };
-    let night = Vec3A::from(if mixed { Vec3::ZERO } else { NIGHT });
-    let patches = patches.map(|p| Vec3A::from(p * gain));
-    out.clear();
-    out.extend(transfer.iter().zip(ambient).map(|(t, ambient)| {
-        let sum = t
-            .iter()
-            .zip(&patches)
-            .fold(night + Vec3A::from(*ambient * level), |sum, (t, patch)| {
-                sum + Vec3A::from(*t) * *patch
-            });
-        Vec3::from(sum)
-    }));
-}
-
-/// What `models/export.py` wrote: the position, normal and colour of each
-/// vertex, and the indices.
-fn read_model(model: &[u8]) -> (impl Iterator<Item = [Vec3; 3]>, impl Iterator<Item = u32>) {
-    let count = |at: usize| u32::from_le_bytes(model[at..at + 4].try_into().unwrap()) as usize;
-    let (vertices, indices) = model[8..].split_at(count(0) * 36);
-    assert_eq!(indices.len(), count(4) * 2);
-    let vertices = vertices.chunks_exact(36).map(|vertex| {
-        std::array::from_fn(|i| {
-            Vec3::from_array(std::array::from_fn(|axis| {
-                let at = i * 12 + axis * 4;
-                f32::from_le_bytes(vertex[at..at + 4].try_into().unwrap())
-            }))
-        })
-    });
-    let indices = indices
-        .chunks_exact(2)
-        .map(|i| u16::from_le_bytes([i[0], i[1]]) as u32);
-    (vertices, indices)
-}
-
-/// The phone with the UI, the mouse or a book. It moves about, so its light is not
-/// baked: no shadows but its own, and no bounces.
-pub(super) struct Loose {
-    /// Position, normal and colour.
-    model: Vec<[Vec3; 3]>,
-    /// What its textures need, if it has any.
-    textured: Vec<glb::Vertex>,
-    /// The vertices of the mouse's left and right button, and their hinges.
-    buttons: Vec<(Range<usize>, Vec3)>,
-    /// Which of them are down.
-    pub(super) pressed: [bool; 2],
-    /// Each patch counts as this many points squared.
-    points: usize,
-    pub(super) indices: Vec<u32>,
-    /// In the scene, as the rest of it.
-    pub(super) positions: Vec<Vec3>,
-    transfer: Vec<Transfer>,
-    ambient: Vec<Vec3>,
-    mixed: bool,
-}
-
-impl Loose {
-    pub(super) fn new(object: &Object) -> Self {
-        match object.role {
-            Role::Ui => Self::phone(),
-            Role::Mouse => Self::mouse(),
-            _ => Self::part(object),
-        }
-    }
-
-    fn phone() -> Self {
-        let (model, indices) = read_model(PHONE);
-        Self::with(model.collect(), Vec::new(), indices.collect(), PHONE_POINTS)
-    }
-
-    fn mouse() -> Self {
-        let mesh = glb::mesh(MOUSE).expect("an embedded model");
-        let model = mesh.vertices.iter();
-        let model = model.map(|v| [v.position, v.normal, v.glow]).collect();
-        let buttons = ["Button_Left", "Button_Right"].map(|name| {
-            let part = mesh.parts.iter().find(|part| part.name == name);
-            let part = part.expect("a button of the mouse");
-            (part.vertices.clone(), part.position)
-        });
-        Self {
-            buttons: buttons.into(),
-            ..Self::with(model, mesh.vertices, mesh.indices, MOUSE_POINTS)
-        }
-    }
-
-    /// One node of a file, around its own origin.
-    fn part(object: &Object) -> Self {
-        let mesh = glb::mesh(model(object).expect("a model")).expect("an embedded model");
-        let part = mesh.parts.iter();
-        let part = part.filter(|part| Some(&part.name) == object.node.as_ref());
-        let part = part.last().expect("a node of the model");
-        let turn = part.rotation.inverse();
-        let own = mesh.vertices[part.vertices.clone()].iter();
-        let textured: Vec<_> = own
-            .map(|v| glb::Vertex {
-                position: turn * (v.position - part.position),
-                normal: turn * v.normal,
-                tangent: (turn * v.tangent.truncate()).extend(v.tangent.w),
-                uv: v.uv,
-                glow: v.glow,
-            })
-            .collect();
-        let model = textured.iter();
-        let model = model.map(|v| [v.position, v.normal, v.glow]).collect();
-        let indices = mesh.indices.iter();
-        let indices = indices
-            .filter(|i| part.vertices.contains(&(**i as usize)))
-            .map(|i| i - part.vertices.start as u32)
-            .collect();
-        Self::with(model, textured, indices, MOUSE_POINTS)
-    }
-
-    fn with(
-        model: Vec<[Vec3; 3]>,
-        textured: Vec<glb::Vertex>,
-        indices: Vec<u32>,
-        points: usize,
-    ) -> Self {
-        Self {
-            model,
-            textured,
-            buttons: Vec::new(),
-            pressed: [false; 2],
-            points,
-            indices,
-            positions: Vec::new(),
-            transfer: Vec::new(),
-            ambient: Vec::new(),
-            mixed: false,
-        }
-    }
-
-    pub(super) fn colors(&self) -> Vec<Vec3> {
-        self.model.iter().map(|v| v[2]).collect()
-    }
-
-    /// As `Surface::vertices`, with it turned by `rotation`.
-    pub(super) fn surface(&self, rotation: Quat) -> Vec<[f32; 9]> {
-        let vertices = self.textured.iter();
-        vertices.map(|v| surface_vertex(v, rotation)).collect()
-    }
-
-    /// Put it at `pose` in the scene, with the monitor at `monitor`.
-    pub(super) fn place(&mut self, pose: &Pose, monitor: &Pose, mixed: bool) {
-        self.mixed = mixed;
-        self.positions.clear();
-        self.transfer.clear();
-        self.ambient.clear();
-        let press = Quat::from_rotation_x(MOUSE_PRESS);
-        for (i, [position, normal, _]) in self.model.iter().enumerate() {
-            let mut buttons = self.buttons.iter().zip(self.pressed);
-            let position = match buttons.find(|((button, _), down)| *down && button.contains(&i)) {
-                Some(((_, hinge), _)) => *hinge + press * (*position - *hinge),
-                None => *position,
-            };
-            let (at, normal) = (pose.at(position), pose.rotation * *normal);
-            self.positions.push(at);
-            self.transfer
-                .push(share(|_, _| false, monitor, at, normal, self.points));
-            self.ambient.push(if mixed {
-                // `real_light` over the half sphere.
-                real_light(normal * (2.0 / 3.0))
-            } else {
-                AMBIENT + lamp(|_, _| false, at, normal)
-            });
-        }
-    }
-
-    pub(super) fn light(&self, patches: &Patches, level: f32, out: &mut Vec<Vec3>) {
-        add_up(
-            &self.transfer,
-            &self.ambient,
-            self.mixed,
-            patches,
-            level,
-            out,
-        );
-    }
 }
 
 /// A frame scaled down to its colours, linear.

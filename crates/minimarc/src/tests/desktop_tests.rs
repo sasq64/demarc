@@ -693,7 +693,7 @@ fn the_drawn_room_from_all_sides() {
         ("night_lit", blue, 0.0),
     ];
     for (light, patch, level) in lights {
-        renderer.set_light(&device.queue, &[patch; 12], level);
+        renderer.set_light(&[patch; 12], level);
         for (name, from, to) in views {
             let mut flight = Flight {
                 position: from,

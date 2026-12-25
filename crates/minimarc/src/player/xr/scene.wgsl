@@ -13,6 +13,10 @@ struct Uniforms {
     // The desk's top: its back left corner and how high it is, and its size.
     desk: vec4<f32>,
     desk_size: vec4<f32>,
+    // What light there is with the lamp off.
+    night: vec4<f32>,
+    // How much more of it comes from where, as the thing that is drawn sees it.
+    towards: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -20,21 +24,6 @@ struct Uniforms {
 @group(0) @binding(2) var dirt_sampler: sampler;
 @group(0) @binding(3) var repeat_sampler: sampler;
 @group(0) @binding(4) var desk_shade: texture_2d<f32>;
-
-struct Surface {
-    @builtin(position) position: vec4<f32>,
-    @location(0) color: vec3<f32>,
-    @location(1) light: vec3<f32>,
-};
-
-@vertex
-fn vertex(
-    @location(0) position: vec3<f32>,
-    @location(1) color: vec3<f32>,
-    @location(2) light: vec3<f32>,
-) -> Surface {
-    return Surface(u.view_projection * vec4<f32>(position, 1.0), color, light);
-}
 
 // Keeps dark gradients from banding: less than one step of sRGB.
 fn dither(color: vec3<f32>, pos: vec2<f32>) -> vec3<f32> {
@@ -49,15 +38,10 @@ fn surface(lit: vec3<f32>, pos: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(dither(color, pos), 1.0);
 }
 
-@fragment
-fn fragment(in: Surface) -> @location(0) vec4<f32> {
-    return surface(in.color * in.light, in.position.xy);
-}
-
 @group(1) @binding(0) var colors: texture_2d<f32>;
 @group(1) @binding(1) var normals: texture_2d<f32>;
 
-struct Textured {
+struct Object {
     @builtin(position) position: vec4<f32>,
     @location(0) glow: vec3<f32>,
     @location(1) light: vec3<f32>,
@@ -66,35 +50,55 @@ struct Textured {
     @location(4) tangent: vec4<f32>,
 };
 
+// What 1 in `ambient` stands for, as in `scene.rs`.
+const AMBIENT_MAX: f32 = 16.0;
+
 @vertex
-fn textured_vertex(
+fn object_vertex(
     @location(0) position: vec3<f32>,
-    @location(1) glow: vec3<f32>,
-    @location(2) light: vec3<f32>,
-    @location(3) normal: vec3<f32>,
-    @location(4) uv: vec2<f32>,
-    @location(5) tangent: vec4<f32>,
-) -> Textured {
+    @location(1) normal: vec4<f32>,
+    @location(2) tangent: vec4<f32>,
+    @location(3) uv: vec2<f32>,
+    @location(4) glow: vec4<f32>,
+    @location(5) a: vec4<f32>,
+    @location(6) b: vec4<f32>,
+    @location(7) c: vec4<f32>,
+    @location(8) ambient: vec4<f32>,
+    @location(9) tint: vec4<f32>,
+) -> Object {
+    let own = ambient.rgb * AMBIENT_MAX * u.dirt_light.w;
+    let light = u.night.rgb + own + tint.rgb * from_screen(a, b, c);
     let at = u.view_projection * vec4<f32>(position, 1.0);
-    return Textured(at, glow, light, normal, uv, tangent);
+    return Object(at, glow.rgb, light, normal.xyz, uv, tangent);
 }
 
-// How much more comes from above, the left and the front. The light of a vertex
-// is for its own normal, so this only tells it from the texture's.
-const FROM: vec3<f32> = vec3<f32>(-0.15, 0.4, 0.15);
+fn from_screen(a: vec4<f32>, b: vec4<f32>, c: vec4<f32>) -> vec3<f32> {
+    var light = vec3<f32>(0.0);
+    for (var i = 0; i < 4; i++) {
+        light += a[i] * u.patches[i].rgb + b[i] * u.patches[i + 4].rgb + c[i] * u.patches[i + 8].rgb;
+    }
+    return light;
+}
+
+// It has no textures: `glow` is its colour.
+@fragment
+fn plain_fragment(in: Object) -> @location(0) vec4<f32> {
+    return surface(in.glow * in.light, in.position.xy);
+}
 
 // Mip levels finer than usual, for the legends of the C64's keys.
 const SHARPEN: f32 = -0.75;
 
 @fragment
-fn textured_fragment(in: Textured) -> @location(0) vec4<f32> {
+fn object_fragment(in: Object) -> @location(0) vec4<f32> {
     let color = textureSampleBias(colors, dirt_sampler, in.uv, SHARPEN);
-    let bump = textureSample(normals, dirt_sampler, in.uv).xy * 2.0 - 1.0;
+    let bump = textureSample(normals, dirt_sampler, in.uv).ra * 2.0 - 1.0;
     let normal = normalize(in.normal);
     let bitangent = cross(in.normal, in.tangent.xyz) * in.tangent.w;
     let up = sqrt(max(1.0 - dot(bump, bump), 0.0));
     let bumped = normalize(bump.x * in.tangent.xyz + bump.y * bitangent + up * normal);
-    let relief = (1.0 + dot(bumped, FROM)) / (1.0 + dot(normal, FROM));
+    // The light of a vertex is for its own normal, so this only tells it from the texture's.
+    let relief = (1.0 + dot(bumped, u.towards.xyz)) / (1.0 + dot(normal, u.towards.xyz));
     return surface(color.rgb * color.a * relief * in.light + in.glow, in.position.xy);
 }
 
@@ -119,10 +123,7 @@ fn room_vertex(
     @location(5) c: vec4<f32>,
     @location(6) lamp: vec2<f32>,
 ) -> Interior {
-    var light = vec3<f32>(0.0);
-    for (var i = 0; i < 4; i++) {
-        light += a[i] * u.patches[i].rgb + b[i] * u.patches[i + 4].rgb + c[i] * u.patches[i + 8].rgb;
-    }
+    let light = from_screen(a, b, c);
     let at = u.view_projection * vec4<f32>(position, 1.0);
     return Interior(at, uv, baked_uv, vec4<f32>(light, lamp.x), position);
 }

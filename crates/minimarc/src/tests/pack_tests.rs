@@ -1,0 +1,68 @@
+use super::*;
+use crate::player::objects::{Role, chosen};
+use crate::settings::{Keyboard, Monitor};
+
+#[test]
+fn every_object_has_a_whole_model() {
+    for (monitor, keyboard) in Monitor::ALL
+        .into_iter()
+        .zip(Keyboard::ALL.into_iter().cycle())
+    {
+        for object in chosen(monitor, keyboard) {
+            let mesh = Mesh::new(object).unwrap();
+            let count = mesh.positions.len();
+            assert_eq!(mesh.surface.len(), count * SURFACE_SIZE);
+            assert_eq!(mesh.indices.len() % 3, 0);
+            assert!(count > 0 && mesh.indices.iter().all(|i| (*i as usize) < count));
+            let unit = |n: &Vec3| (n.length() - 1.0).abs() < 1e-3;
+            assert!(mesh.normals.iter().all(unit), "{}", object.id);
+        }
+    }
+}
+
+#[test]
+fn a_node_that_is_an_object_is_alone() {
+    let objects = chosen(Monitor::Commodore, Keyboard::C64);
+    let books = objects.iter().filter(|o| o.node.is_some());
+    let counts = books.map(|book| Mesh::new(book).unwrap().positions.len());
+    assert_eq!(counts.sum::<usize>(), 640);
+}
+
+#[test]
+fn textures_have_all_of_their_levels() {
+    for (model, _) in FILES {
+        let Some(images) = Images::new(model).unwrap() else {
+            assert_eq!(model, "phone");
+            continue;
+        };
+        for texture in images.textures() {
+            let levels = (0..=texture.size.ilog2()).map(|level| texture.size >> level);
+            let blocks: u32 = levels.map(|size| size.div_ceil(texture.block).pow(2)).sum();
+            assert_eq!(texture.data.len(), blocks as usize * 16, "{model}");
+            // As wgpu wants it.
+            assert_eq!(texture.size % texture.block, 0);
+        }
+    }
+}
+
+#[test]
+fn the_c64s_keys_are_on_its_case() {
+    let objects = chosen(Monitor::Commodore, Keyboard::C64);
+    let object = objects.iter().find(|o| o.role == Role::Keys).unwrap();
+    let c64 = Mesh::new(object).unwrap();
+    assert_eq!((c64.positions.len(), c64.parts.len()), (19616, 67));
+    let space = c64.parts.iter().find(|p| p.name == "Key_SPACE").unwrap();
+    assert!((space.rotation * Vec3::Y).z > 0.1);
+    // The number row, on the tilted plate.
+    let top = c64.positions.iter().map(|p| p.y - object.origin.y);
+    assert!((top.fold(0.0, f32::max) - 0.0804).abs() < 1e-3);
+}
+
+#[test]
+fn a_broken_pack_is_an_error() {
+    let file = FILES[0].1;
+    for file in [&file[..3], &file[..6], &file[..100]] {
+        assert!(open::<Head>(file, b"MODL").is_err());
+    }
+    assert!(open::<Head>(file, b"ROOM").is_err());
+}
