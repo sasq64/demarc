@@ -146,6 +146,11 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
 - **Light:** the lightmap, plus the screen's light. How much of each part of the screen gets to every vertex, with shadows
   and two bounces, is baked at launch. The things that can be moved are lit by the same lamp (`lamp` in `scene.rs`, as
   `build_room.py` has it), and their shadow takes from the lightmap (`Scene::lamp_left`): in a texture on the desk's top, by the vertex elsewhere.
+- What can be moved also mirrors a little (`shine` in `scene.wgsl`): 4% of the light around it, up to 20% at a
+  slant, and a highlight of the lamp and of the screen. Without it black plastic is a hole. One roughness for all:
+  the packs have none. The lamp's own light is capped there (`LAMP_CAP`), or what lies under it turns grey.
+  Metal has no colour of its own and mirrors in its texture's, brightest towards the light (`METAL_ROOM`). Which
+  vertices are metal comes from the model's metallic texture (`pack_objects.py`, the fourth number of the glow).
 - `room::SHAPES` are its boxes, for shadows and bounces, and where things are put down, from `models/room/plan.py` by
   way of the pack's header.
 - **What is not baked into it** is in `models/objects.json`, which `models/objects.py` writes (`player/objects.rs`): the

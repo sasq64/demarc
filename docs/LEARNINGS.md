@@ -2329,3 +2329,10 @@
 - Modelling from photos (`models/1541`): a photo of a flat side, made straight with four corner picks and drawn with a
   10 mm grid, gave the whole front and back in two pictures; no camera needed solving. And a recess deeper than the
   part it is in shows whatever is behind that part (the case's own front, through the bezel's pockets): open it there.
+
+- `Uniforms` in minimarc's `scene.wgsl` is bound with `UNIFORMS` bytes (`render.rs`), not `STRIDE`: a field added
+  to the struct needs that raised, or every pipeline fails with "Buffer structure size ... greater than the
+  given `min_binding_size`".
+
+- A Fresnel term times a vertex's whole light greys out everything under the desk lamp: the lamp's direct light
+  is not what a surface mirrors. `shine` in `scene.wgsl` caps the lamp's share.

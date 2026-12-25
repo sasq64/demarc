@@ -15,7 +15,7 @@ use objects::{Object, Role};
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
 /// Bytes of the shader's `Uniforms`.
-const UNIFORMS: u64 = 384;
+const UNIFORMS: u64 = 416;
 /// How many things can be made after the start.
 const SPARE: u64 = 32;
 /// From one thing's to the next one's.
@@ -1126,6 +1126,8 @@ impl Renderer {
                 );
                 let eye_at = pose.find(view.position).extend(self.mixed as u32 as f32);
                 let from = pose.within(place).rotation.inverse() * FROM;
+                let bulb = pose.find(place.at(room::SHAPES.bulb.at));
+                let screen_at = pose.find(poses[screen].at(scene::SCREEN_CENTER));
                 uniforms.extend(floats(
                     (matrix * own)
                         .to_cols_array()
@@ -1136,7 +1138,9 @@ impl Renderer {
                         .chain(patches.iter().chain(&desk).flat_map(|p| p.to_array()))
                         .chain(night.extend(0.0).to_array())
                         .chain(from.extend(0.0).to_array())
-                        .chain(tint.extend(0.0).to_array()),
+                        .chain(tint.extend(0.0).to_array())
+                        .chain(bulb.extend(0.0).to_array())
+                        .chain(screen_at.extend(0.0).to_array()),
                 ));
                 uniforms.resize(uniforms.len().next_multiple_of(STRIDE as usize), 0);
             }

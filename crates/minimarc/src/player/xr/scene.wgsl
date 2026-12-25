@@ -19,6 +19,9 @@ struct Uniforms {
     towards: vec4<f32>,
     // The colour of what is drawn, where its plastic takes one.
     tint: vec4<f32>,
+    // The lamp's bulb and the middle of the screen, as the thing that is drawn sees them.
+    bulb: vec4<f32>,
+    screen_at: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -52,6 +55,10 @@ struct Object {
     @location(4) tangent: vec4<f32>,
     // 1 where `Uniforms::tint` colours it.
     @location(5) tinted: f32,
+    @location(6) at: vec3<f32>,
+    // The lamp's share of `light`.
+    @location(7) lamp: vec3<f32>,
+    @location(8) metal: f32,
 };
 
 // What 1 in `ambient` stands for, as in `scene.rs`.
@@ -73,7 +80,7 @@ fn object_vertex(
     let own = ambient.rgb * AMBIENT_MAX * u.dirt_light.w;
     let light = u.night.rgb + own + tint.rgb * from_screen(a, b, c);
     let at = u.view_projection * vec4<f32>(position, 1.0);
-    return Object(at, glow.rgb, light, normal.xyz, uv, tangent, normal.w);
+    return Object(at, glow.rgb, light, normal.xyz, uv, tangent, normal.w, position, own, glow.a);
 }
 
 fn from_screen(a: vec4<f32>, b: vec4<f32>, c: vec4<f32>) -> vec3<f32> {
@@ -90,6 +97,40 @@ fn plain_fragment(in: Object) -> @location(0) vec4<f32> {
     return surface(in.glow * in.light, in.position.xy);
 }
 
+// What plastic mirrors seen from straight on, and along it: it is not smooth.
+const F0: f32 = 0.04;
+const F90: f32 = 0.2;
+// How narrow the lamp's highlight is and how strong, and the screen's.
+const LAMP_SHINE: vec2<f32> = vec2<f32>(64.0, 2.0);
+const LAMP_CAP: f32 = 3.0;
+// How bright the room is in metal, away from the light and how much more towards it, and its highlights against plastic's.
+const METAL_ROOM: vec2<f32> = vec2<f32>(1.3, 3.0);
+const METAL_SHINE: f32 = 6.0;
+const SCREEN_SHINE: vec2<f32> = vec2<f32>(16.0, 0.05);
+
+// What a surface mirrors: the light around it, more at a slant, and a highlight of the lamp and of the screen.
+fn shine(in: Object, normal: vec3<f32>, color: vec3<f32>) -> vec3<f32> {
+    let view = normalize(u.eye.xyz - in.at);
+    let facing = max(dot(normal, view), 0.0);
+    let fresnel = F0 + (F90 - F0) * pow(1.0 - facing, 5.0);
+    let lamp = pow(max(dot(normal, normalize(view + normalize(u.bulb.xyz - in.at))), 0.0), LAMP_SHINE.x);
+    let to_screen = normalize(u.screen_at.xyz - in.at);
+    let lit = smoothstep(0.0, 0.2, dot(normal, to_screen));
+    let screen = pow(max(dot(normal, normalize(view + to_screen)), 0.0), SCREEN_SHINE.x) * lit;
+    var picture = vec3<f32>(0.0);
+    for (var i = 0; i < 12; i++) {
+        picture += u.patches[i].rgb;
+    }
+    // What is lit brightly does not have as bright a room to mirror.
+    let lamp_light = in.lamp / (1.0 + LAMP_CAP * dot(in.lamp, vec3<f32>(0.3, 0.6, 0.1)));
+    let around = in.light - in.lamp + lamp_light;
+    let plastic = fresnel * around + lamp * LAMP_SHINE.y * lamp_light + screen * SCREEN_SHINE.y * picture / 12.0;
+    // Metal mirrors in its own colour, and the room is brighter where the light comes from.
+    let room = METAL_ROOM.x + METAL_ROOM.y * pow(max(dot(reflect(-view, normal), normalize(u.towards.xyz)), 0.0), 4.0);
+    let metal = color * (room * around + METAL_SHINE * (lamp * LAMP_SHINE.y * lamp_light + screen * SCREEN_SHINE.y * picture / 12.0));
+    return mix(plastic, metal, in.metal);
+}
+
 // Mip levels finer than usual, for the legends of the C64's keys.
 const SHARPEN: f32 = -0.75;
 
@@ -104,7 +145,8 @@ fn object_fragment(in: Object) -> @location(0) vec4<f32> {
     // The light of a vertex is for its own normal, so this only tells it from the texture's.
     let relief = (1.0 + dot(bumped, u.towards.xyz)) / (1.0 + dot(normal, u.towards.xyz));
     let own = color.rgb * mix(vec3<f32>(1.0), u.tint.rgb, in.tinted);
-    return surface(own * color.a * relief * in.light + in.glow, in.position.xy);
+    let matte = own * relief * in.light * (1.0 - in.metal);
+    return surface(color.a * (matte + shine(in, bumped, own)) + in.glow, in.position.xy);
 }
 
 @group(1) @binding(1) var lightmap: texture_2d<f32>;
