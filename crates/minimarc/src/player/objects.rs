@@ -7,6 +7,7 @@ use serde::Deserialize;
 
 use super::panel::Pose;
 use super::scene::{Block, hit_box};
+use super::zone::Zone;
 use crate::settings::{Keyboard, Monitor};
 
 const FILE: &str = include_str!("../../../../models/objects.json");
@@ -74,6 +75,8 @@ pub(super) struct Object {
     pub(super) rests: bool,
     /// It is there in mixed reality too.
     pub(super) mixed: bool,
+    /// Where it takes another.
+    pub(super) zone: Option<Zone>,
 }
 
 /// What is in the room with these settings, always as many and in the same order.
@@ -107,6 +110,7 @@ impl Object {
             grab: Hold::Free,
             rests: true,
             mixed: true,
+            zone: None,
         }
     }
 

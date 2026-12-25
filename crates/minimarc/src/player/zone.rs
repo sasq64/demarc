@@ -1,0 +1,126 @@
+//! Where an object takes another: carried close, that snaps to the zone, and one with a lock
+//! slides in when it is let go there.
+
+use std::f32::consts::PI;
+
+use glam::{Quat, Vec3};
+use serde::Deserialize;
+
+use super::objects::Bounds;
+use super::panel::Pose;
+
+/// How long a thing takes to slide in, and the latch to turn.
+const SLIDE_TIME: f32 = 0.4;
+const LATCH_TIME: f32 = 0.25;
+
+/// All places are in the object's own frame.
+#[derive(Debug, Deserialize)]
+pub(super) struct Zone {
+    /// The model of what it takes.
+    pub(super) takes: String,
+    at: Vec3,
+    turn: Quat,
+    /// How near that has to be.
+    pub(super) reach: f32,
+    /// How thick what it takes is, when that goes in either way up.
+    #[serde(default)]
+    flip: Option<f32>,
+    pub(super) lock: Option<Lock>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct Lock {
+    /// Where what is taken slides to.
+    at: Vec3,
+    /// The node that is its latch, if any, how that is turned when shut, and what a ray hits it by.
+    pub(super) node: Option<String>,
+    pub(super) shut: Quat,
+    pub(super) hit: Bounds,
+}
+
+impl Zone {
+    /// Where what it takes is with its owner at `owner`, `slide` of the way in, `flipped` when
+    /// its back is up.
+    pub(super) fn pose(&self, owner: &Pose, slide: f32, flipped: bool) -> Pose {
+        let to = self.lock.as_ref().map_or(self.at, |lock| lock.at);
+        let turn = self.turn.normalize();
+        let (lift, turn) = match self.flip.filter(|_| flipped) {
+            Some(thick) => (turn * Vec3::Y * thick, turn * Quat::from_rotation_z(PI)),
+            None => (Vec3::ZERO, turn),
+        };
+        Pose {
+            position: owner.at(self.at.lerp(to, slide) + lift),
+            rotation: owner.rotation * turn,
+            scale: owner.scale,
+        }
+    }
+
+    /// Whether what is held turned by `held` has its back nearer to up, as the zone has that.
+    pub(super) fn flipped(&self, owner: &Pose, held: Quat) -> bool {
+        let up = owner.rotation * self.turn.normalize() * Vec3::Y;
+        self.flip.is_some() && (held * Vec3::Y).dot(up) < 0.0
+    }
+}
+
+/// What a zone with a lock has in it.
+#[derive(Debug, Default)]
+pub(super) struct Slot {
+    /// Which of the room's things.
+    holds: Option<usize>,
+    /// How far in that is, and how far shut the latch, each of 1.
+    pub(super) slide: f32,
+    pub(super) shut: f32,
+    /// What it holds has its back up.
+    pub(super) flipped: bool,
+    want_shut: bool,
+}
+
+impl Slot {
+    /// Something can be put in.
+    pub(super) fn is_open(&self) -> bool {
+        self.holds.is_none() && self.shut == 0.0 && !self.want_shut
+    }
+
+    pub(super) fn take(&mut self, thing: usize, flipped: bool) {
+        *self = Self {
+            holds: Some(thing),
+            flipped,
+            want_shut: true,
+            ..Self::default()
+        };
+    }
+
+    /// What it is shut on.
+    pub(super) fn locked(&self) -> Option<usize> {
+        self.holds.filter(|_| self.shut == 1.0)
+    }
+
+    /// Open the latch, or shut it.
+    pub(super) fn toggle(&mut self) {
+        self.want_shut ^= true;
+    }
+
+    /// Move on by `seconds`. What it lets go of, once that is all the way out.
+    pub(super) fn advance(&mut self, seconds: f32) -> Option<usize> {
+        let (slide, turn) = (seconds / SLIDE_TIME, seconds / LATCH_TIME);
+        if self.want_shut {
+            if self.holds.is_some() && self.slide < 1.0 {
+                self.slide = (self.slide + slide).min(1.0);
+            } else {
+                self.shut = (self.shut + turn).min(1.0);
+            }
+        } else if self.shut > 0.0 {
+            self.shut = (self.shut - turn).max(0.0);
+        } else if self.holds.is_some() {
+            self.slide = (self.slide - slide).max(0.0);
+            if self.slide == 0.0 {
+                return self.holds.take();
+            }
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/zone_tests.rs"]
+mod tests;

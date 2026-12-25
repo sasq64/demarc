@@ -856,6 +856,19 @@ impl Renderer {
         }
     }
 
+    /// Have a node of a thing turned by `turn` from how it is in its file.
+    pub(super) fn turn_part(&self, queue: &wgpu::Queue, thing: usize, node: &str, turn: Quat) {
+        let Some(shown) = self.things.get(thing) else {
+            return;
+        };
+        let Some(part) = shown.mesh.parts.iter().find(|part| part.name == node) else {
+            return;
+        };
+        let own = shown.mesh.positions[part.range()].iter();
+        let own: Vec<_> = own.map(|p| part.position + turn * (*p - part.position)).collect();
+        queue.write_buffer(&shown.positions, part.range().start as u64 * 12, vectors(&own));
+    }
+
     /// Lean the joystick's stick and have its buttons down, as it has up, down, left, right and fire.
     pub(super) fn move_joystick(&mut self, queue: &wgpu::Queue, seconds: f32, pad: [bool; 5]) {
         let [up, down, left, right, fire] = pad.map(|on| on as i32 as f32);

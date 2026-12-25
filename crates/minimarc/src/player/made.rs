@@ -1,6 +1,9 @@
 //! Media made while the app runs: a cassette, a floppy or a cartridge of `models/media`, in a
 //! colour and with text on its label.
 
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
+
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use anyhow::Result;
 use database::emu_file::EmuFile;
@@ -142,12 +145,38 @@ fn with_levels(mut pixels: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
     pixels
 }
 
+/// Handwriting.
+const HANDS: [&[u8]; 5] = [
+    include_bytes!("../../../../models/media/fonts/dirty-enough.ttf"),
+    include_bytes!("../../../../models/media/fonts/ff-comma-trial.ttf"),
+    include_bytes!("../../../../models/media/fonts/jotbrisk-demo.otf"),
+    include_bytes!("../../../../models/media/fonts/kids-sketchy-demo.ttf"),
+    include_bytes!("../../../../models/media/fonts/no-cursive-allowed.otf"),
+];
+
+/// The `pick`th of `HANDS` that has every letter of `lines`, or the UI's font when none does.
+fn hand(lines: &[String], pick: usize) -> &'static [u8] {
+    let writes = |font: &&&[u8]| {
+        let Ok(font) = FontRef::try_from_slice(font) else {
+            return false;
+        };
+        lines.iter().flat_map(|line| line.chars()).all(|c| font.glyph_id(c).0 != 0)
+    };
+    let able: Vec<_> = HANDS.iter().filter(writes).collect();
+    able.get(pick % able.len().max(1)).map_or(crate::ui::FONT, |font| **font)
+}
+
+/// What a 3.5" floppy is made of, sRGB.
+const PLASTICS: [[u8; 3]; 5] = [[40, 70, 150], [120, 120, 125], [25, 25, 28], [170, 35, 35], [205, 170, 40]];
+
 /// What is needed to put one in the room.
 pub(super) struct Made {
     pub(super) kind: Kind,
     /// Of its plastic, linear. The 5.25" floppy has none: it is always black.
     pub(super) color: Vec3,
     pub(super) label: Label,
+    /// The release that is on it.
+    pub(super) file: Option<EmuFile>,
 }
 
 impl Made {
@@ -158,21 +187,27 @@ impl Made {
             kind,
             color: Vec3::from_array(color.map(linear)),
             label: Label::new(kind, font, lines)?,
+            file: None,
         })
     }
 
-    /// A floppy for a release, with what the db says of it.
+    /// A floppy for a release, 3.5" for an Amiga's, with its title and who made it, written by
+    /// one of `HANDS`.
     pub(super) fn of(file: &EmuFile) -> Result<Self> {
         let info = &file.game_info;
-        let year = match info.year() {
-            0 => String::new(),
-            year => year.to_string(),
-        };
-        let platform = file.platforms.first().copied().unwrap_or("");
-        let rest = [platform, info.category, &year].into_iter().filter(|s| !s.is_empty());
-        let lines = [info.title.to_owned(), info.group.to_owned(), rest.collect::<Vec<_>>().join("  ")];
+        let lines = [info.title, info.group].map(str::to_owned);
         let lines: Vec<_> = lines.into_iter().filter(|line| !line.is_empty()).collect();
-        Self::new(Kind::Floppy525, [0; 3], crate::ui::FONT, &lines)
+        let pick = RandomState::new().build_hasher().finish() as usize;
+        let amiga = file.platforms.iter().any(|platform| platform.starts_with("Amiga"));
+        let (kind, color) = match amiga {
+            true => (Kind::Floppy35, PLASTICS[(pick >> 8) % PLASTICS.len()]),
+            false => (Kind::Floppy525, [0; 3]),
+        };
+        let made = Self::new(kind, color, hand(&lines, pick), &lines)?;
+        Ok(Self {
+            file: Some(file.clone()),
+            ..made
+        })
     }
 
     /// The thing itself, as the `count`th that is made: it starts on the desk, left of the book.

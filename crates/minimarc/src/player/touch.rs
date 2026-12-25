@@ -489,6 +489,11 @@ impl App {
         }
     }
 
+    pub(super) fn show_disk(&mut self) {
+        let text = format!("\u{f09ef} #{}", self.disk + 1);
+        self.ui.status_for(&text, Duration::from_millis(1500));
+    }
+
     pub(super) fn bar_button(&mut self, button: Button) {
         match button {
             Button::InputLock => self.ui.touch_input = !self.ui.touch_input,
@@ -500,8 +505,7 @@ impl App {
                         core.set_disk(self.disk);
                     }
                     if disks > 0 {
-                        let text = format!("\u{f09ef} #{}", self.disk + 1);
-                        self.ui.status_for(&text, Duration::from_millis(1500));
+                        self.show_disk();
                     }
                 }
             }

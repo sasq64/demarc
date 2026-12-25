@@ -1,0 +1,108 @@
+use super::super::objects::chosen;
+use super::super::pack::Mesh;
+use super::*;
+use crate::settings::{Keyboard, Monitor};
+
+fn run(slot: &mut Slot, seconds: f32) -> Option<usize> {
+    (0..(seconds / 0.01) as usize).find_map(|_| slot.advance(0.01))
+}
+
+#[test]
+fn a_slot_slides_in_and_shuts_then_opens_and_lets_go() {
+    let mut slot = Slot::default();
+    assert!(slot.is_open());
+    slot.take(7, false);
+    assert!(!slot.is_open());
+    slot.advance(SLIDE_TIME / 2.0);
+    // The latch waits for it.
+    assert!(slot.slide > 0.4 && slot.shut == 0.0);
+    assert_eq!(slot.locked(), None);
+    assert_eq!(run(&mut slot, 1.0), None);
+    assert_eq!((slot.slide, slot.shut), (1.0, 1.0));
+    assert_eq!(slot.locked(), Some(7));
+    slot.toggle();
+    slot.advance(LATCH_TIME / 2.0);
+    assert!(slot.shut > 0.4 && slot.slide == 1.0);
+    assert_eq!(run(&mut slot, 1.0), Some(7));
+    assert_eq!((slot.slide, slot.shut), (0.0, 0.0));
+    assert!(slot.is_open());
+    assert_eq!(run(&mut slot, 1.0), None);
+}
+
+#[test]
+fn an_empty_latch_turns_and_takes_nothing_while_shut() {
+    let mut slot = Slot::default();
+    slot.toggle();
+    assert!(!slot.is_open());
+    run(&mut slot, 1.0);
+    assert_eq!((slot.slide, slot.shut), (0.0, 1.0));
+    slot.toggle();
+    assert_eq!(run(&mut slot, 1.0), None);
+    assert!(slot.is_open());
+}
+
+#[test]
+fn the_drive_takes_a_floppy_at_its_slot() {
+    let objects = chosen(Monitor::Commodore, Keyboard::C64);
+    let drive = objects.iter().find(|object| object.id == "1541").unwrap();
+    let zone = drive.zone.as_ref().unwrap();
+    assert_eq!(zone.takes, "floppy525");
+    let lock = zone.lock.as_ref().unwrap();
+    assert!(Mesh::new(drive).unwrap().parts.iter().any(|part| Some(&part.name) == lock.node.as_ref()));
+    let owner = Pose {
+        position: Vec3::X,
+        ..Pose::IDENTITY
+    };
+    let (out, inside) = (zone.pose(&owner, 0.0, false), zone.pose(&owner, 1.0, false));
+    // Straight back, the label up and last.
+    assert!((out.position - inside.position).abs_diff_eq(Vec3::Z * 0.13935, 1e-5));
+    assert!((out.position.x - 1.00325).abs() < 1e-5);
+    assert!((out.rotation * Vec3::Z).abs_diff_eq(Vec3::NEG_Z, 1e-5));
+    assert!((out.rotation * Vec3::Y).abs_diff_eq(Vec3::Y, 1e-5));
+    // The lever is in front of the case, which a ray takes the drive by.
+    assert!(lock.hit.min.z >= 0.187 && drive.hit(0.0, Vec3::new(0.0, 0.05, 1.0), Vec3::NEG_Z).is_some());
+}
+
+#[test]
+fn a_floppy_goes_in_with_the_side_up_that_is_nearest() {
+    let objects = chosen(Monitor::Commodore, Keyboard::A1200);
+    for (id, thick) in [("1541", 0.0016), ("a1200", 0.0033)] {
+        let owner = objects.iter().find(|object| object.id == id).unwrap();
+        let zone = owner.zone.as_ref().unwrap();
+        let at = Pose {
+            position: Vec3::X,
+            rotation: Quat::from_rotation_y(0.7),
+            ..Pose::IDENTITY
+        };
+        let (up, down) = (zone.pose(&at, 0.0, false), zone.pose(&at, 0.0, true));
+        // Turned around too, which is not its other side.
+        let tilt = Quat::from_rotation_x(0.6) * Quat::from_rotation_y(3.0);
+        assert!(!zone.flipped(&at, up.rotation * tilt) && zone.flipped(&at, down.rotation * tilt), "{id}");
+        // The same way in, its back where its front was.
+        assert!((up.rotation * Vec3::Z).abs_diff_eq(down.rotation * Vec3::Z, 1e-5));
+        assert!((up.rotation * Vec3::Y).abs_diff_eq(down.rotation * Vec3::NEG_Y, 1e-5));
+        assert!(up.at(Vec3::Y * thick).abs_diff_eq(down.position, 1e-5), "{id}");
+        let (out, inside) = (zone.pose(&at, 0.0, true), zone.pose(&at, 1.0, true));
+        assert!((out.rotation * Vec3::Z).dot(inside.position - out.position).abs() > 0.09, "{id}");
+    }
+}
+
+#[test]
+fn the_a1200_takes_a_floppy_at_its_right_side() {
+    let objects = chosen(Monitor::Commodore, Keyboard::A1200);
+    let amiga = objects.iter().find(|object| object.id == "a1200").unwrap();
+    let zone = amiga.zone.as_ref().unwrap();
+    assert_eq!(zone.takes, "floppy35");
+    let lock = zone.lock.as_ref().unwrap();
+    assert!(lock.node.is_none());
+    let (out, inside) = (zone.pose(&Pose::IDENTITY, 0.0, false), zone.pose(&Pose::IDENTITY, 1.0, false));
+    // In from the right, the shutter first, and all of it outside before that.
+    assert!((out.position - inside.position).abs_diff_eq(Vec3::X * 0.104, 1e-5));
+    assert!((out.rotation * Vec3::NEG_Z).abs_diff_eq(Vec3::NEG_X, 1e-5));
+    assert!((out.rotation * Vec3::Y).y > 0.9);
+    let edge = out.at(Vec3::NEG_Z * 0.047);
+    assert!(amiga.hit(0.0, edge + Vec3::Y, Vec3::NEG_Y).is_none());
+    // The button is on that side, where a ray from the right gets to it.
+    let button = (lock.hit.min + lock.hit.max) / 2.0;
+    assert!(amiga.hit(0.0, button + Vec3::X, Vec3::NEG_X).is_some_and(|far| (far - 1.0).abs() < 0.01));
+}

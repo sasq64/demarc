@@ -43,3 +43,30 @@ fn every_kind_has_a_model_with_a_label() {
         assert!(object.is_made() && object.start().position.y > super::super::scene::DESK);
     }
 }
+
+#[test]
+fn a_hand_has_every_letter_of_what_it_writes() {
+    let plain = ["Edge of Disgrace".to_owned()];
+    let hands: Vec<_> = (0..HANDS.len()).map(|pick| hand(&plain, pick)).collect();
+    assert!(HANDS.iter().all(|font| hands.contains(font)));
+    // Not all of them have digits, and none has these.
+    let digits = ["Deus Ex Machina 2000".to_owned()];
+    let some: Vec<_> = (0..HANDS.len()).map(|pick| hand(&digits, pick)).collect();
+    assert!(some.iter().all(|font| HANDS.contains(font)) && !HANDS.iter().all(|font| some.contains(font)));
+    assert_eq!(hand(&["\u{4e16}\u{754c}".to_owned()], 3), crate::ui::FONT);
+    for (pick, font) in HANDS.iter().enumerate() {
+        Made::new(Kind::Floppy525, [0; 3], font, &plain).unwrap_or_else(|e| panic!("{pick}: {e}"));
+    }
+}
+
+#[test]
+fn an_amiga_release_is_on_a_small_floppy_and_any_keeps_its_release() {
+    let release = |platform: &'static str| EmuFile {
+        platforms: Box::new([platform]),
+        ..EmuFile::new("Desert Dream", "desert.dms".into())
+    };
+    let (amiga, c64) = (Made::of(&release("Amiga OCS/ECS")).unwrap(), Made::of(&release("C64")).unwrap());
+    assert_eq!((amiga.kind, c64.kind), (Kind::Floppy35, Kind::Floppy525));
+    assert_eq!(amiga.file.unwrap().game_info.title, "Desert Dream");
+    assert!(c64.file.is_some() && c64.color == Vec3::ZERO);
+}

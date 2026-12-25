@@ -832,3 +832,153 @@ fn a_made_floppy_lies_on_the_desk() {
     let paper = image.pixels().filter(|p| p.0[0] > 150 && p.0[1] > 140 && p.0[2] > 120);
     assert!(paper.count() > 2000);
 }
+
+/// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
+#[test]
+#[ignore]
+fn a_floppy_goes_into_the_drive_and_the_latch_gives_it_back() {
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let mut app = App::new(vec![
+        Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt"),
+    ]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    let save = |world: &World, name: &str| {
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            let image = shot.read(&world.device);
+            image.save(Path::new(&dir).join(format!("{name}.png"))).unwrap();
+        }
+    };
+    run(&mut world, 5);
+    let lines = ["Edge of Disgrace", "Booze Design"].map(String::from);
+    let made = Made::new(made::Kind::Floppy525, [0; 3], crate::ui::FONT, &lines).unwrap();
+    world.room.add(&world.device, &made).unwrap();
+    let floppy = world.room.things.len() - 1;
+    let things = world.room.things.iter();
+    let drive = things.map(|thing| thing.object.id.as_str()).position(|id| id == "1541").unwrap();
+    let zone = world.room.things[drive].object.zone.as_ref().unwrap();
+    let place = world.room.place.unwrap();
+    let at = |world: &World, thing: usize| world.room.pose(&place, thing);
+    let (mouth, inside) = (zone.pose(&at(&world, drive), 0.0, false), zone.pose(&at(&world, drive), 1.0, false));
+
+    let start = at(&world, floppy).position;
+    let hand = Vec3::new(0.0, 0.3, 0.4);
+    world.flight.position = start + hand;
+    look_at(&mut world.flight, start);
+    run(&mut world, 2);
+    world.flight.grip = true;
+    run(&mut world, 2);
+    // Not quite there.
+    world.flight.position = mouth.position + hand + Vec3::new(0.02, 0.01, 0.02);
+    run(&mut world, 2);
+    assert!(at(&world, floppy).is_near(&mouth), "{:?}", at(&world, floppy));
+    save(&world, "drive_snapped");
+    world.flight.grip = false;
+    run(&mut world, 10);
+    let sliding = at(&world, floppy).position.z;
+    assert!(sliding < mouth.position.z && sliding > inside.position.z);
+    assert_eq!(world.room.things[drive].slot.shut, 0.0);
+    run(&mut world, 50);
+    assert!(at(&world, floppy).is_near(&inside));
+    assert_eq!(world.room.things[drive].slot.shut, 1.0);
+    save(&world, "drive_shut");
+    // It cannot be taken out by hand.
+    assert!(world.room.hit(&place, floppy, 0.0, world.flight.position, -hand.normalize()).is_none());
+
+    let latch = zone.lock.as_ref().unwrap().hit;
+    let latch = at(&world, drive).at((latch.min + latch.max) / 2.0);
+    world.flight.position = latch + Vec3::new(0.05, 0.15, 0.4);
+    look_at(&mut world.flight, latch);
+    run(&mut world, 2);
+    save(&world, "drive_latch");
+    world.flight.select = true;
+    run(&mut world, 2);
+    world.flight.select = false;
+    run(&mut world, 60);
+    assert!(at(&world, floppy).is_near(&mouth));
+    assert!(world.room.things[floppy].inside.is_none() && world.room.things[drive].slot.is_open());
+    save(&world, "drive_open");
+    world.flight.position = mouth.position + hand;
+    look_at(&mut world.flight, mouth.position);
+    run(&mut world, 2);
+    world.flight.grip = true;
+    run(&mut world, 2);
+    assert!(world.controls.grab.as_ref().is_some_and(|(thing, _)| *thing == floppy));
+}
+
+/// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
+#[test]
+#[ignore]
+fn a_floppy_put_in_upside_down_starts_its_release_with_the_next_disk() {
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    settings.keyboard = Keyboard::A1200;
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let mut app = App::new(vec![
+        Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt"),
+    ]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    run(&mut world, 5);
+    let place = world.room.place.unwrap();
+    let release = |title: &'static str, platform: &'static str| EmuFile {
+        platforms: Box::new([platform]),
+        ..EmuFile::new(title, "nowhere".into())
+    };
+    for (owner, release) in [("1541", release("Edge of Disgrace", "C64")), ("a1200", release("Desert Dream", "Amiga AGA"))] {
+        world.room.add(&world.device, &Made::of(&release).unwrap()).unwrap();
+        let floppy = world.room.things.len() - 1;
+        let things = world.room.things.iter();
+        let drive = things.map(|thing| thing.object.id.as_str()).position(|id| id == owner).unwrap();
+        let zone = world.room.things[drive].object.zone.as_ref().unwrap();
+        assert_eq!(zone.takes, world.room.things[floppy].object.model);
+        let at = |world: &World, thing: usize| world.room.pose(&place, thing);
+        let (mouth, inside) = (zone.pose(&at(&world, drive), 0.0, true), zone.pose(&at(&world, drive), 1.0, true));
+
+        let mut start = at(&world, floppy);
+        start.rotation *= Quat::from_rotation_z(std::f32::consts::PI);
+        start.position.y += 0.004;
+        world.room.things[floppy].pose = Some(start);
+        let hand = Vec3::new(0.0, 0.3, 0.4);
+        world.flight.position = start.position + hand;
+        look_at(&mut world.flight, start.position);
+        run(&mut world, 2);
+        world.flight.grip = true;
+        run(&mut world, 2);
+        world.flight.position = mouth.position + hand + Vec3::new(0.02, 0.01, 0.02);
+        run(&mut world, 2);
+        assert!(at(&world, floppy).is_near(&mouth), "{owner}: {:?}", at(&world, floppy));
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            let image = shot.read(&world.device);
+            image.save(Path::new(&dir).join(format!("flipped_{owner}.png"))).unwrap();
+        }
+        world.flight.grip = false;
+        world.app.ui.playing = None;
+        for _ in 0..60 {
+            run(&mut world, 1);
+            if world.room.things[drive].slot.shut == 1.0 {
+                break;
+            }
+            assert!(world.app.ui.playing.is_none());
+        }
+        assert!(at(&world, floppy).is_near(&inside), "{owner}");
+        let playing = world.app.ui.playing.as_ref().map(|file| file.game_info.title);
+        assert_eq!((playing, world.app.side), (Some(release.game_info.title), 1));
+    }
+}

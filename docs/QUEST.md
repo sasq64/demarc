@@ -335,13 +335,39 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
 - It is lit as the phone is, when it moves.
 - **To check in the headset:** the speed, how steady it is, and what sliding it costs.
 
+### The 1541, and drop zones (built 2026-12-25, only seen in a test's screenshots)
+
+`models/1541` stands right of the monitor, behind the mouse, and is carried upright with the grip. Not in Mixed Reality.
+
+- **A drop zone** (`player/zone.rs`, `zone` in `models/objects.py`) is where an object takes those of another model:
+  carried within `reach` of it, the thing snaps to the zone's place and turn (`Room::drop_zone`), as a foot does to
+  the desk. Let go there it stays. Any object can have one.
+- **With a `lock`** it then slides in and the latch, a node of the model, turns shut (`Slot`). In there it goes along
+  with its owner (`Thing::inside`) and cannot be gripped. The trigger on the latch (`Room::hit_latch`) opens it and
+  slides the thing back out to where it snapped, to be taken. An empty latch just turns, and a shut one takes nothing.
+- The drive takes a made 5.25" floppy, label last. Its red light is off (`DARK` in `pack_objects.py`).
+- **The A1200 takes a 3.5" floppy** in its own drive, from the right, shutter first. It has no latch: the box is its
+  eject button (`Lock::node` is none), which the trigger works the same way.
+- **A floppy has two sides** (`flip` of the zone, how thick the disk is): it snaps with the face up that is nearest
+  to up as it is held (`Zone::flipped`), and goes in so.
+- **Shut on a floppy, the release on it starts** (`App::insert_disk`), with its second disk when the back is up
+  (`App::side`), if it has one. When it is the release that is running, only the disk is changed. Opening the
+  latch stops nothing. A third disk and on are only in the key bar.
+- Not done: the red light, tracked hands (they do not grip), keeping what is in it.
+- The phone starts in front of it, as seen from the seat.
+- **To check in the headset:** that `reach` (6 cm, from the floppy's middle) is right, that the latch and the
+  A1200's small eject button are easy to hit, how turning a floppy over feels, and that a release of two disks
+  starts from its back.
+
 ### Made media (built 2026-12-25, only seen in a test's screenshot)
 
 `player/made.rs` makes a cassette, a floppy or a cartridge of `models/media` while the app runs:
 `Made::new(kind, color, font, lines)` gives the colour of the plastic and the label's picture, the text drawn with
 `ab_glyph`, and `Made::object` the thing itself. `Renderer::add` draws it: the model's own textures, `Uniforms::tint`
 on its `Shell`, and the label's indices with the picture. Create in the picker's long-press menu (in VR only) puts a
-5.25" floppy on the desk with the release's title, group, platform, kind and year. At most 32, and they are gone at
+floppy on the desk, 3.5" in one of `PLASTICS` for an Amiga's release and else 5.25", which keeps the release
+(`Made::file`, `Thing::media`) and has its title and group, in one of the handwriting fonts of
+`models/media/fonts` picked at random among those that have all of its letters (`hand`). At most 32, and they are gone at
 the next start. Not done: a clear cassette, its window, saving them.
 
 ### 3D audio (built 2026-12-23, not yet heard)

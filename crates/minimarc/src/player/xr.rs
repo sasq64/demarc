@@ -9,6 +9,7 @@ use super::made::Made;
 use super::objects::{self, Hold, Object, Role};
 use super::pace::Pace;
 use super::panel::{Grab, Panel, Pose, in_front, inside};
+use super::zone::Slot;
 use super::*;
 use crate::settings::{Keyboard, Monitor};
 use crt::Crt;
@@ -98,6 +99,24 @@ struct Thing {
     /// Where it was left, once it or something else has been moved. For what is in a slot, where
     /// the scene would be for it to start there.
     pose: Option<Pose>,
+    /// What its zone has in it.
+    slot: Slot,
+    /// Which of the things it is in the zone of.
+    inside: Option<usize>,
+    /// The release that is on it.
+    media: Option<EmuFile>,
+}
+
+impl Thing {
+    fn new(object: &'static Object) -> Self {
+        Self {
+            object,
+            pose: None,
+            slot: Slot::default(),
+            inside: None,
+            media: None,
+        }
+    }
 }
 
 impl Screen {
@@ -175,6 +194,8 @@ struct Controls {
     keys: [Option<usize>; 2],
     /// Which of `Room::things` is in the active hand.
     grab: Option<(usize, Grab)>,
+    /// The thing whose zone what is carried has snapped to, and whether with its back up.
+    zone: Option<(usize, bool)>,
     /// The active hand slides the mouse with the trigger.
     slide: Option<Grab>,
     /// Where that finger is, in the UI's pixels.
@@ -271,7 +292,7 @@ impl Room {
             monitor, keyboard, ..
         } = crate::settings::get();
         let objects = objects::chosen(monitor, keyboard);
-        let things = objects.iter().map(|object| Thing { object, pose: None });
+        let things = objects.iter().map(|object| Thing::new(object));
         Ok(Self {
             mixed,
             lamp: true,
@@ -346,7 +367,10 @@ impl Room {
         let count = self.things.iter().filter(|thing| thing.object.is_made()).count();
         let object = made.object(count);
         self.renderer.add(xr, object, made)?;
-        self.things.push(Thing { object, pose: None });
+        self.things.push(Thing {
+            media: made.file.clone(),
+            ..Thing::new(object)
+        });
         Ok(())
     }
 
@@ -384,7 +408,13 @@ impl Room {
 
     /// Where a thing is, with the scene at `place`.
     fn pose(&self, place: &Pose, thing: usize) -> Pose {
-        let Thing { object, pose } = &self.things[thing];
+        let Thing { object, pose, inside, .. } = &self.things[thing];
+        if let Some(owner) = *inside
+            && let Some(zone) = &self.things[owner].object.zone
+        {
+            let slot = &self.things[owner].slot;
+            return zone.pose(&self.pose(place, owner), slot.slide, slot.flipped);
+        }
         pose.unwrap_or_else(|| {
             let start = object.start();
             Pose {
@@ -422,7 +452,7 @@ impl Room {
     /// How far along a ray a thing is, with `margin` around it.
     fn hit(&self, place: &Pose, thing: usize, margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
         let object = self.things[thing].object;
-        if self.mixed && !object.mixed {
+        if self.mixed && !object.mixed || self.things[thing].inside.is_some() {
             return None;
         }
         let pose = self.pose(place, thing);
@@ -477,6 +507,71 @@ impl Room {
         let (at, turned) = (place.find(from), place.rotation.inverse() * dir);
         let distance = scene::hit_lamp(at, turned)? * place.scale;
         (!self.hidden(place, None, distance, from, dir)).then_some(distance)
+    }
+
+    /// The thing with an open zone that takes `thing` when it is carried to `held`, whether
+    /// with its back up, and where it is then.
+    fn drop_zone(&self, place: &Pose, thing: usize, held: &Pose) -> Option<(usize, bool, Pose)> {
+        let model = &self.things[thing].object.model;
+        let owners = self.things.iter().enumerate().filter(|(i, _)| *i != thing);
+        owners
+            .filter(|(_, owner)| owner.object.mixed || !self.mixed)
+            .filter(|(_, owner)| owner.slot.is_open() && owner.inside.is_none())
+            .find_map(|(i, owner)| {
+                let zone = owner.object.zone.as_ref().filter(|zone| zone.takes == *model)?;
+                let owner = self.pose(place, i);
+                let flipped = zone.flipped(&owner, held.rotation);
+                let pose = zone.pose(&owner, 0.0, flipped);
+                let near = pose.position.distance(held.position) < zone.reach * pose.scale;
+                near.then_some((i, flipped, pose))
+            })
+    }
+
+    /// What was let go in the zone of `owner` slides in, if that locks.
+    fn insert(&mut self, owner: usize, thing: usize, flipped: bool) {
+        let zone = self.things[owner].object.zone.as_ref();
+        if zone.is_some_and(|zone| zone.lock.is_some()) {
+            self.things[owner].slot.take(thing, flipped);
+            self.things[thing].inside = Some(owner);
+        }
+    }
+
+    /// Move what slides and the latches on by `seconds`. The things whose latch has turned, and
+    /// the releases that one has just shut on, with the side that is up.
+    fn advance_slots(&mut self, seconds: f32) -> (Vec<usize>, Vec<(EmuFile, u32)>) {
+        let (mut turned, mut loaded) = (Vec::new(), Vec::new());
+        for owner in 0..self.things.len() {
+            let shut = self.things[owner].slot.shut;
+            let out = self.things[owner].slot.advance(seconds);
+            let slot = &self.things[owner].slot;
+            if slot.shut != shut {
+                turned.push(owner);
+                let media = slot.locked().and_then(|thing| self.things[thing].media.clone());
+                loaded.extend(media.map(|file| (file, slot.flipped as u32)));
+            }
+            if let Some(out) = out {
+                // It stays at the mouth.
+                self.things[out].pose = self.place.map(|place| self.pose(&place, out));
+                self.things[out].inside = None;
+            }
+        }
+        (turned, loaded)
+    }
+
+    /// The thing whose latch a ray gets to before anything else, and how far that is.
+    fn hit_latch(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<(usize, f32)> {
+        let things = self.things.iter().enumerate();
+        let hits = things.filter_map(|(i, thing)| {
+            let lock = thing.object.zone.as_ref()?.lock.as_ref()?;
+            if self.mixed && !thing.object.mixed {
+                return None;
+            }
+            let pose = self.pose(place, i);
+            let (at, turned) = (pose.find(from), pose.rotation.inverse() * dir);
+            let distance = scene::hit_box(lock.hit.min, lock.hit.max, 0.0, at, turned)? * pose.scale;
+            (!self.hidden(place, None, distance, from, dir)).then_some((i, distance))
+        });
+        hits.min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
     /// Whether a ray gets to the mouse before anything else.
@@ -737,8 +832,40 @@ impl App {
             room.renderer.press_mouse(&gfx.queue, clicks);
             room.renderer.move_joystick(&gfx.queue, actions.seconds, pad);
         }
+        let (turned, loaded) = room.advance_slots(actions.seconds);
+        for owner in turned {
+            let Thing { object, slot, .. } = &room.things[owner];
+            if let Some(lock) = object.zone.as_ref().and_then(|zone| zone.lock.as_ref())
+                && let Some(node) = &lock.node
+                && let Some(gfx) = self.gfx.as_ref()
+            {
+                let turn = Quat::IDENTITY.slerp(lock.shut.normalize(), slot.shut);
+                room.renderer.turn_part(&gfx.queue, owner, node, turn);
+            }
+        }
+        for (file, side) in loaded {
+            self.insert_disk(file, side);
+        }
         self.move_keys(room, controls, actions.seconds);
         pointer
+    }
+
+    /// A floppy with `file` on it went into a drive with `side` up: the release starts with
+    /// that disk, or changes to it when it is the one running.
+    fn insert_disk(&mut self, file: EmuFile, side: u32) {
+        let id = file.demo_id();
+        let running = id.is_some() && self.ui.playing.as_ref().and_then(EmuFile::demo_id) == id;
+        if running && let Some(core) = self.core.as_mut() {
+            if side < core.get_number_of_disks() {
+                core.set_disk(side);
+                self.disk = side;
+                self.show_disk();
+            }
+            return;
+        }
+        self.side = side;
+        self.picked = true;
+        self.load(file);
     }
 
     fn point(
@@ -805,7 +932,10 @@ impl App {
         }
         pulled &= controls.keys[controls.active].is_none();
         let hand = &controls.hands[controls.active];
-        if !hand.gripping && controls.grab.take().is_some() {
+        if !hand.gripping && let Some((thing, _)) = controls.grab.take() {
+            if let Some((owner, flipped)) = controls.zone.take() {
+                room.insert(owner, thing, flipped);
+            }
             room.save_places();
         }
         let now = &actions.hands[controls.active];
@@ -826,6 +956,13 @@ impl App {
             self.redraw();
             pulled = false;
         }
+        let latch = room.hit_latch(&place, from, dir);
+        if pulled && let Some((owner, _)) = latch {
+            room.things[owner].slot.toggle();
+            pulled = false;
+        }
+        // What the trigger works by itself.
+        let lamp = lamp.or(latch.map(|(_, distance)| distance));
         if pulled && room.hits_mouse(&place, from, dir) {
             controls.slide = Some(Grab::new(&aim, &room.pose_of(&place, Role::Mouse), Vec3::ZERO));
         }
@@ -837,7 +974,7 @@ impl App {
         if gripped && let Some((thing, _)) = nearest {
             // They do not go along with the monitor.
             for (i, pose) in room.poses(&place).into_iter().enumerate() {
-                let Thing { object, pose: left } = &mut room.things[i];
+                let Thing { object, pose: left, .. } = &mut room.things[i];
                 if object.mixed && object.role != Role::Screen {
                     *left = Some(pose);
                 }
@@ -874,7 +1011,11 @@ impl App {
             if room.mixed && object.role == Role::Screen {
                 room.place = Some(held);
             } else {
-                if object.rests {
+                let zone = room.drop_zone(&place, *thing, &held);
+                controls.zone = zone.map(|(owner, flipped, _)| (owner, flipped));
+                if let Some((_, _, pose)) = zone {
+                    held = pose;
+                } else if object.rests {
                     let turned = place.rotation.inverse() * held.rotation;
                     held = room.put_down(&place, held, object.foot(turned));
                 }
@@ -1076,6 +1217,7 @@ impl App {
         }
         if room.update_scene(xr)? {
             controls.grab = None;
+            controls.zone = None;
             controls.slide = None;
             self.redraw();
         }

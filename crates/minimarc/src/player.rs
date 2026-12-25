@@ -50,6 +50,9 @@ mod made;
 mod posters;
 #[cfg(any(test, feature = "quest"))]
 mod scene;
+#[cfg(any(test, feature = "quest"))]
+#[cfg_attr(not(feature = "quest"), allow(dead_code))]
+mod zone;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod startup;
 mod timing;
@@ -164,6 +167,8 @@ pub struct App {
     frame_time: Duration,
     next_frame: Instant,
     disk: u32,
+    /// The disk the next release starts with.
+    side: u32,
     /// A headset tap waiting to see if a second one follows.
     tap_at: Option<Instant>,
     /// Autoplay already asked for the next release.
@@ -240,6 +245,7 @@ impl App {
             frame_time: Duration::from_secs_f64(1.0 / 50.0),
             next_frame: Instant::now(),
             disk: 0,
+            side: 0,
             tap_at: None,
             autoplayed: false,
             perf: std::env::var_os("MINIMARC_PERF").map(|_| Perf::default()),
@@ -409,6 +415,11 @@ impl App {
         self.waiting = QUEUE;
         self.queue_avg = QUEUE as f64;
         self.disk = 0;
+        let side = std::mem::take(&mut self.side);
+        if side > 0 && side < core.get_number_of_disks() {
+            core.set_disk(side);
+            self.disk = side;
+        }
         self.core = Some(core);
         self.work = Some(work);
         self.reveal = std::mem::take(&mut self.picked);

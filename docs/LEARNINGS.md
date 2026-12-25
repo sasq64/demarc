@@ -2336,3 +2336,6 @@
 
 - A Fresnel term times a vertex's whole light greys out everything under the desk lamp: the lamp's direct light
   is not what a surface mirrors. `shine` in `scene.wgsl` caps the lamp's share.
+
+- A drop zone's "nearest side" was first the nearer of two quaternions, which ties when the floppy is held turned
+  half around (as it starts on the desk, seen from the drive): compare which face is up instead (`Zone::flipped`).
