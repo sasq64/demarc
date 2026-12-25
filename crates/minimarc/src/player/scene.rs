@@ -487,6 +487,17 @@ impl Key {
         let (from, dir) = (self.pose.find(from), self.pose.rotation.inverse() * dir);
         Some(hit_box(self.min, self.max, 0.0, from, dir)? * self.pose.scale)
     }
+
+    /// Whether `point` is over it, or down in it.
+    pub(super) fn is_at(&self, point: Vec3) -> bool {
+        let at = self.pose.find(point);
+        (self.min[0]..=self.max[0]).contains(&at.x) && (self.min[2]..=self.max[2]).contains(&at.z)
+    }
+
+    /// How far above its top `point` is, when it is not pressed.
+    pub(super) fn height(&self, point: Vec3) -> f32 {
+        (self.pose.find(point).y - self.max[1]) * self.pose.scale
+    }
 }
 
 pub(super) struct Scene {

@@ -216,6 +216,13 @@ impl Panel {
         Some((distance, uv))
     }
 
+    /// What `point` is over, as `hit` has it, and how far in front of that.
+    pub(super) fn find(&self, point: Vec3) -> (Vec2, f32) {
+        let p = self.rotation.inverse() * (point - self.center);
+        let uv = Vec2::new(p.x / self.size.x + 0.5, 0.5 - p.y / self.size.y);
+        (uv, p.z)
+    }
+
     /// The point a hit's `uv` is at.
     pub(super) fn at(&self, uv: Vec2) -> Vec3 {
         let p = Vec2::new(uv.x - 0.5, 0.5 - uv.y) * self.size;

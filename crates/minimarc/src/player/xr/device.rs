@@ -66,6 +66,9 @@ pub(super) fn open(app: &AndroidApp) -> Result<Device> {
     let available = entry.enumerate_extensions()?;
     extensions.fb_passthrough = available.fb_passthrough;
     extensions.ext_hand_interaction = available.ext_hand_interaction;
+    extensions.ext_hand_tracking = available.ext_hand_tracking;
+    extensions.fb_hand_tracking_mesh =
+        available.ext_hand_tracking && available.fb_hand_tracking_mesh;
     extensions.fb_display_refresh_rate = available.fb_display_refresh_rate;
     extensions.fb_composition_layer_settings = available.fb_composition_layer_settings;
     extensions.khr_android_thread_settings = available.khr_android_thread_settings;

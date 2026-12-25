@@ -482,6 +482,144 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     assert!(!world.room.mixed);
 }
 
+/// Needs a GPU.
+#[test]
+#[ignore]
+fn a_finger_touches_the_phone_and_the_keys_only() {
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    crate::settings::set(settings);
+    let mut app = App::new(vec![
+        Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt"),
+    ]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    for _ in 0..5 {
+        world.frame(&shot.view, PERIOD).unwrap();
+    }
+    let place = world.room.place.unwrap();
+    let step = |world: &mut World, tip: Option<Vec3>| {
+        let hand = Hand {
+            tip,
+            ..Default::default()
+        };
+        let actions = Actions {
+            hands: [hand, Hand::default()],
+            seconds: 0.02,
+            ..Default::default()
+        };
+        let World {
+            app,
+            room,
+            controls,
+            input,
+            ..
+        } = world;
+        assert!(app.controls(room, controls, input, &actions).is_none());
+        controls.finger.as_ref().map(|finger| finger.pos)
+    };
+    let phone = world.room.panel(&place, Screen::Ui);
+    let over = |x: f32, y: f32, height: f32| {
+        Some(phone.at(Vec2::new(x, y)) + phone.rotation * Vec3::Z * height)
+    };
+
+    // From behind, and from beside, it is no touch.
+    assert_eq!(step(&mut world, over(0.5, 0.5, -0.01)), None);
+    assert_eq!(step(&mut world, over(1.2, 0.5, 0.01)), None);
+    assert_eq!(step(&mut world, over(1.2, 0.5, -0.01)), None);
+    assert_eq!(step(&mut world, over(0.5, 0.5, -0.01)), None);
+    // A tap stays where it came down.
+    assert_eq!(step(&mut world, over(0.5, 0.5, 0.01)), None);
+    let down = step(&mut world, over(0.5, 0.5, -0.01));
+    assert!(down.is_some());
+    // Also when it goes in at a slant, and it is over on the way back.
+    assert_eq!(step(&mut world, over(0.65, 0.55, -0.02)), down);
+    assert_eq!(step(&mut world, over(0.66, 0.55, -0.015)), down);
+    assert_eq!(step(&mut world, over(0.65, 0.55, -0.01)), None);
+    assert_eq!(step(&mut world, over(0.65, 0.55, -0.02)), None);
+    // It is where the glass was, not where the finger was seen next.
+    step(&mut world, over(0.4, 0.5, 0.01));
+    let slanted = step(&mut world, over(0.6, 0.5, -0.01)).unwrap();
+    assert!((slanted.0 - down.unwrap().0).abs() < 1.0);
+    // A swipe starts from there, and goes along to the edge.
+    assert_eq!(step(&mut world, over(0.5, 0.7, -0.02)), Some(slanted));
+    let swiped = step(&mut world, over(0.5, 0.8, -0.02)).unwrap();
+    assert!((swiped.1 - down.unwrap().1 - 0.1 * UI_PIXELS.1 as f64).abs() < 1.0);
+    assert_eq!(step(&mut world, over(0.5, 1.1, -0.02)), None);
+    assert_eq!(step(&mut world, over(0.5, 0.8, -0.02)), None);
+    step(&mut world, over(0.5, 0.5, 0.01));
+    assert!(step(&mut world, over(0.5, 0.5, -0.01)).is_some());
+    assert_eq!(step(&mut world, over(0.5, 0.5, 0.02)), None);
+    // Out of sight it lets go.
+    assert!(step(&mut world, over(0.5, 0.5, -0.01)).is_some());
+    assert_eq!(step(&mut world, None), None);
+    assert_eq!(step(&mut world, over(0.5, 0.5, -0.01)), None);
+    step(&mut world, None);
+
+    let (key, top) = {
+        let keys = world.room.renderer.keys();
+        let key = keys
+            .iter()
+            .position(|key| key.code == libretro::RETROK_h)
+            .unwrap();
+        let pose = keys[key].pose;
+        let height = keys[key].height(pose.position);
+        let top = pose.position - pose.rotation * Vec3::Y * height;
+        (key, move |height: f32| {
+            Some(place.at(top + pose.rotation * Vec3::Y * height))
+        })
+    };
+    step(&mut world, top(-0.002));
+    assert_eq!(world.controls.keys, [None; 2]);
+    step(&mut world, top(0.01));
+    step(&mut world, top(-0.002));
+    assert_eq!(world.controls.keys, [Some(key), None]);
+    step(&mut world, top(LIFT / 2.0));
+    assert_eq!(world.controls.keys, [Some(key), None]);
+    step(&mut world, top(0.01));
+    assert_eq!(world.controls.keys, [None; 2]);
+    step(&mut world, top(-0.002));
+    step(&mut world, None);
+    assert_eq!(world.controls.keys, [None; 2]);
+    // A hand shows in front of the phone, and not behind it.
+    let corners = [(-1.0, -1.0), (1.0, -1.0), (0.0, 1.0)];
+    let vertices = corners.map(|(x, y)| hands::Vertex {
+        position: Vec3::new(x, y, 0.0) * 0.03,
+        normal: Vec3::Z,
+        joints: [0; 4],
+        weights: [1.0, 0.0, 0.0, 0.0],
+    });
+    let mesh = hands::Mesh {
+        rest: [Pose::IDENTITY; hands::JOINTS],
+        vertices: vertices.into(),
+        indices: vec![0, 1, 2],
+    };
+    world.room.renderer.set_hand(&world.device, 0, mesh);
+    world.flight.position = phone.at(Vec2::splat(0.5)) + phone.rotation * Vec3::Z * 0.3;
+    look_at(&mut world.flight, phone.center);
+    let shoot = |world: &mut World, height: Option<f32>| {
+        let joint = height.map(|height| Pose {
+            position: over(0.5, 0.5, height).unwrap(),
+            rotation: phone.rotation,
+            scale: 1.0,
+        });
+        let joints = [joint.map(|joint| [joint; hands::JOINTS]), None];
+        let queue = &world.device.queue;
+        world.room.renderer.move_hands(queue, &place, joints);
+        world.frame(&shot.view, PERIOD).unwrap();
+        // Beside the crosshair.
+        *shot
+            .read(&world.device)
+            .get_pixel(SIZE.0 / 2 + 15, SIZE.1 / 2 + 25)
+    };
+    let without = shoot(&mut world, None);
+    assert_ne!(shoot(&mut world, Some(0.02)), without);
+    assert_eq!(shoot(&mut world, Some(-0.03)), without);
+
+    let room = &world.room;
+    assert!(room.phone.is_none() && room.keyboard.is_none() && room.monitor.is_none());
+}
+
 /// As the last one, of the drawn room, with how long it takes.
 #[test]
 #[ignore]

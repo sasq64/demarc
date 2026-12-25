@@ -320,6 +320,7 @@ impl Flight {
             tracked: true,
             clicks: CLICK_KEYS.map(|key| self.held.contains(&key)),
             stick: std::mem::take(&mut self.stick) / seconds.max(1e-3),
+            tip: None,
         };
         Actions {
             hands: [hand, Hand::default()],

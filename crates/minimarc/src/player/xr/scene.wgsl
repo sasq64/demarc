@@ -216,3 +216,27 @@ fn panel_fragment(in: Panel) -> @location(0) vec4<f32> {
     let color = DIRT * u.dirt_light.rgb * cover + room * shine * (1.0 - cover);
     return vec4<f32>(dither(color, in.position.xy), 1.0 - (1.0 - cover) * (1.0 - shine));
 }
+
+struct Hand {
+    @invariant @builtin(position) position: vec4<f32>,
+    @location(0) normal: vec3<f32>,
+    @location(1) at: vec3<f32>,
+};
+
+@vertex
+fn hand_vertex(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>) -> Hand {
+    return Hand(u.view_projection * vec4<f32>(position, 1.0), normal, position);
+}
+
+const HAND: vec3<f32> = vec3<f32>(0.12, 0.15, 0.2);
+const HAND_EDGE: vec3<f32> = vec3<f32>(0.65, 0.8, 1.0);
+
+// As bright in the dark, and see-through but for its outline.
+@fragment
+fn hand_fragment(in: Hand) -> @location(0) vec4<f32> {
+    let facing = abs(dot(normalize(in.normal), normalize(u.eye.xyz - in.at)));
+    let edge = smoothstep(0.35, 0.75, 1.0 - facing);
+    let color = mix(HAND * (0.4 + 0.6 * facing), HAND_EDGE, edge);
+    let cover = mix(0.55, 0.95, edge);
+    return vec4<f32>(color * cover, cover);
+}

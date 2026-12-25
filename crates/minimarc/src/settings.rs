@@ -68,7 +68,7 @@ pub struct Settings {
     pub room_brightness: i32,
     pub monitor: Monitor,
     pub keyboard: Keyboard,
-    /// In VR: hands work when the controllers are put down.
+    /// In VR: fingers work when the controllers are put down.
     pub hand_tracking: bool,
     /// In VR: the sound comes from the monitor.
     pub spatial_audio: bool,

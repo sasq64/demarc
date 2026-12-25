@@ -222,7 +222,7 @@ root is embedded as it is.
 - Its textures are another 109 MB, uncompressed. `c64-ktx2.glb` would be 32, but needs a transcoder.
 - On the headset the bake took 0.63 s with it in the dark room (36k vertices), and its textures 0.50 s. Mixed
   reality now has them as well, and the light of its 20k vertices for each emulated frame.
-- **To check in the headset:** that the keys are easy to hit, with hands too, that the legends can be read, and what
+- **To check in the headset:** that the keys are easy to hit, with a finger too, that the legends can be read, and what
   it costs in mixed reality.
 
 ### The Amiga 1200, and moving the keyboard (built 2026-12-23, only seen in the desktop window)
@@ -333,16 +333,20 @@ A setting, on.
 
 ### Hand tracking (built 2026-12-20, not yet tried with hands)
 
-- A setting, off: the system switches to the hands by itself when the controllers lie still, and
-  a relaxed hand can count as a fist, which picked the monitor up at random. `Hand::bare` is
-  such a hand, ignored when the setting is off. The log says `hand 0 tracked: true` (0 is right).
-- A hand that comes into view closed has to open before it can grab (`Hand::open`).
-- With `XR_EXT_hand_interaction` the hands drive the controllers' actions: a pinch is the
-  trigger, a fist the grip. There is nothing for the stick or for B and Y: Back is
-  in the key bar and the picker.
-- A touch does not drag until it has moved `SLOP` pixels, as a pinch moves the ray.
-- **To check in the headset:** that taps land, that a fist does not count as a
-  pinch first, and that the ray is steady enough to carry the monitor.
+- A setting, off: the system switches to the hands by itself when the controllers lie still.
+  `HandPath::bare` is such a hand, ignored when the setting is off. The log says `hand 0 tracked: true` (0 is right).
+- **A hand only touches**, with the tip of its index finger (`poke_ext` of `XR_EXT_hand_interaction`): it taps and
+  swipes the phone, and presses the keyboard's keys, one for each hand (`App::touch_things`). There is no ray, pinch or fist,
+  so it cannot move or resize anything, nor turn the lamp off or slide the mouse.
+- The tip has to go through the surface from the front, and lets go when it is `LIFT` off it or past the edge. It may go
+  in as deep as it likes, as nothing stops it.
+- **A tap is not a swipe** until the finger has gone 8 mm along the glass, and as much again as it is in (`TIP_SLOP`, `SLANT`):
+  nothing stops it, so it drifts. A tap is where the glass was crossed, and is over once the finger comes 8 mm back
+  (`RETREAT`): egui wants a click done in 0.4 s. A swipe starts without a jump.
+- **The hands are drawn** (`xr/hands.rs`), see-through with a bright outline: the phone covers the real ones in mixed reality,
+  and the dark room has none. The shape is the headset's (`XR_FB_hand_tracking_mesh`), bent by the joints of `XR_EXT_hand_tracking`.
+  They are in the scene, so what they reach through hides them. A dot shows each index fingertip, on the glass while it touches.
+- **To check in the headset:** that taps land, that a swipe scrolls well, and that `LIFT` is right.
 
 ### M3: make it look right (built 2026-12-20, not yet seen in the headset)
 
@@ -422,7 +426,7 @@ the phosphors look when leaning in, that the mip levels blend (no visible step),
   mixed reality (`Renderer::set_light`). The picture stays as it is. Measuring the light with a
   passthrough camera was tried and dropped: it follows what the head is turned to, not the room. The Quest has
   no light sensor for apps, and its runtime no light estimation that we found.
-- **Resizing:** with the monitor held, the other grip or fist takes hold too, and the distance between the
+- **Resizing:** with the monitor held, the other grip takes hold too, and the distance between the
   hands scales it, 0.4 to 4 times (`Grab::stretch`). `Pose::scale` has it. It is kept between starts; clicking
   the stick goes back to the real size.
 - **The place is remembered**, size included, in `<data>/monitor.json`, saved when it is let go
@@ -450,7 +454,7 @@ scrolling, and the keyboard opening with `KeyboardView` as its target (the sessi
   small activity in a task of its own, as for `WebActivity`;
 - that taking the headset off and the Meta button's Home stop the sound, and that it comes back in sync;
 - that the place survives a restart of the app and of the headset;
-- resizing, with controllers and with hands, and switching Mixed Reality while a demo runs.
+- resizing, and switching Mixed Reality while a demo runs.
 
 ### M5: optional
 

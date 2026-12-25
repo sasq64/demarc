@@ -23,6 +23,8 @@ unsafe impl Sync for LayerSettings {}
 
 const DOT_PIXELS: (u32, u32) = (64, 64);
 const DOT_SIZE: f32 = 0.02;
+/// On a fingertip.
+const TIP_SIZE: f32 = 0.01;
 const BEAM_WIDTH: f32 = 0.006;
 
 /// How often to look for the session's return.
@@ -31,8 +33,13 @@ const HIDDEN_POLL: Duration = Duration::from_millis(50);
 struct HandPath {
     path: xr::Path,
     aim: xr::Space,
+    /// The tip of the index finger, of a tracked hand.
+    tip: xr::Space,
     /// It is a tracked hand, not a controller.
     bare: bool,
+    tracker: Option<xr::HandTracker>,
+    /// To draw it with.
+    joints: Option<hands::Joints>,
 }
 
 struct Bindings {
@@ -56,6 +63,7 @@ impl Bindings {
         let right = instance.string_to_path("/user/hand/right")?;
         let set = instance.create_action_set("main", "Main", 0)?;
         let aim = set.create_action::<xr::Posef>("aim", "Point", &[left, right])?;
+        let tip = set.create_action::<xr::Posef>("tip", "Touch", &[left, right])?;
         let select = set.create_action::<bool>("select", "Select", &[left, right])?;
         let back = set.create_action::<bool>("back", "Back", &[])?;
         let grip = set.create_action::<bool>("grip", "Pick up", &[left, right])?;
@@ -94,25 +102,28 @@ impl Bindings {
             instance.suggest_interaction_profile_bindings(
                 bare_profile,
                 &[
-                    xr::Binding::new(&aim, path("/user/hand/left/input/aim/pose")?),
-                    xr::Binding::new(&aim, path("/user/hand/right/input/aim/pose")?),
-                    xr::Binding::new(&select, path("/user/hand/left/input/pinch_ext/value")?),
-                    xr::Binding::new(&select, path("/user/hand/right/input/pinch_ext/value")?),
-                    xr::Binding::new(&grip, path("/user/hand/left/input/grasp_ext/value")?),
-                    xr::Binding::new(&grip, path("/user/hand/right/input/grasp_ext/value")?),
+                    xr::Binding::new(&tip, path("/user/hand/left/input/poke_ext/pose")?),
+                    xr::Binding::new(&tip, path("/user/hand/right/input/poke_ext/pose")?),
                 ],
             )?;
         }
         xr.session.attach_action_sets(&[&set])?;
-        let hand = |path| -> Result<HandPath> {
+        let hand = |path, side| -> Result<HandPath> {
+            let tracker = xr.instance.exts().ext_hand_tracking.and_then(|_| {
+                let tracker = xr.session.create_hand_tracker(side);
+                tracker.map_err(|e| tracing::warn!("hand: {e}")).ok()
+            });
             Ok(HandPath {
                 path,
                 aim: aim.create_space(&xr.session, path, xr::Posef::IDENTITY)?,
+                tip: tip.create_space(&xr.session, path, xr::Posef::IDENTITY)?,
                 bare: false,
+                tracker,
+                joints: None,
             })
         };
         Ok(Self {
-            hands: [hand(right)?, hand(left)?],
+            hands: [hand(right, xr::Hand::RIGHT)?, hand(left, xr::Hand::LEFT)?],
             bare_profile,
             set,
             select,
@@ -139,7 +150,14 @@ impl Bindings {
                 info!("hand {i} tracked: {bare}");
                 hand.bare = bare;
             }
-            if bare && !allow_bare {
+            hand.joints = None;
+            if bare {
+                if allow_bare {
+                    if let Some(tracker) = &hand.tracker {
+                        hand.joints = spaces.joints(tracker, time)?;
+                    }
+                    now.tip = spaces.locate(&hand.tip, time)?.map(|tip| tip.position);
+                }
                 continue;
             }
             let grip = self.grip.state(&xr.session, hand.path)?;
@@ -154,6 +172,7 @@ impl Bindings {
                 tracked: grip.is_active,
                 clicks: [click(0)?, click(1)?],
                 stick: Vec2::new(stick.x, stick.y),
+                tip: None,
             };
         }
         Ok(Actions {
@@ -226,14 +245,15 @@ impl Spaces {
 
     fn locate(&self, space: &xr::Space, time: xr::Time) -> Result<Option<Pose>> {
         let location = space.locate(&self.space, time)?;
-        let valid =
-            xr::SpaceLocationFlags::POSITION_VALID | xr::SpaceLocationFlags::ORIENTATION_VALID;
-        let (p, q) = (location.pose.position, location.pose.orientation);
-        Ok(location.location_flags.contains(valid).then(|| Pose {
-            position: Vec3::new(p.x, p.y, p.z),
-            rotation: Quat::from_xyzw(q.x, q.y, q.z, q.w),
-            scale: 1.0,
-        }))
+        Ok(is_valid(location.location_flags).then(|| pose(location.pose)))
+    }
+
+    /// Those of a hand, when all are known.
+    fn joints(&self, tracker: &xr::HandTracker, time: xr::Time) -> Result<Option<hands::Joints>> {
+        let joints = self.space.locate_hand_joints(tracker, time)?;
+        Ok(joints
+            .filter(|joints| joints.iter().all(|joint| is_valid(joint.location_flags)))
+            .map(|joints| joints.map(|joint| pose(joint.pose))))
     }
 
     fn layer<'a>(
@@ -266,6 +286,94 @@ impl Spaces {
                 height: panel.size.y,
             })
     }
+}
+
+fn is_valid(flags: xr::SpaceLocationFlags) -> bool {
+    flags
+        .contains(xr::SpaceLocationFlags::POSITION_VALID | xr::SpaceLocationFlags::ORIENTATION_VALID)
+}
+
+fn pose(pose: xr::Posef) -> Pose {
+    let (p, q) = (pose.position, pose.orientation);
+    Pose {
+        position: Vec3::new(p.x, p.y, p.z),
+        rotation: Quat::from_xyzw(q.x, q.y, q.z, q.w),
+        scale: 1.0,
+    }
+}
+
+/// The shape of the hand that `tracker` follows.
+fn hand_mesh(xr: &Device, tracker: &xr::HandTracker) -> Result<hands::Mesh> {
+    use anyhow::Context;
+    let ext = xr.instance.exts().fb_hand_tracking_mesh;
+    let ext = ext.context("the headset has no hand mesh")?;
+    let ask = |mesh: &mut xr::sys::HandTrackingMeshFB| {
+        // SAFETY: the tracker is alive, and the arrays are as long as `mesh` says.
+        let result = unsafe { (ext.get_hand_mesh)(tracker.as_raw(), mesh) };
+        anyhow::ensure!(result.into_raw() >= 0, "hand mesh: {result}");
+        Ok(())
+    };
+    let mut mesh = xr::sys::HandTrackingMeshFB {
+        ty: xr::sys::HandTrackingMeshFB::TYPE,
+        next: std::ptr::null_mut(),
+        joint_capacity_input: 0,
+        joint_count_output: 0,
+        joint_bind_poses: std::ptr::null_mut(),
+        joint_radii: std::ptr::null_mut(),
+        joint_parents: std::ptr::null_mut(),
+        vertex_capacity_input: 0,
+        vertex_count_output: 0,
+        vertex_positions: std::ptr::null_mut(),
+        vertex_normals: std::ptr::null_mut(),
+        vertex_u_vs: std::ptr::null_mut(),
+        vertex_blend_indices: std::ptr::null_mut(),
+        vertex_blend_weights: std::ptr::null_mut(),
+        index_capacity_input: 0,
+        index_count_output: 0,
+        indices: std::ptr::null_mut(),
+    };
+    ask(&mut mesh)?;
+    let joints = mesh.joint_count_output as usize;
+    let vertices = mesh.vertex_count_output as usize;
+    let count = mesh.index_count_output as usize;
+    let mut rest = vec![xr::Posef::IDENTITY; joints];
+    let mut radii = vec![0.0; joints];
+    let mut parents = vec![xr::HandJoint::PALM; joints];
+    let mut positions = vec![xr::Vector3f::default(); vertices];
+    let mut normals = positions.clone();
+    let mut uvs = vec![xr::Vector2f::default(); vertices];
+    let mut blend = vec![xr::sys::Vector4sFB::default(); vertices];
+    let mut weights = vec![xr::Vector4f::default(); vertices];
+    let mut indices = vec![0i16; count];
+    mesh.joint_capacity_input = joints as u32;
+    mesh.joint_bind_poses = rest.as_mut_ptr();
+    mesh.joint_radii = radii.as_mut_ptr();
+    mesh.joint_parents = parents.as_mut_ptr();
+    mesh.vertex_capacity_input = vertices as u32;
+    mesh.vertex_positions = positions.as_mut_ptr();
+    mesh.vertex_normals = normals.as_mut_ptr();
+    mesh.vertex_u_vs = uvs.as_mut_ptr();
+    mesh.vertex_blend_indices = blend.as_mut_ptr();
+    mesh.vertex_blend_weights = weights.as_mut_ptr();
+    mesh.index_capacity_input = count as u32;
+    mesh.indices = indices.as_mut_ptr();
+    ask(&mut mesh)?;
+    info!("hand: {vertices} vertices, {count} indices");
+    let rest: Vec<_> = rest.into_iter().map(pose).collect();
+    let rest = rest.try_into();
+    let vector = |v: xr::Vector3f| Vec3::new(v.x, v.y, v.z);
+    Ok(hands::Mesh {
+        rest: rest.map_err(|_| anyhow::anyhow!("a hand of {joints} joints"))?,
+        vertices: (0..vertices)
+            .map(|i| hands::Vertex {
+                position: vector(positions[i]),
+                normal: vector(normals[i]),
+                joints: [blend[i].x, blend[i].y, blend[i].z, blend[i].w].map(|j| j as usize),
+                weights: [weights[i].x, weights[i].y, weights[i].z, weights[i].w],
+            })
+            .collect(),
+        indices: indices.into_iter().map(|i| i as u16).collect(),
+    })
 }
 
 fn sub_image(
@@ -371,6 +479,15 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
         xr.run_passthrough(false);
     }
     let mut bindings = Bindings::new(&xr)?;
+    for (i, hand) in bindings.hands.iter().enumerate() {
+        let Some(tracker) = &hand.tracker else {
+            continue;
+        };
+        match hand_mesh(&xr, tracker) {
+            Ok(mesh) => room.renderer.set_hand(&xr, i, mesh),
+            Err(e) => tracing::warn!("{e}"),
+        }
+    }
     let mut dot_target = Target::new(&xr, DOT_PIXELS)?;
     draw_dot(&xr, &mut dot_target)?;
     let mut controls = Controls::default();
@@ -453,6 +570,7 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
                     xr.session.end()?;
                     running = false;
                     controls.held = None;
+                    controls.finger = None;
                     if controls.grab.take().is_some() {
                         room.save_places();
                     }
@@ -523,6 +641,8 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
         if let Some(place) = &place {
             let off = !room.picture;
             let (loose, books) = (room.loose(place), room.books(place));
+            let joints = bindings.hands.each_ref().map(|hand| hand.joints);
+            room.renderer.move_hands(&xr.queue, place, joints);
             room.renderer.draw(&xr, &eyes, place, loose, books, picture, off)?;
         }
         let projections = projections(&room.renderer, &views);
@@ -562,6 +682,15 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
                 };
                 layers.push(spaces.layer(&panel, &dot_target, dot));
             }
+        }
+        for center in controls.dots.into_iter().flatten() {
+            let eye = actions.head.map_or(Vec3::ZERO, |h| h.position);
+            let panel = Panel {
+                center,
+                rotation: Quat::from_rotation_arc(Vec3::Z, (eye - center).normalize_or(Vec3::Z)),
+                size: Vec2::splat(TIP_SIZE),
+            };
+            layers.push(spaces.layer(&panel, &dot_target, full(&dot_target)));
         }
         let mut layers: Vec<&xr::CompositionLayerBase<_>> = layers.iter().map(|l| &**l).collect();
         if place.is_some() {

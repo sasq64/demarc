@@ -317,6 +317,14 @@ impl Prop {
     }
 }
 
+/// One of the user's hands.
+struct Hand {
+    mesh: hands::Mesh,
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    seen: bool,
+}
+
 /// The corners of the phone's screen, with it at `pose`.
 fn hole(pose: &Pose) -> Vec<u8> {
     let corners = [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)].map(|(x, y)| {
@@ -354,6 +362,9 @@ pub(super) struct Renderer {
     texture_layout: wgpu::BindGroupLayout,
     /// Those of each of the model's surfaces.
     textures: Vec<(&'static [u8], wgpu::BindGroup)>,
+    hands: [Option<Hand>; 2],
+    /// How far away they are, then how they look: only the nearest of a hand shows.
+    hand_pipelines: [wgpu::RenderPipeline; 2],
     glass_pipeline: wgpu::RenderPipeline,
     hole_pipeline: wgpu::RenderPipeline,
     panel_pipeline: wgpu::RenderPipeline,
@@ -638,7 +649,11 @@ impl Renderer {
                     depth_stencil: Some(wgpu::DepthStencilState {
                         format: DEPTH,
                         depth_write_enabled: Some(true),
-                        depth_compare: Some(wgpu::CompareFunction::Greater),
+                        depth_compare: Some(if fragment == "hand_fragment" {
+                            wgpu::CompareFunction::GreaterEqual
+                        } else {
+                            wgpu::CompareFunction::Greater
+                        }),
                         stencil: Default::default(),
                         bias: Default::default(),
                     }),
@@ -657,6 +672,8 @@ impl Renderer {
             wgpu::vertex_attr_array![3 => Float32x3, 4 => Float32x2, 5 => Float32x4];
         const SCREEN: [wgpu::VertexAttribute; 2] =
             wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2];
+        const HAND: [wgpu::VertexAttribute; 2] =
+            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
         const ROOM: [wgpu::VertexAttribute; 3] =
             wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Unorm16x2];
         const ROOM_LIGHT: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![3 => Unorm16x4, 4 => Unorm16x4, 5 => Unorm16x4, 6 => Unorm16x2];
@@ -684,6 +701,17 @@ impl Renderer {
                 each(size_of::<scene::RoomLight>() as u64, &ROOM_LIGHT[..]),
             ];
             pipeline("room_vertex", fragment, &buffers, primitive, None)
+        };
+
+        let hand_pipeline = |blend| {
+            let buffers = [each(24, &HAND[..])];
+            let blend = Some(blend);
+            pipeline("hand_vertex", "hand_fragment", &buffers, Default::default(), blend)
+        };
+        let nothing = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
         };
 
         let mut renderer = Self {
@@ -732,6 +760,14 @@ impl Renderer {
             ),
             texture_layout,
             textures: Vec::new(),
+            hands: [None, None],
+            hand_pipelines: [
+                hand_pipeline(wgpu::BlendState {
+                    color: nothing,
+                    alpha: nothing,
+                }),
+                hand_pipeline(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            ],
             glass_pipeline: pipeline(
                 "glass_vertex",
                 "glass_fragment",
@@ -769,6 +805,38 @@ impl Renderer {
 
     pub(super) fn keys(&self) -> &[scene::Key] {
         &self.model.scene.keys
+    }
+
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub(super) fn set_hand(&mut self, xr: &Device, hand: usize, mesh: hands::Mesh) {
+        let mut indices = mesh.indices.clone();
+        // Buffers are written in fours.
+        indices.resize(indices.len().next_multiple_of(2), 0);
+        let indices = bytemuck::cast_slice(&indices);
+        self.hands[hand] = Some(Hand {
+            vertices: changing(&xr.device, mesh.vertices.len() as u64 * 24),
+            indices: buffer(&xr.device, indices, wgpu::BufferUsages::INDEX),
+            mesh,
+            seen: false,
+        });
+    }
+
+    /// Show the hands with their joints there, with the scene at `place`.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub(super) fn move_hands(
+        &mut self,
+        queue: &wgpu::Queue,
+        place: &Pose,
+        joints: [Option<hands::Joints>; 2],
+    ) {
+        for (hand, joints) in self.hands.iter_mut().zip(joints) {
+            let Some(hand) = hand else { continue };
+            hand.seen = joints.is_some();
+            if let Some(joints) = joints {
+                let bent = hand.mesh.bend(&joints.map(|joint| joint.within(place)));
+                queue.write_buffer(&hand.vertices, 0, bytemuck::cast_slice(&bent));
+            }
+        }
     }
 
     /// Have the left and the right button of the mouse down, or not.
@@ -1096,6 +1164,18 @@ impl Renderer {
                     pass.draw(0..4, 0..1);
                     pass.set_pipeline(&self.panel_pipeline);
                     pass.draw(4..8, 0..1);
+                    pass.set_bind_group(0, &eye.bind_groups[0], &[]);
+                    for pipeline in &self.hand_pipelines {
+                        pass.set_pipeline(pipeline);
+                        for hand in self.hands.iter().flatten().filter(|hand| hand.seen) {
+                            pass.set_vertex_buffer(0, hand.vertices.slice(..));
+                            pass.set_index_buffer(
+                                hand.indices.slice(..),
+                                wgpu::IndexFormat::Uint16,
+                            );
+                            pass.draw_indexed(0..hand.mesh.indices.len() as u32, 0, 0..1);
+                        }
+                    }
                 }
                 xr.queue.submit([encoder.finish()]);
             })?;

@@ -60,6 +60,15 @@ fn a_beam_joins_its_ends_and_faces_the_eye() {
 }
 
 #[test]
+fn a_panel_finds_what_a_point_is_over() {
+    let panel = Panel::facing_eyes(Vec3::new(0.3, -0.2, -0.5), Vec2::new(0.08, 0.16));
+    let uv = Vec2::new(0.2, 0.7);
+    let (found, height) = panel.find(panel.at(uv) + panel.rotation * Vec3::Z * 0.03);
+    assert!(found.distance(uv) < 1e-4);
+    assert!((height - 0.03).abs() < 1e-5);
+}
+
+#[test]
 fn what_is_held_follows_the_hand_upright() {
     let held = Pose {
         position: Vec3::new(0.5, 1.2, -0.3),

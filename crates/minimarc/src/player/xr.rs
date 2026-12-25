@@ -24,6 +24,7 @@ mod desktop;
 mod device;
 #[cfg(target_os = "android")]
 mod headset;
+mod hands;
 mod input;
 #[cfg(target_os = "android")]
 mod keyboard;
@@ -62,9 +63,19 @@ const TURN_SPEED: f32 = 1.5;
 const PUSH_SPEED: f32 = 1.2;
 const DEAD_ZONE: f32 = 0.2;
 
-/// How far a finger goes before it drags, in the UI's pixels: a pinch moves
-/// the ray.
+/// How far a finger goes before it drags, in the UI's pixels: a pull of the
+/// trigger moves the ray.
 const SLOP: f64 = 40.0;
+
+/// How far a fingertip has to come off what it touches to let go.
+const LIFT: f32 = 0.005;
+
+/// How far a fingertip goes along the phone before it drags, and as far as it is in, up to
+/// `SLANT`: nothing stops it at the glass, and it does not go in straight.
+const TIP_SLOP: f32 = 0.008;
+const SLANT: f32 = 0.015;
+/// How far a tap has to come back out before it is over.
+const RETREAT: f32 = 0.008;
 
 /// How far beside a thing the grip still takes it.
 const GRIP_MARGIN: f32 = 0.03;
@@ -101,7 +112,7 @@ impl Thing {
     ];
 }
 
-/// What a controller or a hand does now.
+/// What a controller or a tracked hand does now. A hand only has its `tip`.
 #[derive(Clone, Copy, Default)]
 struct Hand {
     aim: Option<Pose>,
@@ -112,6 +123,8 @@ struct Hand {
     /// A or X, and B or Y: the mouse's buttons, for the hand that has it.
     clicks: [bool; 2],
     stick: Vec2,
+    /// Of the index finger.
+    tip: Option<Vec3>,
 }
 
 /// What the user does in a frame.
@@ -133,9 +146,23 @@ struct Held {
     /// The trigger was down.
     down: bool,
     gripping: bool,
-    /// The grip was seen open. A hand that comes into view as a
-    /// fist has to open before that counts as `gripping`.
+    /// The grip was seen open. A controller that is picked up by its grip
+    /// has to let go before that counts as `gripping`.
     open: bool,
+}
+
+/// A fingertip on the phone.
+struct Finger {
+    /// Which of `Actions::hands`.
+    hand: usize,
+    /// In the UI's pixels.
+    pos: (f64, f64),
+    /// Where it went through the glass, as `Panel::find` has it.
+    start: Vec2,
+    /// How far in it has been.
+    deepest: f32,
+    /// Once it drags, how far it had come by then: the drag starts at `start`.
+    offset: Option<Vec2>,
 }
 
 #[derive(Default)]
@@ -156,6 +183,12 @@ struct Controls {
     pos: (f64, f64),
     /// It has moved from where it came down.
     dragging: bool,
+    finger: Option<Finger>,
+    /// Where the fingertips were last time.
+    tips: [Option<Vec3>; 2],
+    /// Where a dot shows them.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    dots: [Option<Vec3>; 2],
 }
 
 impl Controls {
@@ -676,6 +709,7 @@ impl App {
         actions: &Actions,
     ) -> Option<Pointer> {
         let pointer = self.point(room, controls, input, actions);
+        self.touch_things(room, controls, input, actions);
         let clicks = if controls.has_mouse() {
             actions.hands[controls.active].clicks
         } else {
@@ -713,7 +747,8 @@ impl App {
             room.save_places();
         }
         for (held, now) in controls.keys.iter_mut().zip(&actions.hands) {
-            if (!now.select || now.aim.is_none())
+            if now.tip.is_none()
+                && (!now.select || now.aim.is_none())
                 && let Some(key) = held.take()
             {
                 self.xr_key(room, key, false);
@@ -897,6 +932,7 @@ impl App {
             }
         } else if let Some((screen, _, _)) = on
             && pulled
+            && controls.finger.is_none()
         {
             controls.held = Some(screen);
             controls.dragging = false;
@@ -924,6 +960,96 @@ impl App {
             to,
             on: on.map(|(_, rotation)| (to, rotation)),
         })
+    }
+
+    /// What the fingertips do to the phone and the keyboard. They have to
+    /// come from above: one that is behind or beside a thing does not touch it.
+    fn touch_things(
+        &mut self,
+        room: &Room,
+        controls: &mut Controls,
+        input: &mut Input,
+        actions: &Actions,
+    ) {
+        let Some(place) = room.place else {
+            return;
+        };
+        let phone = room.panel(&place, Screen::Ui);
+        let keyboard = room.keyboard(&place);
+        for (i, now) in actions.hands.iter().enumerate() {
+            let last = std::mem::replace(&mut controls.tips[i], now.tip);
+            controls.dots[i] = now.tip;
+            let Some(tip) = now.tip else {
+                if let Some(finger) = controls.finger.take_if(|finger| finger.hand == i) {
+                    self.xr_touch(input, Screen::Ui, TouchPhase::Cancelled, finger.pos);
+                }
+                continue;
+            };
+
+            let (uv, height) = phone.find(tip);
+            if let Some(mut finger) = controls.finger.take_if(|finger| finger.hand == i) {
+                finger.deepest = finger.deepest.max(-height);
+                let along = ((uv - finger.start) * phone.size).length();
+                if finger.offset.is_none() && along > TIP_SLOP + finger.deepest.min(SLANT) {
+                    finger.offset = Some(uv - finger.start);
+                }
+                let back = finger.offset.is_none() && height > RETREAT - finger.deepest;
+                if height > LIFT || back || !inside(uv) {
+                    self.xr_touch(input, Screen::Ui, TouchPhase::Ended, finger.pos);
+                } else {
+                    if let Some(offset) = finger.offset {
+                        let pos = Self::xr_pos(Screen::Ui, uv - offset);
+                        if pos != finger.pos {
+                            finger.pos = pos;
+                            self.xr_touch(input, Screen::Ui, TouchPhase::Moved, pos);
+                        }
+                    }
+                    controls.finger = Some(finger);
+                }
+            } else if height <= 0.0
+                && let Some((from, above)) = last.map(|last| phone.find(last))
+                && above > 0.0
+                && let start = from.lerp(uv, above / (above - height))
+                && inside(start)
+                && controls.finger.is_none()
+                && controls.held.is_none()
+                && controls.keys[i].is_none()
+            {
+                let pos = Self::xr_pos(Screen::Ui, start);
+                controls.finger = Some(Finger {
+                    hand: i,
+                    pos,
+                    start,
+                    deepest: -height,
+                    offset: None,
+                });
+                self.xr_touch(input, Screen::Ui, TouchPhase::Started, pos);
+            }
+            if let Some(finger) = controls.finger.as_ref().filter(|f| f.hand == i) {
+                let at = finger.offset.map_or(finger.start, |_| uv);
+                controls.dots[i] = Some(phone.at(at));
+                continue;
+            }
+
+            let tip = keyboard.find(tip);
+            let keys = room.renderer.keys();
+            if let Some(key) = controls.keys[i] {
+                let on = keys
+                    .get(key)
+                    .is_some_and(|key| key.is_at(tip) && key.height(tip) <= LIFT);
+                if !on {
+                    controls.keys[i] = None;
+                    self.xr_key(room, key, false);
+                }
+            } else if let Some(last) = last.map(|last| keyboard.find(last))
+                && let Some(key) = keys.iter().position(|key| {
+                    key.is_at(tip) && key.height(tip) <= 0.0 && key.height(last) > 0.0
+                })
+            {
+                controls.keys[i] = Some(key);
+                self.xr_key(room, key, true);
+            }
+        }
     }
 
     /// Slide the mouse towards `to` on what it is on, and the emulator's with

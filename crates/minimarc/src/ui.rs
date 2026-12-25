@@ -599,7 +599,7 @@ impl Ui {
                             rows.push((
                                 &mut new.hand_tracking,
                                 "Hand Tracking",
-                                "Pinch to select, make a fist to move the monitor, two to resize it",
+                                "Touch the phone and the keyboard with a finger",
                             ));
                             rows.push((
                                 &mut new.spatial_audio,
