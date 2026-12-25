@@ -136,7 +136,7 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   - Textures: 43 MB with their smaller copies, where `room.glb`'s are about 300 uncompressed. Nothing to decode at launch.
   - Two texture lookups a pixel. The normal maps are left out, as the lightmap has the shape's light in it, and the
     lamp's lightmap has the street's added to it. With the lamp off the street's own takes its place.
-  - 60k triangles, 53k vertices, 12 draws an eye. `pack_room.py` splits long edges near the screen.
+  - 53k triangles, 43k vertices, 11 draws an eye. `pack_room.py` splits long edges near the screen.
     `room_tests.rs` has limits for these.
   - The screen's light on it is added up in the vertex shader (`room_vertex`), as it is on the objects
     (`object_vertex`), so it costs the CPU nothing for an emulated frame.

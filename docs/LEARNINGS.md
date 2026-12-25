@@ -2314,6 +2314,7 @@
   from coarser and coarser cells, and where such a cell ended right at an island's edge it had another island's light: a
   poster with a glowing edge, in one layout of the UVs and not in the one before. Compare the test's pictures after every bake,
   with the lamp off too; no test sees this.
+  Do that after the denoiser only: before it, the noise on the edges became streaks that it kept.
 
 - Modelling from photos (`models/tac2`): four corner picks of a flat plate did not give a camera (the focal length came
   out imaginary). Build the model roughly first, then solve the cameras of two photos and a few sizes together, and
