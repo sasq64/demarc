@@ -457,10 +457,7 @@ impl<'a> World<'a> {
             app, device, room, ..
         } = self;
         if room.place.is_none() {
-            room.phone = None;
-            room.mouse = None;
-            room.keyboard = None;
-            room.monitor = None;
+            room.forget_places();
             if room.mixed {
                 room.first_place(head);
             } else {
@@ -481,9 +478,9 @@ impl<'a> World<'a> {
             tan,
         };
         let off = !room.picture;
-        let loose = room.loose(&place);
+        let (loose, books) = (room.loose(&place), room.books(&place));
         room.renderer
-            .draw(device, &[eye], &place, loose, picture, off)?;
+            .draw(device, &[eye], &place, loose, books, picture, off)?;
 
         let matrix = scene::view_projection(head.position, head.rotation, tan, render::NEAR);
         let clear = if room.mixed { REAL } else { wgpu::Color::BLACK };

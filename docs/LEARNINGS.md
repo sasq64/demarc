@@ -2268,6 +2268,19 @@
   and glTF imports without `merge_vertices` make every grid cell its own lightmap island, with a seam around each.
   A first trial at 1024 and 24 samples showed all three in four minutes; the full bake takes sixteen.
 
+- Spots in a lightmap on small parts (skirting, radiator, lamp arms) were not too few texels but too many islands:
+  Smart UV Project made 1,842, most under two texels across, so no texel's middle lay in them and they were lit by
+  the bake's margin. Count the islands and their width in texels before raising the size. Stretching the thin ones
+  to four texels (`widen` in `build_room.py`) cost 2% of the density. Fill the gaps between islands too, or the
+  mip levels average black into every edge.
+
+- The blots that were left were sampling noise, which the denoiser smooths on a wall but not on an island a few
+  texels wide. I guessed twice (fireflies, then normal maps) and spent a 16 minute bake on each guess. What settled
+  it took 30 seconds a run: bake one map at 512 with two seeds and compare them texel by texel (34% apart in the
+  dim parts at 256 samples, 21% at 1024; clamping, path guiding and adaptive sampling changed nothing). And the
+  cure was tried on the last bake's PNG, outside Blender, before it went into the build. Draw the room with grey
+  base colours (`pack_room.py` with `color` forced) to see the lightmap alone.
+
 - Blender's glTF exporter fails with "Could not calculate tangents" on n-gons: triangulate first. Three of five
   agents modelling the room's parts found that separately, as they did that Blender writes `__pycache__` beside an
   imported `layout.py` (`sys.dont_write_bytecode = True` before the import).
@@ -2283,3 +2296,17 @@
 
 - A subagent with "iterate until it looks right" and no time limit ran for 110 minutes on the window while four
   others were done in 25 to 60. Give each a limit and ask for the report by then.
+
+- `models/room`: `./build.sh nobake` after rebuilding a part put the lightmaps out of step with the room (a black lamp,
+  shadows beside their things). The boombox's build does not give the same vertex order every time (2 builds of 5
+  differed, also after a Python set of bmesh edges was gone), and the lightmap's UVs are laid out from that. Compare a
+  hash of `room.glb`'s `TEXCOORD_1` before and after, or bake again. I also baked for 16 minutes before the parts were
+  done (a texture tweak, then the triangle count): finish and count first, `pack_room.py` prints what
+  `room_tests.rs` limits.
+
+- `pack_room.py` needs `astc-encoder-py`, which no Python on this machine has installed:
+  `uv run --no-project --with astc-encoder-py --with numpy --with pillow python pack_room.py`.
+
+- An ASTC block size has to divide the texture's size for wgpu (`create_texture` fails validation), so 6x6 cannot be
+  used on a power-of-two texture: only 4 and 8. The desktop without ASTC decodes any block and the tests passed, so
+  it showed only in the headset, as "blocks of 6" in logcat. `pack_room.py` now asserts it.

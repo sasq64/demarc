@@ -24,7 +24,7 @@ fn the_room_is_whole() {
 #[test]
 fn the_room_is_not_too_heavy() {
     let room = Room::new().unwrap();
-    assert!(room.indices().len() / 6 < 60_000 && room.positions.len() < 50_000);
+    assert!(room.indices().len() / 6 < 62_000 && room.positions.len() < 55_000);
     let names = room.head.textures.keys();
     let textures: Vec<_> = names.map(|name| room.texture(name).unwrap()).collect();
     let mut bytes = 0;
@@ -34,7 +34,7 @@ fn the_room_is_not_too_heavy() {
         assert_eq!(texture.data.len(), blocks as usize * 16);
         bytes += texture.data.len();
     }
-    assert!(bytes < 42_000_000);
+    assert!(bytes < 44_000_000);
 }
 
 #[test]

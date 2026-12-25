@@ -330,6 +330,43 @@ fn the_mouse_stays_on_what_it_is_put_on() {
 }
 
 #[test]
+fn the_books_start_on_the_desk_and_in_the_bookcase() {
+    let starts: [Pose; BOOK_COUNT] = std::array::from_fn(book_start);
+    let on_desk = starts.iter().filter(|start| (start.position.y - DESK).abs() < 1e-4);
+    assert_eq!(on_desk.count(), 1);
+    // The others stand on a shelf, their spines to the room.
+    let bookcase = &BLOCKS[3];
+    for (book, start) in starts.iter().enumerate() {
+        let (_, min, max) = BOOK_PLACES[book];
+        assert!(min.y.abs() < 1e-4 && min.x + max.x < 1e-4, "{book}");
+        let (book, _) = Loose::book(book);
+        assert_eq!(book.indices.len() % 3, 0);
+        assert!(book.indices.iter().all(|i| (*i as usize) < book.model.len()));
+        if (start.position.y - DESK).abs() < 1e-4 {
+            continue;
+        }
+        let corners = [min, max].map(|corner| start.at(corner));
+        let (low, high) = (corners[0].min(corners[1]), corners[0].max(corners[1]));
+        assert!((low.y - (1.07 - 1.17)).abs() < 1e-4);
+        assert!(low.cmpge(bookcase.min).all() && high.cmple(bookcase.max).all());
+        assert!((start.rotation * Vec3::NEG_X).x > 0.99);
+    }
+}
+
+#[test]
+fn a_book_is_taken_by_its_box_and_stands_on_its_lowest_corner() {
+    let (_, min, max) = BOOK_PLACES[0];
+    let above = Vec3::new(0.0, 1.0, 0.0);
+    let hit = hit_book(0, 0.0, above, Vec3::NEG_Y).unwrap();
+    assert!((hit - (1.0 - max.y)).abs() < 1e-5);
+    assert!(hit_book(0, 0.0, above + Vec3::X * (max.x + 0.01), Vec3::NEG_Y).is_none());
+    assert_eq!(book_foot(0, Quat::IDENTITY).y, min.y);
+    // On its spine, which is at -x.
+    let foot = book_foot(0, Quat::from_rotation_z(std::f32::consts::FRAC_PI_2));
+    assert_eq!(foot.x, min.x);
+}
+
+#[test]
 fn the_phones_screen_is_on_its_front() {
     let phone = Loose::phone();
     for [at, _, _] in &phone.model {

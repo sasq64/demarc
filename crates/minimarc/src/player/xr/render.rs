@@ -281,6 +281,42 @@ impl Slab {
     }
 }
 
+/// A `Slab` with textures: the mouse, or a book.
+struct Prop {
+    slab: Slab,
+    /// As `Model::surfaces`.
+    surface: wgpu::Buffer,
+}
+
+impl Prop {
+    fn new(device: &wgpu::Device, model: scene::Loose) -> Self {
+        let size = model.surface(Quat::IDENTITY).len() as u64 * 36;
+        Self {
+            slab: Slab::new(device, model),
+            surface: changing(device, size),
+        }
+    }
+
+    /// As `Slab::place`.
+    fn place(&mut self, queue: &wgpu::Queue, pose: Pose, monitor: Pose, mixed: bool) -> bool {
+        let turned = self.slab.at.map(|(at, _)| at.rotation) != Some(pose.rotation);
+        if !self.slab.place(queue, pose, monitor, mixed) {
+            return false;
+        }
+        if turned {
+            let surface = self.slab.model.surface(pose.rotation);
+            let surface = floats(surface.into_iter().flatten());
+            queue.write_buffer(&self.surface, 0, &surface);
+        }
+        true
+    }
+
+    fn draw(&self, pass: &mut wgpu::RenderPass) {
+        pass.set_vertex_buffer(3, self.surface.slice(..));
+        self.slab.draw(pass);
+    }
+}
+
 /// The corners of the phone's screen, with it at `pose`.
 fn hole(pose: &Pose) -> Vec<u8> {
     let corners = [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)].map(|(x, y)| {
@@ -302,10 +338,11 @@ pub(super) struct Renderer {
     phone: Slab,
     /// The phone's screen.
     hole: wgpu::Buffer,
-    mouse: Slab,
-    /// As `Model::surfaces`, for the mouse.
-    mouse_surface: wgpu::Buffer,
+    mouse: Prop,
     mouse_textures: Option<wgpu::BindGroup>,
+    /// Those of the drawn room.
+    books: [Prop; scene::BOOK_COUNT],
+    book_textures: Option<wgpu::BindGroup>,
     /// What the screen last showed, once the scene is lit by it.
     patches: scene::Patches,
     lit: bool,
@@ -649,8 +686,6 @@ impl Renderer {
             pipeline("room_vertex", fragment, &buffers, primitive, None)
         };
 
-        let mouse = scene::Loose::mouse();
-        let mouse_surface = mouse.surface(Quat::IDENTITY);
         let mut renderer = Self {
             model: Model::new(device, mixed, monitor, keyboard),
             room: None,
@@ -664,9 +699,10 @@ impl Renderer {
             desk_shade,
             phone: Slab::new(device, scene::Loose::phone()),
             hole: changing(device, 4 * 20),
-            mouse: Slab::new(device, mouse),
-            mouse_surface: changing(device, mouse_surface.len() as u64 * 36),
+            mouse: Prop::new(device, scene::Loose::mouse()),
             mouse_textures: None,
+            books: std::array::from_fn(|i| Prop::new(device, scene::Loose::book(i).0)),
+            book_textures: None,
             patches: Default::default(),
             lit: false,
             light: Vec::new(),
@@ -727,6 +763,7 @@ impl Renderer {
         renderer.load_textures(xr)?;
         renderer.load_room(xr)?;
         renderer.mouse_textures = Some(renderer.textures(xr, scene::MOUSE)?);
+        renderer.book_textures = Some(renderer.textures(xr, scene::BOOKS)?);
         Ok(renderer)
     }
 
@@ -736,9 +773,9 @@ impl Renderer {
 
     /// Have the left and the right button of the mouse down, or not.
     pub(super) fn press_mouse(&mut self, pressed: [bool; 2]) {
-        if self.mouse.model.pressed != pressed {
-            self.mouse.model.pressed = pressed;
-            self.mouse.at = None;
+        if self.mouse.slab.model.pressed != pressed {
+            self.mouse.slab.model.pressed = pressed;
+            self.mouse.slab.at = None;
         }
     }
 
@@ -802,7 +839,9 @@ impl Renderer {
         self.mixed = mixed;
         self.lit = false;
         self.phone.at = None;
-        self.mouse.at = None;
+        for prop in self.books.iter_mut().chain([&mut self.mouse]) {
+            prop.slab.at = None;
+        }
         Ok(())
     }
 
@@ -884,7 +923,8 @@ impl Renderer {
         self.patches = *patches;
         self.light_scene(queue);
         self.dirt_light = scene::dirt_light(patches, self.mixed, self.level);
-        for slab in [&self.phone, &self.mouse] {
+        let props = self.books.iter().chain([&self.mouse]);
+        for slab in props.map(|prop| &prop.slab).chain([&self.phone]) {
             slab.set_light(queue, patches, self.level, &mut self.light);
         }
     }
@@ -897,13 +937,15 @@ impl Renderer {
     }
 
     /// Draw what `views` see of the scene at `place`, the phone, the
-    /// mouse, the keyboard and the monitor, with or without a picture on the screen, or with the screen `off`.
+    /// mouse, the keyboard, the monitor and the books, with or without a picture on the screen, or with the
+    /// screen `off`.
     pub(super) fn draw(
         &mut self,
         xr: &Device,
         views: &[View],
         place: &Pose,
         [phone, mouse, keyboard, monitor]: [Pose; 4],
+        books: [Pose; scene::BOOK_COUNT],
         picture: bool,
         off: bool,
     ) -> Result<()> {
@@ -922,15 +964,12 @@ impl Renderer {
             self.phone
                 .set_light(queue, &self.patches, self.level, &mut self.light);
         }
-        let turned = self.mouse.at.map(|(at, _)| at.rotation) != Some(mouse.rotation);
-        if self.mouse.place(queue, mouse, placed.monitor, self.mixed) {
-            if turned {
-                let surface = self.mouse.model.surface(mouse.rotation);
-                let surface = floats(surface.into_iter().flatten());
-                queue.write_buffer(&self.mouse_surface, 0, &surface);
+        let books = self.books.iter_mut().zip(books.map(|book| book.within(place)));
+        for (prop, pose) in books.chain([(&mut self.mouse, mouse)]) {
+            if prop.place(queue, pose, placed.monitor, self.mixed) {
+                prop.slab
+                    .set_light(queue, &self.patches, self.level, &mut self.light);
             }
-            self.mouse
-                .set_light(queue, &self.patches, self.level, &mut self.light);
         }
         let matrix = |pose: &Pose| {
             Mat4::from_scale_rotation_translation(
@@ -1015,8 +1054,13 @@ impl Renderer {
                     }
                     pass.set_bind_group(0, &eye.bind_groups[0], &[]);
                     pass.set_bind_group(1, &self.mouse_textures, &[]);
-                    pass.set_vertex_buffer(3, self.mouse_surface.slice(..));
                     self.mouse.draw(&mut pass);
+                    if !self.mixed {
+                        pass.set_bind_group(1, &self.book_textures, &[]);
+                        for book in &self.books {
+                            book.draw(&mut pass);
+                        }
+                    }
                     pass.set_pipeline(&self.pipeline);
                     self.phone.draw(&mut pass);
                     if let (Some(room), Some(shape)) = (&self.room, &model.scene.room) {

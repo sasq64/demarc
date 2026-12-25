@@ -9,7 +9,7 @@
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use glam::{Mat4, Quat, Vec2, Vec3, Vec3A, Vec4};
+use glam::{BVec3, Mat4, Quat, Vec2, Vec3, Vec3A, Vec4};
 
 use super::glb;
 use super::keys::{a1200_key, c64_key};
@@ -192,6 +192,12 @@ pub(super) const MOUSE_AT: Vec3 = Vec3::new(0.3, DESK, -0.56);
 const MOUSE_POINTS: usize = 1;
 /// How far a button of it turns when it is down.
 const MOUSE_PRESS: f32 = -1.6 * std::f32::consts::PI / 180.0;
+
+/// Each a node where it starts in the drawn room, in the axes of `room.glb`.
+pub(super) static BOOKS: &[u8] = include_bytes!("../../../../models/books/books.glb");
+pub(super) const BOOK_COUNT: usize = 4;
+/// From `room.glb` to the scene, as `pack_room.py` has it.
+const ROOM_AT: Vec3 = Vec3::new(-0.75, -1.17, 0.56);
 /// How near a surface something is put down on it.
 const SNAP: f32 = 0.04;
 /// And how deep in a drawn one. A real one may be lower than the monitor's.
@@ -201,6 +207,7 @@ const WALLS: Vec3 = Vec3::new(0.66, 0.56, 0.40);
 const PINE: Vec3 = Vec3::new(0.48, 0.21, 0.04);
 const BEDDING: Vec3 = Vec3::new(0.42, 0.29, 0.20);
 const BEIGE: Vec3 = Vec3::new(0.55, 0.49, 0.38);
+const RED: Vec3 = Vec3::new(0.21, 0.02, 0.02);
 /// The monitor's frame around the glass.
 const FRAME: Vec3 = Vec3::new(0.33, 0.295, 0.245);
 const BLACK: Vec3 = Vec3::new(0.018, 0.018, 0.018);
@@ -213,9 +220,11 @@ const TABLE: Block = block([-0.7, -0.48, -1.23], [0.7, DESK, -0.48], PINE, 0.035
 
 const BLOCKS: &[Block] = &[
     TABLE,
-    // Its drawers, and the bed
+    // Its drawers, the bed, the bookcase and the cassette player
     block([0.315, -1.16, -1.19], [0.675, -0.48, -0.525], PINE, 0.1),
     block([-2.2, -1.0, 0.35], [-1.3, -0.68, 2.3], BEDDING, 0.15),
+    block([-2.236, -1.17, -1.05], [-1.956, 0.58, -0.35], PINE, 0.15),
+    block([0.2, DESK, -1.1], [0.68, -0.3, -0.96], RED, 0.05),
 ];
 
 const C64_BLOCKS: &[Block] = &[
@@ -314,6 +323,34 @@ pub(super) fn hit_phone(margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
 pub(super) fn hit_mouse(margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
     let (min, max) = ([-0.0348, 0.0, -0.0555], [0.0348, 0.0321, 0.0555]);
     hit_box(min, max, margin, from, dir)
+}
+
+/// Where a book starts in the scene, and the box it fills around the middle of its back cover.
+static BOOK_PLACES: LazyLock<[(Pose, Vec3, Vec3); BOOK_COUNT]> = LazyLock::new(|| {
+    std::array::from_fn(|i| {
+        let (book, start) = Loose::book(i);
+        let corners = book.model.iter().map(|v| v[0]);
+        let (min, max) = corners.fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p)));
+        (start, min, max)
+    })
+});
+
+pub(super) fn book_start(book: usize) -> Pose {
+    BOOK_PLACES[book].0
+}
+
+pub(super) fn hit_book(book: usize, margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
+    let (_, min, max) = BOOK_PLACES[book];
+    hit_box(min.to_array(), max.to_array(), margin, from, dir)
+}
+
+/// The corner of a book that is lowest when it is turned by `rotation`.
+pub(super) fn book_foot(book: usize, rotation: Quat) -> Vec3 {
+    let (_, min, max) = BOOK_PLACES[book];
+    let corners = (0..8).map(|i| Vec3::select(BVec3::new(i & 1 > 0, i & 2 > 0, i & 4 > 0), max, min));
+    corners
+        .min_by(|a, b| (rotation * *a).y.total_cmp(&(rotation * *b).y))
+        .unwrap_or_default()
 }
 
 fn over_table(at: Vec3) -> bool {
@@ -1074,7 +1111,7 @@ fn read_model(model: &[u8]) -> (impl Iterator<Item = [Vec3; 3]>, impl Iterator<I
     (vertices, indices)
 }
 
-/// The phone with the UI, or the mouse. It moves about, so its light is not
+/// The phone with the UI, the mouse or a book. It moves about, so its light is not
 /// baked: no shadows but its own, and no bounces.
 pub(super) struct Loose {
     /// Position, normal and colour.
@@ -1114,6 +1151,36 @@ impl Loose {
             buttons: buttons.into(),
             ..Self::new(model, mesh.vertices, mesh.indices, MOUSE_POINTS)
         }
+    }
+
+    /// One of the books, around the middle of its back cover, and where it starts.
+    pub(super) fn book(book: usize) -> (Self, Pose) {
+        let mesh = glb::mesh(BOOKS).expect("an embedded model");
+        let part = &mesh.parts[book];
+        let turn = part.rotation.inverse();
+        let own = mesh.vertices[part.vertices.clone()].iter();
+        let textured: Vec<_> = own
+            .map(|v| glb::Vertex {
+                position: turn * (v.position - part.position),
+                normal: turn * v.normal,
+                tangent: (turn * v.tangent.truncate()).extend(v.tangent.w),
+                uv: v.uv,
+                glow: v.glow,
+            })
+            .collect();
+        let model = textured.iter();
+        let model = model.map(|v| [v.position, v.normal, v.glow]).collect();
+        let indices = mesh.indices.iter();
+        let indices = indices
+            .filter(|i| part.vertices.contains(&(**i as usize)))
+            .map(|i| i - part.vertices.start as u32)
+            .collect();
+        let start = Pose {
+            position: ROOM_AT + part.position,
+            rotation: part.rotation,
+            scale: 1.0,
+        };
+        (Self::new(model, textured, indices, MOUSE_POINTS), start)
     }
 
     fn new(

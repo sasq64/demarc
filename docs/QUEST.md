@@ -133,10 +133,10 @@ Mixed Reality only. It took the place of a table of boxes in an empty room. The 
 - **`models/room/room.pack`** is what is embedded, written from `room.glb` by `pack_room.py`: one mesh, already in the
   scene's coordinates, and ASTC textures. `player/room.rs` reads it; a GPU without ASTC gets them decoded.
 - **What keeps it light:**
-  - Textures: 40 MB with their smaller copies, where `room.glb`'s are about 300 uncompressed. Nothing to decode at launch.
+  - Textures: 43 MB with their smaller copies, where `room.glb`'s are about 300 uncompressed. Nothing to decode at launch.
   - Two texture lookups a pixel. The normal maps are left out, as the lightmap has the shape's light in it, and the
     lamp's lightmap has the street's added to it. With the lamp off the street's own takes its place.
-  - 54k triangles, 47k vertices, 10 draws an eye. `pack_room.py` splits long edges near the screen.
+  - 60k triangles, 53k vertices, 12 draws an eye. `pack_room.py` splits long edges near the screen.
     `room_tests.rs` has limits for these.
   - The screen's light on it is added up in the vertex shader (`room_vertex`), so it costs the CPU nothing for an
     emulated frame. The boxes, now all stand-ins, are left out of the CPU's sum: that takes 0.20 ms where it was 0.28, on the desktop.
@@ -160,11 +160,18 @@ Mixed Reality only. It took the place of a table of boxes in an empty room. The 
   `models/posters` on the desktop, `posters/` of the app's external files dir on the headset. The APK's (those of
   `models/posters`) are put there when there is no such directory, so later changes to it are the user's.
   - Each goes to the free slot of `models/room/posters.json` nearest its shape, then nearest the desk, and is cropped to it.
-    There are eleven; one without a picture is blank paper.
+    There are ten; one without a picture is blank paper.
   - They are converted to ASTC 4x4, 1024 squared (1.4 MB each), by an encoder of our own (`posters::block`), and kept in the
     release cache under `posters`, by what is in the file. Each picture is one more draw an eye.
   - **To check in the headset:** that the APK's are unpacked, and how long the first start takes.
-- Left out: the window's glass, and moving the lamp or opening the drawers. The phone and the mouse throw no shadow.
+- **A bookcase and a cassette player** (2026-12-24, only seen in pictures from the test) are part of `room.pack`:
+  `models/bookcase` between the window and the bed, where a poster was, and `models/boombox` on the desk beside the monitor.
+- **Four books can be carried** with the grip: three in the bookcase and one on the desk (`models/books/books.glb`, one node
+  a book, each where it starts). They are `Loose` as the mouse is, `Thing::Book` in `xr.rs`, turn every way with the hand and
+  stay where they are let go; near the desk or the floor a book comes to rest on its lowest corner (`scene::book_foot`).
+  No shelf holds one up. Where they were left is kept in `book<n>.json`. Not in Mixed Reality.
+  **To check in the headset:** that a book is easy to take out of the shelf and to lay flat.
+- Left out: the window's glass, and moving the lamp or opening the drawers. The phone, the mouse and the books throw no shadow.
 - The ignored test `the_drawn_room_from_all_sides` saves pictures of it in `$MINIMARC_SHOTS`.
 - **To check in the headset:** the frame rate and the GPU's share, how long loading takes, the size of the room
   around a real seat, whether the dark walls band, more so with the lamp off, and that the lamp is easy to hit.

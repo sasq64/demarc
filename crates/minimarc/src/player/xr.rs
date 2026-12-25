@@ -84,10 +84,21 @@ enum Thing {
     Keyboard,
     Phone,
     Mouse,
+    /// One of those in the drawn room.
+    Book(usize),
 }
 
 impl Thing {
-    const ALL: [Self; 4] = [Self::Phone, Self::Mouse, Self::Keyboard, Self::Monitor];
+    const ALL: [Self; 4 + scene::BOOK_COUNT] = [
+        Self::Phone,
+        Self::Mouse,
+        Self::Book(0),
+        Self::Book(1),
+        Self::Book(2),
+        Self::Book(3),
+        Self::Keyboard,
+        Self::Monitor,
+    ];
 }
 
 /// What a controller or a hand does now.
@@ -174,6 +185,8 @@ struct Room {
     /// And the phone, once anything has been moved.
     phone: Option<Pose>,
     mouse: Option<Pose>,
+    /// Those that have been moved.
+    books: [Option<Pose>; scene::BOOK_COUNT],
     /// Where the scene would be for the keyboard to start where it is.
     keyboard: Option<Pose>,
     /// The same for the monitor, in the drawn room.
@@ -233,6 +246,7 @@ impl Room {
             place: None,
             phone: None,
             mouse: None,
+            books: [None; scene::BOOK_COUNT],
             keyboard: None,
             monitor: None,
             place_file: None,
@@ -292,6 +306,7 @@ impl Room {
         self.place = saved(self.place_file.clone()).or(Some(head.upright()));
         self.phone = saved(self.file("phone.json"));
         self.mouse = saved(self.file("mouse.json"));
+        self.books = std::array::from_fn(|i| saved(self.file(&format!("book{i}.json"))));
         self.keyboard = saved(self.file("keyboard.json"));
     }
 
@@ -302,7 +317,9 @@ impl Room {
             (self.file("mouse.json"), self.mouse),
             (self.file("keyboard.json"), self.keyboard),
         ];
-        for (file, pose) in files {
+        let books = self.books.iter().enumerate();
+        let books = books.map(|(i, book)| (self.file(&format!("book{i}.json")), *book));
+        for (file, pose) in files.into_iter().chain(books) {
             let Some(file) = file else { continue };
             let saved = written_place(pose);
             if let Err(e) = std::fs::write(&file, saved) {
@@ -329,6 +346,29 @@ impl Room {
             position: place.at(scene::MOUSE_AT),
             ..*place
         })
+    }
+
+    /// Where a book is, with the scene at `place`.
+    fn book(&self, place: &Pose, book: usize) -> Pose {
+        let start = scene::book_start(book);
+        self.books[book].unwrap_or(Pose {
+            position: place.at(start.position),
+            rotation: place.rotation * start.rotation,
+            scale: place.scale,
+        })
+    }
+
+    fn books(&self, place: &Pose) -> [Pose; scene::BOOK_COUNT] {
+        std::array::from_fn(|i| self.book(place, i))
+    }
+
+    /// Everything goes back to where it starts.
+    fn forget_places(&mut self) {
+        self.phone = None;
+        self.mouse = None;
+        self.books = [None; scene::BOOK_COUNT];
+        self.keyboard = None;
+        self.monitor = None;
     }
 
     /// `Room::keyboard`, with the scene at `place`.
@@ -364,6 +404,7 @@ impl Room {
             Thing::Monitor => self.monitor(place),
             Thing::Phone => self.phone(place),
             Thing::Mouse => self.mouse(place),
+            Thing::Book(book) => self.book(place, book),
             Thing::Keyboard => self.keyboard(place),
         }
     }
@@ -384,14 +425,18 @@ impl Room {
             Thing::Keyboard => scene::hit_keyboard(self.keyboard_model, margin, from, dir),
             Thing::Phone => scene::hit_phone(margin, from, dir),
             Thing::Mouse => scene::hit_mouse(margin, from, dir),
+            Thing::Book(_) if self.mixed => None,
+            Thing::Book(book) => scene::hit_book(book, margin, from, dir),
         };
         Some(distance? * pose.scale)
     }
 
     /// The keyboard's key that a ray gets to, and how far that is.
     fn hit_key(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<(usize, f32)> {
-        let others = [Thing::Phone, Thing::Mouse, Thing::Monitor]
-            .map(|thing| self.hit(place, thing, 0.0, from, dir));
+        let others = Thing::ALL.into_iter().filter(|thing| *thing != Thing::Keyboard);
+        let others: Vec<_> = others
+            .map(|thing| self.hit(place, thing, 0.0, from, dir))
+            .collect();
         let keyboard = self.keyboard(place);
         let (from, dir) = (keyboard.find(from), keyboard.rotation.inverse() * dir);
         let (key, distance) = self.renderer.hit_key(from, dir)?;
@@ -419,8 +464,8 @@ impl Room {
         let Some(distance) = hit(Thing::Mouse) else {
             return false;
         };
-        let others = [Thing::Phone, Thing::Monitor, Thing::Keyboard].map(hit);
-        others.into_iter().flatten().all(|other| other > distance)
+        let mut others = Thing::ALL.into_iter().filter(|thing| *thing != Thing::Mouse);
+        others.all(|thing| hit(thing).is_none_or(|other| other > distance))
             && self.hit_key(place, from, dir).is_none()
     }
 
@@ -664,10 +709,7 @@ impl App {
             if room.mixed {
                 room.place = Some(head.upright());
             }
-            room.phone = None;
-            room.mouse = None;
-            room.keyboard = None;
-            room.monitor = None;
+            room.forget_places();
             room.save_places();
         }
         for (held, now) in controls.keys.iter_mut().zip(&actions.hands) {
@@ -755,6 +797,7 @@ impl App {
                 Thing::Keyboard => Grab::new(&aim, &keyboard, scene::KEYBOARD_FOOT),
                 Thing::Phone => Grab::new(&aim, &phone, Vec3::ZERO).free(),
                 Thing::Mouse => Grab::new(&aim, &room.mouse(&place), Vec3::ZERO),
+                Thing::Book(book) => Grab::new(&aim, &room.book(&place, book), Vec3::ZERO).free(),
             };
             controls.grab = Some((thing, grab));
         }
@@ -797,6 +840,12 @@ impl App {
                 Thing::Mouse => {
                     let held = room.put_down(&place, held, Vec3::ZERO);
                     room.mouse = Some(held);
+                    held.position
+                }
+                Thing::Book(book) => {
+                    let turned = place.rotation.inverse() * held.rotation;
+                    let held = room.put_down(&place, held, scene::book_foot(*book, turned));
+                    room.books[*book] = Some(held);
                     held.position
                 }
             };

@@ -215,10 +215,7 @@ impl Spaces {
         self.space = xr
             .session
             .create_reference_space(kind, xr::Posef::IDENTITY)?;
-        room.phone = None;
-        room.mouse = None;
-        room.keyboard = None;
-        room.monitor = None;
+        room.forget_places();
         room.place = self
             .headlock
             .or_else(|| (!room.mixed).then_some(Pose::IDENTITY));
@@ -525,8 +522,8 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
         let eyes = views.iter().map(eye_view).collect::<Vec<_>>();
         if let Some(place) = &place {
             let off = !room.picture;
-            let loose = room.loose(place);
-            room.renderer.draw(&xr, &eyes, place, loose, picture, off)?;
+            let (loose, books) = (room.loose(place), room.books(place));
+            room.renderer.draw(&xr, &eyes, place, loose, books, picture, off)?;
         }
         let projections = projections(&room.renderer, &views);
         let projection = xr::CompositionLayerProjection::new()

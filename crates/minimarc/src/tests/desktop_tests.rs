@@ -504,6 +504,8 @@ fn the_drawn_room_from_all_sides() {
     };
     let views = [
         ("seat", Vec3::ZERO, Vec3::new(0.0, -0.3, -0.8)),
+        ("books", Vec3::ZERO, Vec3::new(-2.0, -0.1, -0.7)),
+        ("tape", Vec3::ZERO, Vec3::new(0.44, -0.35, -1.0)),
         (
             "lamp",
             Vec3::new(0.2, 0.0, -0.4),
@@ -564,6 +566,7 @@ fn the_drawn_room_from_all_sides() {
                         std::slice::from_ref(&view),
                         &place,
                         [phone, mouse, place, place],
+                        std::array::from_fn(scene::book_start),
                         false,
                         true,
                     )
