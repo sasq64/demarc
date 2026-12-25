@@ -25,7 +25,7 @@ const DESK: f32 = -0.45;
 const FOOT: f32 = 0.1745;
 
 pub(super) const SCREEN_CENTER: Vec3 = Vec3::new(0.0, DESK + FOOT, -0.8);
-pub(super) const SCREEN_SIZE: Vec2 = Vec2::new(0.272, 0.204);
+pub(super) const SCREEN_SIZE: Vec2 = Vec2::new(0.275, 0.206);
 
 /// How far the glass is in front of the picture.
 pub(super) const GLASS_DEPTH: f32 = 0.004;

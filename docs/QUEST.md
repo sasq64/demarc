@@ -198,7 +198,9 @@ The settings page chooses between the Commodore 1084, a "Color Display CM-14" an
 
 - `models/crt.glb` and `tv.glb`, as Blender exports them, are what their packs are made of. Only meshes with a
   texture are taken, so its own glass is left out. Nodes may be moved and turned, but not scaled.
-  The origin is the middle of the screen, which has to be 272x204 mm, as `SCREEN_SIZE` is for all monitors.
+  The origin is the middle of the screen, which has to be 272x204 mm. `SCREEN_SIZE`, for all monitors, is a little more,
+  so that the frame covers the picture's edge. The 1084 is 4 mm behind the picture (`back` in `objects.py`), as its tube
+  bulges: its black rim showed around the picture.
   The television's is 345x260 mm, so it is drawn at 79% (in `objects.py`), which puts its foot right too.
 - Colour with the occlusion as alpha is 4096 squared, the normals half that. They are loaded when the
   monitor is chosen, and only those of what is in the scene are kept.
