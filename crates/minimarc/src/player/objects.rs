@@ -23,6 +23,7 @@ pub(super) enum Role {
     Ui,
     Keys,
     Mouse,
+    Joystick,
     Plain,
 }
 

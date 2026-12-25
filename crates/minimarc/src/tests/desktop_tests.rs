@@ -331,6 +331,28 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     assert!(world.controls.grab.is_none() && world.app.mouse_rest == (0.0, 0.0));
     save(&world, "mouse_carried");
     *left(&mut world, Role::Mouse) = None;
+
+    // Held, the joystick has the controller's stick, and the trigger is its fire button.
+    let joystick = world.room.pose_of(&place, Role::Joystick);
+    world.flight.position = joystick.position + Vec3::new(-0.1, 0.25, 0.3);
+    look_at(&mut world.flight, joystick.at(Vec3::Y * 0.02));
+    world.flight.grip = true;
+    run(&mut world, 2);
+    assert!(holds(&world, Role::Joystick));
+    world.flight.select = true;
+    for _ in 0..8 {
+        world.flight.stick = Vec2::new(0.8, 0.8) * PERIOD.as_secs_f32();
+        run(&mut world, 1);
+    }
+    assert_eq!(world.app.pad, [true, false, false, true, true]);
+    let held = world.room.pose_of(&place, Role::Joystick);
+    assert!(held.rotation.dot(joystick.rotation).abs() > 1.0 - 1e-6);
+    save(&world, "joystick");
+    world.flight.select = false;
+    world.flight.grip = false;
+    run(&mut world, 2);
+    assert_eq!(world.app.pad, [false; 5]);
+    *left(&mut world, Role::Joystick) = None;
     world.flight.position = place.at(Vec3::new(0.0, -0.05, -0.25));
 
     // The keyboard too, and its light follows.

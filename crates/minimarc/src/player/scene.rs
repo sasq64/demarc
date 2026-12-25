@@ -20,7 +20,7 @@ use super::room::{Room, SHAPES};
 use retro_core::libretro;
 
 /// How high the desk is.
-const DESK: f32 = -0.45;
+pub(super) const DESK: f32 = -0.45;
 /// From the monitor's foot to the middle of its screen.
 const FOOT: f32 = 0.1745;
 
@@ -82,6 +82,10 @@ pub(super) struct Block {
 pub(super) const PHONE_SCREEN: Vec2 = Vec2::new(0.071, 0.1538);
 /// How far a button of the mouse turns when it is down.
 pub(super) const MOUSE_PRESS: f32 = -1.6 * std::f32::consts::PI / 180.0;
+/// How far the joystick's stick leans, how far down its buttons go, and how long both take.
+pub(super) const STICK_TILT: f32 = 14.0 * std::f32::consts::PI / 180.0;
+pub(super) const FIRE_PRESS: f32 = 0.0018;
+pub(super) const STICK_TIME: f32 = 0.1;
 
 /// How near a surface something is put down on it.
 const SNAP: f32 = 0.04;

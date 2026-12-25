@@ -61,6 +61,10 @@ const BEAM_LENGTH: f32 = 1.0;
 const TURN_SPEED: f32 = 1.5;
 const PUSH_SPEED: f32 = 1.2;
 const DEAD_ZONE: f32 = 0.2;
+/// How far the stick is pushed for the joystick to go that way.
+const STICK_PUSH: f32 = 0.5;
+/// The port of the core that the joystick is in.
+const JOYSTICK_PORT: u32 = 0;
 
 /// How far a finger goes before it drags, in the UI's pixels: a pull of the
 /// trigger moves the ray.
@@ -189,6 +193,12 @@ impl Controls {
     fn has_mouse(&self, room: &Room) -> bool {
         let grab = self.grab.as_ref();
         self.slide.is_some() || grab.is_some_and(|(i, _)| room.things[*i].object.role == Role::Mouse)
+    }
+
+    /// The active hand carries the joystick.
+    fn has_joystick(&self, room: &Room) -> bool {
+        let grab = self.grab.as_ref();
+        grab.is_some_and(|(i, _)| room.things[*i].object.role == Role::Joystick)
     }
 }
 
@@ -640,6 +650,26 @@ impl App {
         }
     }
 
+    /// Tell the core what the joystick has: up, down, left, right and fire.
+    fn set_pad(&mut self, pad: [bool; 5]) {
+        use libretro::*;
+        let ids = [
+            RETRO_DEVICE_ID_JOYPAD_UP,
+            RETRO_DEVICE_ID_JOYPAD_DOWN,
+            RETRO_DEVICE_ID_JOYPAD_LEFT,
+            RETRO_DEVICE_ID_JOYPAD_RIGHT,
+            RETRO_DEVICE_ID_JOYPAD_B,
+        ];
+        for (i, id) in ids.into_iter().enumerate() {
+            if pad[i] != self.pad[i]
+                && let Some(core) = self.core.as_mut()
+            {
+                Backend::set_joypad(core, JOYSTICK_PORT, id, pad[i]);
+            }
+        }
+        self.pad = pad;
+    }
+
     /// Show which of the keyboard's keys are down, whoever pressed them.
     fn move_keys(&self, room: &mut Room, controls: &Controls, seconds: f32) {
         let Some(gfx) = self.gfx.as_ref() else {
@@ -684,8 +714,17 @@ impl App {
             self.clicks = clicks;
             self.update_mouse_buttons();
         }
+        let pad = if controls.has_joystick(room) {
+            let Hand { stick, select, .. } = actions.hands[controls.active];
+            let pushed = |v: f32| v > STICK_PUSH;
+            [pushed(stick.y), pushed(-stick.y), pushed(-stick.x), pushed(stick.x), select]
+        } else {
+            [false; 5]
+        };
+        self.set_pad(pad);
         if let Some(gfx) = self.gfx.as_ref() {
             room.renderer.press_mouse(&gfx.queue, clicks);
+            room.renderer.move_joystick(&gfx.queue, actions.seconds, pad);
         }
         self.move_keys(room, controls, actions.seconds);
         pointer
@@ -808,10 +847,13 @@ impl App {
                     v * actions.seconds
                 }
             };
-            grab.adjust(
-                push(now.stick.x) * TURN_SPEED,
-                (push(now.stick.y) * PUSH_SPEED).exp(),
-            );
+            // Its own stick is what the controller's moves.
+            if room.things[*thing].object.role != Role::Joystick {
+                grab.adjust(
+                    push(now.stick.x) * TURN_SPEED,
+                    (push(now.stick.y) * PUSH_SPEED).exp(),
+                );
+            }
             let other = 1 - controls.active;
             let gripping = controls.hands[other].gripping;
             let other = actions.hands[other].aim.filter(|_| gripping);

@@ -322,6 +322,8 @@ pub(super) struct Renderer {
     hole: wgpu::Buffer,
     /// The buttons of the mouse that are down.
     pressed: [bool; 2],
+    /// How far the joystick's stick leans to the right and away, and how far down its buttons are, each of 1.
+    stick: Vec3,
     /// What the screen last showed.
     patches: scene::Patches,
     /// The hole for the picture, and the panel in front of it.
@@ -720,6 +722,7 @@ impl Renderer {
             things,
             hole: buffer(device, &hole(), wgpu::BufferUsages::VERTEX),
             pressed: [false; 2],
+            stick: Vec3::ZERO,
             patches: Default::default(),
             glass: buffer(
                 device,
@@ -832,6 +835,42 @@ impl Renderer {
             let own: Vec<_> = own.collect();
             queue.write_buffer(
                 &mouse.positions,
+                part.range().start as u64 * 12,
+                vectors(&own),
+            );
+        }
+    }
+
+    /// Lean the joystick's stick and have its buttons down, as it has up, down, left, right and fire.
+    pub(super) fn move_joystick(&mut self, queue: &wgpu::Queue, seconds: f32, pad: [bool; 5]) {
+        let [up, down, left, right, fire] = pad.map(|on| on as i32 as f32);
+        let goal = Vec2::new(right - left, up - down).normalize_or_zero().extend(fire);
+        let joystick = self
+            .things
+            .iter()
+            .find(|thing| thing.object.role == Role::Joystick);
+        let Some(joystick) = joystick.filter(|_| self.stick != goal) else {
+            return;
+        };
+        let step = seconds / scene::STICK_TIME;
+        let rest = goal - self.stick;
+        self.stick = if rest.length() <= step {
+            goal
+        } else {
+            self.stick + rest.normalize() * step
+        };
+        let lean = Vec3::new(-self.stick.y, 0.0, -self.stick.x) * scene::STICK_TILT;
+        let lean = Quat::from_scaled_axis(lean);
+        let press = Vec3::NEG_Y * scene::FIRE_PRESS * self.stick.z;
+        for part in &joystick.mesh.parts {
+            let own = joystick.mesh.positions[part.range()].iter();
+            let own: Vec<_> = match part.name.as_str() {
+                "Stick" => own.map(|p| part.position + lean * (*p - part.position)).collect(),
+                "Button_Left" | "Button_Right" => own.map(|p| *p + press).collect(),
+                _ => continue,
+            };
+            queue.write_buffer(
+                &joystick.positions,
                 part.range().start as u64 * 12,
                 vectors(&own),
             );

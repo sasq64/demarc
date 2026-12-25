@@ -50,6 +50,7 @@ place of OpenXR (`xr/headset.rs`). Mixed Reality shows grey for the real room.
 | Left button | the trigger: click, turn the desk lamp off and on, press a key of the keyboard, or hold and look to drag, or to slide the mouse |
 | Right button | the grip: carry the monitor, the keyboard, the phone or the mouse; the wheel pushes it, Shift and the wheel turn it |
 | Z and X | the left and the right button of the mouse, while it is held |
+| Left button and the wheel | fire and the stick of the joystick, while it is held |
 | B | Back, in the navigator |
 | F or the middle button | the monitor in front of you, the rest around it |
 | Tab | the keyboard types, in the emulator or a text field, or flies again |
@@ -177,6 +178,12 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
 - **A bookcase and a cassette player** (2026-12-24, only seen in pictures from the test): `models/bookcase` between
   the window and the bed, where a poster was, is part of `room.pack`. `models/boombox` on the desk beside the monitor is an
   object since 2026-12-25, but left out for now (`LEFT_OUT` in `models/objects.py`), as it does not fit on the desk.
+- **A TAC-2** (2026-12-25, only seen in pictures from the test): `models/tac2` on the desk right of the mouse, carried
+  upright with the grip. Not in Mixed Reality.
+  - **Held, the controller's stick is its stick and the trigger its fire button** (`Controls::has_joystick`, `App::set_pad`):
+    eight ways, past half a push (`STICK_PUSH`), to the core's first joypad (`JOYSTICK_PORT`). The stick does not turn or push it then.
+  - The stick leans and both buttons go down (`Renderer::move_joystick`). Tracked hands have neither.
+  - **To check in the headset:** that the first joypad is the port demos read (2 on a C64, the joystick's on an Amiga).
 - **Four books can be carried** with the grip: three in the bookcase and one on the desk (`models/books/books.glb`, one node
   a book, each where it starts). They turn every way with the hand and
   stay where they are let go; near something to rest on a book does so on its lowest corner (`Object::foot`). Where they were left is kept in `book<n>.json`. Not in Mixed Reality.

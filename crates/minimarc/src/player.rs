@@ -150,6 +150,9 @@ pub struct App {
     /// The left and the right button of the mouse in the VR room are down.
     #[cfg_attr(not(feature = "quest"), allow(dead_code))]
     clicks: [bool; 2],
+    /// What the joystick in the VR room has: up, down, left, right and fire.
+    #[cfg_attr(not(feature = "quest"), allow(dead_code))]
+    pad: [bool; 5],
     /// The core frame a tap's left click ends on.
     click: Option<u64>,
     /// Mouse movement not yet a whole mouse unit.
@@ -226,6 +229,7 @@ impl App {
             touchpads: HashMap::new(),
             mouse: None,
             clicks: [false; 2],
+            pad: [false; 5],
             click: None,
             pinch: None,
             gesture: Gesture::None,

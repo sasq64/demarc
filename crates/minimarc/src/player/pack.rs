@@ -101,8 +101,8 @@ macro_rules! files {
     };
 }
 
-static FILES: [(&str, &[u8]); 8] = files!(
-    "phone", "mouse", "books", "c64", "a1200", "1084", "cm14", "tv"
+static FILES: [(&str, &[u8]); 9] = files!(
+    "phone", "mouse", "tac2", "books", "c64", "a1200", "1084", "cm14", "tv"
 );
 
 fn load(model: &str) -> Result<(Head, &'static [u8])> {
