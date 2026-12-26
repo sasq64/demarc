@@ -71,6 +71,8 @@ const LAMP_LEVEL: (f32, f32) = (0.2, 1.2);
 const LAMP_SPEED: f32 = 0.6;
 /// How far the stick is pushed for the joystick to go that way.
 const STICK_PUSH: f32 = 0.5;
+/// How far it is pushed forward to aim what is in the hand, and how far it may come back.
+const STICK_AIM: (f32, f32) = (0.7, 0.4);
 /// How far the desk may be from who puts something on it.
 const PLACE_REACH: f32 = 4.0;
 /// How far under the desk's top a floppy is let go to be thrown away.
@@ -226,6 +228,8 @@ struct Carried {
     home: Pose,
     /// How far it is turned, while the hand aims at where it is to go.
     turn: Option<f32>,
+    /// The stick has it aim.
+    pushed: bool,
     target: Option<Goal>,
 }
 
@@ -321,6 +325,7 @@ impl Controls {
             grab: carried.grip.grab(object, &held, to),
             zone: None,
             turn: None,
+            pushed: false,
             target: None,
             ..carried
         });
@@ -370,12 +375,15 @@ impl Controls {
             } else {
                 !self.hands[i].gripping
             };
-            let target = carried.target.take().filter(|_| open || !now.clicks[0]);
+            carried.pushed = object.role != Role::Joystick
+                && (now.stick.y > STICK_AIM.0 || carried.pushed && now.stick.length() > STICK_AIM.1);
+            let aims = now.clicks[0] || carried.pushed;
+            let target = carried.target.take().filter(|_| open || !aims);
             if open || target.is_some() {
                 self.release(room, place, carried, target);
                 continue;
             }
-            carried.turn = now.clicks[0].then(|| carried.turn.unwrap_or(0.0));
+            carried.turn = aims.then(|| carried.turn.unwrap_or(0.0));
             let Some(aim) = now.aim else {
                 self.carried[i] = Some(carried);
                 continue;
@@ -396,7 +404,10 @@ impl Controls {
                 let other = 1 - i;
                 let free = self.carried[other].is_none() && self.grab.is_none();
                 let other = if free { actions.hands[other].stick.x } else { 0.0 };
-                *turn += push(now.stick.x, actions) * TURN_SPEED + push(other, actions) * TURN_SPEED;
+                // Pushed forward it is seldom quite straight.
+                let straight = carried.pushed && now.stick.x.abs() < now.stick.y;
+                let own = if straight { 0.0 } else { now.stick.x };
+                *turn += push(own, actions) * TURN_SPEED + push(other, actions) * TURN_SPEED;
                 let (from, dir) = (aim.position, aim.rotation * Vec3::NEG_Z);
                 carried.target = room.target(place, carried.thing, *turn, from, dir);
                 room.renderer.ghosts.extend(carried.target.map(|target| (carried.thing, target.pose)));
@@ -1648,7 +1659,7 @@ impl App {
                     room.things[thing].carried = true;
                     let (zone, turn, target) = (None, None, None);
                     controls.carried[controls.active] =
-                        Some(Carried { thing, grab, zone, grip, home, turn, target });
+                        Some(Carried { thing, grab, zone, grip, home, turn, pushed: false, target });
                     return None;
                 }
             };

@@ -1519,6 +1519,18 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     two(&mut world, Hand { grip: true, ..left(disk) }, Vec2::ZERO, false, 20);
     let both = |world: &World| world.controls.carried.each_ref().map(|c| c.as_ref().map(|c| c.thing));
     assert_eq!(both(&world), [Some(stick), Some(a)]);
+    // Its stick forward aims it, and then turns it to the side.
+    let turn = |world: &World| world.controls.carried[1].as_ref().unwrap().turn;
+    let pushed = |x: f32, y: f32| Hand { grip: true, stick: Vec2::new(x, y), ..left(disk) };
+    two(&mut world, pushed(0.0, 0.5), Vec2::ZERO, false, 1);
+    assert_eq!(turn(&world), None);
+    two(&mut world, pushed(0.3, 0.9), Vec2::ZERO, false, 5);
+    assert_eq!(turn(&world), Some(0.0));
+    two(&mut world, pushed(0.9, 0.1), Vec2::ZERO, false, 5);
+    assert!(turn(&world).unwrap() > 0.1);
+    world.controls.carried[1].as_mut().unwrap().target = None;
+    two(&mut world, pushed(0.0, 0.0), Vec2::ZERO, false, 1);
+    assert_eq!(turn(&world), None);
     two(&mut world, left(disk), Vec2::ZERO, false, 1);
     assert_eq!(both(&world), [Some(stick), None]);
     world.controls.put_back(&mut world.room);

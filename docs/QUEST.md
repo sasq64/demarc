@@ -173,8 +173,8 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
     window's tests): where the grip pose is, turned as the aim pose (`Grab::in_hand`). The rest stays at a distance.
     - Let go over the desk a floppy falls, beside it or before it has arrived it goes back to where it was taken, and 30 cm
       under the desk's top (`THROWN`) it is destroyed. The joystick stays until the next grip, which lets it go.
-    - **A or X held aims it** (`Room::target`): a ghost (`Renderer::ghosts`) shows where it lands, anywhere on an open drive in that,
-      and either stick turns it (the other hand's while that has nothing). Letting go of the button, or of a floppy, puts it there; aimed at nothing it stays in the hand.
+    - **A or X held aims it**, or for a floppy its hand's stick pushed forward (`Room::target`): a ghost (`Renderer::ghosts`) shows where it lands, anywhere on an open drive in that,
+      and either stick turns it (the other hand's while that has nothing). Letting go of the button or the stick, or of a floppy, puts it there; aimed at nothing it stays in the hand.
       The joystick does not play meanwhile.
     - The other hand does all it does otherwise (`Controls::carried` has one for each hand), also take a second
       thing. Its grip takes the thing out of the first hand, pointed at or
