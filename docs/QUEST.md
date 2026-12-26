@@ -401,7 +401,7 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
 on its `Shell`, and the label's indices with the picture.
 
 **Create** in the picker's long-press menu (in VR only) downloads the release at once (`Loader::create`) and puts its
-floppies on the desk (`Made::of`): 3.5" for an Amiga's, one per disk image, else 5.25", one per two images. A set
+floppies on the desk, each size in a stack of its own (`Made::of`, `Kind::stack`): 3.5" for an Amiga's, one per disk image, else 5.25", one per two images. A set
 shares its colours, label and handwriting (one of `models/media/fonts` that has all of its letters, `hand`), and
 those of more than one disk image are numbered by them: `#1`, or `#1+2` when both sides of a 5.25" are used. Create on a release that has floppies puts those back where they started, with the destroyed ones.
 
@@ -409,6 +409,13 @@ those of more than one disk image are numbered by them: `#1`, or `#1+2` when bot
 `disks/` in the external files dir on the headset and beside the Local folder on the desktop. They are all there at the next
 start, in the headset also where they were left (`Room::thing_file`). A destroyed floppy is in `gone` of `disks.json`, and the last
 one takes the directory with it. At most 64 floppies (`SPARE`). Not done: a clear cassette, its window.
+
+**The Local folder** gives floppies too (`disks::local`), at each start: every directory in its `Amiga` directory, and every
+loose `.adf` or `.dms` there, is a set of 3.5" ones. `label<N>.jpg` or `.png` in the directory (`label2`, `Label B`) is the
+label of disk N, a plain `label` that of all without their own; a white margin is cut off and the rest fills the label.
+Without a picture the directory's name is written on it. The files stay where they are, so a destroyed one is back at the
+next start. To add some, with the package's `files/local` in `/sdcard/Android/data`: `adb push Amiga <it>/`, twice if a
+file is missing (compare with `md5sum`).
 
 ### 3D audio (built 2026-12-23, not yet heard)
 

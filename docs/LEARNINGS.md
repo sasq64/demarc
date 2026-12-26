@@ -271,6 +271,8 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - `adb install` always sends the whole APK. `--fastdeploy` sends only changed entries but is broken in platform-tools 36.0.2 ("only
   compatible with devices of API version 24"), deprecated in 37 and off in Arch's `android-tools`. With the packs in a split APK,
   `install-multiple -r -p <package> base.apk` sends the base alone (5.7 s against 12).
+- `adb push` into a directory it has just made in `/sdcard/Android/data` can say "1 file pushed" and leave nothing: `md5sum`
+  there afterwards. `run-as` cannot read those files, though the app can.
 - Gradle strips bytes appended to a `.so`, so to fake a changed library change a byte inside it.
 - Placed things keep their saved size and place: read `files/monitor.json` with `run-as` before tuning sizes.
 - Timing: pick a demo that moves, as the light is only computed when the picture changes.

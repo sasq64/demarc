@@ -549,7 +549,8 @@ impl Room {
             picture_size: crt::PIXELS,
             renderer: Renderer::new(xr, mixed, objects)?,
         };
-        for set in disks::all() {
+        let local = disks::local(&crate::ui::local_dir());
+        for set in disks::all().into_iter().chain(local) {
             if let Err(e) = room.add_set(xr, &set) {
                 tracing::warn!("{}: {e:#}", set.name);
             }
@@ -619,8 +620,8 @@ impl Room {
 
     /// Put what was made in the room, where it starts.
     fn add(&mut self, xr: &Device, made: &Made) -> Result<()> {
-        let count = self.things.iter().filter(|thing| thing.object.is_made()).count();
-        let object = made.object(count);
+        let is_same = |thing: &&Thing| thing.object.is_made() && thing.object.model == made.kind.model();
+        let object = made.object(self.things.iter().filter(is_same).count());
         self.renderer.add(xr, object, made)?;
         self.things.push(Thing {
             media: made.medium.clone(),

@@ -64,3 +64,47 @@ fn a_destroyed_floppy_stays_gone_until_the_set_is_restored() {
     change_gone(&root, &set.name, Vec::clear).unwrap();
     assert!(gone().is_empty() && read(&root, &set.name).unwrap().look == set.look);
 }
+
+#[test]
+fn what_is_in_amiga_of_the_local_folder_is_a_set() {
+    let dir = tempfile::tempdir().unwrap();
+    let amiga = dir.path().join("Amiga");
+    for name in [
+        "Blood Money/disk2.adf",
+        "Blood Money/disk1.adf",
+        "Blood Money/label1.jpg",
+        "Blood Money/Label 2.png",
+        "Blood Money/screenshot.jpg",
+        "Big/disk1.adf",
+        "Big/disk2.adf",
+        "Big/label.jpg",
+        "Big/label-b.jpg",
+        "Notes/readme.txt",
+        "Loose.ADF",
+    ] {
+        let path = amiga.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "data").unwrap();
+    }
+    std::fs::write(dir.path().join("other.adf"), "data").unwrap();
+    let sets = local(dir.path());
+    let labels = |set: &DiskSet| -> Vec<_> {
+        let name = |path: &PathBuf| path.file_name().unwrap().to_str().unwrap().to_owned();
+        set.labels.iter().map(|label| label.as_ref().map(name).unwrap_or_default()).collect()
+    };
+    let found: Vec<_> = sets.iter().map(|set| (set.file.game_info.title, set.images, labels(set))).collect();
+    let texts = |all: &[&str]| all.iter().map(|&s| s.to_owned()).collect::<Vec<_>>();
+    assert_eq!(found, [
+        ("Big", 2, texts(&["label.jpg", "label-b.jpg"])),
+        ("Blood Money", 2, texts(&["label1.jpg", "Label 2.png"])),
+        ("Loose", 1, texts(&[""])),
+    ]);
+    // The same at the next start.
+    let again = local(dir.path());
+    assert!(sets.iter().zip(&again).all(|(a, b)| a.name == b.name && a.look == b.look));
+    // Destroying them leaves the files alone.
+    destroy(&sets[1].name, 0).unwrap();
+    remove(&sets[1].name);
+    assert_eq!(local(dir.path()).len(), 3);
+    assert!(local(&dir.path().join("none")).is_empty());
+}

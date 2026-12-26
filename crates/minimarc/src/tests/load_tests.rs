@@ -430,3 +430,21 @@ fn a_release_has_as_many_disk_images_as_its_emulator_gets() {
         assert_eq!(path, dir.path());
     }
 }
+
+#[cfg(feature = "quest")]
+#[test]
+fn a_local_set_loads_its_disks_in_the_order_of_its_labels() {
+    let dir = tempfile::tempdir().unwrap();
+    let game = dir.path().join("Amiga/Blood Money");
+    std::fs::create_dir_all(&game).unwrap();
+    for name in ["disk1.adf", "disk2.adf", "label1.jpg", "label2.jpg"] {
+        std::fs::write(game.join(name), name).unwrap();
+    }
+    let set = crate::disks::local(dir.path()).remove(0);
+    let platform = Platform::of(&set.file);
+    let (work, platform, _) = download(set.file.path.clone(), platform, &release_meta(&set.file, None), None).unwrap();
+    assert_eq!(platform.core(), amiga::CORE_NAME_AMIBERRY);
+    let disks = release_io::m3u::M3u::from_file(&work.path).unwrap().files;
+    assert_eq!(disks, ["disk1.adf", "disk2.adf"].map(PathBuf::from));
+    assert_eq!(disk_images(&work).unwrap(), set.images);
+}

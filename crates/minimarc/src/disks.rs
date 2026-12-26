@@ -14,6 +14,10 @@ use serde::{Deserialize, Serialize};
 
 const INFO: &str = "disks.json";
 const DOWNLOAD: &str = "download";
+/// What the name of a set from the Local folder starts with. `name` gives none a `_`.
+const LOCAL: &str = "local_";
+/// The directory in the Local folder with what goes on an Amiga's floppies.
+const AMIGA: &str = "Amiga";
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 
@@ -32,6 +36,8 @@ pub struct DiskSet {
     pub look: u32,
     /// The first disk image of each floppy that was destroyed.
     pub gone: Vec<u32>,
+    /// The picture for each disk image's label, if there is one.
+    pub labels: Vec<Option<PathBuf>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -129,6 +135,7 @@ fn read(root: &Path, name: &str) -> Result<DiskSet> {
         images: info.images,
         look: info.look,
         gone: info.gone,
+        labels: Vec::new(),
     })
 }
 
@@ -150,8 +157,68 @@ fn all_in(root: &Path) -> Vec<DiskSet> {
     sets.collect()
 }
 
-/// Delete a set.
+/// A set for each directory of disk images, and each loose one, in `Amiga` of the Local folder
+/// `dir`. They stay there.
+pub fn local(dir: &Path) -> Vec<DiskSet> {
+    let mut paths: Vec<_> =
+        std::fs::read_dir(dir.join(AMIGA)).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    paths.sort();
+    paths.into_iter().filter_map(local_set).collect()
+}
+
+fn local_set(path: PathBuf) -> Option<DiskSet> {
+    let is = |path: &Path, all: &[&str]| all.contains(&release_io::utils::get_ext(path).as_str());
+    let is_hidden = |path: &Path| path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'));
+    let files: Vec<_> = crate::load::files_in(&path).into_iter().filter(|f| !is_hidden(f)).collect();
+    let mut images: Vec<_> = files.iter().filter(|f| is(f, &["adf", "dms"])).cloned().collect();
+    if images.is_empty() || is_hidden(&path) {
+        return None;
+    }
+    // As the emulator gets them.
+    release_io::utils::sort_disks(&mut images);
+    let labels: Vec<_> = files
+        .iter()
+        .filter(|f| path.is_dir() && is(f, &["jpg", "jpeg", "png"]))
+        .filter_map(|f| Some((label_disk(&f.file_stem()?.to_string_lossy())?, f)))
+        .collect();
+    let label = |disk: usize| {
+        let of = |wanted: Option<usize>| labels.iter().find(|(d, _)| *d == wanted);
+        of(Some(disk)).or_else(|| of(None)).map(|(_, f)| (*f).clone())
+    };
+    let title = if path.is_dir() { path.file_name() } else { path.file_stem() }?;
+    let title = title.to_string_lossy().into_owned();
+    let mut file = EmuFile::new(leak(title), path);
+    file.platforms = Box::new([AMIGA]);
+    let name = format!("{LOCAL}{}", name(&file));
+    tracing::info!("{} from the Local folder: {} disks", file.game_info.title, images.len());
+    Some(DiskSet {
+        look: crc32fast::hash(name.as_bytes()),
+        name,
+        file,
+        images: images.len() as u32,
+        gone: Vec::new(),
+        labels: (1..=images.len()).map(label).collect(),
+    })
+}
+
+/// Which disk the picture called `stem` is the label of, from 1: `label2` or `Label B`. None in it
+/// is for all that have no other.
+fn label_disk(stem: &str) -> Option<Option<usize>> {
+    let stem = stem.to_lowercase();
+    let (_, disk) = stem.split_once("label")?;
+    let disk = disk.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+    match disk.as_bytes() {
+        [] => Some(None),
+        [letter @ b'a'..=b'z'] => Some(Some((letter - b'a') as usize + 1)),
+        _ => disk.parse().ok().map(Some),
+    }
+}
+
+/// Delete a set. One from the Local folder is there again at the next start.
 pub fn remove(name: &str) {
+    if name.starts_with(LOCAL) {
+        return;
+    }
     if let Some(root) = DIR.get()
         && let Err(e) = std::fs::remove_dir_all(root.join(name))
     {
@@ -161,6 +228,9 @@ pub fn remove(name: &str) {
 
 /// The floppy of a set whose first disk image is `first` is not there again.
 pub fn destroy(name: &str, first: u32) -> Result<()> {
+    if name.starts_with(LOCAL) {
+        return Ok(());
+    }
     change_gone(DIR.get().context("No directory for disks")?, name, |gone| gone.push(first))
 }
 

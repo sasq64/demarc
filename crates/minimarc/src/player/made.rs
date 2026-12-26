@@ -1,6 +1,8 @@
 //! Media made while the app runs: a cassette, a floppy or a cartridge of `models/media`, in a
 //! colour and with text on its label.
 
+use std::path::Path;
+
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use anyhow::Result;
 use database::emu_file::EmuFile;
@@ -39,9 +41,20 @@ impl Kind {
         }
     }
 
+    /// The size of the picture on it.
+    fn label_pixels(self) -> (u32, u32) {
+        let (wide, high) = self.label();
+        (LABEL_WIDTH, (LABEL_WIDTH as f32 * high / wide / 4.0).round() as u32 * 4)
+    }
+
     /// The top of its label is at the model's near end, away from the shutter.
     fn is_turned(self) -> bool {
         self == Self::Floppy35
+    }
+
+    /// Where along the desk its stack is.
+    fn stack(self) -> f32 {
+        if self == Self::Floppy35 { -0.42 } else { -0.6 }
     }
 
     /// How wide, thick and long it is, lying on its back.
@@ -87,14 +100,15 @@ const BAR: (f32, f32) = (0.1, 0.16);
 const ROW: f32 = 0.12;
 /// How thick a rule is.
 const RULE: u32 = 2;
+/// What is left of a picture without its white margin is at least this much of it.
+const TRIMMED: f32 = 0.75;
 
 impl Label {
     /// `lines` in `font`, each as wide as fits: the first one larger on a blank label, one to a
     /// rule on the others, whose bar and rules are in `color` (sRGB).
     fn new(kind: Kind, style: LabelType, color: [u8; 3], font: &[u8], lines: &[String]) -> Result<Self> {
         let font = FontRef::try_from_slice(font)?;
-        let (wide, high) = kind.label();
-        let (width, height) = (LABEL_WIDTH, (LABEL_WIDTH as f32 * high / wide / 4.0).round() as u32 * 4);
+        let (width, height) = kind.label_pixels();
         let mut pixels = PAPER
             .iter()
             .chain(&[255])
@@ -167,14 +181,53 @@ impl Label {
                 });
             }
         }
+        Ok(Self::finish(kind, pixels))
+    }
+
+    /// The picture in the file `path`, without its white margin, over all of the label.
+    fn picture(kind: Kind, path: &Path) -> Result<Self> {
+        let picture = image::ImageReader::open(path)?.with_guessed_format()?.decode()?;
+        let mut picture = picture.into_rgba8();
+        for pixel in picture.pixels_mut() {
+            let alpha = pixel.0[3] as u32;
+            pixel.0 = pixel.0.map(|v| ((v as u32 * alpha + 255 * (255 - alpha)) / 255) as u8);
+            pixel.0[3] = 255;
+        }
+        let (x, y, w, h) = trimmed(&picture);
+        let picture = image::imageops::crop_imm(&picture, x, y, w, h).to_image();
+        let (width, height) = kind.label_pixels();
+        let filter = image::imageops::FilterType::CatmullRom;
+        Ok(Self::finish(kind, image::imageops::resize(&picture, width, height, filter).into_raw()))
+    }
+
+    fn finish(kind: Kind, mut pixels: Vec<u8>) -> Self {
         if kind.is_turned() {
             pixels.as_chunks_mut::<4>().0.reverse();
         }
-        Ok(Self {
+        let (width, height) = kind.label_pixels();
+        Self {
             size: (width, height),
             pixels: with_levels(pixels, width, height),
-        })
+        }
     }
+}
+
+/// The part of `picture` inside its white margin, as x, y, width and height: all of it when it has
+/// none, or when that would leave little.
+fn trimmed(picture: &image::RgbaImage) -> (u32, u32, u32, u32) {
+    let (width, height) = picture.dimensions();
+    let (mut min, mut max) = ((width, height), (0, 0));
+    for (x, y, pixel) in picture.enumerate_pixels() {
+        if pixel.0[..3].iter().any(|v| *v < 240) {
+            min = (min.0.min(x), min.1.min(y));
+            max = (max.0.max(x + 1), max.1.max(y + 1));
+        }
+    }
+    let (w, h) = (max.0.saturating_sub(min.0), max.1.saturating_sub(min.1));
+    if (w as f32) < width as f32 * TRIMMED || (h as f32) < height as f32 * TRIMMED {
+        return (0, 0, width, height);
+    }
+    (min.0, min.1, w, h)
 }
 
 /// `pixels` and each half of it down to the last, as a texture has them.
@@ -282,7 +335,7 @@ impl Made {
 
     /// The floppies of a set that are left, alike but for their numbers: 3.5" with a disk image each for an
     /// Amiga's, else 5.25" with one on either side. On a ruled label is the title and who made it,
-    /// written by one of `HANDS`.
+    /// written by one of `HANDS`, unless the set has a picture for it.
     pub(super) fn of(set: &DiskSet) -> Result<Vec<Self>> {
         let info = &set.file.game_info;
         let look = set.look as usize;
@@ -300,7 +353,13 @@ impl Made {
         };
         let font = hand(&(0..count).flat_map(lines).collect::<Vec<_>>(), look);
         let floppy = |disk| {
-            let made = Self::new(kind, color, label, print, font, &lines(disk))?;
+            let mut made = Self::new(kind, color, label, print, font, &lines(disk))?;
+            if let Some(Some(path)) = set.labels.get((disk * sides) as usize) {
+                match Label::picture(kind, path) {
+                    Ok(picture) => made.label = picture,
+                    Err(e) => tracing::warn!("{}: {e:#}", path.display()),
+                }
+            }
             let medium = Medium {
                 set: set.name.clone(),
                 file: set.file.clone(),
@@ -312,10 +371,10 @@ impl Made {
         (0..count).filter(|disk| !set.gone.contains(&(disk * sides))).map(floppy).collect()
     }
 
-    /// The thing itself, as the `count`th that is made: it starts on the desk, its label to the seat.
+    /// The thing itself, on top of `count` of its kind: it starts on the desk, its label to the seat.
     pub(super) fn object(&self, count: usize) -> &'static Object {
         let size = self.kind.size();
-        let at = Vec3::new(-0.6, super::scene::DESK + count as f32 * size.y, -0.58);
+        let at = Vec3::new(self.kind.stack(), super::scene::DESK + count as f32 * size.y, -0.58);
         let turn = Quat::from_rotation_y(if self.kind.is_turned() { std::f32::consts::PI } else { 0.0 });
         let half = Vec3::new(size.x, 0.0, size.z) / 2.0;
         // The same at the next start, as its place is kept by it.

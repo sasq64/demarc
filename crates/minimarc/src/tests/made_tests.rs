@@ -90,7 +90,7 @@ fn set(platform: &'static str, images: u32) -> DiskSet {
         platforms: Box::new([platform]),
         ..EmuFile::new("Desert Dream", "desert.dms".into())
     };
-    DiskSet { name: "desert".into(), file, images, look: 0x0301_0200, gone: Vec::new() }
+    DiskSet { name: "desert".into(), file, images, look: 0x0301_0200, gone: Vec::new(), labels: Vec::new() }
 }
 
 #[test]
@@ -141,6 +141,49 @@ fn the_floppies_of_a_set_look_alike() {
     assert!(made[0].label.pixels != made[1].label.pixels);
     let ids: Vec<_> = made.iter().map(|made| made.object(0).id.clone()).collect();
     assert_eq!(ids, ["made-desert-0", "made-desert-1", "made-desert-2"]);
+}
+
+#[test]
+fn a_label_has_the_sets_picture_without_its_margin() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("label.png");
+    let mut picture = image::RgbaImage::from_pixel(200, 160, image::Rgba([255; 4]));
+    for (x, y) in (10..190).flat_map(|x| (10..150).map(move |y| (x, y))) {
+        let color = if y < 80 { [200, 0, 0, 255] } else { [0, 0, 200, 255] };
+        picture.put_pixel(x, y, image::Rgba(color));
+    }
+    picture.save(&path).unwrap();
+    let broken = dir.path().join("broken.png");
+    std::fs::write(&broken, "no picture").unwrap();
+    let made = Made::of(&DiskSet { labels: vec![Some(path), Some(broken)], ..set("Amiga", 3) }).unwrap();
+    let plain = Made::of(&set("Amiga", 3)).unwrap();
+    let (width, height) = made[0].label.size;
+    assert_eq!((width, height), plain[0].label.size);
+    // Turned, so its bottom is first.
+    let pixels = &made[0].label.pixels;
+    let end = (width * height * 4) as usize;
+    assert_eq!((&pixels[..4], &pixels[end - 4..end]), (&[0, 0, 200, 255][..], &[200, 0, 0, 255][..]));
+    for i in [1, 2] {
+        assert!(made[i].label.pixels == plain[i].label.pixels);
+    }
+}
+
+#[test]
+fn a_white_label_is_not_trimmed_to_its_text() {
+    let mut picture = image::RgbaImage::from_pixel(100, 80, image::Rgba([255; 4]));
+    assert_eq!(trimmed(&picture), (0, 0, 100, 80));
+    picture.put_pixel(50, 40, image::Rgba([0, 0, 0, 255]));
+    assert_eq!(trimmed(&picture), (0, 0, 100, 80));
+}
+
+#[test]
+fn the_two_sizes_of_floppies_have_stacks_of_their_own() {
+    let start = |platform, count| Made::of(&set(platform, 1)).unwrap()[0].object(count).start().position;
+    let (large, small) = (start("C64", 0), start("Amiga", 0));
+    let wide = (Kind::Floppy525.size().x + Kind::Floppy35.size().x) / 2.0;
+    assert!((large.x - small.x).abs() > wide + 0.02);
+    let up = start("Amiga", 2) - small;
+    assert!((up - Vec3::Y * 2.0 * Kind::Floppy35.size().y).length() < 1e-5);
 }
 
 #[test]

@@ -1122,7 +1122,14 @@ fn a_floppy_put_in_upside_down_starts_its_release_with_the_disk_on_that_side() {
         ..EmuFile::new(title, "nowhere".into())
     };
     for (owner, release, side) in [("1541", release("Edge of Disgrace", "C64"), 1), ("a1200", release("Desert Dream", "Amiga AGA"), 0)] {
-        let set = DiskSet { name: owner.into(), file: release.clone(), images: 1, look: 0, gone: Vec::new() };
+        let set = DiskSet {
+            name: owner.into(),
+            file: release.clone(),
+            images: 1,
+            look: 0,
+            gone: Vec::new(),
+            labels: Vec::new(),
+        };
         world.room.add_set(&world.device, &set).unwrap();
         let floppy = world.room.things.len() - 1;
         let things = world.room.things.iter();
@@ -1716,5 +1723,64 @@ fn a_hand_closes_around_what_is_in_it() {
         run(&mut world, 25);
         assert!(world.controls.grips[0].is_none());
         assert!(free(&world).iter().all(|joint| joint.position.is_finite()));
+    }
+}
+
+/// Needs a GPU. `MINIMARC_LOCAL` is a Local folder, whose floppies are shot into `MINIMARC_SHOTS`.
+#[test]
+#[ignore]
+fn the_floppies_of_a_local_folder() {
+    let Some(local) = std::env::var_os("MINIMARC_LOCAL") else { return };
+    crate::ui::set_local_dir(local.into());
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let is_made = |thing: &usize| world.room.things[*thing].media.is_some();
+    let floppies: Vec<_> = (0..world.room.things.len()).filter(is_made).collect();
+    assert!(!floppies.is_empty());
+    for _ in 0..3 {
+        world.frame(&shot.view, PERIOD).unwrap();
+    }
+    let place = world.room.place.unwrap();
+    // The two sizes start in stacks of their own.
+    let lines = ["Edge of Disgrace"].map(String::from);
+    let paper = made::LabelType::Blank;
+    for _ in 0..3 {
+        let made = Made::new(made::Kind::Floppy525, [0; 3], paper, [0; 3], crate::ui::FONT, &lines).unwrap();
+        world.room.add(&world.device, &made).unwrap();
+        let thing = world.room.things.len() - 1;
+        world.room.reset(thing);
+        let at = world.room.pose(&place, thing).position;
+        assert!(floppies.iter().all(|&i| (world.room.pose(&place, i).position - at).with_y(0.0).length() > 0.13));
+    }
+    world.flight.position = place.at(Vec3::new(-0.5, 0.0, -0.2));
+    look_at(&mut world.flight, place.at(Vec3::new(-0.45, scene::DESK, -0.6)));
+    for _ in 0..3 {
+        world.frame(&shot.view, PERIOD).unwrap();
+        std::thread::sleep(PERIOD);
+    }
+    if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+        shot.read(&world.device).save(Path::new(&dir).join("local_stacks.png")).unwrap();
+    }
+    for (i, &thing) in floppies.iter().enumerate() {
+        world.room.things[thing].pose = Some(Pose {
+            position: Vec3::new(-0.65 + 0.1 * i as f32, scene::DESK, -0.5),
+            ..world.room.things[thing].object.start()
+        });
+    }
+    let last = *floppies.last().unwrap();
+    let at = world.room.pose(&place, last).at(world.room.things[last].object.bounds().middle());
+    world.flight.position = at + Vec3::new(-0.05, 0.16, 0.08);
+    look_at(&mut world.flight, at - Vec3::X * 0.05);
+    for _ in 0..3 {
+        world.frame(&shot.view, PERIOD).unwrap();
+        std::thread::sleep(PERIOD);
+    }
+    if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+        shot.read(&world.device).save(Path::new(&dir).join("local.png")).unwrap();
     }
 }
