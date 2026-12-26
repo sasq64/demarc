@@ -4,6 +4,7 @@ use crate::settings::{Keyboard, Monitor};
 
 /// Baking takes seconds in a debug build.
 static BAKED: LazyLock<Baked> = LazyLock::new(|| SCENE.bake(home(), cores()));
+const OPEN: Shade = Shade { lamp: 1.0, screen: 1.0 };
 static SCENE: LazyLock<Scene> = LazyLock::new(|| scene(Keyboard::C64));
 
 fn scene(keyboard: Keyboard) -> Scene {
@@ -301,13 +302,48 @@ fn the_phone_is_lit_by_the_screen_it_faces() {
             rotation,
             scale: 1.0,
         };
-        let light = light_alone(&phone, &pose, &Pose::IDENTITY, false, 2);
+        let light = light_alone(&phone, &pose, &Pose::IDENTITY, OPEN, false, 2);
         let glass = phone.normals.iter().position(|n| n.z > 0.99).unwrap();
         let screen: f32 = light[glass][..PATCH_COUNT].iter().map(|v| *v as f32).sum();
         screen / 65535.0 * SCREEN_GAIN
     };
     assert_eq!(shine(Quat::IDENTITY), 0.0);
     assert!(shine(Quat::from_rotation_y(std::f32::consts::PI)) > 0.1);
+}
+
+#[test]
+fn what_stands_in_a_shadow_is_dark() {
+    let shade = |placed: &Placed, bounds: Bounds, x: f32, z: f32| {
+        let position = Vec3::new(x, DESK, z);
+        SCENE.shade(placed, bounds, &Pose { position, ..Pose::IDENTITY })
+    };
+    let mouse = a(Role::Mouse).bounds();
+    let disk = Bounds {
+        min: Vec3::new(-0.067, 0.0, -0.067),
+        max: Vec3::new(0.067, 0.0016, 0.067),
+    };
+    let home = home();
+    for bounds in [mouse, disk] {
+        let open = shade(&home, bounds, -0.4, -0.6);
+        // The keyboard is in the way of a little of the screen.
+        assert!(open.lamp > 0.95 && open.screen > 0.6, "{open:?}");
+        let away = with(Role::Keys, Pose { position: Vec3::X * 5.0, ..Pose::IDENTITY });
+        let clear = shade(&away, bounds, -0.4, -0.6);
+        assert!(clear.screen > 0.99, "{clear:?}");
+        let behind = shade(&home, bounds, 0.0, -0.95);
+        assert!(behind.lamp < 0.2, "{behind:?}");
+    }
+    // The monitor's shadow goes along with it.
+    let aside = with(Role::Screen, Pose { position: Vec3::X * 0.45, ..Pose::IDENTITY });
+    assert!(shade(&aside, mouse, -0.05, -1.0).lamp > shade(&home, mouse, -0.05, -1.0).lamp + 0.5);
+
+    let pose = Pose { position: Vec3::new(-0.4, DESK, -0.6), ..Pose::IDENTITY };
+    let sum = |shade| {
+        let light = light_alone(&mesh(Role::Mouse), &pose, &Pose::IDENTITY, shade, false, 1);
+        light.iter().map(|l| l[PATCH_COUNT] as u64).sum::<u64>()
+    };
+    let dark = sum(Shade { lamp: 0.0, screen: 0.0 });
+    assert!(dark > 0 && dark * 3 < sum(OPEN));
 }
 
 #[test]

@@ -63,8 +63,9 @@ struct Model {
     baked: Baked,
     /// Its light with things somewhere else.
     baking: Option<JoinHandle<Baked>>,
-    /// Where they were last drawn.
+    /// Where they were last drawn, and whether they were there before that too.
     placed: Placed,
+    still: bool,
 }
 
 impl Model {
@@ -85,6 +86,7 @@ impl Model {
             baked,
             baking: None,
             placed,
+            still: true,
         }
     }
 
@@ -96,9 +98,9 @@ impl Model {
         if let Some(baked) = baked {
             self.baked = baked.join().expect("baking failed");
         }
-        let still = self.placed == placed;
+        self.still = self.placed == placed;
         self.placed = placed;
-        if still && self.baking.is_none() && !self.baked.placed.is_near(&self.placed) {
+        if self.still && self.baking.is_none() && !self.baked.placed.is_near(&self.placed) {
             let scene = self.scene.clone();
             // The rest are for the emulator and the display.
             let threads = (scene::cores() / 2).max(1);
@@ -220,6 +222,14 @@ fn changing(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     })
 }
 
+/// Where something and the monitor are, and its shade with the bodies at `placed`.
+struct Lit {
+    pose: Pose,
+    monitor: Pose,
+    placed: Placed,
+    shade: scene::Shade,
+}
+
 /// One of `Room::things`, on the GPU.
 struct Shown {
     object: &'static Object,
@@ -232,8 +242,8 @@ struct Shown {
     surface: wgpu::Buffer,
     indices: wgpu::Buffer,
     light: wgpu::Buffer,
-    /// What `light` is for, if it is not a body: where it is, and the monitor.
-    lit: Option<(Pose, Pose)>,
+    /// What `light` is for, if it is not a body.
+    lit: Option<Lit>,
     /// The colour of its plastic.
     tint: Vec3,
     /// Its own picture, and the indices that are drawn with it.
@@ -286,14 +296,33 @@ impl Shown {
     }
 
     /// Light it where it is, in the scene, if it is not a body.
-    fn place(&mut self, queue: &wgpu::Queue, pose: Pose, monitor: Pose, mixed: bool) {
-        if self.is_body() || !self.is_there(mixed) || self.lit == Some((pose, monitor)) {
+    fn place(&mut self, queue: &wgpu::Queue, pose: Pose, model: &Model, mixed: bool) {
+        if self.is_body() || !self.is_there(mixed) {
             return;
         }
-        self.lit = Some((pose, monitor));
+        let placed = &model.placed;
+        let monitor = model.scene.monitor(placed);
+        let here = self.lit.as_mut().filter(|lit| lit.pose == pose);
+        // With many of them it takes too long for each frame that a body is carried.
+        if let Some(lit) = here
+            && (!model.still || lit.placed == *placed)
+        {
+            if lit.monitor == *monitor {
+                return;
+            }
+            lit.monitor = *monitor;
+        } else {
+            let shade = model.scene.shade(placed, self.object.bounds(), &pose);
+            let new = Lit { pose, monitor: *monitor, placed: placed.clone(), shade };
+            let old = self.lit.replace(new);
+            if old.is_some_and(|o| o.pose == pose && o.monitor == *monitor && o.shade == shade) {
+                return;
+            }
+        }
+        let shade = self.lit.as_ref().expect("just set").shade;
         // The phone is large and flat.
         let points = if self.object.role == Role::Ui { 2 } else { 1 };
-        let light = scene::light_alone(&self.mesh, &pose, &monitor, mixed, points);
+        let light = scene::light_alone(&self.mesh, &pose, monitor, shade, mixed, points);
         queue.write_buffer(&self.light, 0, bytemuck::cast_slice(&light));
     }
 
@@ -1134,7 +1163,7 @@ impl Renderer {
         };
         let (screen, phone) = (index(Role::Screen), index(Role::Ui));
         for (i, thing) in self.things.iter_mut().enumerate() {
-            thing.place(queue, of(&i), of(&screen), self.mixed);
+            thing.place(queue, of(&i), &self.model, self.mixed);
         }
         let lamp = (self.level > 0.0) as usize;
         let background = if self.mixed {

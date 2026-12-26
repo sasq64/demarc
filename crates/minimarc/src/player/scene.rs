@@ -333,12 +333,20 @@ pub(super) fn shine(patches: &Patches, mixed: bool) -> (Patches, Vec3) {
     (patches.map(|p| p * gain), night)
 }
 
-/// The light on something small at `pose`, with the monitor at `monitor`: no shadows but its
-/// own, and no bounces.
+/// How much of the lamp's and of the screen's light gets to something, each of 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Shade {
+    lamp: f32,
+    screen: f32,
+}
+
+/// The light on something small at `pose`, with the monitor at `monitor`: all of it as much in
+/// the shadow as `shade` has it, and no bounces.
 pub(super) fn light_alone(
     mesh: &Mesh,
     pose: &Pose,
     monitor: &Pose,
+    shade: Shade,
     mixed: bool,
     points: usize,
 ) -> Vec<Light> {
@@ -349,9 +357,10 @@ pub(super) fn light_alone(
             // `real_light` over the half sphere.
             real_light(normal * (2.0 / 3.0))
         } else {
-            around(normal) + lamp(|_, _| false, at, normal)
+            around(normal) + lamp(|_, _| false, at, normal) * shade.lamp
         };
-        packed(&share(|_, _| false, monitor, at, normal, points), ambient)
+        let screen = share(|_, _| false, monitor, at, normal, points);
+        packed(&screen.map(|t| t * shade.screen), ambient)
     });
     lights.collect()
 }
@@ -617,6 +626,43 @@ impl Scene {
         };
         blocked_by(&self.blocks[..self.furniture], from, to)
             || self.bodies.iter().zip(&placed.0).any(by)
+    }
+
+    pub(super) fn monitor<'a>(&self, placed: &'a Placed) -> &'a Pose {
+        &placed.0[self.screen]
+    }
+
+    /// The shadow that the furniture and the bodies throw on something else, with `bounds` at `pose`.
+    pub(super) fn shade(&self, placed: &Placed, bounds: Bounds, pose: &Pose) -> Shade {
+        // Of the way from the middle to a corner.
+        const REACH: f32 = 0.7;
+        let monitor = self.monitor(placed);
+        let screen = monitor.at(SCREEN_CENTER);
+        let half = (bounds.max - bounds.min) * 0.5 * REACH;
+        let corners = (0..8).map(|i| {
+            let side = |bit: i32| if i & bit > 0 { 1.0 } else { -1.0 };
+            half * Vec3::new(side(1), side(2), side(4))
+        });
+        let (mut bare, mut left) = (Vec2::ZERO, Vec2::ZERO);
+        for offset in std::iter::once(Vec3::ZERO).chain(corners) {
+            // Something flat is not in what it lies on.
+            let at = pose.at(bounds.middle() + offset) + Vec3::Y * OFFSET;
+            let light = |blocked: &dyn Fn(Vec3, Vec3) -> bool| {
+                let bulb = (shapes().bulb.at - at).normalize();
+                let from_screen = share(blocked, monitor, at, (screen - at).normalize(), 1);
+                Vec2::new(
+                    brightness(lamp(blocked, at, bulb)),
+                    from_screen.iter().map(|t| t.x).sum(),
+                )
+            };
+            bare += light(&|_, _| false);
+            left += light(&|from, to| self.blocked(placed, from, to));
+        }
+        let part = |left: f32, bare: f32| if bare > 0.0 { left / bare } else { 1.0 };
+        Shade {
+            lamp: part(left.x, bare.x),
+            screen: part(left.y, bare.y),
+        }
     }
 
     /// The vertex nearest to what a ray hits.

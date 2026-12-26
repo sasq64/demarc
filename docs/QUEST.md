@@ -161,7 +161,8 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
     4096 set is 28 MB on the GPU, not 107.
   - Each is drawn by the matrix of its pose (`Shown` in `render.rs`; one uniform buffer an eye, a slot of `STRIDE` for each).
   - One with `blocks` is a body of the `Scene`: it throws shadows, and its light is baked again once it lies still. One
-    without is lit when it or the monitor moves (`scene::light_alone`), with no shadows and no bounces.
+    without is lit when it or the monitor moves (`scene::light_alone`), without bounces, and all of it as
+    much in the shadow of the bodies and the furniture as `Scene::shade` has it.
   - **Let go over the desk it falls** (`Room::let_go`, `player/drop.rs`), flat and with its box's underside on the desk.
     Only boxes count, and none may stand in another: it goes to the nearest free spot. Floppies stack, centred
     (`Room::restack`). Anywhere else a thing goes back to where it starts, and a floppy is destroyed. The phone
@@ -327,7 +328,7 @@ the place of a tablet, whose model (`models/tablet.blend`) is no longer used.
   stick puts it back there. Its place is kept in `<data>/phone.json`, in mixed reality.
 - The UI's layer is under the room, seen through a hole, as the picture is, so that the monitor can hide it.
   `Room::screens` has the two in order.
-- Its light is worked out when it moves (`scene::light_alone`), without bounces or the shadows of other things.
+- Its light is worked out when it moves (`scene::light_alone`), without bounces, and with one shade for all of it (`Scene::shade`).
 - **The UI stays in the navigator** (`Ui::one_page`): there is no emulator page to scroll to, and a picked demo
   leaves the list as it is. Below it is always
   one row of the key bar: disk, stop, reset, pause, warp, previous, next and back a folder. The keys of its other
