@@ -838,7 +838,8 @@ impl RetroCoreDirect {
                 frame_target: None,
                 #[cfg(unix)]
                 dmabuf: None,
-                leds: 0,
+                // A core only tells of changes: the power is on until it says otherwise.
+                leds: 1,
                 led_count: 0,
             };
             // Our options go in before the core is told anything, so they are

@@ -823,6 +823,52 @@ fn the_drawn_room_from_all_sides() {
     }
 }
 
+/// Needs a GPU. Each lamp of the computers from close by, on and off, in `MINIMARC_SHOTS`.
+#[test]
+#[ignore]
+fn the_computers_lamps_go_on_and_off() {
+    let (device, _) = device().expect("no GPU");
+    for (keyboard, lamps) in [
+        (Keyboard::C64, &["LED_Power"][..]),
+        (Keyboard::A1200, &["LED_Power", "LED_Floppy", "LED_HardDisk"]),
+    ] {
+        let objects = objects::chosen(Monitor::Commodore, keyboard);
+        let mut renderer = Renderer::new(&device, false, objects.clone()).unwrap();
+        renderer.set_light(&[Vec3::ZERO; 12], 1.0);
+        let poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
+        let own = objects.iter().position(|object| object.role == Role::Keys).unwrap();
+        let mesh = crate::player::pack::Mesh::new(objects[own]).unwrap();
+        for (i, lamp) in lamps.iter().enumerate() {
+            let part = mesh.parts.iter().find(|part| part.name == *lamp).unwrap().range();
+            let at = mesh.positions[part.clone()].iter().sum::<Vec3>() / part.len() as f32;
+            let at = poses[own].at(at);
+            let mut flight = Flight { position: at + Vec3::new(0.0, 0.12, 0.05), ..Default::default() };
+            look_at(&mut flight, at);
+            let side = TAN_UP * SIZE.0 as f32 / SIZE.1 as f32;
+            let view = render::View {
+                position: flight.position,
+                rotation: Quat::from_euler(glam::EulerRot::YXZ, flight.yaw, flight.pitch, 0.0),
+                tan: [-side, side, TAN_UP, -TAN_UP],
+            };
+            let mut shoot = |on: u16| {
+                renderer.light_leds(&device.queue, on);
+                let view = std::slice::from_ref(&view);
+                renderer.draw(&device, view, &Pose::IDENTITY, &poses, false, true).unwrap();
+                let image = read(renderer.targets().next().unwrap().image.texture(), &device);
+                if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+                    let name = format!("led_{}_{lamp}_{on}.png", objects[own].id);
+                    image.save(Path::new(&dir).join(name)).unwrap();
+                }
+                let middle = image.get_pixel(SIZE.0 / 2, SIZE.1 / 2).0;
+                middle[..3].iter().map(|c| *c as u32).max().unwrap()
+            };
+            let (off, on) = (shoot(!(1 << i)), shoot(1 << i));
+            assert!(on > off + 40, "{lamp}: {off} {on}");
+            assert_eq!(shoot(0), off);
+        }
+    }
+}
+
 /// Needs a GPU. The party's hall from each of its seats, in `MINIMARC_SHOTS`.
 #[test]
 #[ignore]

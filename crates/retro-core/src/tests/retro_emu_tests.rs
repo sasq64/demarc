@@ -69,6 +69,8 @@ fn retro_amiga_works() {
         retro_emu.run();
     }
     save_png(&retro_emu, &root("test_amiga.png")).unwrap();
+    // The power, and the drive that it boots from.
+    assert_eq!(crate::backend::leds(retro_emu.state()).1 & 0b11, 0b11);
 }
 
 /// Boot a self-booting directory under Kickstart 1.3 (A500).
@@ -334,6 +336,7 @@ fn retro_vice_works() {
         retro_emu.run();
     }
     save_png(&retro_emu, &root("test_d64.png")).unwrap();
+    assert_eq!(crate::backend::leds(retro_emu.state()).1 & 1, 1);
 }
 
 #[test]

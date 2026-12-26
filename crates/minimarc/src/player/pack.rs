@@ -87,6 +87,9 @@ struct Head {
 /// Without textures that is its colour.
 pub(super) const SURFACE_SIZE: usize = 32;
 
+/// Where in it that is.
+pub(super) const GLOW: Range<usize> = 24..30;
+
 /// An object as it is drawn, where its pose is.
 pub(super) struct Mesh {
     pub(super) parts: Vec<Part>,

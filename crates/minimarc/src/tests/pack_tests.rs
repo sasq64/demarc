@@ -42,12 +42,31 @@ fn the_c64s_keys_are_on_its_case() {
     let objects = chosen(Monitor::Commodore, Keyboard::C64);
     let object = objects.iter().find(|o| o.role == Role::Keys).unwrap();
     let c64 = Mesh::new(object).unwrap();
-    assert_eq!((c64.positions.len(), c64.parts.len()), (19616, 67));
+    assert_eq!((c64.positions.len(), c64.parts.len()), (19622, 68));
     let space = c64.parts.iter().find(|p| p.name == "Key_SPACE").unwrap();
     assert!((space.rotation * Vec3::Y).z > 0.1);
     // The number row, on the tilted plate.
     let top = c64.positions.iter().map(|p| p.y - object.origin.y);
     assert!((top.fold(0.0, f32::max) - 0.0804).abs() < 1e-3);
+}
+
+#[test]
+fn the_computers_lamps_are_packed_lit() {
+    for (keyboard, lamps) in [
+        (Keyboard::C64, &["LED_Power"][..]),
+        (Keyboard::A1200, &["LED_Power", "LED_Floppy", "LED_HardDisk"]),
+    ] {
+        let objects = chosen(Monitor::Commodore, keyboard);
+        let object = objects.iter().find(|o| o.role == Role::Keys).unwrap();
+        let mesh = Mesh::new(object).unwrap();
+        for lamp in lamps {
+            let part = mesh.parts.iter().find(|p| p.name == *lamp).unwrap();
+            for i in part.range() {
+                let vertex = &mesh.surface[i * SURFACE_SIZE..][..SURFACE_SIZE];
+                assert!(vertex[GLOW].iter().any(|b| *b != 0), "{lamp}");
+            }
+        }
+    }
 }
 
 #[test]

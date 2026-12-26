@@ -221,6 +221,9 @@ fn changing(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     })
 }
 
+/// The computers' nodes for what VICE and amiberry number so.
+const LEDS: [&str; 3] = ["LED_Power", "LED_Floppy", "LED_HardDisk"];
+
 /// Where something and the monitor are, and its shade with the bodies at `placed`.
 struct Lit {
     pose: Pose,
@@ -238,6 +241,8 @@ struct Shown {
     depths: Vec<f32>,
     /// They change with what is pressed.
     positions: wgpu::Buffer,
+    /// Which of `LEDS` are on, once that is known.
+    leds: Option<u16>,
     surface: wgpu::Buffer,
     indices: wgpu::Buffer,
     light: wgpu::Buffer,
@@ -271,7 +276,8 @@ impl Shown {
                 vectors(&mesh.positions),
                 vertex | wgpu::BufferUsages::COPY_DST,
             ),
-            surface: buffer(device, mesh.surface, vertex),
+            leds: None,
+            surface: buffer(device, mesh.surface, vertex | wgpu::BufferUsages::COPY_DST),
             indices: buffer(
                 device,
                 bytemuck::cast_slice(&indices),
@@ -928,6 +934,27 @@ impl Renderer {
                 part.range().start as u64 * 12,
                 vectors(&own),
             );
+        }
+    }
+
+    /// Light the lamps of the computer that are in `on`, by the core's numbers, and put out its others.
+    pub(super) fn light_leds(&mut self, queue: &wgpu::Queue, on: u16) {
+        let computer = self.things.iter_mut().find(|thing| thing.object.role == Role::Keys);
+        let Some(computer) = computer.filter(|thing| thing.leds != Some(on)) else {
+            return;
+        };
+        computer.leds = Some(on);
+        for part in computer.mesh.parts.iter().filter(|part| part.name.starts_with("LED_")) {
+            let led = LEDS.iter().position(|name| *name == part.name);
+            let Range { start, end } = part.range();
+            let own = start * pack::SURFACE_SIZE..end * pack::SURFACE_SIZE;
+            let mut surface = computer.mesh.surface[own.clone()].to_vec();
+            if led.is_none_or(|led| on & (1 << led) == 0) {
+                for vertex in surface.as_chunks_mut::<{ pack::SURFACE_SIZE }>().0 {
+                    vertex[pack::GLOW].fill(0);
+                }
+            }
+            queue.write_buffer(&computer.surface, own.start as u64, &surface);
         }
     }
 

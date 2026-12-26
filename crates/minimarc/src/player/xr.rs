@@ -1452,6 +1452,8 @@ impl App {
         if let Some(gfx) = self.gfx.as_ref() {
             room.renderer.press_mouse(&gfx.queue, clicks);
             room.renderer.move_joystick(&gfx.queue, actions.seconds, pad);
+            let leds = self.core.as_ref().map_or(0, |core| retro_core::backend::leds(Backend::state(core)).1);
+            room.renderer.light_leds(&gfx.queue, leds);
         }
         room.advance_falls(actions.seconds);
         let (turned, loaded) = room.advance_slots(actions.seconds);
