@@ -2348,3 +2348,16 @@
   `Shell` came after `Label` and `Mesh::label` drew it as label. The test only shot a 5.25" floppy, which has no
   `Shell`, and checked that the label's range ended the indices, not what was in it. `pack_objects.py` sorts labels
   last now. Shoot every kind of a thing that is made, from close up.
+
+- `models/party`: Blender's glTF importer dies with `KeyError: "Iridescence Factor"` when a node group named
+  "glTF Material Output" already exists without its sockets, as a build makes for the occlusion. Import the props
+  first, then make the materials.
+
+- `models/party`: with hundreds of small things, lay the lightmap out in the build instead of unwrapping (one flat
+  projection an island, shelves with columns: 76% used where plain shelves gave 59%), and let chairs and monitors
+  take the texels of the floor or table beside them. A thing that takes another's texels must not be in a mesh that
+  is baked, or it writes its own light there. Three maps of 2048 at 64 samples bake in six minutes.
+
+- What glows is drawn at its texture's colour but lights the bake by a factor: at 12 the tables were brighter than
+  the screens that lit them, in the engine's way of drawing, though the Cycles render looked right. Judge the
+  `realtime` render, not the Cycles one. And a Blender spot's watts are per angle: a narrower cone is not brighter.

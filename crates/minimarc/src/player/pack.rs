@@ -101,9 +101,9 @@ macro_rules! files {
     };
 }
 
-static FILES: [(&str, &[u8]); 14] = files!(
+static FILES: [(&str, &[u8]); 15] = files!(
     "phone", "mouse", "tac2", "books", "c64", "a1200", "1084", "cm14", "tv", "cassette", "floppy525", "floppy35",
-    "cartridge", "1541"
+    "cartridge", "1541", "bigscreen"
 );
 
 fn load(model: &str) -> Result<(Head, &'static [u8])> {

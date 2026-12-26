@@ -6,7 +6,7 @@ const HEAD_POSE: Pose = Pose::IDENTITY;
 
 /// How loud each ear gets a tone from `at`, with the head at the origin.
 fn ears(head: &Pose, at: Vec3) -> (f32, f32) {
-    let heard = Heard::new(head, at);
+    let heard = Heard::new(head, at, 1.0);
     let mut spatial = Spatial::new(44100, Arc::new(Mutex::new([heard; 2]))).unwrap();
     let mut energy = (0.0, 0.0);
     let mut phase = 0.0f32;
@@ -50,13 +50,13 @@ fn further_off_is_fainter() {
     let far = ears(&HEAD_POSE, Vec3::new(0.0, 0.0, -FULL * 2.0));
     let ratio = near.0 / far.0;
     assert!((3.5..4.5).contains(&ratio), "{ratio}");
-    let close = Heard::new(&HEAD_POSE, Vec3::new(0.0, 0.0, -0.01));
+    let close = Heard::new(&HEAD_POSE, Vec3::new(0.0, 0.0, -0.01), 1.0);
     assert_eq!(close.gain, LOUDEST);
 }
 
 #[test]
 fn any_size_of_buffer_loses_nothing() {
-    let heard = Heard::new(&HEAD_POSE, Vec3::new(0.0, 0.0, -FULL));
+    let heard = Heard::new(&HEAD_POSE, Vec3::new(0.0, 0.0, -FULL), 1.0);
     let mut spatial = Spatial::new(48000, Arc::new(Mutex::new([heard; 2]))).unwrap();
     let mut sizes = [100, 700, 512, 3, 1024].into_iter().cycle();
     let mut heard = 0.0;

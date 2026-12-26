@@ -18,11 +18,39 @@ fn a_choice_only_changes_what_is_in_its_slot() {
 
 #[test]
 fn what_is_in_a_slot_starts_where_the_scene_is() {
-    for object in ALL.iter().filter(|o| o.slot.is_some()) {
+    for object in ALL.iter().filter(|o| o.slot.is_some() && o.mixed) {
         assert_eq!(object.start(), Pose::IDENTITY);
         // Its foot is on the desk, under it.
         let foot = object.foot(Quat::IDENTITY);
         assert!(object.hit(0.0, foot + Vec3::Y, Vec3::NEG_Y).is_some());
         assert!((foot.y + 0.45).abs() < 1e-5, "{}", object.id);
+    }
+}
+
+#[test]
+fn the_party_has_its_screen_in_the_monitors_place() {
+    use super::super::scene::{SCREEN_CENTER, SCREEN_SIZE};
+    let room = chosen(Monitor::Commodore, Keyboard::C64);
+    for location in [Location::Tower, Location::Floor] {
+        let objects = chosen_at(location, Monitor::Tv, Keyboard::C64);
+        assert_eq!(objects.len(), room.len());
+        for (object, other) in objects.iter().zip(&room) {
+            assert_eq!(object.name(), other.name());
+            assert_eq!(object.role, other.role);
+        }
+        let screen = objects.iter().find(|o| o.role == Role::Screen).unwrap();
+        assert!(screen.party && !screen.mixed && !screen.blocks.is_empty());
+        // Not to be taken.
+        assert!(screen.hit(0.1, Vec3::ZERO, Vec3::NEG_Z).is_none());
+        // 12 m wide, ahead and above.
+        let start = screen.start();
+        assert!((SCREEN_SIZE.x * start.scale - 12.0).abs() < 1e-3);
+        let middle = start.at(SCREEN_CENTER);
+        assert!(middle.x.abs() < 1e-3 && middle.y > 4.0 && middle.z < -13.0, "{middle}");
+        assert!((screen.scale * start.scale - 1.0).abs() < 1e-5);
+        // What types and points is there.
+        for role in [Role::Ui, Role::Keys, Role::Mouse, Role::Joystick] {
+            assert!(objects.iter().any(|o| o.role == role && o.party));
+        }
     }
 }

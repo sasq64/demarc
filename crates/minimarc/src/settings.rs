@@ -70,6 +70,43 @@ impl Keyboard {
     }
 }
 
+/// Where one sits in VR, when not in one's own room.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Location {
+    Room,
+    /// At the crew's table in the middle of a demo party's hall.
+    Tower,
+    /// At a table among the others there.
+    Floor,
+}
+
+impl Location {
+    pub const ALL: [Self; 3] = [Self::Room, Self::Tower, Self::Floor];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Room => "Room",
+            Self::Tower => "Party, on the tower",
+            Self::Floor => "Party, on the floor",
+        }
+    }
+
+    /// What has the picture there, in `models/objects.json`, if not the monitor.
+    #[cfg(any(test, feature = "quest"))]
+    pub fn screen(self) -> Option<&'static str> {
+        match self {
+            Self::Room => None,
+            Self::Tower => Some("bigscreen"),
+            Self::Floor => Some("bigscreen_floor"),
+        }
+    }
+
+    /// The one `by` places further on, around the end.
+    pub fn step(self, by: i32) -> Self {
+        Self::ALL[(self as i32 + by).rem_euclid(Self::ALL.len() as i32) as usize]
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Settings {
     pub hide_ai: bool,
@@ -87,6 +124,8 @@ pub struct Settings {
     pub room_brightness: i32,
     pub monitor: Monitor,
     pub keyboard: Keyboard,
+    /// In VR, without mixed reality.
+    pub location: Location,
     /// In VR: fingers work when the controllers are put down.
     pub hand_tracking: bool,
     /// In VR: the sound comes from the monitor.
@@ -106,6 +145,7 @@ impl Settings {
         room_brightness: 100,
         monitor: Monitor::Commodore,
         keyboard: Keyboard::C64,
+        location: Location::Room,
         hand_tracking: false,
         spatial_audio: true,
     };
@@ -144,11 +184,12 @@ mod android {
     use jni::JavaVM;
     use jni::objects::{JObject, JValue};
 
-    use super::{Keyboard, Monitor, Settings};
+    use super::{Keyboard, Location, Monitor, Settings};
 
     const ROOM_BRIGHTNESS: &str = "room_brightness";
     const MONITOR: &str = "monitor";
     const KEYBOARD: &str = "keyboard";
+    const LOCATION: &str = "location";
 
     fn with_activity(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<()>) {
         let Some(app) = crate::web::app() else {
@@ -218,6 +259,10 @@ mod android {
             if let Some(keyboard) = Keyboard::ALL.get(keyboard as usize) {
                 settings.keyboard = *keyboard;
             }
+            let location = get(LOCATION, settings.location as i32)?;
+            if let Some(location) = Location::ALL.get(location as usize) {
+                settings.location = *location;
+            }
             Ok(())
         });
         settings
@@ -238,6 +283,7 @@ mod android {
                 (ROOM_BRIGHTNESS, settings.room_brightness),
                 (MONITOR, settings.monitor as i32),
                 (KEYBOARD, settings.keyboard as i32),
+                (LOCATION, settings.location as i32),
             ] {
                 let name = env.new_string(key)?;
                 env.call_method(

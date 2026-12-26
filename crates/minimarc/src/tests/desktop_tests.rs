@@ -768,6 +768,76 @@ fn the_drawn_room_from_all_sides() {
     }
 }
 
+/// Needs a GPU. The party's hall from each of its seats, in `MINIMARC_SHOTS`.
+#[test]
+#[ignore]
+fn the_party_from_its_seats() {
+    use crate::settings::Location;
+    let (device, _) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    for location in [Location::Tower, Location::Floor] {
+        settings.location = location;
+        crate::settings::set(settings);
+        crate::player::room::set_location(location);
+        let objects = objects::chosen_at(location, settings.monitor, settings.keyboard);
+        let started = Instant::now();
+        let mut renderer = Renderer::new(&device, false, objects.clone()).unwrap();
+        println!("{location:?} loaded in {:?}", started.elapsed());
+        let poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
+        let screen = poses[objects.iter().position(|o| o.role == Role::Screen).unwrap()];
+        let screen = screen.at(scene::SCREEN_CENTER);
+        let views = [
+            ("screen", Vec3::ZERO, screen),
+            ("desk", Vec3::new(0.0, 0.1, 0.1), Vec3::new(0.0, -0.45, -0.7)),
+            ("left", Vec3::ZERO, Vec3::new(-3.0, -0.6, -1.0)),
+            ("right", Vec3::ZERO, Vec3::new(3.0, -0.6, -1.0)),
+            ("behind", Vec3::ZERO, Vec3::new(0.5, -0.5, 3.0)),
+            ("above", Vec3::new(1.5, 2.5, 3.0), Vec3::new(0.0, -0.5, -1.0)),
+            ("near", screen + Vec3::new(4.0, -2.0, 9.0), screen),
+        ];
+        let lights = [("dark", Vec3::ZERO), ("lit", Vec3::new(0.9, 0.8, 0.6))];
+        for (light, patch) in lights {
+            renderer.set_light(&[patch; 12], 1.0);
+            for (name, from, to) in views {
+                let mut flight = Flight {
+                    position: from,
+                    ..Default::default()
+                };
+                look_at(&mut flight, to);
+                let up = TAN_UP;
+                let side = up * SIZE.0 as f32 / SIZE.1 as f32;
+                let view = render::View {
+                    position: from,
+                    rotation: Quat::from_euler(glam::EulerRot::YXZ, flight.yaw, flight.pitch, 0.0),
+                    tan: [-side, side, up, -up],
+                };
+                let view = std::slice::from_ref(&view);
+                let started = Instant::now();
+                const FRAMES: u32 = 20;
+                for _ in 0..FRAMES {
+                    renderer
+                        .draw(&device, view, &Pose::IDENTITY, &poses, false, light == "dark")
+                        .unwrap();
+                }
+                let wait = wgpu::PollType::wait_indefinitely();
+                device.device.poll(wait).unwrap();
+                println!("{name}: {:?} a frame", started.elapsed() / FRAMES);
+                let target = renderer.targets().next().unwrap();
+                let image = read(target.image.texture(), &device);
+                if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+                    let file = format!("party_{location:?}_{name}_{light}.png");
+                    image.save(Path::new(&dir).join(file)).unwrap();
+                }
+                assert!(
+                    image.pixels().filter(|p| p.0[..3] != [0; 3]).count() > 300_000,
+                    "{name}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn only_newer_files_keep_a_size() {
     let pose = Pose {

@@ -341,7 +341,7 @@ fn the_mouse_stays_on_what_it_is_put_on() {
     let deep = over.with_y(DESK - 0.1);
     assert_eq!(put_down(deep, false), over.with_y(DESK));
     // Not on the shelf above, but on the one it is let go at.
-    let shelf = SHAPES
+    let shelf = shapes()
         .rests
         .iter()
         .map(|b| b.max.y)
@@ -353,8 +353,8 @@ fn the_mouse_stays_on_what_it_is_put_on() {
     );
     let between = in_bookcase.with_y(shelf.unwrap() + 0.15);
     assert_eq!(put_down(between, false), between);
-    let beside = Vec3::new(1.5, SHAPES.room.min.y - 0.03, -0.6);
-    assert_eq!(put_down(beside, false), beside.with_y(SHAPES.room.min.y));
+    let beside = Vec3::new(1.5, shapes().room.min.y - 0.03, -0.6);
+    assert_eq!(put_down(beside, false), beside.with_y(shapes().room.min.y));
     // A real table may go on.
     let beside = beside.with_y(DESK - 0.03);
     assert_eq!(put_down(beside, false), beside);
@@ -364,7 +364,7 @@ fn the_mouse_stays_on_what_it_is_put_on() {
     let on = over.with_y(DESK);
     assert_eq!(
         slide(on, to, false),
-        Vec3::new(SHAPES.table().max.x, DESK, -0.7)
+        Vec3::new(shapes().table().max.x, DESK, -0.7)
     );
     assert_eq!(slide(on, to, true), to.with_y(DESK));
     assert_eq!(slide(on.with_y(0.1), to, false), to.with_y(0.1));
@@ -389,7 +389,7 @@ fn the_books_start_on_the_desk_and_in_the_bookcase() {
         1
     );
     // The others stand on a shelf, their spines to the room.
-    let bookcase = &SHAPES.blocks[3];
+    let bookcase = &shapes().blocks[3];
     for object in books() {
         let (min, max) = bounds(object);
         assert!(min.y.abs() < 1e-4 && min.x + max.x < 1e-4, "{}", object.id);
@@ -470,7 +470,7 @@ fn the_monitor_and_the_keyboard_shade_the_room() {
 fn the_desks_shadow_is_under_what_stands_there() {
     let shade = |x: f32, z: f32| {
         let uv =
-            (Vec3::new(x, 0.0, z) - SHAPES.table().min) / (SHAPES.table().max - SHAPES.table().min);
+            (Vec3::new(x, 0.0, z) - shapes().table().min) / (shapes().table().max - shapes().table().min);
         let (width, height) = DESK_SHADE;
         BAKED.desk[(uv.z * height as f32) as usize * width + (uv.x * width as f32) as usize]
     };
@@ -484,8 +484,8 @@ fn the_blocks_are_where_the_room_is() {
     let low = room.positions[..room.lit]
         .iter()
         .fold(Vec3::MAX, |a, b| a.min(*b));
-    assert_eq!(SHAPES.table().max.y, DESK);
-    assert!((low.y - SHAPES.room.min.y).abs() < 1e-3 && (low.x - SHAPES.room.min.x).abs() < 1e-3);
+    assert_eq!(shapes().table().max.y, DESK);
+    assert!((low.y - shapes().room.min.y).abs() < 1e-3 && (low.x - shapes().room.min.x).abs() < 1e-3);
     // The desk's top.
     let top = |p: &&Vec3| (p.y - DESK).abs() < 1e-3 && over_table(**p);
     assert!(room.positions.iter().filter(top).count() > 500);
@@ -531,7 +531,7 @@ fn the_screens_light_moves_with_the_monitor() {
     );
     let texel = |x: f32, z: f32| {
         let uv =
-            (Vec3::new(x, 0.0, z) - SHAPES.table().min) / (SHAPES.table().max - SHAPES.table().min);
+            (Vec3::new(x, 0.0, z) - shapes().table().min) / (shapes().table().max - shapes().table().min);
         (uv.z * DESK_SHADE.1 as f32) as usize * DESK_SHADE.0 + (uv.x * DESK_SHADE.0 as f32) as usize
     };
     let baked = SCENE.bake(aside, cores());
@@ -542,7 +542,7 @@ fn the_screens_light_moves_with_the_monitor() {
 fn a_ray_finds_the_lamp() {
     let hit = |at: Vec3| hit_lamp(Vec3::ZERO, at.normalize());
     for at in [
-        SHAPES.bulb.at,
+        shapes().bulb.at,
         Vec3::new(-0.53, -0.43, -1.06),
         Vec3::new(-0.563, -0.196, -1.093),
         Vec3::new(-0.47, 0.022, -1.0),

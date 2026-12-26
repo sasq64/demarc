@@ -223,6 +223,22 @@ The settings page chooses between the Commodore 1084, a "Color Display CM-14" an
   In the picker at 72/72 fps the GPU is at 39% with the CM-14 and 44% with the television, 38% with the 1084.
 - **To check in the headset:** how they look, the switch in the settings, and a demo at 100 Hz.
 
+### The party (built 2026-12-25, only seen in screenshots of the desktop renderer)
+
+The settings' Location (`settings::Location`) is the room, or a seat in the hall of `models/party`: on the tower or
+on the floor. Mixed reality is always the room.
+
+- `room::set_location` says where the app is, and `room::shapes()` gives that seat's boxes; `Room::new` opens its
+  pack. `Xr::update_scene` follows the setting, and the renderer loads the other `Interior`.
+- The hall is lit by its lightmap alone (`Shapes::is_hall`, `Room::by_map`): the picture's light is the map's alpha
+  times its mean colour. What stands on the table has the screen's light per vertex as in the room, and
+  `Shapes::sky` in place of the lamp's.
+- The screen is the object `bigscreen` in the monitor's slot (`objects::chosen_at`), with a `scale` in its start,
+  so the picture, its hole and the speakers are those of a monitor 43.6 times the size.
+- `the_party_from_its_seats` in `desktop_tests.rs` (ignored) saves pictures of it to `MINIMARC_SHOTS`.
+- **To check in the headset:** all of it: the frame rate with 69k triangles, the loading time, the picture's size,
+  the sound's level, and that the APK, 31 MB larger, still installs.
+
 ### The C64 (built 2026-12-23, only seen in the desktop window)
 
 In front of the monitor, at its scale, in the dark room and in mixed reality. `models/c64/c64.glb` in the repo's

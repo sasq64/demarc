@@ -15,7 +15,7 @@ use objects::{Object, Role};
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
 /// Bytes of the shader's `Uniforms`.
-const UNIFORMS: u64 = 432;
+const UNIFORMS: u64 = 448;
 /// How many things can be made after the start.
 const SPARE: u64 = 32;
 /// From one thing's to the next one's.
@@ -119,13 +119,18 @@ struct Interior {
     textures: Vec<[wgpu::BindGroup; 2]>,
     /// The indices of each picture on the wall, and its textures as above.
     posters: Vec<(Range<u32>, [wgpu::BindGroup; 2])>,
+    /// Which one it is.
+    location: crate::settings::Location,
 }
 
 impl Interior {
     fn new(xr: &Device, layout: &wgpu::BindGroupLayout, room: &room::Room) -> Result<Self> {
         let started = Instant::now();
         let load = |name: &str| astc_texture(xr, room.texture(name)?, true);
-        let lights = [load("night")?, load("light")?];
+        let light = load("light")?;
+        // A hall has no lamp to turn off.
+        let night = load("night").unwrap_or_else(|_| light.clone());
+        let lights = [night, light];
         let groups = |color: &wgpu::TextureView| {
             let entry = |binding, view| wgpu::BindGroupEntry {
                 binding,
@@ -142,7 +147,8 @@ impl Interior {
         let textures = room.surfaces().iter();
         let textures = textures.map(|surface| Ok(groups(&load(&surface.texture)?)));
         let textures = textures.collect::<Result<_>>()?;
-        let slots = posters::slots()?;
+        let hung = room.surfaces().iter().any(|s| s.texture == "posters");
+        let slots = if hung { posters::slots()? } else { Vec::new() };
         let pictures = posters::load(&slots);
         let rects: Vec<_> = pictures.iter().map(|p| slots[p.slot].uv).collect();
         let (vertices, sheets) = room.sheets(&rects);
@@ -159,6 +165,7 @@ impl Interior {
             light: changing(&xr.device, size),
             textures,
             posters,
+            location: room::location(),
         })
     }
 
@@ -275,7 +282,7 @@ impl Shown {
     }
 
     fn is_there(&self, mixed: bool) -> bool {
-        self.object.mixed || !mixed
+        self.object.is_there(mixed)
     }
 
     /// Light it where it is, in the scene, if it is not a body.
@@ -1027,7 +1034,8 @@ impl Renderer {
 
     /// Have what `scene::Scene::room` needs, and its light.
     fn load_room(&mut self, xr: &Device) -> Result<()> {
-        self.room = match (self.room.take(), &self.model.scene.room) {
+        let here = |loaded: &Interior| loaded.location == room::location();
+        self.room = match (self.room.take().filter(here), &self.model.scene.room) {
             (None, Some(room)) => Some(Interior::new(xr, &self.texture_layout, room)?),
             (loaded, room) => loaded.filter(|_| room.is_some()),
         };
@@ -1123,7 +1131,10 @@ impl Renderer {
         let (patches, night) = scene::shine(&self.patches, self.mixed);
         let mean = patches.iter().sum::<Vec3>() / patches.len() as f32;
         let patches = patches.map(|p| p.extend(0.0));
-        let table = room::SHAPES.table();
+        let shapes = room::shapes();
+        let table = shapes.table();
+        let raw = self.patches.iter().sum::<Vec3>() / self.patches.len() as f32;
+        let hall = (raw * shapes.big).extend(shapes.is_hall() as u32 as f32);
         let desk = [table.min.with_y(table.max.y), table.max - table.min].map(|v| v.extend(0.0));
         for (eye, view) in self.eyes.iter_mut().zip(views) {
             let matrix = scene::view_projection(view.position, view.rotation, view.tan, NEAR);
@@ -1140,7 +1151,7 @@ impl Renderer {
                 );
                 let eye_at = pose.find(view.position).extend(self.mixed as u32 as f32);
                 let from = pose.within(place).rotation.inverse() * FROM;
-                let bulb = pose.find(place.at(room::SHAPES.bulb.at));
+                let bulb = pose.find(place.at(shapes.bulb.at));
                 let screen_at = pose.find(poses[screen].at(scene::SCREEN_CENTER));
                 uniforms.extend(floats(
                     (matrix * own)
@@ -1155,7 +1166,8 @@ impl Renderer {
                         .chain(tint.extend(0.0).to_array())
                         .chain(bulb.extend(0.0).to_array())
                         .chain(screen_at.extend(0.0).to_array())
-                        .chain(mean.extend(0.0).to_array()),
+                        .chain(mean.extend(0.0).to_array())
+                        .chain(hall.to_array()),
                 ));
                 uniforms.resize(uniforms.len().next_multiple_of(STRIDE as usize), 0);
             }
@@ -1219,7 +1231,7 @@ impl Renderer {
                             pass.set_pipeline(&self.room_pipelines[kind]);
                             pass.set_bind_group(1, &textures[lamp], &[]);
                             for indices in room.rest(surface.indices.map(|i| i as u32)) {
-                                pass.draw_indexed(indices, 0, 0..1);
+                                pass.draw_indexed(indices, surface.base as i32, 0..1);
                             }
                         }
                         pass.set_pipeline(&self.room_pipelines[4]);
@@ -1236,8 +1248,11 @@ impl Renderer {
                     pass.set_pipeline(&self.glass_pipeline);
                     pass.set_vertex_buffer(0, self.glass.slice(..));
                     pass.draw(0..4, 0..1);
-                    pass.set_pipeline(&self.panel_pipeline);
-                    pass.draw(4..8, 0..1);
+                    // A projection has no glass.
+                    if !shapes.is_hall() {
+                        pass.set_pipeline(&self.panel_pipeline);
+                        pass.draw(4..8, 0..1);
+                    }
                     pass.set_bind_group(0, &eye.bind_group, &own(0));
                     for pipeline in &self.hand_pipelines {
                         pass.set_pipeline(pipeline);

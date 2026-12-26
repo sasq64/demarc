@@ -11,7 +11,7 @@ use super::pace::Pace;
 use super::panel::{Grab, Panel, Pose, in_front, inside};
 use super::zone::Slot;
 use super::*;
-use crate::settings::{Keyboard, Monitor};
+use crate::settings::{Keyboard, Location, Monitor};
 use crt::Crt;
 #[cfg(not(target_os = "android"))]
 use desktop::{Device, Target};
@@ -248,6 +248,7 @@ struct Room {
     brightness: i32,
     monitor_model: Monitor,
     keyboard_model: Keyboard,
+    location: Location,
     /// The part of the screen with the picture on it.
     emulator: Panel,
     ui: Panel,
@@ -291,7 +292,9 @@ impl Room {
         let crate::settings::Settings {
             monitor, keyboard, ..
         } = crate::settings::get();
-        let objects = objects::chosen(monitor, keyboard);
+        let location = Self::wanted_location(mixed);
+        super::room::set_location(location);
+        let objects = objects::chosen_at(location, monitor, keyboard);
         let things = objects.iter().map(|object| Thing::new(object));
         Ok(Self {
             mixed,
@@ -302,6 +305,7 @@ impl Room {
             brightness: crate::settings::get().room_brightness,
             monitor_model: monitor,
             keyboard_model: keyboard,
+            location,
             emulator: Panel {
                 center: scene::SCREEN_CENTER,
                 rotation: Quat::IDENTITY,
@@ -327,18 +331,38 @@ impl Room {
         xr.has_passthrough() && crate::settings::get().mixed_reality
     }
 
+    /// The real room is one's own.
+    fn wanted_location(mixed: bool) -> Location {
+        if mixed {
+            Location::Room
+        } else {
+            crate::settings::get().location
+        }
+    }
+
     /// Follow the settings. Whether they had changed.
     fn update_scene(&mut self, xr: &Device) -> Result<bool> {
         let mixed = Self::wants_mixed(xr);
         let crate::settings::Settings {
             monitor, keyboard, ..
         } = crate::settings::get();
-        if mixed == self.mixed && monitor == self.monitor_model && keyboard == self.keyboard_model {
+        let location = Self::wanted_location(mixed);
+        if mixed == self.mixed
+            && monitor == self.monitor_model
+            && keyboard == self.keyboard_model
+            && location == self.location
+        {
             return Ok(false);
         }
         self.monitor_model = monitor;
         self.keyboard_model = keyboard;
-        let objects = objects::chosen(monitor, keyboard);
+        if location != self.location {
+            // What was left on the bed is not in the hall.
+            self.forget_places();
+            self.location = location;
+            super::room::set_location(location);
+        }
+        let objects = objects::chosen_at(location, monitor, keyboard);
         for (thing, object) in self.things.iter_mut().zip(&objects) {
             thing.object = object;
         }
@@ -375,9 +399,11 @@ impl Room {
     }
 
     /// The monitor has none: in the real room it is where the scene is. Nor has what was made,
-    /// which is gone at the next start.
+    /// which is gone at the next start, nor anything in the party's hall.
     fn thing_file(&self, thing: &Thing) -> Option<PathBuf> {
-        let kept = thing.object.role != Role::Screen && !thing.object.is_made();
+        let kept = thing.object.role != Role::Screen
+            && !thing.object.is_made()
+            && self.location == Location::Room;
         self.file(&format!("{}.json", thing.object.name())).filter(|_| kept)
     }
 
@@ -420,7 +446,7 @@ impl Room {
             Pose {
                 position: place.at(start.position),
                 rotation: place.rotation * start.rotation,
-                scale: place.scale,
+                scale: place.scale * start.scale,
             }
         })
     }
@@ -452,7 +478,7 @@ impl Room {
     /// How far along a ray a thing is, with `margin` around it.
     fn hit(&self, place: &Pose, thing: usize, margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
         let object = self.things[thing].object;
-        if self.mixed && !object.mixed || self.things[thing].inside.is_some() {
+        if !object.is_there(self.mixed) || self.things[thing].inside.is_some() {
             return None;
         }
         let pose = self.pose(place, thing);
@@ -515,7 +541,7 @@ impl Room {
         let model = &self.things[thing].object.model;
         let owners = self.things.iter().enumerate().filter(|(i, _)| *i != thing);
         owners
-            .filter(|(_, owner)| owner.object.mixed || !self.mixed)
+            .filter(|(_, owner)| owner.object.is_there(self.mixed))
             .filter(|(_, owner)| owner.slot.is_open() && owner.inside.is_none())
             .find_map(|(i, owner)| {
                 let zone = owner.object.zone.as_ref().filter(|zone| zone.takes == *model)?;
@@ -563,7 +589,7 @@ impl Room {
         let things = self.things.iter().enumerate();
         let hits = things.filter_map(|(i, thing)| {
             let lock = thing.object.zone.as_ref()?.lock.as_ref()?;
-            if self.mixed && !thing.object.mixed {
+            if !thing.object.is_there(self.mixed) {
                 return None;
             }
             let pose = self.pose(place, i);

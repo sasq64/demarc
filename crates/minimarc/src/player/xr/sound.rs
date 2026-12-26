@@ -30,12 +30,13 @@ pub(super) struct Heard {
 }
 
 impl Heard {
-    pub(super) fn new(head: &Pose, speaker: Vec3) -> Self {
+    /// `size` is how many times its size the monitor is: as much further off it is as loud.
+    pub(super) fn new(head: &Pose, speaker: Vec3, size: f32) -> Self {
         let from = head.rotation.inverse() * (speaker - head.position);
         let distance = from.length();
         Self {
             towards: from.try_normalize().unwrap_or(Vec3::NEG_Z),
-            gain: (FULL / distance.max(1e-3)).min(LOUDEST),
+            gain: (FULL * size / distance.max(1e-3)).min(LOUDEST),
         }
     }
 
@@ -47,7 +48,7 @@ impl Heard {
 /// The two speakers, for a monitor whose screen has its middle at `screen`.
 pub(super) fn speakers(head: &Pose, monitor: &Pose, screen: Vec3) -> [Heard; 2] {
     let mirrored = Vec3::new(-SPEAKER.x, SPEAKER.y, SPEAKER.z);
-    [SPEAKER, mirrored].map(|at| Heard::new(head, monitor.at(screen + at)))
+    [SPEAKER, mirrored].map(|at| Heard::new(head, monitor.at(screen + at), monitor.scale))
 }
 
 pub(super) struct Spatial {

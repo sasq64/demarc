@@ -8,7 +8,7 @@ use serde::Deserialize;
 use super::panel::Pose;
 use super::scene::{Block, hit_box};
 use super::zone::Zone;
-use crate::settings::{Keyboard, Monitor};
+use crate::settings::{Keyboard, Location, Monitor};
 
 const FILE: &str = include_str!("../../../../models/objects.json");
 static ALL: LazyLock<Vec<Object>> =
@@ -47,6 +47,7 @@ pub(super) struct Bounds {
 struct Start {
     at: Vec3,
     turn: Quat,
+    scale: f32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -75,13 +76,25 @@ pub(super) struct Object {
     pub(super) rests: bool,
     /// It is there in mixed reality too.
     pub(super) mixed: bool,
+    /// And in the party's hall.
+    party: bool,
     /// Where it takes another.
     pub(super) zone: Option<Zone>,
 }
 
 /// What is in the room with these settings, always as many and in the same order.
+#[cfg(test)]
 pub(super) fn chosen(monitor: Monitor, keyboard: Keyboard) -> Vec<&'static Object> {
-    let ids = [monitor.id(), keyboard.id()];
+    chosen_at(Location::Room, monitor, keyboard)
+}
+
+/// The same at `location`, whose screen takes the monitor's place.
+pub(super) fn chosen_at(
+    location: Location,
+    monitor: Monitor,
+    keyboard: Keyboard,
+) -> Vec<&'static Object> {
+    let ids = [location.screen().unwrap_or(monitor.id()), keyboard.id()];
     let chosen = |o: &&Object| o.slot.is_none() || ids.contains(&o.id.as_str());
     ALL.iter().filter(chosen).collect()
 }
@@ -100,7 +113,7 @@ impl Object {
             node: None,
             slot: None,
             role: Role::Plain,
-            start: Start { at, turn: Quat::IDENTITY },
+            start: Start { at, turn: Quat::IDENTITY, scale: 1.0 },
             origin: Vec3::ZERO,
             scale: 1.0,
             hits: vec![Bounds { min, max }],
@@ -110,6 +123,7 @@ impl Object {
             grab: Hold::Free,
             rests: true,
             mixed: true,
+            party: true,
             zone: None,
         }
     }
@@ -123,7 +137,16 @@ impl Object {
         Pose {
             position: self.start.at,
             rotation: self.start.turn.normalize(),
-            scale: 1.0,
+            scale: self.start.scale,
+        }
+    }
+
+    /// Whether it is drawn and taken where the app is now.
+    pub(super) fn is_there(&self, mixed: bool) -> bool {
+        if mixed {
+            self.mixed
+        } else {
+            self.party || !super::room::shapes().is_hall()
         }
     }
 

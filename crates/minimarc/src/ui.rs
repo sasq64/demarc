@@ -662,6 +662,15 @@ impl Ui {
                                     theme.picker.info,
                                 );
                                 new.keyboard = new.keyboard.step(by);
+                                let by = step_row(
+                                    ui,
+                                    ["<", ">"],
+                                    new.location.name().into(),
+                                    "Where you sit without Mixed Reality",
+                                    theme.picker.text,
+                                    theme.picker.info,
+                                );
+                                new.location = new.location.step(by);
                             }
                             if let Some(updated) = &self.db_updated {
                                 let label = "Update databases";

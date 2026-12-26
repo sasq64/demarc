@@ -1,6 +1,7 @@
 //! The drawn room, as `models/room/pack_room.py` wrote it.
 
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result};
 use glam::Vec3;
@@ -9,8 +10,11 @@ use serde::Deserialize;
 use super::objects::Bounds;
 use super::pack::{self, Image, Span, Texture, vector};
 use super::scene::Block;
+use crate::settings::Location;
 
 const PACK: &[u8] = include_bytes!("../../../../models/room/room.pack");
+/// The hall of `models/party/pack_party.py`, with a seat for each `Location` there.
+const PARTY: &[u8] = include_bytes!("../../../../models/party/party.pack");
 
 /// What a vertex has: its position, the texture's u and v, and the lightmap's
 /// as two 16 bit fractions.
@@ -22,6 +26,9 @@ pub(super) struct Surface {
     pub(super) texture: String,
     pub(super) indices: Span,
     vertices: Span,
+    /// What its indices count from.
+    #[serde(default)]
+    pub(super) base: usize,
     /// It does not shine by itself.
     pub(super) lit: bool,
     pub(super) both_sides: bool,
@@ -59,19 +66,55 @@ pub(super) struct Shapes {
     /// The arms and the shade of the lamp.
     pub(super) lamp: Vec<Rod>,
     pub(super) lamp_foot: Bounds,
+    /// Where the pack's mesh is, seen from here.
+    #[serde(default)]
+    pub(super) at: Vec3,
+    /// A hall's own light on what faces up, in place of a lamp's.
+    #[serde(default)]
+    pub(super) sky: Option<Vec3>,
+    /// What a white picture adds where the lightmap's alpha is 1. Without it the vertices have
+    /// the screen's light.
+    #[serde(default)]
+    pub(super) big: f32,
 }
 
 impl Shapes {
     pub(super) fn table(&self) -> &Block {
         &self.blocks[0]
     }
+
+    /// A party's hall, lit by its lightmaps alone.
+    pub(super) fn is_hall(&self) -> bool {
+        self.big > 0.0
+    }
 }
 
-pub(super) static SHAPES: LazyLock<Shapes> =
-    LazyLock::new(|| head().expect("the embedded room").0.shapes);
+static LOCATION: AtomicUsize = AtomicUsize::new(0);
 
-fn head() -> Result<(Head, &'static [u8])> {
-    pack::open(PACK, b"ROOM")
+/// Those of each `Location`.
+static SHAPES: LazyLock<[Shapes; 3]> = LazyLock::new(|| {
+    let head = |file| pack::open::<Head>(file, b"ROOM").expect("the embedded room").0;
+    let (room, hall) = (head(PACK), head(PARTY));
+    let [floor] = hall.seats.try_into().ok().expect("a seat on the floor");
+    [room.shapes, hall.shapes, floor]
+});
+
+/// Where everything is from now on.
+pub(super) fn set_location(location: Location) {
+    LOCATION.store(location as usize, Ordering::Relaxed);
+}
+
+pub(super) fn location() -> Location {
+    Location::ALL[LOCATION.load(Ordering::Relaxed)]
+}
+
+pub(super) fn shapes() -> &'static Shapes {
+    &SHAPES[LOCATION.load(Ordering::Relaxed)]
+}
+
+fn head(location: Location) -> Result<(Head, &'static [u8])> {
+    let file = if location == Location::Room { PACK } else { PARTY };
+    pack::open(file, b"ROOM")
 }
 
 #[derive(Deserialize)]
@@ -79,6 +122,9 @@ struct Head {
     #[cfg_attr(not(test), allow(dead_code))]
     light_max: f32,
     shapes: Shapes,
+    /// Of the other seats.
+    #[serde(default)]
+    seats: Vec<Shapes>,
     surfaces: Vec<Surface>,
     vertices: Span,
     normals: Span,
@@ -93,11 +139,21 @@ pub(super) struct Room {
     pub(super) normals: Vec<Vec3>,
     /// As many of the vertices are lit by something else, the first ones.
     pub(super) lit: usize,
+    /// Its lightmap has the screen's light.
+    pub(super) by_map: bool,
+    /// `Shapes::at`.
+    #[cfg_attr(not(feature = "quest"), allow(dead_code))]
+    at: Vec3,
 }
 
 impl Room {
     pub(super) fn new() -> Result<Self> {
-        let (head, data) = head()?;
+        Self::of(location())
+    }
+
+    fn of(location: Location) -> Result<Self> {
+        let (head, data) = head(location)?;
+        let shapes = &SHAPES[location as usize];
         let part = |span| pack::part(data, span);
         let positions = part(head.vertices)?.chunks_exact(VERTEX_SIZE);
         let normals = part(head.normals)?.chunks_exact(12);
@@ -111,6 +167,8 @@ impl Room {
             positions: positions.map(vector).collect(),
             normals: normals.map(vector).collect(),
             lit,
+            by_map: shapes.is_hall(),
+            at: shapes.at,
             head,
             data,
         })
@@ -124,7 +182,7 @@ impl Room {
         self.part(self.head.vertices)
     }
 
-    /// 16 bits each.
+    /// 16 bits each, from each surface's `base`.
     pub(super) fn indices(&self) -> &'static [u8] {
         self.part(self.head.indices)
     }
@@ -138,6 +196,12 @@ impl Room {
     #[cfg(feature = "quest")]
     pub(super) fn sheets(&self, rects: &[[f32; 4]]) -> (Vec<u8>, Vec<std::ops::Range<usize>>) {
         let mut vertices = self.vertices().to_vec();
+        if self.at != Vec3::ZERO {
+            for vertex in vertices.chunks_exact_mut(VERTEX_SIZE) {
+                let at = (vector(vertex) + self.at).to_array();
+                vertex[..12].copy_from_slice(bytemuck::cast_slice(&at));
+            }
+        }
         let mut sheets = vec![0..0; rects.len()];
         let surface = self.surfaces().iter().find(|s| s.texture == "posters");
         let Some(surface) = surface else {

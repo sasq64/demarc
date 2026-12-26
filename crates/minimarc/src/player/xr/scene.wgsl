@@ -24,6 +24,8 @@ struct Uniforms {
     screen_at: vec4<f32>,
     // The mean of `patches`.
     picture: vec4<f32>,
+    // In a party's hall: the picture's light where the lightmap's alpha is 1, and 1.
+    hall: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -189,7 +191,9 @@ const LIGHT_MAX: f32 = 4.0;
 fn room(in: Interior, color: vec4<f32>, lamp: f32) -> vec4<f32> {
     // The street's has none of these shadows.
     let left = LIGHT_MAX * mix(1.0, lamp, u.dirt_light.w);
-    let baked = textureSample(lightmap, repeat_sampler, in.baked_uv).rgb * left;
+    let map = textureSample(lightmap, repeat_sampler, in.baked_uv);
+    // A hall's has the share of the screen's light that gets there, as its root.
+    let baked = map.rgb * left + map.a * map.a * u.hall.rgb;
     return surface(color.rgb * (baked + color.a * in.light.rgb), in.position.xy);
 }
 
@@ -232,7 +236,7 @@ const GLASS: vec3<f32> = vec3<f32>(0.004, 0.0045, 0.0045);
 // A hole to see the picture's layer through, with round corners.
 @fragment
 fn glass_fragment(in: Glass) -> @location(0) vec4<f32> {
-    let corner = u.screen.x * 0.04;
+    let corner = u.screen.x * mix(0.04, 0.002, u.hall.w);
     let d = abs(in.at) - u.screen.xy * 0.5 + corner;
     let edge = length(max(d, vec2<f32>(0.0))) - corner;
     let inside = 1.0 - smoothstep(-0.001, 0.0, edge);

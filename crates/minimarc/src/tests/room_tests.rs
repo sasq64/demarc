@@ -47,3 +47,47 @@ fn smoothing_evens_out_and_keeps_what_is_even() {
     let left: f32 = room.smooth(noise, 6).iter().map(off).sum();
     assert!(left < 0.15 * room.lit as f32);
 }
+
+#[test]
+fn the_hall_is_whole_and_not_too_heavy() {
+    for location in [Location::Tower, Location::Floor] {
+        let room = Room::of(location).unwrap();
+        assert!(room.by_map);
+        assert_eq!(room.head.light_max, 4.0);
+        let indices = room.indices().chunks_exact(2);
+        let indices: Vec<_> = indices.map(|i| u16::from_le_bytes([i[0], i[1]])).collect();
+        let mut last = 0;
+        for surface in room.surfaces() {
+            assert_eq!(surface.indices[0], last);
+            last = surface.indices[1];
+            let [first, end] = surface.vertices;
+            assert_eq!(surface.base, first);
+            let used = &indices[surface.indices[0]..last];
+            assert!(used.iter().all(|&i| first + (i as usize) < end));
+            assert_eq!(surface.lit, end <= room.lit);
+        }
+        assert_eq!(last, indices.len());
+        assert_eq!(room.positions.len(), room.normals.len());
+        assert!(indices.len() / 3 < 72_000 && room.positions.len() < 150_000);
+        let names = room.head.textures.keys();
+        let bytes: usize = names.map(|name| room.texture(name).unwrap().data.len()).sum();
+        assert!(bytes < 27_000_000);
+    }
+}
+
+/// As the room's desk is from its seat, so that what stands on that stands on these.
+#[test]
+fn every_seat_has_its_table_where_the_desk_is() {
+    let desk = SHAPES[0].table();
+    for seat in &SHAPES[1..] {
+        let table = seat.table();
+        assert!(seat.is_hall() && seat.sky.is_some());
+        assert!((table.max.y - desk.max.y).abs() < 1e-4);
+        assert!((table.max.z - desk.max.z).abs() < 0.05);
+        assert!(table.min.x <= desk.min.x && table.max.x >= desk.max.x && table.min.z <= desk.min.z);
+        // The floor is below it, and the roof far above.
+        assert!(seat.room.min.y < table.max.y - 0.7 && seat.room.max.y > 10.0);
+    }
+    // One is higher up than the other.
+    assert!((SHAPES[2].at - SHAPES[1].at).y > 1.0);
+}

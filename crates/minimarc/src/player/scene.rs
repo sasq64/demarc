@@ -16,7 +16,7 @@ use super::keys::{a1200_key, c64_key};
 use super::objects::{Bounds, Object, Role};
 use super::pack::Mesh;
 use super::panel::Pose;
-use super::room::{Room, SHAPES};
+use super::room::{Room, shapes};
 use retro_core::libretro;
 
 /// How high the desk is.
@@ -92,6 +92,11 @@ const SNAP: f32 = 0.04;
 /// And how deep in a drawn one. A real one may be lower than the monitor's.
 const DEEP: f32 = 0.15;
 
+/// What is left of the house's light for what moves about, on something that faces `normal`.
+fn around(normal: Vec3) -> Vec3 {
+    shapes().sky.map_or(AMBIENT, |sky| sky * (0.65 + 0.35 * normal.y))
+}
+
 /// The light of a real room from `dir`, which nothing here measures.
 fn real_light(dir: Vec3) -> Vec3 {
     Vec3::splat(0.5 + 0.3 * dir.y)
@@ -99,7 +104,7 @@ fn real_light(dir: Vec3) -> Vec3 {
 
 /// What the dirt on the glass is lit by.
 pub(super) fn dirt_light(patches: &Patches, mixed: bool, level: f32) -> Vec3 {
-    let room = if mixed { real_light(Vec3::Z) } else { AMBIENT };
+    let room = if mixed { real_light(Vec3::Z) } else { around(Vec3::Z) };
     room * level + patches.iter().sum::<Vec3>() * (DIRT_GLOW / PATCH_COUNT as f32)
 }
 
@@ -110,7 +115,7 @@ pub(super) fn hit_box(min: Vec3, max: Vec3, margin: f32, from: Vec3, dir: Vec3) 
 }
 
 fn over_table(at: Vec3) -> bool {
-    let table = SHAPES.table();
+    let table = shapes().table();
     at.x >= table.min.x && at.x <= table.max.x && at.z >= table.min.z && at.z <= table.max.z
 }
 
@@ -125,11 +130,11 @@ pub(super) fn put_down(at: Vec3, mixed: bool) -> Vec3 {
         let desk = near(DESK, DEEP).filter(|_| over_table(at));
         let over =
             |b: &&Bounds| at.x >= b.min.x && at.x <= b.max.x && at.z >= b.min.z && at.z <= b.max.z;
-        let rests = SHAPES.rests.iter().filter(over);
+        let rests = shapes().rests.iter().filter(over);
         rests
             .filter_map(|b| near(b.max.y, SNAP))
             .chain(desk)
-            .chain(near(SHAPES.room.min.y, DEEP))
+            .chain(near(shapes().room.min.y, DEEP))
             .min_by(|a, b| (a - at.y).abs().total_cmp(&(b - at.y).abs()))
     };
     at.with_y(height.unwrap_or(at.y))
@@ -140,7 +145,7 @@ pub(super) fn put_down(at: Vec3, mixed: bool) -> Vec3 {
 pub(super) fn slide(at: Vec3, to: Vec3, mixed: bool) -> Vec3 {
     let to = Vec3::new(to.x, at.y, to.z);
     if !mixed && over_table(at) && (at.y - DESK).abs() < 1e-3 {
-        let table = SHAPES.table();
+        let table = shapes().table();
         to.clamp(table.min.with_y(at.y), table.max.with_y(at.y))
     } else {
         to
@@ -164,8 +169,8 @@ fn hit_rod(a: Vec3, b: Vec3, radius: f32, from: Vec3, dir: Vec3) -> Option<f32> 
 
 /// The desk lamp of the drawn room.
 pub(super) fn hit_lamp(from: Vec3, dir: Vec3) -> Option<f32> {
-    let foot = hit_box(SHAPES.lamp_foot.min, SHAPES.lamp_foot.max, 0.0, from, dir);
-    let rods = SHAPES.lamp.iter();
+    let foot = hit_box(shapes().lamp_foot.min, shapes().lamp_foot.max, 0.0, from, dir);
+    let rods = shapes().lamp.iter();
     rods.filter_map(|rod| hit_rod(rod.from, rod.to, rod.radius, from, dir))
         .chain(foot)
         .min_by(f32::total_cmp)
@@ -357,7 +362,7 @@ pub(super) fn light_alone(
             // `real_light` over the half sphere.
             real_light(normal * (2.0 / 3.0))
         } else {
-            AMBIENT + lamp(|_, _| false, at, normal)
+            around(normal) + lamp(|_, _| false, at, normal)
         };
         packed(&share(|_, _| false, monitor, at, normal, points), ambient)
     });
@@ -453,7 +458,7 @@ fn share(
 /// The desk lamp's light on `at`.
 fn lamp(blocked: impl Fn(Vec3, Vec3) -> bool, at: Vec3, normal: Vec3) -> Vec3 {
     const POINTS: usize = 4;
-    let bulb = &SHAPES.bulb;
+    let bulb = &shapes().bulb;
     let at = at + normal * OFFSET;
     let aim = bulb.aim.normalize();
     let way = bulb.at - at;
@@ -518,7 +523,7 @@ fn parallel<T: Send + Clone + Default>(
 impl Scene {
     /// With those of `objects` that have blocks as its bodies.
     pub(super) fn new(mixed: bool, objects: &[(&Object, &Mesh)]) -> Self {
-        let furniture: &[_] = if mixed { &[] } else { &SHAPES.blocks };
+        let furniture: &[_] = if mixed { &[] } else { &shapes().blocks };
         let mut scene = Self {
             blocks: furniture.to_vec(),
             furniture: furniture.len(),
@@ -557,7 +562,7 @@ impl Scene {
             });
         }
         if !mixed {
-            scene.add(&SHAPES.room, -1.0);
+            scene.add(&shapes().room, -1.0);
         }
         for (body, (_, mesh)) in scene.bodies.iter_mut().zip(objects) {
             let first = scene.positions.len();
@@ -629,7 +634,7 @@ impl Scene {
 
     /// The vertex nearest to what a ray hits.
     fn trace(&self, placed: &Placed, from: Vec3, dir: Vec3) -> Option<usize> {
-        let room = &SHAPES.room;
+        let room = &shapes().room;
         let ray = (from, dir, inverse(dir));
         let (_, mut distance, _, mut axis) = cross(room.min, room.max, from, ray.2);
         let mut hit = self.blocks.len();
@@ -709,7 +714,8 @@ impl Scene {
                 return Vec3::ZERO;
             }
             let (at, normal) = self.vertex(i, &placed);
-            lamp(|from, to| self.blocked(&placed, from, to), at, normal)
+            let sky = shapes().sky.map_or(Vec3::ZERO, |_| around(normal));
+            sky + lamp(|from, to| self.blocked(&placed, from, to), at, normal)
         });
 
         let mut light = vec![(Transfer::default(), Vec3::ZERO); len];
@@ -737,6 +743,11 @@ impl Scene {
         }
         let room = self.room.as_ref();
         let room = room.map_or(Vec::new(), |room| {
+            if room.by_map {
+                let mut whole = [0; PATCH_COUNT + 2];
+                whole[PATCH_COUNT] = u16::MAX;
+                return vec![whole; room.positions.len()];
+            }
             let bounced = parallel(threads, room.lit, |i| {
                 self.bounced(&placed, &light, room, i)
             });
@@ -750,7 +761,7 @@ impl Scene {
         let desk = parallel(threads, texels, |i| {
             let x = ((i % width) as f32 + 0.5) / width as f32;
             let z = ((i / width) as f32 + 0.5) / height as f32;
-            let table = SHAPES.table();
+            let table = shapes().table();
             let at = table.min + (table.max - table.min) * Vec3::new(x, 1.0, z);
             (self.lamp_left(&placed, at, Vec3::Y) * 255.0).round() as u8
         });
@@ -828,7 +839,7 @@ impl Scene {
 
 /// The window is in the wall.
 fn inside_room(at: Vec3) -> Vec3 {
-    at.clamp(SHAPES.room.min + OFFSET, SHAPES.room.max - OFFSET)
+    at.clamp(shapes().room.min + OFFSET, shapes().room.max - OFFSET)
 }
 
 /// A frame scaled down to its colours, linear.
