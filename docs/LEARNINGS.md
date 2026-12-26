@@ -2343,3 +2343,8 @@
 - `debug.minimarc.*` properties stay set until the headset restarts. A benchmark script that only
   cleared some of them measured six configurations with two switches left on from the batch
   before. Clear every one before each run, and `headlock` when done.
+
+- A made 3.5" floppy had its label's picture all over it: Blender's exporter writes a root's children by name, so
+  `Shell` came after `Label` and `Mesh::label` drew it as label. The test only shot a 5.25" floppy, which has no
+  `Shell`, and checked that the label's range ended the indices, not what was in it. `pack_objects.py` sorts labels
+  last now. Shoot every kind of a thing that is made, from close up.

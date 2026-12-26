@@ -58,6 +58,8 @@ fn every_kind_has_a_model_with_a_label() {
         let mesh = super::super::pack::Mesh::new(object).unwrap();
         let label = mesh.label().unwrap();
         assert!(!label.is_empty() && label.end as usize == mesh.indices.len(), "{kind:?}");
+        let is_label = |part: &&super::super::pack::Part| part.name.starts_with("Label");
+        assert!(mesh.parts.iter().skip_while(|part| !is_label(part)).all(|part| is_label(&part)), "{kind:?}");
         // It lies on the desk, inside its box.
         let size = kind.size();
         let inside = |p: &Vec3| p.y > -1e-3 && p.y < size.y + 1e-3 && p.x.abs() < size.x / 2.0 + 1e-3;
