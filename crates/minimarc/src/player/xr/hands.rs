@@ -177,6 +177,12 @@ impl Grip {
         if side == LEFT { at * Vec3::new(-1.0, 1.0, 1.0) } else { at }
     }
 
+    /// `held` in the hand at that `side`.
+    pub(super) fn grab(self, object: &Object, held: &Pose, side: usize) -> Grab {
+        let turn = object.to_seat(held.rotation);
+        Grab::in_hand(held, object.bounds().middle(), self.middle(side), turn)
+    }
+
     /// The joints of a hand of that `shape` around it.
     pub(super) fn joints(self, shape: &Joints, side: usize) -> Joints {
         let (palm, fingers, thumb) = match self {

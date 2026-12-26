@@ -613,7 +613,7 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
                     running = false;
                     controls.held = None;
                     controls.finger = None;
-                    if controls.grab.is_some() {
+                    if controls.grab.is_some() || controls.is_carrying() {
                         controls.put_back(&mut room);
                         room.save_places();
                     }
@@ -666,7 +666,7 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
         {
             room.first_place(head);
         }
-        let pointer = app.controls(&mut room, &mut controls, &mut input, &actions);
+        let pointers = app.controls(&mut room, &mut controls, &mut input, &actions);
         sound.update(&app.audio, room.heard(actions.head));
         if let Some(head) = &actions.head {
             app.redraw |= room.pick_level(head);
@@ -710,7 +710,7 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
             // SAFETY: as made above, with a static added.
             layers.push(unsafe { xr::CompositionLayerQuad::from_raw(layer) });
         }
-        if let Some(Pointer { from, to, on }) = pointer {
+        for Pointer { from, to, on } in pointers {
             let dot = full(&dot_target);
             let eye = actions.head.map_or(Vec3::ZERO, |h| h.position);
             if let Some(beam) = beam(from, to, BEAM_WIDTH, eye) {

@@ -49,6 +49,13 @@ impl Footprint {
         Self { center, ..*self }
     }
 
+    /// The least it has to turn, around y, for its sides to be along those of `other`.
+    pub(super) fn turn_to(&self, other: &Self) -> f32 {
+        use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
+        let turn = other.along.angle_to(self.along);
+        (turn + FRAC_PI_4).rem_euclid(FRAC_PI_2) - FRAC_PI_4
+    }
+
     fn axes(&self) -> [Vec2; 2] {
         [self.along, self.along.perp()]
     }

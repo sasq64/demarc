@@ -28,6 +28,18 @@ fn turned_boxes_overlap_by_their_own_sides() {
 }
 
 #[test]
+fn it_turns_the_short_way_to_lie_along_another() {
+    for yaw in [0.0, 0.3, 0.7, 1.2, 2.0, 3.5, 6.0] {
+        for other in [0.0, 0.5, 1.6] {
+            let turn = at(0.0, 0.0, yaw).turn_to(&at(0.0, 0.0, other));
+            assert!(turn.abs() < std::f32::consts::FRAC_PI_4 + 1e-4);
+            let quarters = (yaw + turn - other) / std::f32::consts::FRAC_PI_2;
+            assert!((quarters - quarters.round()).abs() < 1e-4, "{yaw} {other} {turn}");
+        }
+    }
+}
+
+#[test]
 fn a_free_spot_is_near_on_the_table_and_clear() {
     let own = at(0.0, -0.8, 0.0);
     assert_eq!(own.free_spot(Some(&TABLE), &[]), Some(own.center));

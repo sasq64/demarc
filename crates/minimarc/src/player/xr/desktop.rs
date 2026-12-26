@@ -422,7 +422,7 @@ impl<'a> World<'a> {
             if !typing && down {
                 match code {
                     code if FLY_KEYS.contains(&code)
-                        || (self.controls.has_mouse(&self.room) || self.controls.carried.is_some())
+                        || (self.controls.has_mouse(&self.room) || self.controls.is_carrying())
                             && CLICK_KEYS.contains(&code) =>
                     {
                         self.flight.held.insert(code);

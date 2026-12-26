@@ -373,8 +373,8 @@ pub(super) struct Renderer {
     things: Vec<Shown>,
     /// Which of them is lit up, as the one pointed at.
     pub(super) pointed: Option<usize>,
-    /// Which of them also shows where it would go.
-    pub(super) ghost: Option<(usize, Pose)>,
+    /// Which of them also show where they would go, one for each hand at most.
+    pub(super) ghosts: Vec<(usize, Pose)>,
     /// The phone's screen.
     hole: wgpu::Buffer,
     /// The buttons of the mouse that are down.
@@ -589,7 +589,7 @@ impl Renderer {
         let eye = || -> Result<Eye> {
             let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("eye"),
-                size: STRIDE * (objects.len() as u64 + 2 + SPARE),
+                size: STRIDE * (objects.len() as u64 + 3 + SPARE),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -789,7 +789,7 @@ impl Renderer {
             things,
             hole: buffer(device, &hole(), wgpu::BufferUsages::VERTEX),
             pointed: None,
-            ghost: None,
+            ghosts: Vec::new(),
             pressed: [false; 2],
             stick: Vec3::ZERO,
             patches: Default::default(),
@@ -1076,7 +1076,7 @@ impl Renderer {
     pub(super) fn remove(&mut self, thing: usize) {
         self.things.remove(thing);
         self.pointed = None;
-        self.ghost = None;
+        self.ghosts.clear();
     }
 
     /// Keeps those that are still in use, as they take a while to load.
@@ -1206,13 +1206,13 @@ impl Renderer {
             let size = scene::SCREEN_SIZE;
             let shown = [size.x, size.y, picture as u32 as f32, off as u32 as f32];
             let dirt_light = self.dirt_light.extend(self.level).to_array();
-            let mut uniforms = Vec::with_capacity(STRIDE as usize * (poses.len() + 2));
+            let mut uniforms = Vec::with_capacity(STRIDE as usize * (poses.len() + 3));
             let tints = self.things.iter().enumerate().map(|(i, thing)| {
                 thing.tint.extend((self.pointed == Some(i)) as u32 as f32)
             });
             let tints = std::iter::once(Vec3::ONE.extend(0.0)).chain(tints);
-            let ghost = self.ghost.iter().map(|(i, pose)| (pose, self.things[*i].tint.extend(1.0)));
-            for (pose, tint) in std::iter::once(place).chain(poses).zip(tints).chain(ghost) {
+            let ghosts = self.ghosts.iter().map(|(i, pose)| (pose, self.things[*i].tint.extend(1.0)));
+            for (pose, tint) in std::iter::once(place).chain(poses).zip(tints).chain(ghosts) {
                 let own = Mat4::from_scale_rotation_translation(
                     Vec3::splat(pose.scale),
                     pose.rotation,
@@ -1309,14 +1309,14 @@ impl Renderer {
                             pass.draw_indexed(sheet.clone(), 0, 0..1);
                         }
                     }
-                    if let Some((thing, _)) = self.ghost {
-                        let thing = &self.things[thing];
+                    for (i, (thing, _)) in self.ghosts.iter().enumerate() {
+                        let thing = &self.things[*thing];
                         let textures = textures_of(&self.textures, &thing.object.model);
                         if textures.is_some() {
                             pass.set_pipeline(&self.ghost_pipeline);
                             let part = GHOST;
                             pass.set_blend_constant(wgpu::Color { r: part, g: part, b: part, a: part });
-                            pass.set_bind_group(0, &eye.bind_group, &own(poses.len() + 1));
+                            pass.set_bind_group(0, &eye.bind_group, &own(poses.len() + 1 + i));
                             pass.set_bind_group(1, textures, &[]);
                             thing.draw(&mut pass);
                         }

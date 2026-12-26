@@ -165,16 +165,19 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
     much in the shadow of the bodies and the furniture as `Scene::shade` has it.
   - **Let go over the desk it falls** (`Room::let_go`, `player/drop.rs`), flat and with its box's underside on the desk.
     Only boxes count, and none may stand in another: it goes to the nearest free spot. Floppies stack, centred
-    (`Room::restack`). Anywhere else a thing goes back to where it starts. The phone
+    (`Room::restack`), and one that does not fit as it is turned lies along the stack. Things may stick out 5 cm over the
+    edge (`OVERHANG`), not into a wall. Anywhere else a thing goes back to where it starts. The phone
     (`rests` is false) stays in the air. In mixed reality the desk has no end, and the monitor stays where it is let go.
   - **Floppies and the joystick come into the hand** (`Hold::Hand`, `Controls::carried`, 2026-12-26, only tried in the desktop
     window's tests): where the grip pose is, turned as the aim pose (`Grab::in_hand`). The rest stays at a distance.
     - Let go over the desk a floppy falls, beside it or before it has arrived it goes back to where it was taken, and 30 cm
       under the desk's top (`THROWN`) it is destroyed. The joystick stays until the next grip, which lets it go.
-    - **A or X held aims it** (`Room::target`): a ghost (`Renderer::ghost`) shows where it lands, anywhere on an open drive in that,
-      and the stick turns it. Letting go of the button, or of a floppy, puts it there; aimed at nothing it stays in the hand.
+    - **A or X held aims it** (`Room::target`): a ghost (`Renderer::ghosts`) shows where it lands, anywhere on an open drive in that,
+      and either stick turns it (the other hand's while that has nothing). Letting go of the button, or of a floppy, puts it there; aimed at nothing it stays in the hand.
       The joystick does not play meanwhile.
-    - The free hand's trigger works a drive's latch.
+    - The other hand does all it does otherwise (`Controls::carried` has one for each hand), also take a second
+      thing. Its grip takes the thing out of the first hand, pointed at or
+      within 8 cm (`Room::takes`, `Controls::pass_to`). Only bringing the monitor back with a click of the stick waits until both are empty.
     - **To check in the headset:** how it lies in the hand (`DISK`, `JOYSTICK` in `hands.rs`), and that a floppy is not destroyed by a hand in the lap.
   - **What the grip would take glows** (`Renderer::pointed`, `w` of `Uniforms::tint`).
 - `player/xr/render.rs` and `scene.wgsl`: draws it for each eye, 4x MSAA, and
@@ -199,7 +202,7 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   object since 2026-12-25, but left out for now (`LEFT_OUT` in `models/objects.py`), as it does not fit on the desk.
 - **A TAC-2** (2026-12-25, only seen in pictures from the test): `models/tac2` on the desk right of the mouse, in the
   hand with the grip. Not in Mixed Reality.
-  - **Held, the controller's stick is its stick and the trigger its fire button** (`Controls::has_joystick`, `App::set_pad`):
+  - **Held, the controller's stick is its stick and the trigger its fire button** (`Controls::joystick`, `App::set_pad`):
     eight ways, past half a push (`STICK_PUSH`), to the core's first joypad (`JOYSTICK_PORT`). The stick does not turn or push it then.
   - The stick leans and both buttons go down (`Renderer::move_joystick`). Tracked hands have neither.
   - **To check in the headset:** that the first joypad is the port demos read (2 on a C64, the joystick's on an Amiga).

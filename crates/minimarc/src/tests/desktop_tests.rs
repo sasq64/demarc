@@ -80,8 +80,13 @@ fn left<'a>(world: &'a mut World, role: Role) -> &'a mut Option<Pose> {
 }
 
 fn holds(world: &World, role: Role) -> bool {
-    let grab = world.controls.grab.as_ref();
-    grab.is_some_and(|(i, _)| *i == world.room.index(role))
+    held(world) == Some(world.room.index(role))
+}
+
+/// What the desktop's hand has, in it or at a distance.
+fn held(world: &World) -> Option<usize> {
+    let carried = world.controls.carried[0].as_ref().map(|carried| carried.thing);
+    carried.or(world.controls.grab.map(|(thing, _)| thing))
 }
 
 /// What the keyboard or the monitor stands on, where it starts.
@@ -103,9 +108,9 @@ fn bring(world: &mut World, shot: &Shot, thing: usize, to: Vec3) {
         world.frame(&shot.view, PERIOD).unwrap();
         std::thread::sleep(PERIOD);
     }
-    assert!(world.controls.carried.is_some() && world.room.things[thing].fall.is_none());
+    assert!(world.controls.carried[0].is_some() && world.room.things[thing].fall.is_none());
     let hand = world.flight.head().at(PALM);
-    let grab = world.controls.grab.as_ref().unwrap().1;
+    let grab = world.controls.carried[0].as_ref().unwrap().grab;
     let held = grab.follow(&Pose { position: hand, ..world.flight.head() });
     let middle = held.at(world.room.things[thing].object.bounds().middle());
     world.flight.position += to - middle;
@@ -587,7 +592,7 @@ fn a_finger_touches_the_phone_and_the_keys_only() {
             input,
             ..
         } = world;
-        assert!(app.controls(room, controls, input, &actions).is_none());
+        assert!(app.controls(room, controls, input, &actions).is_empty());
         controls.finger.as_ref().map(|finger| finger.pos)
     };
     let phone = world.room.panel(&place, Screen::Ui);
@@ -1027,7 +1032,7 @@ fn a_floppy_goes_into_the_drive_and_the_latch_gives_it_back() {
     run(&mut world, 2);
     world.flight.grip = true;
     run(&mut world, 2);
-    assert!(world.controls.grab.as_ref().is_some_and(|(thing, _)| *thing == floppy));
+    assert!(held(&world) == Some(floppy));
 }
 
 /// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
@@ -1217,7 +1222,7 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
         assert_eq!(world.room.renderer.pointed, Some(thing));
         world.flight.grip = true;
         run(world, 2);
-        assert_eq!(world.controls.grab.as_ref().map(|(i, _)| *i), Some(thing));
+        assert_eq!(held(world), Some(thing));
         assert_eq!(world.room.renderer.pointed, None);
         middle
     };
@@ -1237,6 +1242,30 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     for (i, thing) in [a, b, c].into_iter().enumerate() {
         assert!(near(height(&world, thing), i as f32 * thick), "{}", height(&world, thing));
     }
+
+    // Close to the keyboard, one still goes on another whichever way it is turned.
+    let was = [a, b].map(|thing| world.room.things[thing].pose);
+    let under = Vec3::new(-0.275, scene::DESK, -0.6);
+    world.room.things[a].pose = Some(Pose { position: under, ..Pose::IDENTITY });
+    for angle in 0..24 {
+        let turned = Pose {
+            position: under + Vec3::new(-0.01, 0.1, 0.01),
+            rotation: Quat::from_rotation_y((angle as f32 * 15.0).to_radians()),
+            scale: 1.0,
+        };
+        let (center, at) = world.room.spot(&place, b, &turned).unwrap();
+        assert!(center.distance(Vec2::new(under.x, under.z)) < 1e-3, "{angle}: {center}");
+        assert!(near(at.position.y, scene::DESK + thick), "{angle}: {at:?}");
+    }
+    for (thing, pose) in [a, b].into_iter().zip(was) {
+        world.room.things[thing].pose = pose;
+    }
+
+    // And over the edge, with its middle still on the desk.
+    let edge = super::super::room::shapes().table().max.z;
+    let over = Pose { position: Vec3::new(-0.45, scene::DESK + 0.1, edge - 0.005), ..Pose::IDENTITY };
+    let (center, _) = world.room.spot(&place, b, &over).unwrap();
+    assert!((center.y - (edge + 0.05 - 0.13335 / 2.0)).abs() < 2e-3, "{center} {edge}");
 
     // What is pointed at lights up.
     world.flight.position = at(&world, c).position + hand;
@@ -1299,20 +1328,20 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     };
     aim(&mut world, stick, free);
     save(&world, "aim_joystick");
-    let ghost = world.room.renderer.ghost.unwrap();
+    let ghost = world.room.renderer.ghosts[0];
     assert_eq!(ghost.0, stick);
     // Its stick turns that.
     world.flight.select = true;
     world.flight.stick.x = 0.2;
     run(&mut world, 1);
     assert_eq!(world.app.pad, [false; 5]);
-    let turned = world.room.renderer.ghost.unwrap().1;
+    let turned = world.room.renderer.ghosts[0].1;
     assert!(turned.rotation.angle_between(ghost.1.rotation) > 0.1);
     world.flight.select = false;
     world.flight.held.clear();
     world.flight.grip = false;
     run(&mut world, 25);
-    assert!(world.controls.grab.is_none() && world.room.renderer.ghost.is_none());
+    assert!(held(&world).is_none() && world.room.renderer.ghosts.is_empty());
     assert!(at(&world, stick).is_near(&turned));
     let lies = at(&world, stick);
     let middle = lies.position;
@@ -1326,11 +1355,11 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     save(&world, "drop_beside");
     // Aimed at nothing it stays in the hand, and the next grip has it go back.
     aim(&mut world, stick, middle + Vec3::new(0.0, 0.0, 1.0));
-    assert!(world.room.renderer.ghost.is_none());
+    assert!(world.room.renderer.ghosts.is_empty());
     world.flight.held.clear();
     world.flight.grip = false;
     run(&mut world, 2);
-    assert!(world.controls.carried.is_some());
+    assert!(world.controls.carried[0].is_some());
     world.flight.grip = true;
     run(&mut world, 1);
     world.flight.grip = false;
@@ -1365,7 +1394,7 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     let middle = at(&world, drive).at(world.room.things[drive].object.bounds().middle());
     aim(&mut world, c, middle);
     save(&world, "aim_drive");
-    assert_eq!(world.controls.carried.as_ref().unwrap().target.unwrap().zone, Some((drive, false)));
+    assert_eq!(world.controls.carried[0].as_ref().unwrap().target.unwrap().zone, Some((drive, false)));
     world.flight.grip = false;
     run(&mut world, 1);
     world.flight.held.clear();
@@ -1376,6 +1405,115 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     let c = floppy(&world, 4);
     assert_eq!(world.room.things[drive].slot.locked(), Some(c));
     assert_eq!(world.room.things[c].inside, Some(drive));
+    // The left hand takes the joystick from the right one, then that has it back.
+    grip(&mut world, stick);
+    run(&mut world, 20);
+    world.flight.grip = false;
+    run(&mut world, 1);
+    let step = |world: &mut World, hands: [(Vec3, bool); 2], frames: u32| {
+        for _ in 0..frames {
+            let mut actions = world.flight.actions(0.02);
+            for (hand, (at, grip)) in actions.hands.iter_mut().zip(hands) {
+                *hand = Hand {
+                    aim: Some(Pose { position: at, ..Pose::IDENTITY }),
+                    palm: Some(at),
+                    grip,
+                    tracked: true,
+                    ..Hand::default()
+                };
+            }
+            let World { app, room, controls, input, .. } = world;
+            app.controls(room, controls, input, &actions);
+        }
+    };
+    let right = Vec3::new(0.1, 0.0, 0.3);
+    let far = Vec3::new(-1.0, 0.5, 0.8);
+    let near_it = right + Vec3::new(-0.13, 0.0, 0.05);
+    step(&mut world, [(right, false), (far, false)], 20);
+    // Not from afar.
+    step(&mut world, [(right, false), (far, true)], 2);
+    assert!(world.controls.carried[0].is_some());
+    step(&mut world, [(right, false), (near_it, false)], 2);
+    step(&mut world, [(right, false), (near_it, true)], 20);
+    assert!(world.controls.carried[0].is_none());
+    assert_eq!(world.controls.carried[1].as_ref().map(|carried| carried.thing), Some(stick));
+    assert!(world.room.things[stick].fall.is_none());
+    let held = at(&world, stick).position;
+    assert!(held.x > near_it.x && held.distance(near_it) < 0.12, "{held}");
+    step(&mut world, [(near_it + Vec3::X * 0.12, false), (near_it, false)], 2);
+    step(&mut world, [(near_it + Vec3::X * 0.12, true), (near_it, false)], 20);
+    assert!(world.controls.carried[0].is_some() && world.controls.carried[1].is_none());
+    step(&mut world, [(right, false), (far, false)], 2);
+
+    // Meanwhile the left one works all else: the phone, the monitor, a floppy.
+    let place_at = |to: Vec3| {
+        let from = to + hand;
+        let mut fly = Flight { position: from, ..Default::default() };
+        look_at(&mut fly, to);
+        fly.head()
+    };
+    let two = |world: &mut World, left: Hand, stick: Vec2, aims: bool, frames: u32| {
+        for _ in 0..frames {
+            let mut actions = world.flight.actions(0.02);
+            let aim = Pose { position: right, rotation: Quat::from_rotation_x(-0.45), scale: 1.0 };
+            actions.hands[0] = Hand {
+                aim: Some(aim),
+                palm: Some(right),
+                tracked: true,
+                clicks: [aims, false],
+                stick,
+                ..Hand::default()
+            };
+            actions.hands[1] = left;
+            let World { app, room, controls, input, .. } = &mut *world;
+            app.controls(room, controls, input, &actions);
+        }
+    };
+    let left = |aim: Pose| Hand { aim: Some(aim), palm: Some(aim.position), tracked: true, ..Hand::default() };
+    let phone = world.room.panel(&place, Screen::Ui);
+    let front = Pose {
+        position: phone.center + phone.rotation * Vec3::Z * 0.2,
+        rotation: phone.rotation,
+        scale: 1.0,
+    };
+    two(&mut world, left(front), Vec2::ZERO, false, 2);
+    two(&mut world, Hand { select: true, ..left(front) }, Vec2::Y, false, 1);
+    assert!(world.controls.held == Some(Screen::Ui));
+    assert_eq!(world.app.pad, [true, false, false, false, false]);
+    two(&mut world, left(front), Vec2::ZERO, false, 1);
+    assert!(world.controls.held.is_none());
+    // Its stick turns what the right one aims.
+    two(&mut world, left(front), Vec2::ZERO, true, 2);
+    let ghost = world.room.renderer.ghosts[0].1;
+    two(&mut world, Hand { stick: Vec2::X, ..left(front) }, Vec2::ZERO, true, 10);
+    let turned = world.room.renderer.ghosts[0].1;
+    assert!((turned.rotation.angle_between(ghost.rotation) - 0.3).abs() < 0.02);
+    // Or it would be put there now.
+    world.controls.carried[0].as_mut().unwrap().target = None;
+    // It carries at a distance, and has a thing of its own.
+    let screen = world.room.index(Role::Screen);
+    let monitor = place_at(at(&world, screen).at(world.room.things[screen].object.bounds().middle()));
+    two(&mut world, left(monitor), Vec2::ZERO, false, 2);
+    assert!(world.controls.carried[0].is_some());
+    two(&mut world, Hand { grip: true, ..left(monitor) }, Vec2::ZERO, false, 2);
+    assert_eq!(world.controls.grab.map(|(thing, _)| thing), Some(screen));
+    two(&mut world, left(monitor), Vec2::ZERO, false, 30);
+    let lines = ["Second"].map(String::from);
+    let made = Made::new(made::Kind::Floppy35, [0; 3], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
+    world.room.add(&world.device, &made).unwrap();
+    let a = world.room.things.len() - 1;
+    let disk = place_at(at(&world, a).at(world.room.things[a].object.bounds().middle()));
+    two(&mut world, left(disk), Vec2::ZERO, false, 2);
+    two(&mut world, Hand { grip: true, ..left(disk) }, Vec2::ZERO, false, 20);
+    let both = |world: &World| world.controls.carried.each_ref().map(|c| c.as_ref().map(|c| c.thing));
+    assert_eq!(both(&world), [Some(stick), Some(a)]);
+    two(&mut world, left(disk), Vec2::ZERO, false, 1);
+    assert_eq!(both(&world), [Some(stick), None]);
+    world.controls.put_back(&mut world.room);
+    world.room.destroy(a);
+    world.controls.put_back(&mut world.room);
+    run(&mut world, 25);
+
     // Let out, by the free hand, it stays at the mouth, until the drive is taken away.
     grip(&mut world, stick);
     let lock = zone.lock.as_ref().unwrap().hit;
@@ -1454,11 +1592,11 @@ fn a_hand_closes_around_what_is_in_it() {
         run(&mut world, 2);
         world.flight.grip = true;
         run(&mut world, 25);
-        assert_eq!(world.controls.grab.as_ref().map(|(i, _)| *i), Some(thing), "{name}");
+        assert_eq!(held(&world), Some(thing), "{name}");
         assert!(world.controls.grips[0].is_some_and(|(_, part)| part == 1.0));
         // Up in the air, seen from all sides by the same hand.
         let hand = Pose { position: Vec3::new(0.2, 0.0, 0.2), ..Pose::IDENTITY };
-        let grab = world.controls.grab.as_ref().unwrap().1;
+        let grab = world.controls.carried[0].as_ref().unwrap().grab;
         world.room.things[thing].pose = Some(grab.follow(&hand));
         let (grip, _) = world.controls.grips[0].unwrap();
         for side in 0..2 {
@@ -1466,12 +1604,8 @@ fn a_hand_closes_around_what_is_in_it() {
             let joints = grip.joints(&shape, side);
             let mut held = grab;
             if side == 1 {
-                held = Grab::in_hand(
-                    &world.room.pose(&place, thing),
-                    world.room.things[thing].object.bounds().middle(),
-                    grip.middle(1),
-                    world.room.things[thing].object.start().rotation,
-                );
+                let object = world.room.things[thing].object;
+                held = grip.grab(object, &world.room.pose(&place, thing), 1);
             }
             let held = held.follow(&hand);
             world.room.things[thing].pose = Some(held);
