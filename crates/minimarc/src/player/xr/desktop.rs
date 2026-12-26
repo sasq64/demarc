@@ -46,6 +46,8 @@ const FLY_KEYS: [KeyCode; 8] = [
 ];
 
 /// The left and the right button of the mouse in the room, while it is held.
+/// Where the hand is, as the head has it.
+const PALM: Vec3 = Vec3::new(0.12, -0.12, -0.25);
 const CLICK_KEYS: [KeyCode; 2] = [KeyCode::KeyZ, KeyCode::KeyX];
 
 pub(super) struct Device {
@@ -315,6 +317,8 @@ impl Flight {
         let head = self.head();
         let hand = Hand {
             aim: Some(head),
+            palm: Some(head.at(PALM)),
+            joints: None,
             select: self.select,
             grip: self.grip,
             tracked: true,
@@ -360,7 +364,8 @@ struct World<'a> {
 impl<'a> World<'a> {
     /// To draw on views that have `format`.
     fn new(app: &'a mut App, device: Device, format: wgpu::TextureFormat) -> Result<Self> {
-        let room = Room::new(&device)?;
+        let mut room = Room::new(&device)?;
+        room.renderer.set_hand(&device, 0, hands::Mesh::plain(0));
         let gfx = Gfx::new(
             device.device.clone(),
             device.queue.clone(),
@@ -417,7 +422,8 @@ impl<'a> World<'a> {
             if !typing && down {
                 match code {
                     code if FLY_KEYS.contains(&code)
-                        || self.controls.has_mouse(&self.room) && CLICK_KEYS.contains(&code) =>
+                        || (self.controls.has_mouse(&self.room) || self.controls.carried.is_some())
+                            && CLICK_KEYS.contains(&code) =>
                     {
                         self.flight.held.insert(code);
                         return;
@@ -481,6 +487,7 @@ impl<'a> World<'a> {
         };
         let off = !room.picture;
         let poses = room.poses(&place);
+        room.renderer.move_hands(&device.queue, &place, self.controls.joints);
         room.renderer
             .draw(device, &[eye], &place, &poses, picture, off)?;
 

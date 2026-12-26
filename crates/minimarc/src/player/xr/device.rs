@@ -67,6 +67,10 @@ pub(super) fn open(app: &AndroidApp) -> Result<Device> {
     extensions.fb_passthrough = available.fb_passthrough;
     extensions.ext_hand_interaction = available.ext_hand_interaction;
     extensions.ext_hand_tracking = available.ext_hand_tracking;
+    extensions.ext_hand_tracking_data_source =
+        available.ext_hand_tracking && available.ext_hand_tracking_data_source;
+    extensions.ext_hand_joints_motion_range =
+        available.ext_hand_tracking && available.ext_hand_joints_motion_range;
     extensions.fb_hand_tracking_mesh =
         available.ext_hand_tracking && available.fb_hand_tracking_mesh;
     extensions.fb_display_refresh_rate = available.fb_display_refresh_rate;

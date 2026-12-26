@@ -35,6 +35,8 @@ pub(super) enum Hold {
     Upright,
     /// It turns every way with the hand.
     Free,
+    /// In the hand itself, and turns every way with it.
+    Hand,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -126,7 +128,7 @@ impl Object {
             blocks: Vec::new(),
             pivot: Vec3::ZERO,
             foot: None,
-            grab: Hold::Free,
+            grab: Hold::Hand,
             rests: true,
             mixed: true,
             party: true,
@@ -145,6 +147,13 @@ impl Object {
             rotation: self.start.turn.normalize(),
             scale: self.start.scale,
         }
+    }
+
+    /// How it is turned to the seat, a floppy with the side up that `rotation` has.
+    pub(super) fn to_seat(&self, rotation: Quat) -> Quat {
+        let over = self.is_floppy() && (rotation * Vec3::Y).y < 0.0;
+        let over = Quat::from_rotation_z(if over { std::f32::consts::PI } else { 0.0 });
+        self.start().rotation * over
     }
 
     /// Whether it is drawn and taken where the app is now.

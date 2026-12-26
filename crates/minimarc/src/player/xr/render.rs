@@ -18,6 +18,8 @@ const SAMPLES: u32 = 4;
 const UNIFORMS: u64 = 448;
 /// How many things can be made after the start.
 const SPARE: u64 = 64;
+/// How much of the ghost covers what is behind it.
+const GHOST: f64 = 0.5;
 /// From one thing's to the next one's.
 const STRIDE: u64 = 512;
 pub(super) const NEAR: f32 = 0.02;
@@ -371,6 +373,8 @@ pub(super) struct Renderer {
     things: Vec<Shown>,
     /// Which of them is lit up, as the one pointed at.
     pub(super) pointed: Option<usize>,
+    /// Which of them also shows where it would go.
+    pub(super) ghost: Option<(usize, Pose)>,
     /// The phone's screen.
     hole: wgpu::Buffer,
     /// The buttons of the mouse that are down.
@@ -383,6 +387,7 @@ pub(super) struct Renderer {
     glass: wgpu::Buffer,
     /// For what has textures, and for the phone.
     object_pipelines: [wgpu::RenderPipeline; 2],
+    ghost_pipeline: wgpu::RenderPipeline,
     texture_layout: wgpu::BindGroupLayout,
     /// Those of each file in use.
     textures: Vec<(&'static str, wgpu::BindGroup)>,
@@ -584,7 +589,7 @@ impl Renderer {
         let eye = || -> Result<Eye> {
             let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("eye"),
-                size: STRIDE * (objects.len() as u64 + 1 + SPARE),
+                size: STRIDE * (objects.len() as u64 + 2 + SPARE),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -733,13 +738,13 @@ impl Renderer {
             pipeline("room_vertex", fragment, &buffers, primitive, None)
         };
 
-        let object_pipeline = |fragment| {
+        let object_pipeline = |fragment, blend| {
             let buffers = [
                 each(12, &POSITION[..]),
                 each(pack::SURFACE_SIZE as u64, &SURFACE[..]),
                 each(size_of::<scene::Light>() as u64, &LIGHT[..]),
             ];
-            pipeline("object_vertex", fragment, &buffers, culled, None)
+            pipeline("object_vertex", fragment, &buffers, culled, blend)
         };
 
         let hand_pipeline = |blend| {
@@ -759,6 +764,15 @@ impl Renderer {
             operation: wgpu::BlendOperation::Add,
         };
 
+        let ghost = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Constant,
+                dst_factor: wgpu::BlendFactor::OneMinusConstant,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent::OVER,
+        };
+
         let things = objects.iter().map(|object| Shown::new(device, object));
         let things = things.collect::<Result<Vec<_>>>()?;
         let mut renderer = Self {
@@ -775,6 +789,7 @@ impl Renderer {
             things,
             hole: buffer(device, &hole(), wgpu::BufferUsages::VERTEX),
             pointed: None,
+            ghost: None,
             pressed: [false; 2],
             stick: Vec3::ZERO,
             patches: Default::default(),
@@ -783,7 +798,9 @@ impl Renderer {
                 &floats(glass.into_iter().flatten().flatten()),
                 wgpu::BufferUsages::VERTEX,
             ),
-            object_pipelines: ["object_fragment", "plain_fragment"].map(object_pipeline),
+            object_pipelines: ["object_fragment", "plain_fragment"]
+                .map(|fragment| object_pipeline(fragment, None)),
+            ghost_pipeline: object_pipeline("object_fragment", Some(ghost)),
             texture_layout,
             textures: Vec::new(),
             hands: [None, None],
@@ -850,8 +867,12 @@ impl Renderer {
         });
     }
 
+    /// Where the joints of one are for its mesh.
+    pub(super) fn hand_shape(&self, hand: usize) -> Option<&hands::Joints> {
+        self.hands[hand].as_ref().map(|hand| &hand.mesh.rest)
+    }
+
     /// Show the hands with their joints there, with the scene at `place`.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub(super) fn move_hands(
         &mut self,
         queue: &wgpu::Queue,
@@ -1055,6 +1076,7 @@ impl Renderer {
     pub(super) fn remove(&mut self, thing: usize) {
         self.things.remove(thing);
         self.pointed = None;
+        self.ghost = None;
     }
 
     /// Keeps those that are still in use, as they take a while to load.
@@ -1184,12 +1206,13 @@ impl Renderer {
             let size = scene::SCREEN_SIZE;
             let shown = [size.x, size.y, picture as u32 as f32, off as u32 as f32];
             let dirt_light = self.dirt_light.extend(self.level).to_array();
-            let mut uniforms = Vec::with_capacity(STRIDE as usize * (poses.len() + 1));
+            let mut uniforms = Vec::with_capacity(STRIDE as usize * (poses.len() + 2));
             let tints = self.things.iter().enumerate().map(|(i, thing)| {
                 thing.tint.extend((self.pointed == Some(i)) as u32 as f32)
             });
             let tints = std::iter::once(Vec3::ONE.extend(0.0)).chain(tints);
-            for (pose, tint) in std::iter::once(place).chain(poses).zip(tints) {
+            let ghost = self.ghost.iter().map(|(i, pose)| (pose, self.things[*i].tint.extend(1.0)));
+            for (pose, tint) in std::iter::once(place).chain(poses).zip(tints).chain(ghost) {
                 let own = Mat4::from_scale_rotation_translation(
                     Vec3::splat(pose.scale),
                     pose.rotation,
@@ -1284,6 +1307,18 @@ impl Renderer {
                         for (sheet, textures) in &room.posters {
                             pass.set_bind_group(1, &textures[lamp], &[]);
                             pass.draw_indexed(sheet.clone(), 0, 0..1);
+                        }
+                    }
+                    if let Some((thing, _)) = self.ghost {
+                        let thing = &self.things[thing];
+                        let textures = textures_of(&self.textures, &thing.object.model);
+                        if textures.is_some() {
+                            pass.set_pipeline(&self.ghost_pipeline);
+                            let part = GHOST;
+                            pass.set_blend_constant(wgpu::Color { r: part, g: part, b: part, a: part });
+                            pass.set_bind_group(0, &eye.bind_group, &own(poses.len() + 1));
+                            pass.set_bind_group(1, textures, &[]);
+                            thing.draw(&mut pass);
                         }
                     }
                     pass.set_bind_group(0, &eye.bind_group, &own(phone + 1));

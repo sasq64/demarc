@@ -148,6 +148,19 @@ impl Grab {
         }
     }
 
+    /// `held` in the hand turned by `turn`, with its `pivot` at `offset` from the palm.
+    pub(super) fn in_hand(held: &Pose, pivot: Vec3, offset: Vec3, turn: Quat) -> Self {
+        Self {
+            pivot,
+            offset,
+            hand: Quat::IDENTITY,
+            rotation: turn,
+            scale: held.scale,
+            free: true,
+            stretch: None,
+        }
+    }
+
     pub(super) fn free(self) -> Self {
         Self { free: true, ..self }
     }

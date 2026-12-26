@@ -33,13 +33,13 @@ const HIDDEN_POLL: Duration = Duration::from_millis(50);
 struct HandPath {
     path: xr::Path,
     aim: xr::Space,
+    /// The middle of the palm, around a controller.
+    palm: xr::Space,
     /// The tip of the index finger, of a tracked hand.
     tip: xr::Space,
     /// It is a tracked hand, not a controller.
     bare: bool,
     tracker: Option<xr::HandTracker>,
-    /// To draw it with.
-    joints: Option<hands::Joints>,
 }
 
 struct Bindings {
@@ -63,6 +63,7 @@ impl Bindings {
         let right = instance.string_to_path("/user/hand/right")?;
         let set = instance.create_action_set("main", "Main", 0)?;
         let aim = set.create_action::<xr::Posef>("aim", "Point", &[left, right])?;
+        let palm = set.create_action::<xr::Posef>("palm", "Hold", &[left, right])?;
         let tip = set.create_action::<xr::Posef>("tip", "Touch", &[left, right])?;
         let select = set.create_action::<bool>("select", "Select", &[left, right])?;
         let back = set.create_action::<bool>("back", "Back", &[])?;
@@ -79,6 +80,8 @@ impl Bindings {
             &[
                 xr::Binding::new(&aim, path("/user/hand/left/input/aim/pose")?),
                 xr::Binding::new(&aim, path("/user/hand/right/input/aim/pose")?),
+                xr::Binding::new(&palm, path("/user/hand/left/input/grip/pose")?),
+                xr::Binding::new(&palm, path("/user/hand/right/input/grip/pose")?),
                 xr::Binding::new(&select, path("/user/hand/left/input/trigger/value")?),
                 xr::Binding::new(&select, path("/user/hand/right/input/trigger/value")?),
                 xr::Binding::new(&back, path("/user/hand/left/input/y/click")?),
@@ -110,16 +113,23 @@ impl Bindings {
         xr.session.attach_action_sets(&[&set])?;
         let hand = |path, side| -> Result<HandPath> {
             let tracker = xr.instance.exts().ext_hand_tracking.and_then(|_| {
-                let tracker = xr.session.create_hand_tracker(side);
+                // Around a controller too.
+                let sources =
+                    [xr::HandTrackingDataSourceEXT::UNOBSTRUCTED, xr::HandTrackingDataSourceEXT::CONTROLLER];
+                let tracker = if xr.instance.exts().ext_hand_tracking_data_source.is_some() {
+                    xr.session.create_hand_tracker_with_data_sources(side, &sources)
+                } else {
+                    xr.session.create_hand_tracker(side)
+                };
                 tracker.map_err(|e| tracing::warn!("hand: {e}")).ok()
             });
             Ok(HandPath {
                 path,
                 aim: aim.create_space(&xr.session, path, xr::Posef::IDENTITY)?,
+                palm: palm.create_space(&xr.session, path, xr::Posef::IDENTITY)?,
                 tip: tip.create_space(&xr.session, path, xr::Posef::IDENTITY)?,
                 bare: false,
                 tracker,
-                joints: None,
             })
         };
         Ok(Self {
@@ -150,11 +160,10 @@ impl Bindings {
                 info!("hand {i} tracked: {bare}");
                 hand.bare = bare;
             }
-            hand.joints = None;
             if bare {
                 if allow_bare {
                     if let Some(tracker) = &hand.tracker {
-                        hand.joints = spaces.joints(tracker, time)?;
+                        now.joints = spaces.joints(xr, tracker, time)?;
                     }
                     now.tip = spaces.locate(&hand.tip, time)?.map(|tip| tip.position);
                 }
@@ -165,8 +174,12 @@ impl Bindings {
             let click = |i: usize| -> Result<bool> {
                 Ok(self.clicks[i].state(&xr.session, hand.path)?.current_state)
             };
+            let tracker = hand.tracker.as_ref().filter(|_| grip.is_active);
+            let joints = tracker.map(|tracker| spaces.joints(xr, tracker, time)).transpose()?;
             *now = Hand {
+                joints: joints.flatten(),
                 aim: spaces.locate(&hand.aim, time)?,
+                palm: spaces.locate(&hand.palm, time)?.map(|palm| palm.position),
                 select: self.select.state(&xr.session, hand.path)?.current_state,
                 grip: grip.current_state,
                 tracked: grip.is_active,
@@ -250,11 +263,40 @@ impl Spaces {
     }
 
     /// Those of a hand, when all are known.
-    fn joints(&self, tracker: &xr::HandTracker, time: xr::Time) -> Result<Option<hands::Joints>> {
-        let joints = self.space.locate_hand_joints(tracker, time)?;
-        Ok(joints
-            .filter(|joints| joints.iter().all(|joint| is_valid(joint.location_flags)))
-            .map(|joints| joints.map(|joint| pose(joint.pose))))
+    fn joints(
+        &self,
+        xr: &Device,
+        tracker: &xr::HandTracker,
+        time: xr::Time,
+    ) -> Result<Option<hands::Joints>> {
+        let Some(ext) = xr.instance.exts().ext_hand_tracking.as_ref() else { return Ok(None) };
+        // As if there was no controller in the hand.
+        let range = xr::sys::HandJointsMotionRangeInfoEXT {
+            ty: xr::sys::HandJointsMotionRangeInfoEXT::TYPE,
+            next: std::ptr::null(),
+            hand_joints_motion_range: xr::HandJointsMotionRangeEXT::UNOBSTRUCTED,
+        };
+        let has_range = xr.instance.exts().ext_hand_joints_motion_range.is_some();
+        let info = xr::sys::HandJointsLocateInfoEXT {
+            ty: xr::sys::HandJointsLocateInfoEXT::TYPE,
+            next: if has_range { (&raw const range).cast() } else { std::ptr::null() },
+            base_space: self.space.as_raw(),
+            time,
+        };
+        let mut joints = [xr::HandJointLocation::default(); hands::JOINTS];
+        let mut located = xr::sys::HandJointLocationsEXT {
+            ty: xr::sys::HandJointLocationsEXT::TYPE,
+            next: std::ptr::null_mut(),
+            is_active: false.into(),
+            joint_count: joints.len() as u32,
+            joint_locations: joints.as_mut_ptr(),
+        };
+        // SAFETY: both handles are alive and of one session, and the array is as long as it says.
+        let result = unsafe { (ext.locate_hand_joints)(tracker.as_raw(), &info, &mut located) };
+        anyhow::ensure!(result.into_raw() >= 0, "hand joints: {result}");
+        let known = bool::from(located.is_active)
+            && joints.iter().all(|joint| is_valid(joint.location_flags));
+        Ok(known.then(|| joints.map(|joint| pose(joint.pose))))
     }
 
     fn layer<'a>(
@@ -481,13 +523,12 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
     }
     let mut bindings = Bindings::new(&xr)?;
     for (i, hand) in bindings.hands.iter().enumerate() {
-        let Some(tracker) = &hand.tracker else {
-            continue;
-        };
-        match hand_mesh(&xr, tracker) {
-            Ok(mesh) => room.renderer.set_hand(&xr, i, mesh),
-            Err(e) => tracing::warn!("{e}"),
-        }
+        let tracker = hand.tracker.as_ref().context("no hand tracker");
+        let mesh = tracker.and_then(|tracker| hand_mesh(&xr, tracker)).unwrap_or_else(|e| {
+            tracing::warn!("{e}");
+            hands::Mesh::plain(i)
+        });
+        room.renderer.set_hand(&xr, i, mesh);
     }
     let mut dot_target = Target::new(&xr, DOT_PIXELS)?;
     draw_dot(&xr, &mut dot_target)?;
@@ -572,9 +613,8 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
                     running = false;
                     controls.held = None;
                     controls.finger = None;
-                    if let Some((thing, _)) = controls.grab.take() {
-                        controls.zone = None;
-                        room.let_go(thing, false);
+                    if controls.grab.is_some() {
+                        controls.put_back(&mut room);
                         room.save_places();
                     }
                     app.cancel_touch();
@@ -644,8 +684,7 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
         if let Some(place) = &place {
             let off = !room.picture;
             let poses = room.poses(place);
-            let joints = bindings.hands.each_ref().map(|hand| hand.joints);
-            room.renderer.move_hands(&xr.queue, place, joints);
+            room.renderer.move_hands(&xr.queue, place, controls.joints);
             room.renderer.draw(&xr, &eyes, place, &poses, picture, off)?;
         }
         let projections = projections(&room.renderer, &views);

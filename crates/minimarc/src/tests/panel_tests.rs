@@ -104,6 +104,21 @@ fn what_is_held_follows_the_hand_upright() {
 }
 
 #[test]
+fn what_is_in_the_hand_turns_with_it() {
+    let (pivot, offset) = (Vec3::new(0.0, 0.01, 0.02), Vec3::new(0.0, 0.03, -0.1));
+    let far = Pose { position: Vec3::new(1.0, 0.0, -3.0), ..Pose::IDENTITY };
+    let hand = Pose {
+        position: Vec3::new(0.2, 1.0, 0.1),
+        rotation: Quat::from_rotation_x(-0.5),
+        scale: 1.0,
+    };
+    let turn = Quat::from_rotation_y(std::f32::consts::PI);
+    let held = Grab::in_hand(&far, pivot, offset, turn).follow(&hand);
+    assert!(near(held.at(pivot), hand.at(offset)));
+    assert!(held.rotation.angle_between(hand.rotation * turn) < 1e-3);
+}
+
+#[test]
 fn what_is_held_goes_further_along_the_ray() {
     let held = Pose {
         position: Vec3::NEG_Z,

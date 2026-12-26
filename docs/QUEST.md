@@ -49,7 +49,7 @@ place of OpenXR (`xr/headset.rs`). Mixed Reality shows grey for the real room.
 | Mouse, WASD, E and Q | look, fly, up and down; Shift is faster |
 | Left button | the trigger: click, turn the desk lamp off and on, press a key of the keyboard, or hold and look to drag, or to slide the mouse |
 | Right button | the grip: carry the monitor, the keyboard, the phone or the mouse; the wheel pushes it, Shift and the wheel turn it |
-| Z and X | the left and the right button of the mouse, while it is held |
+| Z and X | A and B of the controller: the left and the right button of the mouse, while it is held; Z aims what is in the hand |
 | Left button and the wheel | fire and the stick of the joystick, while it is held |
 | B | Back, in the navigator |
 | F or the middle button | the monitor in front of you, the rest around it |
@@ -165,8 +165,17 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
     much in the shadow of the bodies and the furniture as `Scene::shade` has it.
   - **Let go over the desk it falls** (`Room::let_go`, `player/drop.rs`), flat and with its box's underside on the desk.
     Only boxes count, and none may stand in another: it goes to the nearest free spot. Floppies stack, centred
-    (`Room::restack`). Anywhere else a thing goes back to where it starts, and a floppy is destroyed. The phone
+    (`Room::restack`). Anywhere else a thing goes back to where it starts. The phone
     (`rests` is false) stays in the air. In mixed reality the desk has no end, and the monitor stays where it is let go.
+  - **Floppies and the joystick come into the hand** (`Hold::Hand`, `Controls::carried`, 2026-12-26, only tried in the desktop
+    window's tests): where the grip pose is, turned as the aim pose (`Grab::in_hand`). The rest stays at a distance.
+    - Let go over the desk a floppy falls, beside it or before it has arrived it goes back to where it was taken, and 30 cm
+      under the desk's top (`THROWN`) it is destroyed. The joystick stays until the next grip, which lets it go.
+    - **A or X held aims it** (`Room::target`): a ghost (`Renderer::ghost`) shows where it lands, anywhere on an open drive in that,
+      and the stick turns it. Letting go of the button, or of a floppy, puts it there; aimed at nothing it stays in the hand.
+      The joystick does not play meanwhile.
+    - The free hand's trigger works a drive's latch.
+    - **To check in the headset:** how it lies in the hand (`DISK`, `JOYSTICK` in `hands.rs`), and that a floppy is not destroyed by a hand in the lap.
   - **What the grip would take glows** (`Renderer::pointed`, `w` of `Uniforms::tint`).
 - `player/xr/render.rs` and `scene.wgsl`: draws it for each eye, 4x MSAA, and
   cuts the hole with its round corners. The picture's layer is a little larger
@@ -188,8 +197,8 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
 - **A bookcase and a cassette player** (2026-12-24, only seen in pictures from the test): `models/bookcase` between
   the window and the bed, where a poster was, is part of `room.pack`. `models/boombox` on the desk beside the monitor is an
   object since 2026-12-25, but left out for now (`LEFT_OUT` in `models/objects.py`), as it does not fit on the desk.
-- **A TAC-2** (2026-12-25, only seen in pictures from the test): `models/tac2` on the desk right of the mouse, carried
-  upright with the grip. Not in Mixed Reality.
+- **A TAC-2** (2026-12-25, only seen in pictures from the test): `models/tac2` on the desk right of the mouse, in the
+  hand with the grip. Not in Mixed Reality.
   - **Held, the controller's stick is its stick and the trigger its fire button** (`Controls::has_joystick`, `App::set_pad`):
     eight ways, past half a push (`STICK_PUSH`), to the core's first joypad (`JOYSTICK_PORT`). The stick does not turn or push it then.
   - The stick leans and both buttons go down (`Renderer::move_joystick`). Tracked hands have neither.
@@ -424,6 +433,12 @@ A setting, on.
 - **A tap is not a swipe** until the finger has gone 8 mm along the glass, and as much again as it is in (`TIP_SLOP`, `SLANT`):
   nothing stops it, so it drifts. A tap is where the glass was crossed, and is over once the finger comes 8 mm back
   (`RETREAT`): egui wants a click done in 0.4 s. A swipe starts without a jump.
+- **The hands are drawn with controllers too** (2026-12-26, whatever the setting): `XR_EXT_hand_tracking_data_source` bends them by
+  what the fingers touch, as if there was no controller (`XR_EXT_hand_joints_motion_range`). Without that `hands::idle` does by the
+  trigger and the grip, and without a mesh `Mesh::plain` is drawn, as in the desktop window.
+  - Around a floppy or the joystick they are bent by `hands::Grip`, from the lengths of the headset's bones, and get there in
+    `GRIP_TIME` (`Controls::move_hands`). `a_hand_closes_around_what_is_in_it` in `desktop_tests.rs` saves pictures of it.
+  - Looked at with the Quest 3's own mesh in that test. **To check in the headset:** the joints around a controller.
 - **The hands are drawn** (`xr/hands.rs`), see-through with a bright outline: the phone covers the real ones in mixed reality,
   and the dark room has none. The shape is the headset's (`XR_FB_hand_tracking_mesh`), bent by the joints of `XR_EXT_hand_tracking`.
   They are in the scene, so what they reach through hides them. A dot shows each index fingertip, on the glass while it touches.
