@@ -66,6 +66,11 @@ android {
         }
     }
 
+    androidResources {
+        // The VR models, mapped straight out of the APK.
+        noCompress += "pack"
+    }
+
     packaging {
         jniLibs {
             // Uncompressed, so the libretro core can be dlopen'd straight out

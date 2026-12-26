@@ -131,7 +131,7 @@ A boy's room of the 80s at night: `models/room`, with the desk, lamp, bed and wi
 Mixed Reality only. It took the place of a table of boxes in an empty room. The monitor and the C64 have their real
 size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 0.8 m ahead and 0.28 m below the eyes.
 
-- **`models/room/room.pack`** is what is embedded, written from `room.glb` by `pack_room.py`: one mesh, already in the
+- **`models/room/room.pack`** is what the app has (an asset of the APK, mapped by `startup::pack`; embedded on the desktop), written from `room.glb` by `pack_room.py`: one mesh, already in the
   scene's coordinates, and ASTC textures. `player/room.rs` reads it; a GPU without ASTC gets them decoded.
 - **What keeps it light:**
   - Textures: 43 MB with their smaller copies, where `room.glb`'s are about 300 uncompressed. Nothing to decode at launch.

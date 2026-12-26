@@ -74,6 +74,17 @@ pub(super) fn read_asset(
     Ok(bytes)
 }
 
+/// A model's file. It is not compressed in the APK, so this is mapped, not read.
+#[cfg(all(target_os = "android", feature = "quest"))]
+pub(super) fn pack(name: &str) -> &'static [u8] {
+    let open = || {
+        let file = std::ffi::CString::new(format!("packs/{name}.pack")).ok()?;
+        let asset = crate::web::app()?.asset_manager().open(&file)?;
+        Box::leak(Box::new(asset)).buffer().ok()
+    };
+    open().unwrap_or_else(|| panic!("no {name}.pack in the APK"))
+}
+
 /// The posters the room starts with, unless there is a directory for them already: what is
 /// in it is the user's to change.
 #[cfg(all(target_os = "android", feature = "quest"))]

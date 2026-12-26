@@ -100,6 +100,12 @@ if [[ "$FLAVOR" == quest ]]; then
     rm -rf "$POSTERS"
     mkdir -p "$POSTERS"
     cp models/posters/*.* "$POSTERS/"
+    PACKS=android/app/src/quest/assets/packs
+    rm -rf "$PACKS"
+    mkdir -p "$PACKS"
+    cp models/packs/*.pack models/room/room.pack models/party/party.pack "$PACKS/"
+    # Part of room.pack.
+    rm "$PACKS"/{books,boombox}.pack
 fi
 
 echo "==> cargo ndk ($ABI, API $API)"
@@ -111,6 +117,8 @@ rm -f "$JNILIBS"/libsevenz_rust2-*.so "$JNILIBS/libretro_core.so"
 rm -f "$JNILIBS/libpuae_libretro.so"
 
 echo "==> gradle $GRADLE_TASK"
+# Updated in place it keeps the old files' space.
+rm -f "$APK"
 (cd android && ./gradlew --console=plain -Pabi="$ABI" -PversionCode="${VERSION_CODE:-1}" "$GRADLE_TASK")
 
 if [[ "$BUNDLE" == 1 ]]; then

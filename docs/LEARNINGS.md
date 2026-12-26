@@ -268,6 +268,10 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
   ends it.
 - `debug.minimarc.*` properties stay until the headset restarts: clear all of them before each measurement and afterwards. A script that restores
   settings at its end does not when adb drops (`prox_close` drains the battery): `timeout` each `adb` call, and keep runs short.
+- `adb install` always sends the whole APK. `--fastdeploy` sends only changed entries but is broken in platform-tools 36.0.2 ("only
+  compatible with devices of API version 24"), deprecated in 37 and off in Arch's `android-tools`. With the packs in a split APK,
+  `install-multiple -r -p <package> base.apk` sends the base alone (5.7 s against 12).
+- Gradle strips bytes appended to a `.so`, so to fake a changed library change a byte inside it.
 - Placed things keep their saved size and place: read `files/monitor.json` with `run-as` before tuning sizes.
 - Timing: pick a demo that moves, as the light is only computed when the picture changes.
 - `cfg(feature = "quest")` is also the desktop's VR window. What depends on the headset needs `target_os = "android"` too.

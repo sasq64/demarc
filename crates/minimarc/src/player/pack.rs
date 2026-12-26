@@ -1,6 +1,7 @@
 //! What `models/pack.py` writes: a magic, the length of the JSON, the JSON, then the data.
 
 use std::ops::Range;
+use std::sync::LazyLock;
 
 use anyhow::{Context, Result, ensure};
 use glam::{Quat, Vec3};
@@ -95,16 +96,31 @@ pub(super) struct Mesh {
     pub(super) indices: Vec<u16>,
 }
 
+/// A file of `models/`: an asset of the APK, or built in on the desktop.
+macro_rules! packed {
+    ($dir:literal, $name:literal) => {{
+        #[cfg(target_os = "android")]
+        let file: &'static [u8] = crate::player::startup::pack($name);
+        #[cfg(not(target_os = "android"))]
+        let file: &'static [u8] =
+            include_bytes!(concat!("../../../../models/", $dir, "/", $name, ".pack"));
+        file
+    }};
+}
+pub(super) use packed;
+
 macro_rules! files {
     ($($name:literal),*) => {
-        [$(($name, include_bytes!(concat!("../../../../models/packs/", $name, ".pack")))),*]
+        [$(($name, packed!("packs", $name))),*]
     };
 }
 
-static FILES: [(&str, &[u8]); 14] = files!(
-    "phone", "mouse", "tac2", "c64", "a1200", "1084", "cm14", "tv", "cassette", "floppy525", "floppy35",
-    "cartridge", "1541", "bigscreen"
-);
+static FILES: LazyLock<[(&str, &[u8]); 14]> = LazyLock::new(|| {
+    files!(
+        "phone", "mouse", "tac2", "c64", "a1200", "1084", "cm14", "tv", "cassette", "floppy525", "floppy35",
+        "cartridge", "1541", "bigscreen"
+    )
+});
 
 fn load(model: &str) -> Result<(Head, &'static [u8])> {
     let file = FILES.iter().find(|(name, _)| *name == model);

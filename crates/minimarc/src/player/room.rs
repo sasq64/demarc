@@ -12,9 +12,9 @@ use super::pack::{self, Image, Span, Texture, vector};
 use super::scene::Block;
 use crate::settings::Location;
 
-const PACK: &[u8] = include_bytes!("../../../../models/room/room.pack");
+static PACK: LazyLock<&[u8]> = LazyLock::new(|| pack::packed!("room", "room"));
 /// The hall of `models/party/pack_party.py`, with a seat for each `Location` there.
-const PARTY: &[u8] = include_bytes!("../../../../models/party/party.pack");
+static PARTY: LazyLock<&[u8]> = LazyLock::new(|| pack::packed!("party", "party"));
 
 /// What a vertex has: its position, the texture's u and v, and the lightmap's
 /// as two 16 bit fractions.
@@ -92,7 +92,7 @@ static LOCATION: AtomicUsize = AtomicUsize::new(0);
 /// Those of each `Location`.
 static SHAPES: LazyLock<[Shapes; 3]> = LazyLock::new(|| {
     let head = |file| pack::open::<Head>(file, b"ROOM").expect("the embedded room").0;
-    let (room, hall) = (head(PACK), head(PARTY));
+    let (room, hall) = (head(*PACK), head(*PARTY));
     let [floor] = hall.seats.try_into().ok().expect("a seat on the floor");
     [room.shapes, hall.shapes, floor]
 });
@@ -111,7 +111,7 @@ pub(super) fn shapes() -> &'static Shapes {
 }
 
 fn head(location: Location) -> Result<(Head, &'static [u8])> {
-    let file = if location == Location::Room { PACK } else { PARTY };
+    let file = if location == Location::Room { *PACK } else { *PARTY };
     pack::open(file, b"ROOM")
 }
 

@@ -22,7 +22,7 @@ fn every_object_has_a_whole_model() {
 
 #[test]
 fn textures_have_all_of_their_levels() {
-    for (model, _) in FILES {
+    for (model, _) in *FILES {
         let Some(images) = Images::new(model).unwrap() else {
             assert_eq!(model, "phone");
             continue;
