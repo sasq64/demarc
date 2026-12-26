@@ -289,3 +289,11 @@ winvm-run file *args="":
 # Windowed run in the VM's RDP session, with audio.
 winvm-gui file *args="":
     scripts/winvm.sh gui {{args}} {{file}}
+
+local-vr:
+    cargo run --profile release-fast -p minimarc --features quest
+
+vr:
+    scripts/run-android.sh --quest
+
+
