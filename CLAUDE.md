@@ -12,7 +12,8 @@ workspace — see *Crates* below.
 ## Important Notes
 
 - When you make a mistake or unnecessary work due to wrong assumptions, record
-  your learnings to docs/LEARNINGS.md. Always read this file first when doing work.
+  your learnings to docs/LEARNINGS.md. Before doing work, always read its *General*
+  section and the sections for the area you work in.
 
 - Avoid long comments, and comments that describe current behaviour, even though
   there are many comments like that in the code.
@@ -49,6 +50,71 @@ tools (`.mcp.json`, `src/mcp/`): `launch`, `wait_frames`, `screenshot`, ... Afte
 a rebuild, `launch` again; only a change to the bridge needs an `/mcp` reconnect.
 
 *NOTE* Avoid running normally since it opens windows and plays audio.
+
+## Sub-agents
+
+This section is for the main session, and is a standing request to use the Agent
+tool where it says so; no need to ask first. A sub-agent does its task itself.
+
+Delegate work that is self-contained and noisy (renders, logs, many files) where
+only the conclusion matters, or that splits into independent parts. Do it
+yourself when it is a small change, when you already have the context, or when
+the next step depends on what you see.
+
+**Blender models** (`models/`, rules in `models/CLAUDE.md`)
+
+- One agent per model directory, also for a single model: the render-and-look loop
+  fills the context with pictures. Up to four at once, each `blender -b -t 5`,
+  never the live Blender over MCP, which they would share.
+- Settle the shared things first: sizes and places in `room/plan.py`, node names,
+  triangle budget, texture size. An agent changes only its own directory.
+- The main session does what joins the parts, one at a time and after all agents
+  are done: `objects.py`, `pack_objects.py`, `room/build.sh`, `pack_room.py`. No full
+  bake before the parts are finished and counted.
+- Give each agent its own source of reference photos, or the sites rate-limit.
+- Look at the final render yourself before calling it done.
+
+**Benchmarks and profiling**
+
+- One agent for a whole series: it builds, runs, and returns a table, so the
+  logs stay out of the main context. Never two that measure at once, and nothing
+  else heavy (builds, bakes, other agents) while it runs. A phone or headset
+  belongs to one agent at a time.
+- The brief says what to compare, the exact demo and settings, the metric, and how
+  many runs. The agent clears every `debug.minimarc.*` property before each run
+  and when done.
+- It reports the spread as well as the average, the commands used and any run it
+  threw away. It measures and does not fix; the main session decides what to change.
+
+**Coding**
+
+- `Explore` for "where is this done" over several crates, `external/` or
+  `libretro/`. For a known file or symbol, grep yourself.
+- Write the code in the main session by default. Use agents to implement only for
+  parts in different crates or files with the interface between them decided
+  first, or for a mechanical change over many files.
+- Agents share this checkout and `target/`: no two edit the same file, and one cargo
+  build at a time. Avoid worktrees: they lack uncommitted and untracked files, and
+  their cold build can run the machine out of memory (`-j 4` if one is needed).
+- An investigation with several plausible causes (a wine crash, a core that hangs)
+  can go to one agent per cause, if they do not need the same window, device or
+  wine prefix.
+- For a large or risky change, have a fresh agent review the diff, given the
+  goal but not your reasoning.
+
+**Every brief** has:
+
+- the goal, the files it may change, and what counts as done (a test, `verify.py`, a
+  table);
+- a time limit, with a report due by then even if unfinished. "Until it looks right"
+  once ran for 110 minutes;
+- the sections of `docs/LEARNINGS.md` it should read;
+- no commits, no git command that changes the tree, no windows or audio, and stop only
+  processes it started;
+- a short report: result, files changed, what was not verified, new learnings. The
+  main session writes those to `docs/LEARNINGS.md`, so that agents do not collide in it.
+
+Check the result (diff, tests, picture) before passing it on as done.
 
 ## Architecture
 
