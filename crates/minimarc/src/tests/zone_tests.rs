@@ -1,5 +1,6 @@
 use super::super::objects::chosen;
 use super::super::pack::Mesh;
+use super::super::scene::hit_box;
 use super::*;
 use crate::settings::{Keyboard, Monitor};
 
@@ -94,7 +95,7 @@ fn the_a1200_takes_a_floppy_at_its_right_side() {
     let zone = amiga.zone.as_ref().unwrap();
     assert_eq!(zone.takes, "floppy35");
     let lock = zone.lock.as_ref().unwrap();
-    assert!(lock.node.is_none());
+    assert!(Mesh::new(amiga).unwrap().parts.iter().any(|part| Some(&part.name) == lock.node.as_ref()));
     let (out, inside) = (zone.pose(&Pose::IDENTITY, 0.0, false), zone.pose(&Pose::IDENTITY, 1.0, false));
     // In from the right, the shutter first, and all of it outside before that.
     assert!((out.position - inside.position).abs_diff_eq(Vec3::X * 0.104, 1e-5));
@@ -102,7 +103,10 @@ fn the_a1200_takes_a_floppy_at_its_right_side() {
     assert!((out.rotation * Vec3::Y).y > 0.9);
     let edge = out.at(Vec3::NEG_Z * 0.047);
     assert!(amiga.hit(0.0, edge + Vec3::Y, Vec3::NEG_Y).is_none());
-    // The button is on that side, where a ray from the right gets to it.
+    // A ray gets to the button before the case, from the right and from above.
     let button = (lock.hit.min + lock.hit.max) / 2.0;
-    assert!(amiga.hit(0.0, button + Vec3::X, Vec3::NEG_X).is_some_and(|far| (far - 1.0).abs() < 0.01));
+    for from in [Vec3::X, Vec3::Y] {
+        let box_at = hit_box(lock.hit.min, lock.hit.max, 0.0, button + from, -from).unwrap();
+        assert!(amiga.hit(0.0, button + from, -from).is_some_and(|case| box_at < case), "{from}");
+    }
 }

@@ -1032,6 +1032,8 @@ fn a_floppy_goes_into_the_drive_and_the_latch_gives_it_back() {
     look_at(&mut world.flight, latch);
     run(&mut world, 2);
     save(&world, "drive_latch");
+    assert_eq!(world.room.renderer.latch, Some((drive, "Latch")));
+    assert_eq!(world.room.renderer.pointed, None);
     world.flight.select = true;
     run(&mut world, 2);
     world.flight.select = false;

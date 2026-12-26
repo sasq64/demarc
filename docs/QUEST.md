@@ -180,7 +180,8 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
       thing. Its grip takes the thing out of the first hand, pointed at or
       within 8 cm (`Room::takes`, `Controls::pass_to`). Only bringing the monitor back with a click of the stick waits until both are empty.
     - **To check in the headset:** how it lies in the hand (`DISK`, `JOYSTICK` in `hands.rs`), and that a floppy is not destroyed by a hand in the lap.
-  - **What the grip would take glows** (`Renderer::pointed`, `w` of `Uniforms::tint`).
+  - **What the grip would take glows** (`Renderer::pointed`, `w` of `Uniforms::tint`), or the latch alone when the
+    trigger would work that (`Renderer::latch`).
 - `player/xr/render.rs` and `scene.wgsl`: draws it for each eye, 4x MSAA, and
   cuts the hole with its round corners. The picture's layer is a little larger
   than the hole (`OVERSCAN`) and has the black bars of a picture that is not 4:3.
@@ -379,8 +380,8 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
   with its owner (`Thing::inside`) and cannot be gripped. The trigger on the latch (`Room::hit_latch`) opens it and
   slides the thing back out to where it snapped, to be taken; it falls when its owner is carried away. An empty latch just turns, and a shut one takes nothing.
 - The drive takes a made 5.25" floppy, label last. Its red light is off (`DARK` in `pack_objects.py`).
-- **The A1200 takes a 3.5" floppy** in its own drive, from the right, shutter first. It has no latch: the box is its
-  eject button (`Lock::node` is none), which the trigger works the same way.
+- **The A1200 takes a 3.5" floppy** in its own drive, from the right, shutter first. Its latch is the
+  eject button (`Button_Eject`), which does not turn; the box is the corner of the case around it, also from above.
 - **A floppy has two sides** (`flip` of the zone, how thick the disk is): it snaps with the face up that is nearest
   to up as it is held (`Zone::flipped`), and goes in so.
 - **Shut on a floppy, the release on it starts** (`App::insert_disk`) with the disk image that is on the side up

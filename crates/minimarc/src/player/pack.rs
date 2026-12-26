@@ -171,6 +171,14 @@ impl Mesh {
 }
 
 impl Mesh {
+    /// The indices of one of its nodes.
+    #[cfg(feature = "quest")]
+    pub(super) fn part(&self, name: &str) -> Option<Range<u32>> {
+        let part = self.parts.iter().find(|part| part.name == name)?.range();
+        let at = |vertex| self.indices.partition_point(|i| (*i as usize) < vertex) as u32;
+        Some(at(part.start)..at(part.end))
+    }
+
     /// The indices of its labels, which are its last parts: their picture is not the model's.
     #[cfg(feature = "quest")]
     pub(super) fn label(&self) -> Option<Range<u32>> {

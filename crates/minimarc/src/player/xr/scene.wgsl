@@ -96,7 +96,7 @@ fn from_screen(a: vec4<f32>, b: vec4<f32>, c: vec4<f32>) -> vec3<f32> {
 }
 
 // What is pointed at glows: in its own colour, and a little where that is black.
-const POINTED: vec3<f32> = vec3<f32>(0.25, 0.4, 0.6);
+const POINTED: vec3<f32> = vec3<f32>(0.12, 0.2, 0.3);
 
 fn pointed(color: vec3<f32>) -> vec3<f32> {
     return u.tint.w * POINTED * (color + 0.1);

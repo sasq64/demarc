@@ -325,12 +325,23 @@ impl Shown {
         queue.write_buffer(&self.light, 0, bytemuck::cast_slice(&light));
     }
 
-    /// All but its label, then that with its own picture.
-    fn draw(&self, pass: &mut wgpu::RenderPass) {
+    fn set_buffers(&self, pass: &mut wgpu::RenderPass) {
         pass.set_vertex_buffer(0, self.positions.slice(..));
         pass.set_vertex_buffer(1, self.surface.slice(..));
         pass.set_vertex_buffer(2, self.light.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
+    }
+
+    fn draw_part(&self, pass: &mut wgpu::RenderPass, node: &str) {
+        self.set_buffers(pass);
+        if let Some(indices) = self.mesh.part(node) {
+            pass.draw_indexed(indices, 0, 0..1);
+        }
+    }
+
+    /// All but its label, then that with its own picture.
+    fn draw(&self, pass: &mut wgpu::RenderPass) {
+        self.set_buffers(pass);
         let all = self.mesh.indices.len() as u32;
         let rest = self.label.as_ref().map_or(all, |(_, label)| label.start);
         pass.draw_indexed(0..rest, 0, 0..1);
@@ -370,6 +381,8 @@ pub(super) struct Renderer {
     things: Vec<Shown>,
     /// Which of them is lit up, as the one pointed at.
     pub(super) pointed: Option<usize>,
+    /// Or only one of its nodes.
+    pub(super) latch: Option<(usize, &'static str)>,
     /// Which of them also show where they would go, one for each hand at most.
     pub(super) ghosts: Vec<(usize, Pose)>,
     /// The phone's screen.
@@ -591,7 +604,7 @@ impl Renderer {
         let eye = || -> Result<Eye> {
             let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("eye"),
-                size: STRIDE * (objects.len() as u64 + 3 + SPARE),
+                size: STRIDE * (objects.len() as u64 + 4 + SPARE),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -789,6 +802,7 @@ impl Renderer {
             things,
             hole: buffer(device, &hole(), wgpu::BufferUsages::VERTEX),
             pointed: None,
+            latch: None,
             ghosts: Vec::new(),
             pressed: [false; 2],
             stick: Vec3::ZERO,
@@ -1077,6 +1091,7 @@ impl Renderer {
     pub(super) fn remove(&mut self, thing: usize) {
         self.things.remove(thing);
         self.pointed = None;
+        self.latch = None;
         self.ghosts.clear();
     }
 
@@ -1206,13 +1221,14 @@ impl Renderer {
             let size = scene::SCREEN_SIZE;
             let shown = [size.x, size.y, picture as u32 as f32, off as u32 as f32];
             let dirt_light = self.dirt_light.extend(self.level).to_array();
-            let mut uniforms = Vec::with_capacity(STRIDE as usize * (poses.len() + 3));
+            let mut uniforms = Vec::with_capacity(STRIDE as usize * (poses.len() + 4));
             let tints = self.things.iter().enumerate().map(|(i, thing)| {
                 thing.tint.extend((self.pointed == Some(i)) as u32 as f32)
             });
             let tints = std::iter::once(Vec3::ONE.extend(0.0)).chain(tints);
             let ghosts = self.ghosts.iter().map(|(i, pose)| (pose, self.things[*i].tint.extend(1.0)));
-            for (pose, tint) in std::iter::once(place).chain(poses).zip(tints).chain(ghosts) {
+            let latch = self.latch.map(|(i, _)| (&poses[i], self.things[i].tint.extend(1.0)));
+            for (pose, tint) in std::iter::once(place).chain(poses).zip(tints).chain(ghosts).chain(latch) {
                 let own = Mat4::from_scale_rotation_translation(
                     Vec3::splat(pose.scale),
                     pose.rotation,
@@ -1278,10 +1294,15 @@ impl Renderer {
                         let textures = textures_of(&self.textures, &thing.object.model);
                         let [textured, plain] = &self.object_pipelines;
                         pass.set_pipeline(if textures.is_some() { textured } else { plain });
-                        pass.set_bind_group(0, &eye.bind_group, &own(i + 1));
                         if textures.is_some() {
                             pass.set_bind_group(1, textures, &[]);
                         }
+                        // Before the whole, which then does not cover it: it is as far away.
+                        if let Some((_, node)) = self.latch.filter(|(owner, _)| *owner == i) {
+                            pass.set_bind_group(0, &eye.bind_group, &own(poses.len() + 1 + self.ghosts.len()));
+                            thing.draw_part(&mut pass, node);
+                        }
+                        pass.set_bind_group(0, &eye.bind_group, &own(i + 1));
                         thing.draw(&mut pass);
                     }
                     pass.set_bind_group(0, &eye.bind_group, &own(0));

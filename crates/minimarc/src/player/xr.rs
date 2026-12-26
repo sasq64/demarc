@@ -1504,6 +1504,7 @@ impl App {
         pointers: &mut Vec<Pointer>,
     ) -> Option<Pointer> {
         room.renderer.pointed = None;
+        room.renderer.latch = None;
         room.renderer.ghosts.clear();
         // B and Y are also the mouse's right button.
         if actions.back && !controls.has_mouse(room) {
@@ -1689,7 +1690,13 @@ impl App {
             let to = held.at(object.pivot);
             return Some(Pointer { from, to, on: None });
         }
-        room.renderer.pointed = nearest.map(|(thing, _)| thing);
+        room.renderer.latch = latch.and_then(|(owner, _)| {
+            let lock = room.things[owner].object.zone.as_ref()?.lock.as_ref()?;
+            Some((owner, lock.node.as_deref()?))
+        });
+        // The trigger's before the grip's.
+        let latched = room.renderer.latch.is_some();
+        room.renderer.pointed = nearest.map(|(thing, _)| thing).filter(|_| !latched);
         let hit = |screen| {
             let (distance, uv) = room.panel(&place, screen).hit(from, dir)?;
             Some((screen, distance, uv))
