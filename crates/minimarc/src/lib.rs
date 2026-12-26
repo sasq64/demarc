@@ -5,6 +5,8 @@
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod amiga;
 mod dbsync;
+#[cfg(feature = "quest")]
+mod disks;
 mod load;
 mod media;
 pub mod pager;

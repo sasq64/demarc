@@ -417,3 +417,16 @@ fn a_slow_fixed_dos_speed_is_kept() {
     assert_eq!(work.get_meta_or("dosbox_pure_cycles", ""), "14000");
     assert!(!work.has_meta("dosbox_pure_cycles_max"));
 }
+
+#[cfg(feature = "quest")]
+#[test]
+fn a_release_has_as_many_disk_images_as_its_emulator_gets() {
+    let dir = tempfile::tempdir().unwrap();
+    for (count, name) in ["side1.d64", "side2.d64", "side3.d64"].into_iter().enumerate() {
+        std::fs::write(dir.path().join(name), vec![0; 174848]).unwrap();
+        let source = FileSource::Path(dir.path().to_owned());
+        let (work, _, path) = download(source, Platform::C64, &HashMap::new(), None).unwrap();
+        assert_eq!(disk_images(&work).unwrap(), count as u32 + 1);
+        assert_eq!(path, dir.path());
+    }
+}

@@ -17,7 +17,7 @@ const SAMPLES: u32 = 4;
 /// Bytes of the shader's `Uniforms`.
 const UNIFORMS: u64 = 448;
 /// How many things can be made after the start.
-const SPARE: u64 = 32;
+const SPARE: u64 = 64;
 /// From one thing's to the next one's.
 const STRIDE: u64 = 512;
 pub(super) const NEAR: f32 = 0.02;
@@ -986,10 +986,15 @@ impl Renderer {
         Ok(())
     }
 
+    /// How many more things can be made.
+    pub(super) fn spare(&self) -> usize {
+        let made = self.things.iter().filter(|thing| thing.object.is_made());
+        SPARE as usize - made.count()
+    }
+
     /// Have one more thing, the last of them, which is drawn until the app ends.
     pub(super) fn add(&mut self, xr: &Device, object: &'static Object, made: &Made) -> Result<()> {
-        let spare = self.things.iter().filter(|thing| thing.object.is_made());
-        anyhow::ensure!((spare.count() as u64) < SPARE, "No room for more");
+        anyhow::ensure!(self.spare() > 0, "No room for more");
         let mut thing = Shown::new(&xr.device, object)?;
         thing.tint = made.color;
         let label = thing.mesh.label().context("no label")?;

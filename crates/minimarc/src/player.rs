@@ -180,6 +180,9 @@ pub struct App {
     /// Where the databases are downloaded to, when they are.
     db_dir: Option<PathBuf>,
     db_paths: Vec<PathBuf>,
+    /// Floppies to put in the room.
+    #[cfg(feature = "quest")]
+    created: Vec<crate::disks::DiskSet>,
 }
 
 impl App {
@@ -254,6 +257,8 @@ impl App {
             perf: std::env::var_os("MINIMARC_PERF").map(|_| Perf::default()),
             db_dir,
             db_paths: dbs,
+            #[cfg(feature = "quest")]
+            created: Vec::new(),
         }
     }
 
@@ -295,6 +300,18 @@ impl App {
                     continue;
                 }
                 Loaded::Demo(_, demo) => (true, demo.and_then(|demo| self.start(*demo))),
+                #[cfg(feature = "quest")]
+                Loaded::Created(result) => {
+                    match result {
+                        Ok(set) => self.created.push(set),
+                        Err(e) => {
+                            tracing::error!("{e:#}");
+                            self.ui.error(&format!("{e:#}"));
+                        }
+                    }
+                    self.redraw();
+                    continue;
+                }
                 Loaded::Fetched(result) => {
                     self.ui.fetched(result);
                     self.redraw();

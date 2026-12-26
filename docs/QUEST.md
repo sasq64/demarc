@@ -366,9 +366,9 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
   eject button (`Lock::node` is none), which the trigger works the same way.
 - **A floppy has two sides** (`flip` of the zone, how thick the disk is): it snaps with the face up that is nearest
   to up as it is held (`Zone::flipped`), and goes in so.
-- **Shut on a floppy, the release on it starts** (`App::insert_disk`), with its second disk when the back is up
-  (`App::side`), if it has one. When it is the release that is running, only the disk is changed. Opening the
-  latch stops nothing. A third disk and on are only in the key bar.
+- **Shut on a floppy, the release on it starts** (`App::insert_disk`) with the disk image that is on the side up
+  (`Medium::image`, `App::side`), if it has that many. When it is the release that is running, only the disk is
+  changed. Opening the latch stops nothing.
 - Not done: the red light, tracked hands (they do not grip), keeping what is in it.
 - The phone starts in front of it, as seen from the seat.
 - **To check in the headset:** that `reach` (6 cm, from the floppy's middle) is right, that the latch and the
@@ -380,11 +380,17 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
 `player/made.rs` makes a cassette, a floppy or a cartridge of `models/media` while the app runs:
 `Made::new(kind, color, font, lines)` gives the colour of the plastic and the label's picture, the text drawn with
 `ab_glyph`, and `Made::object` the thing itself. `Renderer::add` draws it: the model's own textures, `Uniforms::tint`
-on its `Shell`, and the label's indices with the picture. Create in the picker's long-press menu (in VR only) puts a
-floppy on the desk, 3.5" in one of `PLASTICS` for an Amiga's release and else 5.25", which keeps the release
-(`Made::file`, `Thing::media`) and has its title and group, in one of the handwriting fonts of
-`models/media/fonts` picked at random among those that have all of its letters (`hand`). At most 32, and they are gone at
-the next start. Not done: a clear cassette, its window, saving them.
+on its `Shell`, and the label's indices with the picture.
+
+**Create** in the picker's long-press menu (in VR only) downloads the release at once (`Loader::create`) and puts its
+floppies on the desk (`Made::of`): 3.5" for an Amiga's, one per disk image, else 5.25", one per two images. A set
+shares its colours, label and handwriting (one of `models/media/fonts` that has all of its letters, `hand`), and
+those of more than one floppy are numbered. Create on a release that has floppies puts those back where they started.
+
+`disks.rs` keeps each set in a directory of its own: `download/`, and `disks.json` with the release and its look. That is
+`disks/` in the external files dir on the headset and beside the Local folder on the desktop. They are all there at the next
+start, in the headset also where they were left (`Room::thing_file`). Deleting a set's directory removes it; the app has
+no way to. At most 64 floppies (`SPARE`). Not done: a clear cassette, its window.
 
 ### 3D audio (built 2026-12-23, not yet heard)
 

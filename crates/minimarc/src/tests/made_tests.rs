@@ -83,14 +83,37 @@ fn a_hand_has_every_letter_of_what_it_writes() {
     }
 }
 
-#[test]
-fn an_amiga_release_is_on_a_small_floppy_and_any_keeps_its_release() {
-    let release = |platform: &'static str| EmuFile {
+fn set(platform: &'static str, images: u32) -> DiskSet {
+    let file = EmuFile {
         platforms: Box::new([platform]),
         ..EmuFile::new("Desert Dream", "desert.dms".into())
     };
-    let (amiga, c64) = (Made::of(&release("Amiga OCS/ECS")).unwrap(), Made::of(&release("C64")).unwrap());
-    assert_eq!((amiga.kind, c64.kind), (Kind::Floppy35, Kind::Floppy525));
-    assert_eq!(amiga.file.unwrap().game_info.title, "Desert Dream");
-    assert!(c64.file.is_some() && c64.color == Vec3::ZERO);
+    DiskSet { name: "desert".into(), file, images, look: 0x0301_0200 }
+}
+
+#[test]
+fn a_small_floppy_has_one_disk_image_and_a_large_one_two() {
+    let images = |platform, images| -> Vec<_> {
+        let made = Made::of(&set(platform, images)).unwrap();
+        let kind = if platform == "C64" { Kind::Floppy525 } else { Kind::Floppy35 };
+        assert!(made.iter().all(|made| made.kind == kind));
+        let media = made.iter().map(|made| made.medium.as_ref().unwrap());
+        media.map(|medium| (medium.image(false), medium.image(true))).collect()
+    };
+    assert_eq!(images("C64", 1), [(0, 1)]);
+    assert_eq!(images("C64", 2), [(0, 1)]);
+    assert_eq!(images("C64", 3), [(0, 1), (2, 3)]);
+    assert_eq!(images("Amiga OCS/ECS", 1), [(0, 0)]);
+    assert_eq!(images("Amiga OCS/ECS", 3), [(0, 0), (1, 1), (2, 2)]);
+}
+
+#[test]
+fn the_floppies_of_a_set_look_alike() {
+    let made = Made::of(&set("Amiga AGA", 3)).unwrap();
+    // The bar is in the first row and column.
+    let corner = |made: &Made| made.label.pixels[..4].to_vec();
+    assert!(made.iter().all(|other| other.color == made[0].color && corner(other) == corner(&made[0])));
+    assert!(made[0].label.pixels != made[1].label.pixels);
+    let ids: Vec<_> = made.iter().map(|made| made.object(0).id.clone()).collect();
+    assert_eq!(ids, ["made-desert-0", "made-desert-1", "made-desert-2"]);
 }

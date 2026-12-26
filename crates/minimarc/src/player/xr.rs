@@ -5,14 +5,16 @@
 
 use glam::{Quat, Vec2, Vec3};
 
-use super::made::Made;
+use super::made::{Made, Medium};
 use super::objects::{self, Hold, Object, Role};
 use super::pace::Pace;
 use super::panel::{Grab, Panel, Pose, in_front, inside};
 use super::zone::Slot;
 use super::*;
+use crate::disks::{self, DiskSet};
 use crate::settings::{Keyboard, Location, Monitor};
 use crt::Crt;
+use database::emu_file::FileSource;
 #[cfg(not(target_os = "android"))]
 use desktop::{Device, Target};
 #[cfg(target_os = "android")]
@@ -103,8 +105,7 @@ struct Thing {
     slot: Slot,
     /// Which of the things it is in the zone of.
     inside: Option<usize>,
-    /// The release that is on it.
-    media: Option<EmuFile>,
+    media: Option<Medium>,
 }
 
 impl Thing {
@@ -296,7 +297,7 @@ impl Room {
         super::room::set_location(location);
         let objects = objects::chosen_at(location, monitor, keyboard);
         let things = objects.iter().map(|object| Thing::new(object));
-        Ok(Self {
+        let mut room = Self {
             mixed,
             lamp: true,
             place: None,
@@ -324,7 +325,13 @@ impl Room {
             drawn_level: 0,
             picture_size: crt::PIXELS,
             renderer: Renderer::new(xr, mixed, objects)?,
-        })
+        };
+        for set in disks::all() {
+            if let Err(e) = room.add_set(xr, &set) {
+                tracing::warn!("{}: {e:#}", set.name);
+            }
+        }
+        Ok(room)
     }
 
     fn wants_mixed(xr: &Device) -> bool {
@@ -392,17 +399,42 @@ impl Room {
         let object = made.object(count);
         self.renderer.add(xr, object, made)?;
         self.things.push(Thing {
-            media: made.file.clone(),
+            media: made.medium.clone(),
             ..Thing::new(object)
         });
         Ok(())
     }
 
-    /// The monitor has none: in the real room it is where the scene is. Nor has what was made,
-    /// which is gone at the next start, nor anything in the party's hall.
+    fn has_set(&self, name: &str) -> bool {
+        self.things.iter().any(|thing| thing.media.as_ref().is_some_and(|media| media.set == name))
+    }
+
+    /// Put all floppies of a set in the room, unless they are there.
+    fn add_set(&mut self, xr: &Device, set: &DiskSet) -> Result<()> {
+        if self.has_set(&set.name) {
+            return Ok(());
+        }
+        let made = Made::of(set)?;
+        anyhow::ensure!(made.len() <= self.renderer.spare(), "No room for more floppies");
+        made.iter().try_for_each(|made| self.add(xr, made))
+    }
+
+    /// Put the floppies of the set `name` where they started, but for one in a drive. Whether
+    /// there are any.
+    fn bring_back(&mut self, name: &str) -> bool {
+        for thing in &mut self.things {
+            if thing.inside.is_none() && thing.media.as_ref().is_some_and(|media| media.set == name) {
+                thing.pose = None;
+            }
+        }
+        self.save_places();
+        self.has_set(name)
+    }
+
+    /// The monitor has none: in the real room it is where the scene is. Nor has anything in the
+    /// party's hall.
     fn thing_file(&self, thing: &Thing) -> Option<PathBuf> {
         let kept = thing.object.role != Role::Screen
-            && !thing.object.is_made()
             && self.location == Location::Room;
         self.file(&format!("{}.json", thing.object.name())).filter(|_| kept)
     }
@@ -563,7 +595,7 @@ impl Room {
     }
 
     /// Move what slides and the latches on by `seconds`. The things whose latch has turned, and
-    /// the releases that one has just shut on, with the side that is up.
+    /// the releases that one has just shut on, with the disk image to read.
     fn advance_slots(&mut self, seconds: f32) -> (Vec<usize>, Vec<(EmuFile, u32)>) {
         let (mut turned, mut loaded) = (Vec::new(), Vec::new());
         for owner in 0..self.things.len() {
@@ -573,7 +605,7 @@ impl Room {
             if slot.shut != shut {
                 turned.push(owner);
                 let media = slot.locked().and_then(|thing| self.things[thing].media.clone());
-                loaded.extend(media.map(|file| (file, slot.flipped as u32)));
+                loaded.extend(media.map(|media| (media.file.clone(), media.image(slot.flipped))));
             }
             if let Some(out) = out {
                 // It stays at the mouth.
@@ -869,27 +901,32 @@ impl App {
                 room.renderer.turn_part(&gfx.queue, owner, node, turn);
             }
         }
-        for (file, side) in loaded {
-            self.insert_disk(file, side);
+        for (file, image) in loaded {
+            self.insert_disk(file, image);
         }
         self.move_keys(room, controls, actions.seconds);
         pointer
     }
 
-    /// A floppy with `file` on it went into a drive with `side` up: the release starts with
-    /// that disk, or changes to it when it is the one running.
-    fn insert_disk(&mut self, file: EmuFile, side: u32) {
-        let id = file.demo_id();
-        let running = id.is_some() && self.ui.playing.as_ref().and_then(EmuFile::demo_id) == id;
+    /// A floppy with `file` on it went into a drive that reads its disk `image`: the release
+    /// starts with that, or changes to it when it is the one running.
+    fn insert_disk(&mut self, file: EmuFile, image: u32) {
+        let running = self.ui.playing.as_ref().is_some_and(|playing| match file.demo_id() {
+            Some(id) => playing.demo_id() == Some(id),
+            None => match (&playing.path, &file.path) {
+                (FileSource::Path(a), FileSource::Path(b)) => a == b,
+                _ => false,
+            },
+        });
         if running && let Some(core) = self.core.as_mut() {
-            if side < core.get_number_of_disks() {
-                core.set_disk(side);
-                self.disk = side;
+            if image < core.get_number_of_disks() {
+                core.set_disk(image);
+                self.disk = image;
                 self.show_disk();
             }
             return;
         }
-        self.side = side;
+        self.side = image;
         self.picked = true;
         self.load(file);
     }
@@ -1237,9 +1274,15 @@ impl App {
             }
         }
         if let Some(file) = self.ui.created.take()
-            && let Err(e) = Made::of(&file).and_then(|made| room.add(xr, &made))
+            && !room.bring_back(&disks::name(&file))
         {
-            self.ui.error(&format!("{e:#}"));
+            self.loader.create(file);
+        }
+        for set in std::mem::take(&mut self.created) {
+            if let Err(e) = room.add_set(xr, &set) {
+                disks::remove(&set);
+                self.ui.error(&format!("{e:#}"));
+            }
         }
         if room.update_scene(xr)? {
             controls.grab = None;

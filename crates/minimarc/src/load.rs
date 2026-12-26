@@ -25,6 +25,9 @@ pub enum Loaded {
     Demo(u32, Result<Box<Demo>>),
     /// A download asked for with [`Loader::fetch`] is in the cache.
     Fetched(Result<()>),
+    /// What [`Loader::create`] made.
+    #[cfg(feature = "quest")]
+    Created(Result<crate::disks::DiskSet>),
     /// Whether [`Loader::sync_db`] downloaded anything.
     DbSynced(Result<bool>),
 }
@@ -142,7 +145,7 @@ fn picture_rank(path: &Path) -> Option<u8> {
 }
 
 /// The files under `path`, or `path` itself, shallowest first.
-fn files_in(path: &Path) -> Vec<PathBuf> {
+pub fn files_in(path: &Path) -> Vec<PathBuf> {
     let mut out = vec![];
     let mut dirs = vec![path.to_owned()];
     while !dirs.is_empty() {
@@ -322,6 +325,15 @@ impl Loader {
         });
     }
 
+    /// Download `file` and keep it on floppies.
+    #[cfg(feature = "quest")]
+    pub fn create(&self, file: EmuFile) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Loaded::Created(create(file)));
+        });
+    }
+
     pub fn poll(&mut self) -> Option<Loaded> {
         loop {
             match self.rx.try_recv().ok()? {
@@ -385,7 +397,24 @@ fn prepare(file: EmuFile) -> Result<Demo> {
     prepare_with(file, over)
 }
 
-fn prepare_with(mut file: EmuFile, over: Option<&Override>) -> Result<Demo> {
+#[cfg(feature = "quest")]
+fn create(file: EmuFile) -> Result<crate::disks::DiskSet> {
+    let over = file.demo_id().and_then(|id| db_overrides().get(&id));
+    let meta = release_meta(&file, over);
+    let (work, _, path) = download(file.path.clone(), Platform::of(&file), &meta, over)?;
+    crate::disks::save(&file, &path, disk_images(&work)?)
+}
+
+/// How many disks an emulator gets with `work`.
+#[cfg(feature = "quest")]
+fn disk_images(work: &WorkFile) -> Result<u32> {
+    if work.path.extension().is_some_and(|e| e == "m3u") {
+        return Ok(release_io::m3u::M3u::from_file(&work.path)?.files.len() as u32);
+    }
+    Ok(1)
+}
+
+fn release_meta(file: &EmuFile, over: Option<&Override>) -> HashMap<String, String> {
     let mut meta: HashMap<String, String> = file
         .meta_strings()
         .map(|(k, v)| (k.to_owned(), v.into_owned()))
@@ -393,6 +422,46 @@ fn prepare_with(mut file: EmuFile, over: Option<&Override>) -> Result<Demo> {
     if over.is_some_and(|o| o.sfx) {
         meta.insert(release_io::SFX.into(), "true".into());
     }
+    meta
+}
+
+/// Download and unpack what `source` has. Also the download itself.
+fn download(
+    mut source: FileSource,
+    platform: Platform,
+    meta: &HashMap<String, String>,
+    over: Option<&Override>,
+) -> Result<(WorkFile, Platform, PathBuf)> {
+    // Open... picked the download already, and one that is kept is here.
+    let kept = matches!(&source, FileSource::Path(path) if path.exists());
+    let over_dl = over.filter(|_| !kept && !meta.contains_key(release_io::ARCHIVE_FILE));
+    if let Some(url) = over_dl.and_then(|o| o.download_url) {
+        source = FileSource::Url(UrlList::one(url));
+    } else if let Some(name) = over_dl.and_then(|o| o.download) {
+        source.pick_download(name);
+    }
+    loop {
+        let mut attempt = source.clone();
+        let (path, used) = attempt.resolve_with_progress(&|_, _| {})?;
+        let err = match unpack_for(platform, path, meta, over) {
+            Ok((work, found)) => return Ok((work, found, path.clone())),
+            Err(e) => e,
+        };
+        // Try the release's other downloads before giving up.
+        let FileSource::Url(urls) = &source else {
+            return Err(err);
+        };
+        let rest: Vec<_> = urls.iter().filter(|u| !used.contains(u)).collect();
+        if rest.is_empty() || rest.len() == urls.as_slice().len() {
+            return Err(err);
+        }
+        tracing::warn!("{err:#}; trying the next download");
+        source = FileSource::Url(UrlList::from(rest));
+    }
+}
+
+fn prepare_with(file: EmuFile, over: Option<&Override>) -> Result<Demo> {
+    let mut meta = release_meta(&file, over);
     let settings = crate::settings::get();
     if !settings.fast_load {
         meta.entry("c64_fast_load".into())
@@ -417,42 +486,14 @@ fn prepare_with(mut file: EmuFile, over: Option<&Override>) -> Result<Demo> {
             meta.insert(key.into(), "shutdown".into());
         }
     }
-    // Open... picked the download already.
-    let over_dl = over.filter(|_| !meta.contains_key(release_io::ARCHIVE_FILE));
-    if let Some(url) = over_dl.and_then(|o| o.download_url) {
-        file.path = FileSource::Url(UrlList::one(url));
-    } else if let Some(name) = over_dl.and_then(|o| o.download) {
-        file.path.pick_download(name);
-    }
     csdb_latest::add_page_tags(&mut meta);
-    let mut platform = Platform::of(&file);
+    let platform = Platform::of(&file);
     match platform {
         Platform::Amiga => check_kickstarts()?,
         Platform::AtariSt => crate::tos::check_tos(expected_machine(&file, over))?,
         _ => {}
     }
-    let mut source = file.path.clone();
-    let mut work = loop {
-        let mut attempt = source.clone();
-        let (path, used) = attempt.resolve_with_progress(&|_, _| {})?;
-        let err = match unpack_for(platform, path, &meta, over) {
-            Ok((work, found)) => {
-                platform = found;
-                break work;
-            }
-            Err(e) => e,
-        };
-        // Try the release's other downloads before giving up.
-        let FileSource::Url(urls) = &source else {
-            return Err(err);
-        };
-        let rest: Vec<_> = urls.iter().filter(|u| !used.contains(u)).collect();
-        if rest.is_empty() || rest.len() == urls.as_slice().len() {
-            return Err(err);
-        }
-        tracing::warn!("{err:#}; trying the next download");
-        source = FileSource::Url(UrlList::from(rest));
-    };
+    let (mut work, platform, _) = download(file.path.clone(), platform, &meta, over)?;
     let mut events = vec![];
     if let Some(over) = over {
         // Again, so it also beats what `prepare` derived.

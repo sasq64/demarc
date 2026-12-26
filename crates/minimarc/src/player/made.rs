@@ -1,15 +1,13 @@
 //! Media made while the app runs: a cassette, a floppy or a cartridge of `models/media`, in a
 //! colour and with text on its label.
 
-use std::collections::hash_map::RandomState;
-use std::hash::{BuildHasher, Hasher};
-
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use anyhow::Result;
 use database::emu_file::EmuFile;
 use glam::Vec3;
 
 use super::objects::Object;
+use crate::disks::DiskSet;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(dead_code)]
@@ -219,14 +217,31 @@ const PLASTICS: [[u8; 3]; 5] = [[40, 70, 150], [120, 120, 125], [25, 25, 28], [1
 /// What a label's bar and rules are printed in, sRGB.
 const PRINTS: [[u8; 3]; 5] = [[200, 45, 40], [45, 85, 180], [50, 140, 75], [130, 70, 150], [235, 140, 30]];
 
+/// What is on a floppy.
+#[derive(Clone)]
+pub(super) struct Medium {
+    /// The `DiskSet` it is of.
+    pub(super) set: String,
+    pub(super) file: EmuFile,
+    /// The disk image on its front, and how many it has.
+    first: u32,
+    sides: u32,
+}
+
+impl Medium {
+    /// The disk image that a drive reads, with the back up when it is `flipped`.
+    pub(super) fn image(&self, flipped: bool) -> u32 {
+        self.first + (flipped && self.sides > 1) as u32
+    }
+}
+
 /// What is needed to put one in the room.
 pub(super) struct Made {
     pub(super) kind: Kind,
     /// Of its plastic, linear. The 5.25" floppy has none: it is always black.
     pub(super) color: Vec3,
     pub(super) label: Label,
-    /// The release that is on it.
-    pub(super) file: Option<EmuFile>,
+    pub(super) medium: Option<Medium>,
 }
 
 impl Made {
@@ -245,29 +260,41 @@ impl Made {
             kind,
             color: Vec3::from_array(color.map(linear)),
             label: Label::new(kind, label, label_color, font, lines)?,
-            file: None,
+            medium: None,
         })
     }
 
-    /// A floppy for a release, 3.5" for an Amiga's, with its title and who made it, written by
-    /// one of `HANDS` on a ruled label of either type.
-    pub(super) fn of(file: &EmuFile) -> Result<Self> {
-        let info = &file.game_info;
-        let lines = [info.title, info.group].map(str::to_owned);
-        let lines: Vec<_> = lines.into_iter().filter(|line| !line.is_empty()).collect();
-        let pick = RandomState::new().build_hasher().finish() as usize;
-        let amiga = file.platforms.iter().any(|platform| platform.starts_with("Amiga"));
-        let (kind, color) = match amiga {
-            true => (Kind::Floppy35, PLASTICS[(pick >> 8) % PLASTICS.len()]),
-            false => (Kind::Floppy525, [0; 3]),
+    /// The floppies of a set, alike but for their numbers: 3.5" with a disk image each for an
+    /// Amiga's, else 5.25" with one on either side. On a ruled label is the title and who made it,
+    /// written by one of `HANDS`.
+    pub(super) fn of(set: &DiskSet) -> Result<Vec<Self>> {
+        let info = &set.file.game_info;
+        let look = set.look as usize;
+        let amiga = set.file.platforms.iter().any(|platform| platform.starts_with("Amiga"));
+        let (kind, color, sides) = match amiga {
+            true => (Kind::Floppy35, PLASTICS[(look >> 8) % PLASTICS.len()], 1),
+            false => (Kind::Floppy525, [0; 3], 2),
         };
-        let label = [LabelType::LinesLeft, LabelType::LinesTop][(pick >> 16) % 2];
-        let print = PRINTS[(pick >> 24) % PRINTS.len()];
-        let made = Self::new(kind, color, label, print, hand(&lines, pick), &lines)?;
-        Ok(Self {
-            file: Some(file.clone()),
-            ..made
-        })
+        let label = [LabelType::LinesLeft, LabelType::LinesTop][(look >> 16) % 2];
+        let print = PRINTS[(look >> 24) % PRINTS.len()];
+        let count = set.images.div_ceil(sides);
+        let lines = |disk: u32| -> Vec<String> {
+            let number = if count > 1 { format!("Disk {}", disk + 1) } else { String::new() };
+            let lines = [info.title.to_owned(), info.group.to_owned(), number];
+            lines.into_iter().filter(|line| !line.is_empty()).collect()
+        };
+        let font = hand(&(0..count).flat_map(lines).collect::<Vec<_>>(), look);
+        let floppy = |disk| {
+            let made = Self::new(kind, color, label, print, font, &lines(disk))?;
+            let medium = Medium {
+                set: set.name.clone(),
+                file: set.file.clone(),
+                first: disk * sides,
+                sides,
+            };
+            Ok(Self { medium: Some(medium), ..made })
+        };
+        (0..count).map(floppy).collect()
     }
 
     /// The thing itself, as the `count`th that is made: it starts on the desk, left of the book.
@@ -275,7 +302,11 @@ impl Made {
         let size = self.kind.size();
         let at = Vec3::new(-0.6, super::scene::DESK + count as f32 * size.y, -0.58);
         let half = Vec3::new(size.x, 0.0, size.z) / 2.0;
-        let id = format!("{}{count}", Object::MADE);
+        // The same at the next start, as its place is kept by it.
+        let id = match &self.medium {
+            Some(medium) => format!("{}-{}-{}", Object::MADE, medium.set, medium.first),
+            None => format!("{}{count}", Object::MADE),
+        };
         Box::leak(Box::new(Object::made(id, self.kind.model(), at, -half, half.with_y(size.y))))
     }
 }

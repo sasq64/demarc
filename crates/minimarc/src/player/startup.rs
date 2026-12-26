@@ -185,6 +185,8 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
                 tracing::warn!("No posters: {e:#}");
             }
             posters::set_dir(dir);
+            let dir = app.external_data_path().unwrap_or(data.clone());
+            crate::disks::set_dir(dir.join("disks"));
         }
 
         let dbs = crate::dbsync::DBS.map(|(_, name)| data.join(name)).to_vec();

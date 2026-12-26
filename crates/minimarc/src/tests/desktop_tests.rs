@@ -988,7 +988,7 @@ fn a_floppy_goes_into_the_drive_and_the_latch_gives_it_back() {
 /// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
 #[test]
 #[ignore]
-fn a_floppy_put_in_upside_down_starts_its_release_with_the_next_disk() {
+fn a_floppy_put_in_upside_down_starts_its_release_with_the_disk_on_that_side() {
     let (device, shot) = device().expect("no GPU");
     let mut settings = crate::settings::get();
     settings.mixed_reality = false;
@@ -1011,8 +1011,9 @@ fn a_floppy_put_in_upside_down_starts_its_release_with_the_next_disk() {
         platforms: Box::new([platform]),
         ..EmuFile::new(title, "nowhere".into())
     };
-    for (owner, release) in [("1541", release("Edge of Disgrace", "C64")), ("a1200", release("Desert Dream", "Amiga AGA"))] {
-        world.room.add(&world.device, &Made::of(&release).unwrap()).unwrap();
+    for (owner, release, side) in [("1541", release("Edge of Disgrace", "C64"), 1), ("a1200", release("Desert Dream", "Amiga AGA"), 0)] {
+        let set = DiskSet { name: owner.into(), file: release.clone(), images: 1, look: 0 };
+        world.room.add_set(&world.device, &set).unwrap();
         let floppy = world.room.things.len() - 1;
         let things = world.room.things.iter();
         let drive = things.map(|thing| thing.object.id.as_str()).position(|id| id == owner).unwrap();
@@ -1049,6 +1050,73 @@ fn a_floppy_put_in_upside_down_starts_its_release_with_the_next_disk() {
         }
         assert!(at(&world, floppy).is_near(&inside), "{owner}");
         let playing = world.app.ui.playing.as_ref().map(|file| file.game_info.title);
-        assert_eq!((playing, world.app.side), (Some(release.game_info.title), 1));
+        assert_eq!((playing, world.app.side), (Some(release.game_info.title), side));
     }
+}
+
+/// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
+#[test]
+#[ignore]
+fn created_floppies_are_there_at_the_next_start() {
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let dir = tempfile::tempdir().unwrap();
+    crate::disks::set_dir(dir.path().join("disks"));
+    let download = dir.path().join("download");
+    std::fs::create_dir(&download).unwrap();
+    for side in 1..=5 {
+        std::fs::write(download.join(format!("side{side}.d64")), vec![0; 174848]).unwrap();
+    }
+    let mut release = EmuFile {
+        platforms: Box::new(["C64"]),
+        ..EmuFile::new("Edge of Disgrace", download)
+    };
+    release.game_info.group = "Booze Design";
+    let made = |world: &World| world.room.things.iter().filter(|thing| thing.object.is_made()).count();
+    let mut ids = Vec::new();
+    for start in 0..2 {
+        let (device, shot) = device().expect("no GPU");
+        let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+        let mut world = World::new(&mut app, device, FORMAT).unwrap();
+        assert_eq!(made(&world), start * 3);
+        if start == 0 {
+            world.app.ui.created = Some(release.clone());
+        }
+        for _ in 0..200 {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+            if made(&world) > 0 {
+                break;
+            }
+        }
+        assert_eq!(made(&world), 3);
+        // Once more only brings them back.
+        world.app.ui.created = Some(release.clone());
+        let place = world.room.place.unwrap();
+        let things = world.room.things.iter_mut().filter(|thing| thing.object.is_made());
+        ids.push(things.map(|thing| thing.object.id.clone()).collect::<Vec<_>>());
+        for _ in 0..10 {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+        assert_eq!(made(&world), 3);
+        let first = world.room.things.len() - 3;
+        let at = world.room.pose(&place, first).position;
+        for i in 0..3 {
+            let position = at + Vec3::new(0.0, 0.0, 0.05 * i as f32);
+            world.room.things[first + i].pose = Some(Pose { position, ..Pose::IDENTITY });
+        }
+        world.flight.position = at + Vec3::new(0.0, 0.3, 0.25);
+        look_at(&mut world.flight, at + Vec3::new(0.0, 0.0, 0.05));
+        for _ in 0..3 {
+            world.frame(&shot.view, PERIOD).unwrap();
+        }
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            let image = shot.read(&world.device);
+            image.save(Path::new(&dir).join(format!("created_{start}.png"))).unwrap();
+        }
+    }
+    assert_eq!(ids[0], ids[1]);
 }

@@ -737,6 +737,7 @@ impl ApplicationHandler for Desktop<'_> {
 
 /// Run `app` in a window until it is closed.
 pub fn run(app: &mut App) -> Result<()> {
+    crate::disks::set_dir(crate::ui::local_dir().with_file_name("disks"));
     let mut desktop = Desktop {
         app: Some(app),
         open: None,
