@@ -340,6 +340,8 @@ pub(super) struct Renderer {
     desk_shade: wgpu::Texture,
     /// As `Room::things`.
     things: Vec<Shown>,
+    /// Which of them is lit up, as the one pointed at.
+    pub(super) pointed: Option<usize>,
     /// The phone's screen.
     hole: wgpu::Buffer,
     /// The buttons of the mouse that are down.
@@ -743,6 +745,7 @@ impl Renderer {
             desk_shade,
             things,
             hole: buffer(device, &hole(), wgpu::BufferUsages::VERTEX),
+            pointed: None,
             pressed: [false; 2],
             stick: Vec3::ZERO,
             patches: Default::default(),
@@ -992,7 +995,7 @@ impl Renderer {
         SPARE as usize - made.count()
     }
 
-    /// Have one more thing, the last of them, which is drawn until the app ends.
+    /// Have one more thing, the last of them.
     pub(super) fn add(&mut self, xr: &Device, object: &'static Object, made: &Made) -> Result<()> {
         anyhow::ensure!(self.spare() > 0, "No room for more");
         let mut thing = Shown::new(&xr.device, object)?;
@@ -1017,6 +1020,12 @@ impl Renderer {
         thing.label = Some((picture, label));
         self.things.push(thing);
         self.load_textures(xr)
+    }
+
+    /// Take away one that was added.
+    pub(super) fn remove(&mut self, thing: usize) {
+        self.things.remove(thing);
+        self.pointed = None;
     }
 
     /// Keeps those that are still in use, as they take a while to load.
@@ -1147,7 +1156,10 @@ impl Renderer {
             let shown = [size.x, size.y, picture as u32 as f32, off as u32 as f32];
             let dirt_light = self.dirt_light.extend(self.level).to_array();
             let mut uniforms = Vec::with_capacity(STRIDE as usize * (poses.len() + 1));
-            let tints = std::iter::once(Vec3::ONE).chain(self.things.iter().map(|thing| thing.tint));
+            let tints = self.things.iter().enumerate().map(|(i, thing)| {
+                thing.tint.extend((self.pointed == Some(i)) as u32 as f32)
+            });
+            let tints = std::iter::once(Vec3::ONE.extend(0.0)).chain(tints);
             for (pose, tint) in std::iter::once(place).chain(poses).zip(tints) {
                 let own = Mat4::from_scale_rotation_translation(
                     Vec3::splat(pose.scale),
@@ -1168,7 +1180,7 @@ impl Renderer {
                         .chain(patches.iter().chain(&desk).flat_map(|p| p.to_array()))
                         .chain(night.extend(0.0).to_array())
                         .chain(from.extend(0.0).to_array())
-                        .chain(tint.extend(0.0).to_array())
+                        .chain(tint.to_array())
                         .chain(bulb.extend(0.0).to_array())
                         .chain(screen_at.extend(0.0).to_array())
                         .chain(mean.extend(0.0).to_array())

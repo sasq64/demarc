@@ -101,8 +101,8 @@ macro_rules! files {
     };
 }
 
-static FILES: [(&str, &[u8]); 15] = files!(
-    "phone", "mouse", "tac2", "books", "c64", "a1200", "1084", "cm14", "tv", "cassette", "floppy525", "floppy35",
+static FILES: [(&str, &[u8]); 14] = files!(
+    "phone", "mouse", "tac2", "c64", "a1200", "1084", "cm14", "tv", "cassette", "floppy525", "floppy35",
     "cartridge", "1541", "bigscreen"
 );
 

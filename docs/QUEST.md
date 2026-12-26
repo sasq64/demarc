@@ -151,7 +151,7 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   the packs have none. The lamp's own light is capped there (`LAMP_CAP`), or what lies under it turns grey.
   Metal has no colour of its own and mirrors in its texture's, brightest towards the light (`METAL_ROOM`). Which
   vertices are metal comes from the model's metallic texture (`pack_objects.py`, the fourth number of the glow).
-- `room::SHAPES` are its boxes, for shadows and bounces, and where things are put down, from `models/room/plan.py` by
+- `room::SHAPES` are its boxes, for shadows and bounces, and where things fall, from `models/room/plan.py` by
   way of the pack's header.
 - **What is not baked into it** is in `models/objects.json`, which `models/objects.py` writes (`player/objects.rs`): the
   boxes, where each starts and how it is carried. `Room::things` in `xr.rs` has them in that order, and code that wants a
@@ -162,13 +162,17 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   - Each is drawn by the matrix of its pose (`Shown` in `render.rs`; one uniform buffer an eye, a slot of `STRIDE` for each).
   - One with `blocks` is a body of the `Scene`: it throws shadows, and its light is baked again once it lies still. One
     without is lit when it or the monitor moves (`scene::light_alone`), with no shadows and no bounces.
-  - It is put down on the desk, the floor, or what `RESTS` in `plan.py` has: the bed and the bookcase's shelves.
+  - **Let go over the desk it falls** (`Room::let_go`, `player/drop.rs`), flat and with its box's underside on the desk.
+    Only boxes count, and none may stand in another: it goes to the nearest free spot. Floppies stack, centred
+    (`Room::restack`). Anywhere else a thing goes back to where it starts, and a floppy is destroyed. The phone
+    (`rests` is false) stays in the air. In mixed reality the desk has no end, and the monitor stays where it is let go.
+  - **What the grip would take glows** (`Renderer::pointed`, `w` of `Uniforms::tint`).
 - `player/xr/render.rs` and `scene.wgsl`: draws it for each eye, 4x MSAA, and
   cuts the hole with its round corners. The picture's layer is a little larger
   than the hole (`OVERSCAN`) and has the black bars of a picture that is not 4:3.
 - **The trigger on the desk lamp turns it off and on** (`Room::lamp`, `scene::hit_lamp`), until the next start. Off, there is the
   street's light and the screen's. Nothing is baked anew: the lightmap is another, and the lamp's light on the objects is left out by the shader.
-- **The grip carries the monitor**, as the keyboard: upright, put down on the desk or the floor, resized with both hands, alone.
+- **The grip carries the monitor**, as the keyboard: upright, resized with both hands, alone.
   Its `Thing::pose` is where the scene would be for it to start where it is. The picture's layer, the sound and the screen's light go
   with it; the light and the shadows once it lies still (`Scene::bake` with `scene::Placed`). Clicking the stick puts it back, and
   so does a restart or switching Mixed Reality.
@@ -189,7 +193,7 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
     eight ways, past half a push (`STICK_PUSH`), to the core's first joypad (`JOYSTICK_PORT`). The stick does not turn or push it then.
   - The stick leans and both buttons go down (`Renderer::move_joystick`). Tracked hands have neither.
   - **To check in the headset:** that the first joypad is the port demos read (2 on a C64, the joystick's on an Amiga).
-- **Four books can be carried** with the grip: three in the bookcase and one on the desk (`models/books/books.glb`, one node
+- **Four books can be carried** (left out for now, `LEFT_OUT` in `objects.py`) with the grip: three in the bookcase and one on the desk (`models/books/books.glb`, one node
   a book, each where it starts). They turn every way with the hand and
   stay where they are let go; near something to rest on a book does so on its lowest corner (`Object::foot`). Where they were left is kept in `book<n>.json`. Not in Mixed Reality.
   **To check in the headset:** that a book is easy to take out of the shelf and to lay flat.
@@ -269,7 +273,7 @@ The settings page chooses between the C64 and an Amiga 1200, `models/a1200/a1200
 
 - `keys::a1200_key` has the key of each for amiberry. The keypad's two brackets do nothing: amiberry has them on F14 and
   F15, which its libretro keyboard callback does not pass on. The caps lock's LED does not light up.
-- **The grip carries it alone**, in the dark room too, upright, and puts it down as it does the mouse. Once anything is
+- **The grip carries it alone**, in the dark room too, upright, and it falls as the mouse does. Once anything is
   carried, nothing goes along with the monitor. Its `Thing::pose` is where the scene would be for the keyboard to start
   where it is; `None` until something is moved. Its place is kept in `<data>/keyboard.json`, in mixed reality.
 - Carrying it costs nothing. Its light and its
@@ -343,9 +347,8 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
   the ray is flat. In the dark room it stops at the table's edge. `MOUSE_COUNTS` is its speed.
 - **A and B are its buttons**, left and right, on the controller that slides or carries it; X and Y on the left one. B and Y
   are not Back then (`Controls::has_mouse`). Tracked hands have no buttons.
-- **The grip carries it** as it does the monitor, upright, and in the dark room too. Within 4 cm of the table, or of
-  the level the monitor stands on in mixed reality, it is put down there (`scene::put_down`), and
-  it does not go through the drawn table.
+- **The grip carries it** as it does the monitor, upright, and in the dark room too. It does not go through the drawn
+  table (`scene::keep_above`), and falls when it is let go.
 - It goes along with the monitor until anything is carried (`Thing::pose`). Clicking the stick puts it back. Its place is
   kept in `<data>/mouse.json`, in mixed reality.
 - It is lit as the phone is, when it moves.
@@ -356,11 +359,10 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
 `models/1541` stands right of the monitor, behind the mouse, and is carried upright with the grip. Not in Mixed Reality.
 
 - **A drop zone** (`player/zone.rs`, `zone` in `models/objects.py`) is where an object takes those of another model:
-  carried within `reach` of it, the thing snaps to the zone's place and turn (`Room::drop_zone`), as a foot does to
-  the desk. Let go there it stays. Any object can have one.
+  carried within `reach` of it, the thing snaps to the zone's place and turn (`Room::drop_zone`). Let go there it stays. Any object can have one.
 - **With a `lock`** it then slides in and the latch, a node of the model, turns shut (`Slot`). In there it goes along
   with its owner (`Thing::inside`) and cannot be gripped. The trigger on the latch (`Room::hit_latch`) opens it and
-  slides the thing back out to where it snapped, to be taken. An empty latch just turns, and a shut one takes nothing.
+  slides the thing back out to where it snapped, to be taken; it falls when its owner is carried away. An empty latch just turns, and a shut one takes nothing.
 - The drive takes a made 5.25" floppy, label last. Its red light is off (`DARK` in `pack_objects.py`).
 - **The A1200 takes a 3.5" floppy** in its own drive, from the right, shutter first. It has no latch: the box is its
   eject button (`Lock::node` is none), which the trigger works the same way.
@@ -385,12 +387,12 @@ on its `Shell`, and the label's indices with the picture.
 **Create** in the picker's long-press menu (in VR only) downloads the release at once (`Loader::create`) and puts its
 floppies on the desk (`Made::of`): 3.5" for an Amiga's, one per disk image, else 5.25", one per two images. A set
 shares its colours, label and handwriting (one of `models/media/fonts` that has all of its letters, `hand`), and
-those of more than one floppy are numbered. Create on a release that has floppies puts those back where they started.
+those of more than one floppy are numbered. Create on a release that has floppies puts those back where they started, with the destroyed ones.
 
 `disks.rs` keeps each set in a directory of its own: `download/`, and `disks.json` with the release and its look. That is
 `disks/` in the external files dir on the headset and beside the Local folder on the desktop. They are all there at the next
-start, in the headset also where they were left (`Room::thing_file`). Deleting a set's directory removes it; the app has
-no way to. At most 64 floppies (`SPARE`). Not done: a clear cassette, its window.
+start, in the headset also where they were left (`Room::thing_file`). A destroyed floppy is in `gone` of `disks.json`, and the last
+one takes the directory with it. At most 64 floppies (`SPARE`). Not done: a clear cassette, its window.
 
 ### 3D audio (built 2026-12-23, not yet heard)
 

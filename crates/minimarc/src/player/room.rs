@@ -53,15 +53,13 @@ pub(super) struct Rod {
     pub(super) radius: f32,
 }
 
-/// The room as boxes, for the light and for what is put down.
+/// The room as boxes, for the light and for what falls on the desk.
 #[derive(Deserialize)]
 pub(super) struct Shapes {
     /// Seen from the inside.
     pub(super) room: Block,
     /// The furniture, the desk's top first.
     pub(super) blocks: Vec<Block>,
-    /// What else things are put down on.
-    pub(super) rests: Vec<Bounds>,
     pub(super) bulb: Bulb,
     /// The arms and the shade of the lamp.
     pub(super) lamp: Vec<Rod>,

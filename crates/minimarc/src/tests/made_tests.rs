@@ -32,7 +32,9 @@ fn a_long_title_stays_on_its_label() {
 fn a_ruled_label_has_its_bar_and_a_rule_under_each_line() {
     let red = [200, 45, 40];
     let is = |made: &Made, x: u32, y: u32| {
-        let at = ((y * made.label.size.0 + x) * 4) as usize;
+        let (width, height) = made.label.size;
+        let (x, y) = if made.kind == Kind::Floppy35 { (width - 1 - x, height - 1 - y) } else { (x, y) };
+        let at = ((y * width + x) * 4) as usize;
         made.label.pixels[at..at + 3] == red
     };
     for kind in [Kind::Floppy525, Kind::Floppy35] {
@@ -71,12 +73,11 @@ fn every_kind_has_a_model_with_a_label() {
 #[test]
 fn a_hand_has_every_letter_of_what_it_writes() {
     let plain = ["Edge of Disgrace".to_owned()];
-    let hands: Vec<_> = (0..HANDS.len()).map(|pick| hand(&plain, pick)).collect();
-    assert!(HANDS.iter().all(|font| hands.contains(font)));
-    // Not all of them have digits, and none has these.
-    let digits = ["Deus Ex Machina 2000".to_owned()];
-    let some: Vec<_> = (0..HANDS.len()).map(|pick| hand(&digits, pick)).collect();
-    assert!(some.iter().all(|font| HANDS.contains(font)) && !HANDS.iter().all(|font| some.contains(font)));
+    let digits = ["Disk 0123456789".to_owned()];
+    for lines in [&plain, &digits] {
+        let hands: Vec<_> = (0..HANDS.len()).map(|pick| hand(lines, pick)).collect();
+        assert!(HANDS.iter().all(|font| hands.contains(font)));
+    }
     assert_eq!(hand(&["\u{4e16}\u{754c}".to_owned()], 3), crate::ui::FONT);
     for (pick, font) in HANDS.iter().enumerate() {
         Made::new(Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], font, &plain).unwrap_or_else(|e| panic!("{pick}: {e}"));
@@ -88,7 +89,7 @@ fn set(platform: &'static str, images: u32) -> DiskSet {
         platforms: Box::new([platform]),
         ..EmuFile::new("Desert Dream", "desert.dms".into())
     };
-    DiskSet { name: "desert".into(), file, images, look: 0x0301_0200 }
+    DiskSet { name: "desert".into(), file, images, look: 0x0301_0200, gone: Vec::new() }
 }
 
 #[test]
@@ -108,12 +109,36 @@ fn a_small_floppy_has_one_disk_image_and_a_large_one_two() {
 }
 
 #[test]
+fn a_destroyed_floppy_is_not_made_again() {
+    let set = DiskSet { gone: vec![2], ..set("C64", 5) };
+    let made = Made::of(&set).unwrap();
+    let first: Vec<_> = made.iter().map(|made| made.medium.as_ref().unwrap().first).collect();
+    assert_eq!(first, [0, 4]);
+}
+
+#[test]
 fn the_floppies_of_a_set_look_alike() {
     let made = Made::of(&set("Amiga AGA", 3)).unwrap();
-    // The bar is in the first row and column.
-    let corner = |made: &Made| made.label.pixels[..4].to_vec();
+    // The bar is in the last row and column, as the label is turned.
+    let corner = |made: &Made| {
+        let end = (made.label.size.0 * made.label.size.1 * 4) as usize;
+        made.label.pixels[end - 4..end].to_vec()
+    };
     assert!(made.iter().all(|other| other.color == made[0].color && corner(other) == corner(&made[0])));
     assert!(made[0].label.pixels != made[1].label.pixels);
     let ids: Vec<_> = made.iter().map(|made| made.object(0).id.clone()).collect();
     assert_eq!(ids, ["made-desert-0", "made-desert-1", "made-desert-2"]);
+}
+
+#[test]
+fn a_thing_is_taken_by_its_box_and_stands_on_its_lowest_corner() {
+    let made = Made::new(Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], crate::ui::FONT, &lines()).unwrap();
+    let (thing, size) = (made.object(0), Kind::Floppy525.size());
+    let above = Vec3::Y;
+    let hit = thing.hit(0.0, above, Vec3::NEG_Y).unwrap();
+    assert!((hit - (1.0 - size.y)).abs() < 1e-5);
+    assert!(thing.hit(0.0, above + Vec3::X * (size.x / 2.0 + 0.01), Vec3::NEG_Y).is_none());
+    assert!(thing.foot(Quat::IDENTITY).y.abs() < 1e-5);
+    let foot = thing.foot(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2));
+    assert!((foot.x + size.x / 2.0).abs() < 1e-5);
 }

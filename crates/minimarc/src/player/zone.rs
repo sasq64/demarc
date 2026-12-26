@@ -95,6 +95,11 @@ impl Slot {
         self.holds.filter(|_| self.shut == 1.0)
     }
 
+    /// The room's things after `thing` have moved up in its place.
+    pub(super) fn forget(&mut self, thing: usize) {
+        self.holds = self.holds.filter(|&own| own != thing).map(|own| own - (own > thing) as usize);
+    }
+
     /// Open the latch, or shut it.
     pub(super) fn toggle(&mut self) {
         self.want_shut ^= true;

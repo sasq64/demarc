@@ -43,6 +43,12 @@ pub(super) struct Bounds {
     pub(super) max: Vec3,
 }
 
+impl Bounds {
+    pub(super) fn middle(&self) -> Vec3 {
+        (self.min + self.max) / 2.0
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct Start {
     at: Vec3,
@@ -72,7 +78,7 @@ pub(super) struct Object {
     /// What it stands on, else its lowest corner.
     foot: Option<Vec3>,
     pub(super) grab: Hold,
-    /// It comes to rest on what is near.
+    /// Let go, it falls onto the desk.
     pub(super) rests: bool,
     /// It is there in mixed reality too.
     pub(super) mixed: bool,
@@ -106,14 +112,14 @@ impl Object {
 
     /// One that is carried every way, of all of `model`, with one box.
     #[cfg(feature = "quest")]
-    pub(super) fn made(id: String, model: &str, at: Vec3, min: Vec3, max: Vec3) -> Self {
+    pub(super) fn made(id: String, model: &str, at: Vec3, turn: Quat, min: Vec3, max: Vec3) -> Self {
         Self {
             id,
             model: model.to_owned(),
             node: None,
             slot: None,
             role: Role::Plain,
-            start: Start { at, turn: Quat::IDENTITY, scale: 1.0 },
+            start: Start { at, turn, scale: 1.0 },
             origin: Vec3::ZERO,
             scale: 1.0,
             hits: vec![Bounds { min, max }],
@@ -160,6 +166,17 @@ impl Object {
         let hits = self.hits.iter();
         hits.filter_map(|b| hit_box(b.min, b.max, margin, from, dir))
             .min_by(f32::total_cmp)
+    }
+
+    /// One box around all of it.
+    pub(super) fn bounds(&self) -> Bounds {
+        let hits = self.hits.iter().copied();
+        let around = |a: Bounds, b: Bounds| Bounds { min: a.min.min(b.min), max: a.max.max(b.max) };
+        hits.reduce(around).unwrap_or(Bounds { min: self.pivot, max: self.pivot })
+    }
+
+    pub(super) fn is_floppy(&self) -> bool {
+        self.model.starts_with("floppy")
     }
 
     /// What it stands on when it is turned by `rotation`.

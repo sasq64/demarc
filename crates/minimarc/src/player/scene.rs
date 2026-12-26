@@ -87,9 +87,7 @@ pub(super) const STICK_TILT: f32 = 14.0 * std::f32::consts::PI / 180.0;
 pub(super) const FIRE_PRESS: f32 = 0.0018;
 pub(super) const STICK_TIME: f32 = 0.1;
 
-/// How near a surface something is put down on it.
-const SNAP: f32 = 0.04;
-/// And how deep in a drawn one. A real one may be lower than the monitor's.
+/// How deep in the drawn desk something can be and still be over it.
 const DEEP: f32 = 0.15;
 
 /// What is left of the house's light for what moves about, on something that faces `normal`.
@@ -119,25 +117,14 @@ fn over_table(at: Vec3) -> bool {
     at.x >= table.min.x && at.x <= table.max.x && at.z >= table.min.z && at.z <= table.max.z
 }
 
-/// Where the foot of something goes when it is held at `at`: onto what is near.
-/// In mixed reality what the monitor stands on has no end.
-pub(super) fn put_down(at: Vec3, mixed: bool) -> Vec3 {
-    let near =
-        |height: f32, deep: f32| (at.y < height + SNAP && at.y > height - deep).then_some(height);
-    let height = if mixed {
-        near(DESK, SNAP)
-    } else {
-        let desk = near(DESK, DEEP).filter(|_| over_table(at));
-        let over =
-            |b: &&Bounds| at.x >= b.min.x && at.x <= b.max.x && at.z >= b.min.z && at.z <= b.max.z;
-        let rests = shapes().rests.iter().filter(over);
-        rests
-            .filter_map(|b| near(b.max.y, SNAP))
-            .chain(desk)
-            .chain(near(shapes().room.min.y, DEEP))
-            .min_by(|a, b| (a - at.y).abs().total_cmp(&(b - at.y).abs()))
-    };
-    at.with_y(height.unwrap_or(at.y))
+/// Whether what is let go at `at` falls on the drawn desk.
+pub(super) fn over_desk(at: Vec3) -> bool {
+    over_table(at) && at.y > DESK - DEEP
+}
+
+/// Where the foot of something that is carried goes at `at`: not through the drawn desk.
+pub(super) fn keep_above(at: Vec3) -> Vec3 {
+    if over_desk(at) { at.with_y(at.y.max(DESK)) } else { at }
 }
 
 /// Where the mouse gets when it slides from `at` towards `to`: not over the
@@ -374,7 +361,7 @@ pub(super) fn light_alone(
 pub(super) type RoomLight = [u16; PATCH_COUNT + 2];
 
 /// Texels of `Baked::desk`, from the back left.
-pub(super) const DESK_SHADE: (usize, usize) = (256, 128);
+pub(super) const DESK_SHADE: (usize, usize) = (512, 256);
 
 /// Where a ray from `from` enters and leaves a box, and by which axes.
 fn cross(min: Vec3, max: Vec3, from: Vec3, inverse: Vec3) -> (f32, f32, usize, usize) {

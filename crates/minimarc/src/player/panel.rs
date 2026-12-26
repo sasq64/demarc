@@ -38,6 +38,15 @@ impl Pose {
         }
     }
 
+    /// Where something is that this has at `inner`.
+    pub(super) fn put(&self, inner: &Pose) -> Pose {
+        Pose {
+            position: self.at(inner.position),
+            rotation: self.rotation * inner.rotation,
+            scale: self.scale * inner.scale,
+        }
+    }
+
     /// Whether the difference cannot be seen.
     pub(super) fn is_near(&self, other: &Pose) -> bool {
         self.position.abs_diff_eq(other.position, 1e-4)

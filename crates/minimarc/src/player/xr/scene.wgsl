@@ -17,7 +17,7 @@ struct Uniforms {
     night: vec4<f32>,
     // How much more of it comes from where, as the thing that is drawn sees it.
     towards: vec4<f32>,
-    // The colour of what is drawn, where its plastic takes one.
+    // The colour of what is drawn, where its plastic takes one, and 1 when it is pointed at.
     tint: vec4<f32>,
     // The lamp's bulb and the middle of the screen, as the thing that is drawn sees them.
     bulb: vec4<f32>,
@@ -95,10 +95,17 @@ fn from_screen(a: vec4<f32>, b: vec4<f32>, c: vec4<f32>) -> vec3<f32> {
     return light;
 }
 
+// What is pointed at glows: in its own colour, and a little where that is black.
+const POINTED: vec3<f32> = vec3<f32>(0.25, 0.4, 0.6);
+
+fn pointed(color: vec3<f32>) -> vec3<f32> {
+    return u.tint.w * POINTED * (color + 0.1);
+}
+
 // It has no textures: `glow` is its colour.
 @fragment
 fn plain_fragment(in: Object) -> @location(0) vec4<f32> {
-    return surface(in.glow * in.light, in.position.xy);
+    return surface(in.glow * in.light + pointed(in.glow), in.position.xy);
 }
 
 // What plastic mirrors seen from straight on, and along it: it is not smooth.
@@ -156,7 +163,7 @@ fn object_fragment(in: Object) -> @location(0) vec4<f32> {
     let relief = (1.0 + dot(bumped, u.towards.xyz)) / (1.0 + dot(normal, u.towards.xyz));
     let own = color.rgb * mix(vec3<f32>(1.0), u.tint.rgb, in.tinted);
     let matte = own * relief * in.light * (1.0 - in.metal);
-    return surface(color.a * (matte + shine(in, bumped, own)) + in.glow, in.position.xy);
+    return surface(color.a * (matte + shine(in, bumped, own)) + in.glow + pointed(own), in.position.xy);
 }
 
 @group(1) @binding(1) var lightmap: texture_2d<f32>;

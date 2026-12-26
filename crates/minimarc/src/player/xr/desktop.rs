@@ -463,6 +463,7 @@ impl<'a> World<'a> {
                 room.first_place(head);
             } else {
                 room.place = Some(Pose::IDENTITY);
+                room.tidy();
             }
         }
         app.controls(room, &mut self.controls, &mut self.input, &actions);

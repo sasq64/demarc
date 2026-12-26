@@ -30,12 +30,16 @@ pub struct DiskSet {
     pub images: u32,
     /// Picks the colours and the like.
     pub look: u32,
+    /// The first disk image of each floppy that was destroyed.
+    pub gone: Vec<u32>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Info {
     images: u32,
     look: u32,
+    #[serde(default)]
+    gone: Vec<u32>,
     title: String,
     group: String,
     platforms: Vec<String>,
@@ -83,6 +87,7 @@ fn save_in(root: &Path, file: &EmuFile, download: &Path, images: u32) -> Result<
     let info = Info {
         images: images.max(1),
         look: RandomState::new().build_hasher().finish() as u32,
+        gone: Vec::new(),
         title: file.game_info.title.to_owned(),
         group: file.game_info.group.to_owned(),
         platforms: texts(&file.platforms),
@@ -123,6 +128,7 @@ fn read(root: &Path, name: &str) -> Result<DiskSet> {
         },
         images: info.images,
         look: info.look,
+        gone: info.gone,
     })
 }
 
@@ -144,13 +150,34 @@ fn all_in(root: &Path) -> Vec<DiskSet> {
     sets.collect()
 }
 
-/// Take back a set that was just saved.
-pub fn remove(set: &DiskSet) {
+/// Delete a set.
+pub fn remove(name: &str) {
     if let Some(root) = DIR.get()
-        && let Err(e) = std::fs::remove_dir_all(root.join(&set.name))
+        && let Err(e) = std::fs::remove_dir_all(root.join(name))
     {
-        tracing::warn!("{}: {e}", set.name);
+        tracing::warn!("{name}: {e}");
     }
+}
+
+/// The floppy of a set whose first disk image is `first` is not there again.
+pub fn destroy(name: &str, first: u32) -> Result<()> {
+    change_gone(DIR.get().context("No directory for disks")?, name, |gone| gone.push(first))
+}
+
+/// A set with all of its floppies again.
+pub fn restore(name: &str) -> Result<DiskSet> {
+    let root = DIR.get().context("No directory for disks")?;
+    change_gone(root, name, Vec::clear)?;
+    read(root, name)
+}
+
+fn change_gone(root: &Path, name: &str, change: impl FnOnce(&mut Vec<u32>)) -> Result<()> {
+    let file = root.join(name).join(INFO);
+    let mut info: Info = serde_json::from_slice(&std::fs::read(&file)?)?;
+    change(&mut info.gone);
+    let new = file.with_extension("new");
+    std::fs::write(&new, serde_json::to_vec_pretty(&info)?)?;
+    Ok(std::fs::rename(new, file)?)
 }
 
 #[cfg(test)]

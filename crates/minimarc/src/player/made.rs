@@ -4,7 +4,7 @@
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use anyhow::Result;
 use database::emu_file::EmuFile;
-use glam::Vec3;
+use glam::{Quat, Vec3};
 
 use super::objects::Object;
 use crate::disks::DiskSet;
@@ -37,6 +37,11 @@ impl Kind {
             Self::Floppy35 => (70.0, 54.0),
             Self::Cartridge => (54.3, 13.2),
         }
+    }
+
+    /// The top of its label is at the model's near end, away from the shutter.
+    fn is_turned(self) -> bool {
+        self == Self::Floppy35
     }
 
     /// How wide, thick and long it is, lying on its back.
@@ -162,6 +167,9 @@ impl Label {
                 });
             }
         }
+        if kind.is_turned() {
+            pixels.as_chunks_mut::<4>().0.reverse();
+        }
         Ok(Self {
             size: (width, height),
             pixels: with_levels(pixels, width, height),
@@ -190,13 +198,11 @@ fn with_levels(mut pixels: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
     pixels
 }
 
-/// Handwriting.
-const HANDS: [&[u8]; 5] = [
-    include_bytes!("../../../../models/media/fonts/dirty-enough.ttf"),
-    include_bytes!("../../../../models/media/fonts/ff-comma-trial.ttf"),
-    include_bytes!("../../../../models/media/fonts/jotbrisk-demo.otf"),
-    include_bytes!("../../../../models/media/fonts/kids-sketchy-demo.ttf"),
-    include_bytes!("../../../../models/media/fonts/no-cursive-allowed.otf"),
+/// What labels are written in. Each has all digits.
+const HANDS: [&[u8]; 3] = [
+    include_bytes!("../../../../models/media/fonts/mads-scrawl.ttf"),
+    include_bytes!("../../../../models/media/fonts/mononoki.ttf"),
+    include_bytes!("../../../../models/media/fonts/scribeedoo.ttf"),
 ];
 
 /// The `pick`th of `HANDS` that has every letter of `lines`, or the UI's font when none does.
@@ -224,7 +230,7 @@ pub(super) struct Medium {
     pub(super) set: String,
     pub(super) file: EmuFile,
     /// The disk image on its front, and how many it has.
-    first: u32,
+    pub(super) first: u32,
     sides: u32,
 }
 
@@ -264,7 +270,7 @@ impl Made {
         })
     }
 
-    /// The floppies of a set, alike but for their numbers: 3.5" with a disk image each for an
+    /// The floppies of a set that are left, alike but for their numbers: 3.5" with a disk image each for an
     /// Amiga's, else 5.25" with one on either side. On a ruled label is the title and who made it,
     /// written by one of `HANDS`.
     pub(super) fn of(set: &DiskSet) -> Result<Vec<Self>> {
@@ -294,20 +300,21 @@ impl Made {
             };
             Ok(Self { medium: Some(medium), ..made })
         };
-        (0..count).map(floppy).collect()
+        (0..count).filter(|disk| !set.gone.contains(&(disk * sides))).map(floppy).collect()
     }
 
-    /// The thing itself, as the `count`th that is made: it starts on the desk, left of the book.
+    /// The thing itself, as the `count`th that is made: it starts on the desk, its label to the seat.
     pub(super) fn object(&self, count: usize) -> &'static Object {
         let size = self.kind.size();
         let at = Vec3::new(-0.6, super::scene::DESK + count as f32 * size.y, -0.58);
+        let turn = Quat::from_rotation_y(if self.kind.is_turned() { std::f32::consts::PI } else { 0.0 });
         let half = Vec3::new(size.x, 0.0, size.z) / 2.0;
         // The same at the next start, as its place is kept by it.
         let id = match &self.medium {
             Some(medium) => format!("{}-{}-{}", Object::MADE, medium.set, medium.first),
             None => format!("{}{count}", Object::MADE),
         };
-        Box::leak(Box::new(Object::made(id, self.kind.model(), at, -half, half.with_y(size.y))))
+        Box::leak(Box::new(Object::made(id, self.kind.model(), at, turn, -half, half.with_y(size.y))))
     }
 }
 

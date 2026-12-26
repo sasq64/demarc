@@ -21,14 +21,6 @@ fn every_object_has_a_whole_model() {
 }
 
 #[test]
-fn a_node_that_is_an_object_is_alone() {
-    let objects = chosen(Monitor::Commodore, Keyboard::C64);
-    let books = objects.iter().filter(|o| o.node.is_some());
-    let counts = books.map(|book| Mesh::new(book).unwrap().positions.len());
-    assert_eq!(counts.sum::<usize>(), 640);
-}
-
-#[test]
 fn textures_have_all_of_their_levels() {
     for (model, _) in FILES {
         let Some(images) = Images::new(model).unwrap() else {

@@ -334,90 +334,28 @@ fn the_mouse_starts_on_the_table_beside_the_keyboard() {
 }
 
 #[test]
-fn the_mouse_stays_on_what_it_is_put_on() {
+fn what_is_carried_stays_above_the_desk() {
     let over = Vec3::new(0.3, DESK + 0.03, -0.6);
-    assert_eq!(put_down(over, false), over.with_y(DESK));
-    assert_eq!(put_down(over.with_y(0.0), false), over.with_y(0.0));
+    assert!(over_desk(over) && keep_above(over) == over);
     let deep = over.with_y(DESK - 0.1);
-    assert_eq!(put_down(deep, false), over.with_y(DESK));
-    // Not on the shelf above, but on the one it is let go at.
-    let shelf = shapes()
-        .rests
-        .iter()
-        .map(|b| b.max.y)
-        .find(|y| (y + 0.1).abs() < 1e-3);
-    let in_bookcase = Vec3::new(-2.05, shelf.unwrap() + 0.03, -0.7);
-    assert_eq!(
-        put_down(in_bookcase, false),
-        in_bookcase.with_y(shelf.unwrap())
-    );
-    let between = in_bookcase.with_y(shelf.unwrap() + 0.15);
-    assert_eq!(put_down(between, false), between);
-    let beside = Vec3::new(1.5, shapes().room.min.y - 0.03, -0.6);
-    assert_eq!(put_down(beside, false), beside.with_y(shapes().room.min.y));
-    // A real table may go on.
-    let beside = beside.with_y(DESK - 0.03);
-    assert_eq!(put_down(beside, false), beside);
-    assert_eq!(put_down(beside, true), beside.with_y(DESK));
+    assert!(over_desk(deep) && keep_above(deep) == over.with_y(DESK));
+    // Under it, and beside it.
+    for off in [over.with_y(DESK - 0.3), Vec3::new(1.5, DESK - 0.03, -0.6)] {
+        assert!(!over_desk(off) && keep_above(off) == off);
+    }
+}
 
+#[test]
+fn the_mouse_slides_as_far_as_the_table_goes() {
+    let over = Vec3::new(0.3, DESK, -0.6);
     let to = Vec3::new(2.0, 0.3, -0.7);
-    let on = over.with_y(DESK);
+    let on = over;
     assert_eq!(
         slide(on, to, false),
         Vec3::new(shapes().table().max.x, DESK, -0.7)
     );
     assert_eq!(slide(on, to, true), to.with_y(DESK));
     assert_eq!(slide(on.with_y(0.1), to, false), to.with_y(0.1));
-}
-
-fn books() -> Vec<&'static Object> {
-    let objects = chosen(Monitor::Commodore, Keyboard::C64).into_iter();
-    objects.filter(|object| object.model == "books").collect()
-}
-
-fn bounds(book: &Object) -> (Vec3, Vec3) {
-    let book = Mesh::new(book).unwrap();
-    let corners = book.positions.iter().copied();
-    corners.fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p)))
-}
-
-#[test]
-fn the_books_start_on_the_desk_and_in_the_bookcase() {
-    let on_desk = |start: &Pose| (start.position.y - DESK).abs() < 1e-4;
-    assert_eq!(
-        books().iter().filter(|book| on_desk(&book.start())).count(),
-        1
-    );
-    // The others stand on a shelf, their spines to the room.
-    let bookcase = &shapes().blocks[3];
-    for object in books() {
-        let (min, max) = bounds(object);
-        assert!(min.y.abs() < 1e-4 && min.x + max.x < 1e-4, "{}", object.id);
-        let start = object.start();
-        if on_desk(&start) {
-            continue;
-        }
-        let corners = [min, max].map(|corner| start.at(corner));
-        let (low, high) = (corners[0].min(corners[1]), corners[0].max(corners[1]));
-        assert!((low.y - (1.07 - 1.17)).abs() < 1e-4);
-        assert!(low.cmpge(bookcase.min).all() && high.cmple(bookcase.max).all());
-        assert!((start.rotation * Vec3::NEG_X).x > 0.99);
-    }
-}
-
-#[test]
-fn a_book_is_taken_by_its_box_and_stands_on_its_lowest_corner() {
-    let book = books()[0];
-    let (min, max) = bounds(book);
-    let above = Vec3::new(0.0, 1.0, 0.0);
-    let hit = book.hit(0.0, above, Vec3::NEG_Y).unwrap();
-    assert!((hit - (1.0 - max.y)).abs() < 1e-5);
-    let beside = above + Vec3::X * (max.x + 0.01);
-    assert!(book.hit(0.0, beside, Vec3::NEG_Y).is_none());
-    assert!((book.foot(Quat::IDENTITY).y - min.y).abs() < 1e-5);
-    // On its spine, which is at -x.
-    let foot = book.foot(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2));
-    assert!((foot.x - min.x).abs() < 1e-5);
 }
 
 #[test]

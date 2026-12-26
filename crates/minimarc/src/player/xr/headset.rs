@@ -240,6 +240,7 @@ impl Spaces {
             .or_else(|| (!room.mixed).then_some(Pose::IDENTITY));
         room.place_file = (stage && self.headlock.is_none())
             .then(|| retro_core::system_dir().join("monitor.json"));
+        room.tidy();
         Ok(())
     }
 
@@ -571,7 +572,9 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
                     running = false;
                     controls.held = None;
                     controls.finger = None;
-                    if controls.grab.take().is_some() {
+                    if let Some((thing, _)) = controls.grab.take() {
+                        controls.zone = None;
+                        room.let_go(thing, false);
                         room.save_places();
                     }
                     app.cancel_touch();

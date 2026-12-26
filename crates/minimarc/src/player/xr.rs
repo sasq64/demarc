@@ -5,8 +5,9 @@
 
 use glam::{Quat, Vec2, Vec3};
 
+use super::drop::{Fall, Footprint, flat};
 use super::made::{Made, Medium};
-use super::objects::{self, Hold, Object, Role};
+use super::objects::{self, Bounds, Hold, Object, Role};
 use super::pace::Pace;
 use super::panel::{Grab, Panel, Pose, in_front, inside};
 use super::zone::Slot;
@@ -87,6 +88,9 @@ const RETREAT: f32 = 0.008;
 /// How far beside a thing the grip still takes it.
 const GRIP_MARGIN: f32 = 0.03;
 
+/// How far apart the middles of floppies in one stack may be.
+const STACKED: f32 = 0.005;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Screen {
     /// On the monitor.
@@ -101,6 +105,8 @@ struct Thing {
     /// Where it was left, once it or something else has been moved. For what is in a slot, where
     /// the scene would be for it to start there.
     pose: Option<Pose>,
+    /// It is still on its way there.
+    fall: Option<Fall>,
     /// What its zone has in it.
     slot: Slot,
     /// Which of the things it is in the zone of.
@@ -113,6 +119,7 @@ impl Thing {
         Self {
             object,
             pose: None,
+            fall: None,
             slot: Slot::default(),
             inside: None,
             media: None,
@@ -391,6 +398,7 @@ impl Room {
         for i in 0..self.things.len() {
             self.things[i].pose = saved(self.thing_file(&self.things[i]));
         }
+        self.tidy();
     }
 
     /// Put what was made in the room, where it starts.
@@ -409,26 +417,230 @@ impl Room {
         self.things.iter().any(|thing| thing.media.as_ref().is_some_and(|media| media.set == name))
     }
 
-    /// Put all floppies of a set in the room, unless they are there.
+    /// Put the floppies of a set in the room that are not there.
     fn add_set(&mut self, xr: &Device, set: &DiskSet) -> Result<()> {
-        if self.has_set(&set.name) {
-            return Ok(());
-        }
-        let made = Made::of(set)?;
+        let mut made = Made::of(set)?;
+        made.retain(|made| {
+            let media = self.things.iter().filter_map(|thing| thing.media.as_ref());
+            let is_same = |a: &Medium, b: &Medium| a.set == b.set && a.first == b.first;
+            let own = made.medium.as_ref();
+            !own.is_some_and(|own| media.into_iter().any(|other| is_same(own, other)))
+        });
         anyhow::ensure!(made.len() <= self.renderer.spare(), "No room for more floppies");
-        made.iter().try_for_each(|made| self.add(xr, made))
+        for made in &made {
+            self.add(xr, made)?;
+            self.reset(self.things.len() - 1);
+        }
+        Ok(())
     }
 
-    /// Put the floppies of the set `name` where they started, but for one in a drive. Whether
-    /// there are any.
-    fn bring_back(&mut self, name: &str) -> bool {
-        for thing in &mut self.things {
-            if thing.inside.is_none() && thing.media.as_ref().is_some_and(|media| media.set == name) {
-                thing.pose = None;
-            }
+    /// Put the floppies of the set `name` where they started, but for one in a drive, and those
+    /// that were destroyed too.
+    fn bring_back(&mut self, xr: &Device, name: &str) -> Result<()> {
+        let of_set = |thing: &Thing| {
+            thing.inside.is_none() && thing.media.as_ref().is_some_and(|media| media.set == name)
+        };
+        let set: Vec<_> = (0..self.things.len()).filter(|&i| of_set(&self.things[i])).collect();
+        for &thing in &set {
+            self.things[thing].pose = None;
         }
+        for thing in set {
+            self.reset(thing);
+        }
+        let added = disks::restore(name).and_then(|set| self.add_set(xr, &set));
         self.save_places();
-        self.has_set(name)
+        added
+    }
+
+    /// Whether it lies where others may not, or on a stack.
+    fn is_solid(&self, thing: usize) -> bool {
+        let Thing { object, inside, .. } = &self.things[thing];
+        object.rests && object.is_there(self.mixed) && inside.is_none()
+    }
+
+    /// The thing whose latch has let go of `thing`, while that is still at its mouth.
+    fn mouth_of(&self, place: &Pose, thing: usize) -> Option<usize> {
+        let at = self.rest(place, thing);
+        let model = &self.things[thing].object.model;
+        (0..self.things.len()).find(|&owner| {
+            let zone = self.things[owner].object.zone.as_ref();
+            zone.filter(|zone| zone.takes == *model).is_some_and(|zone| {
+                let owner = self.rest(place, owner);
+                [false, true].iter().any(|&flipped| zone.pose(&owner, 0.0, flipped).is_near(&at))
+            })
+        })
+    }
+
+    /// Let `thing` fall from where it is. Outside the desk it goes back to where it starts, but a
+    /// floppy is gone, with `destroy`.
+    fn let_go(&mut self, thing: usize, destroy: bool) {
+        let Some(place) = self.place else { return };
+        let object = self.things[thing].object;
+        if !object.rests || (self.mixed && object.role == Role::Screen) {
+            return;
+        }
+        let over = self.is_over_desk(&place, thing);
+        if over && self.land(&place, thing) {
+            return;
+        }
+        if !over && destroy && object.is_floppy() {
+            self.destroy(thing);
+        } else {
+            self.reset(thing);
+        }
+    }
+
+    fn is_over_desk(&self, place: &Pose, thing: usize) -> bool {
+        let middle = self.rest(place, thing).at(self.things[thing].object.bounds().middle());
+        self.mixed || scene::over_desk(place.find(middle))
+    }
+
+    /// Put `thing` where it starts, or beside what is there now.
+    fn reset(&mut self, thing: usize) {
+        self.things[thing].pose = None;
+        self.things[thing].fall = None;
+        if let Some(place) = self.place
+            && self.is_over_desk(&place, thing)
+        {
+            self.land(&place, thing);
+            self.things[thing].fall = None;
+        }
+    }
+
+    /// Have `thing` fall on the desk: on a stack if it is a floppy over one, else on the nearest
+    /// free spot. False if there is none.
+    fn land(&mut self, place: &Pose, thing: usize) -> bool {
+        let object = self.things[thing].object;
+        let (bounds, floppy) = (object.bounds(), object.is_floppy());
+        let mut at = self.rest(place, thing).within(place);
+        let middle = at.at(bounds.middle());
+        at.rotation = flat(at.rotation, floppy);
+        at.position = middle - at.rotation * bounds.middle() * at.scale;
+        at.position.y += scene::DESK - at.at(object.foot(at.rotation)).y;
+
+        let others = (0..self.things.len()).filter(|&i| i != thing && self.is_solid(i));
+        let (stacked, solid): (Vec<_>, Vec<_>) = others.partition(|&i| {
+            floppy && self.things[i].object.is_floppy() && self.mouth_of(place, i).is_none()
+        });
+        let footprints = |things: Vec<usize>| -> Vec<_> {
+            things.into_iter().map(|i| self.footprint(place, i)).collect()
+        };
+        let (stacked, mut solid) = (footprints(stacked), footprints(solid));
+        let shapes = super::room::shapes();
+        let table = Bounds { min: shapes.table().min, max: shapes.table().max };
+        let table = (!self.mixed).then_some(&table);
+        if !self.mixed {
+            solid.push(Footprint::new(&Pose::IDENTITY, &shapes.lamp_foot));
+        }
+
+        let own = Footprint::new(&at, &bounds);
+        // The nearest stack under it that it fits on.
+        let stack = |own: Footprint| {
+            let under = stacked.iter().filter(|other| own.overlaps(other)).map(|other| other.center);
+            under
+                .filter(|&center| own.at(center).fits(table, &solid))
+                .min_by(|a, b| a.distance(own.center).total_cmp(&b.distance(own.center)))
+        };
+        let beside = || stack(own.at(own.free_spot(table, &solid)?));
+        let all = || own.free_spot(table, &[&solid[..], &stacked[..]].concat());
+        let Some(center) = stack(own).or_else(beside).or_else(all) else {
+            return false;
+        };
+        let by = center - own.center;
+        at.position += Vec3::new(by.x, 0.0, by.y);
+        if floppy {
+            self.restack(place, center, thing, Some(at));
+        } else {
+            self.move_to(place, thing, &at);
+        }
+        true
+    }
+
+    fn footprint(&self, place: &Pose, thing: usize) -> Footprint {
+        Footprint::new(&self.rest(place, thing).within(place), &self.things[thing].object.bounds())
+    }
+
+    /// Close up the stack of floppies around `center` without `thing`, or with that on top `at`.
+    fn restack(&mut self, place: &Pose, center: Vec2, thing: usize, at: Option<Pose>) {
+        let mut stack: Vec<_> = (0..self.things.len())
+            .filter(|&i| i != thing && self.is_solid(i) && self.things[i].object.is_floppy())
+            .filter(|&i| self.mouth_of(place, i).is_none())
+            .filter(|&i| self.footprint(place, i).center.distance(center) < STACKED)
+            .map(|i| (i, self.rest(place, i).within(place)))
+            .collect();
+        stack.sort_by(|(_, a), (_, b)| a.position.y.total_cmp(&b.position.y));
+        stack.extend(at.map(|at| (thing, at)));
+        let mut height = scene::DESK;
+        for (i, mut at) in stack {
+            let object = self.things[i].object;
+            at.position.y += height - at.at(object.foot(at.rotation)).y;
+            let bounds = object.bounds();
+            height += (bounds.max.y - bounds.min.y) * at.scale;
+            self.move_to(place, i, &at);
+        }
+    }
+
+    /// Have `thing` go to `at`, as the scene has it.
+    fn move_to(&mut self, place: &Pose, thing: usize, at: &Pose) {
+        let to = place.put(at);
+        if !self.rest(place, thing).is_near(&to) {
+            let from = self.pose(place, thing);
+            self.things[thing].fall = Some(Fall::new(from, &to));
+            self.things[thing].pose = Some(to);
+        }
+    }
+
+    /// Put right what was left somewhere under other rules, or in another scene.
+    fn tidy(&mut self) {
+        let Some(place) = self.place else { return };
+        let mut things: Vec<_> = (0..self.things.len())
+            .filter(|&i| {
+                let Thing { object, pose, .. } = &self.things[i];
+                object.is_floppy() || (!self.mixed && pose.is_some())
+            })
+            .filter(|&i| self.is_solid(i) && self.mouth_of(&place, i).is_none())
+            .map(|i| (i, place.find(self.rest(&place, i).position).y))
+            .collect();
+        // Each floppy goes on top of the rest.
+        things.sort_by(|(_, a), (_, b)| a.total_cmp(b));
+        for (thing, _) in things {
+            self.let_go(thing, false);
+        }
+        for thing in &mut self.things {
+            thing.fall = None;
+        }
+    }
+
+    /// Take `thing` out of a stack, and what was at its own mouth falls.
+    fn lift(&mut self, place: &Pose, thing: usize) {
+        if self.things[thing].object.is_floppy() && self.mouth_of(place, thing).is_none() {
+            let center = self.footprint(place, thing).center;
+            self.restack(place, center, thing, None);
+        }
+        let floppies = (0..self.things.len()).filter(|&i| self.is_solid(i));
+        let at_mouth: Vec<_> =
+            floppies.filter(|&i| self.mouth_of(place, i) == Some(thing)).collect();
+        for floppy in at_mouth {
+            self.let_go(floppy, false);
+        }
+    }
+
+    /// A floppy is gone for good, and its set with the last one.
+    fn destroy(&mut self, thing: usize) {
+        if let Some(file) = self.thing_file(&self.things[thing]) {
+            let _ = std::fs::remove_file(file);
+        }
+        let gone = self.things.remove(thing);
+        self.renderer.remove(thing);
+        for other in &mut self.things {
+            other.slot.forget(thing);
+        }
+        let Some(media) = gone.media else { return };
+        if !self.has_set(&media.set) {
+            disks::remove(&media.set);
+        } else if let Err(e) = disks::destroy(&media.set, media.first) {
+            tracing::warn!("{}: {e:#}", media.set);
+        }
     }
 
     /// The monitor has none: in the real room it is where the scene is. Nor has anything in the
@@ -455,6 +667,7 @@ impl Room {
     fn forget_places(&mut self) {
         for thing in &mut self.things {
             thing.pose = None;
+            thing.fall = None;
         }
     }
 
@@ -466,6 +679,12 @@ impl Room {
 
     /// Where a thing is, with the scene at `place`.
     fn pose(&self, place: &Pose, thing: usize) -> Pose {
+        let rest = self.rest(place, thing);
+        self.things[thing].fall.map_or(rest, |fall| fall.pose(&rest))
+    }
+
+    /// The same once it has fallen.
+    fn rest(&self, place: &Pose, thing: usize) -> Pose {
         let Thing { object, pose, inside, .. } = &self.things[thing];
         if let Some(owner) = *inside
             && let Some(zone) = &self.things[owner].object.zone
@@ -473,14 +692,7 @@ impl Room {
             let slot = &self.things[owner].slot;
             return zone.pose(&self.pose(place, owner), slot.slide, slot.flipped);
         }
-        pose.unwrap_or_else(|| {
-            let start = object.start();
-            Pose {
-                position: place.at(start.position),
-                rotation: place.rotation * start.rotation,
-                scale: place.scale * start.scale,
-            }
-        })
+        pose.unwrap_or_else(|| place.put(&object.start()))
     }
 
     fn poses(&self, place: &Pose) -> Vec<Pose> {
@@ -491,10 +703,13 @@ impl Room {
         self.pose(place, self.index(role))
     }
 
-    /// Where `held` gets with its `foot`, when that is near something to stand on.
-    fn put_down(&self, place: &Pose, held: Pose, foot: Vec3) -> Pose {
+    /// Where `held` gets with its `foot`: not through the drawn desk.
+    fn keep_above(&self, place: &Pose, held: Pose, foot: Vec3) -> Pose {
+        if self.mixed {
+            return held;
+        }
         let foot = held.at(foot);
-        let at = scene::put_down(place.find(foot), self.mixed);
+        let at = scene::keep_above(place.find(foot));
         let position = held.position + place.at(at) - foot;
         Pose { position, ..held }
     }
@@ -591,6 +806,12 @@ impl Room {
         if zone.is_some_and(|zone| zone.lock.is_some()) {
             self.things[owner].slot.take(thing, flipped);
             self.things[thing].inside = Some(owner);
+        }
+    }
+
+    fn advance_falls(&mut self, seconds: f32) {
+        for thing in &mut self.things {
+            thing.fall.take_if(|fall| !fall.advance(seconds));
         }
     }
 
@@ -890,6 +1111,7 @@ impl App {
             room.renderer.press_mouse(&gfx.queue, clicks);
             room.renderer.move_joystick(&gfx.queue, actions.seconds, pad);
         }
+        room.advance_falls(actions.seconds);
         let (turned, loaded) = room.advance_slots(actions.seconds);
         for owner in turned {
             let Thing { object, slot, .. } = &room.things[owner];
@@ -938,6 +1160,7 @@ impl App {
         input: &mut Input,
         actions: &Actions,
     ) -> Option<Pointer> {
+        room.renderer.pointed = None;
         // B and Y are also the mouse's right button.
         if actions.back && !controls.has_mouse(room) {
             self.xr_back();
@@ -951,6 +1174,7 @@ impl App {
                 room.place = Some(head.upright());
             }
             room.forget_places();
+            room.tidy();
             room.save_places();
         }
         for (held, now) in controls.keys.iter_mut().zip(&actions.hands) {
@@ -998,6 +1222,8 @@ impl App {
         if !hand.gripping && let Some((thing, _)) = controls.grab.take() {
             if let Some((owner, flipped)) = controls.zone.take() {
                 room.insert(owner, thing, flipped);
+            } else {
+                room.let_go(thing, true);
             }
             room.save_places();
         }
@@ -1036,12 +1262,14 @@ impl App {
         let nearest = room.nearest(&place, None, GRIP_MARGIN, from, dir);
         if gripped && let Some((thing, _)) = nearest {
             // They do not go along with the monitor.
-            for (i, pose) in room.poses(&place).into_iter().enumerate() {
+            for i in 0..room.things.len() {
+                let pose = room.rest(&place, i);
                 let Thing { object, pose: left, .. } = &mut room.things[i];
                 if object.mixed && object.role != Role::Screen {
                     *left = Some(pose);
                 }
             }
+            room.lift(&place, thing);
             let object = room.things[thing].object;
             let grab = Grab::new(&aim, &room.pose(&place, thing), object.pivot);
             let grab = match object.grab {
@@ -1049,6 +1277,7 @@ impl App {
                 Hold::Free => grab.free(),
             };
             controls.grab = Some((thing, grab));
+            room.things[thing].fall = None;
         }
         if let Some((thing, grab)) = &mut controls.grab {
             let push = |v: f32| {
@@ -1080,13 +1309,14 @@ impl App {
                     held = pose;
                 } else if object.rests {
                     let turned = place.rotation.inverse() * held.rotation;
-                    held = room.put_down(&place, held, object.foot(turned));
+                    held = room.keep_above(&place, held, object.foot(turned));
                 }
                 room.things[*thing].pose = Some(held);
             }
             let to = held.at(object.pivot);
             return Some(Pointer { from, to, on: None });
         }
+        room.renderer.pointed = nearest.map(|(thing, _)| thing);
         let hit = |screen| {
             let (distance, uv) = room.panel(&place, screen).hit(from, dir)?;
             Some((screen, distance, uv))
@@ -1248,7 +1478,8 @@ impl App {
     /// it. Where it got.
     fn slide_mouse(&mut self, room: &mut Room, place: &Pose, to: Vec3) -> Vec3 {
         let index = room.index(Role::Mouse);
-        let mouse = room.pose(place, index);
+        let mouse = room.rest(place, index);
+        room.things[index].fall = None;
         let at = scene::slide(place.find(mouse.position), place.find(to), room.mixed);
         let position = place.at(at);
         let moved = mouse.find(position) * MOUSE_COUNTS;
@@ -1273,19 +1504,25 @@ impl App {
                 }
             }
         }
-        if let Some(file) = self.ui.created.take()
-            && !room.bring_back(&disks::name(&file))
-        {
-            self.loader.create(file);
+        if let Some(file) = self.ui.created.take() {
+            let name = disks::name(&file);
+            if !room.has_set(&name) {
+                self.loader.create(file);
+            } else if let Err(e) = room.bring_back(xr, &name) {
+                self.ui.error(&format!("{e:#}"));
+            }
         }
         for set in std::mem::take(&mut self.created) {
             if let Err(e) = room.add_set(xr, &set) {
-                disks::remove(&set);
+                disks::remove(&set.name);
                 self.ui.error(&format!("{e:#}"));
             }
         }
         if room.update_scene(xr)? {
-            controls.grab = None;
+            if let Some((thing, _)) = controls.grab.take() {
+                room.let_go(thing, false);
+            }
+            room.tidy();
             controls.zone = None;
             controls.slide = None;
             self.redraw();

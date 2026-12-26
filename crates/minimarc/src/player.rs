@@ -42,6 +42,9 @@ mod pace;
 mod panel;
 #[cfg(any(test, feature = "quest"))]
 #[cfg_attr(not(feature = "quest"), allow(dead_code))]
+mod drop;
+#[cfg(any(test, feature = "quest"))]
+#[cfg_attr(not(feature = "quest"), allow(dead_code))]
 mod objects;
 #[cfg(any(test, feature = "quest"))]
 #[cfg_attr(not(feature = "quest"), allow(dead_code))]

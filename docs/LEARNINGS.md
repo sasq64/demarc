@@ -291,6 +291,10 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
   leave out one photo at a time. Some product photos are stretched by 7-14%: solve that per photo. A cutting mat gives the scale.
 - Draw the model's outline over every photo. Guessed parts go wrong unseen; `verify.py` should check that nothing is below the table.
 - Wikimedia's API and Openverse limit us within minutes; `Special:FilePath/<name>?width=1000` and category pages keep working.
+  For an office-supply thing archive.org and Flickr gave nothing: an image search's result page has direct shop image URLs
+  (`i.ebayimg.com`, `i.etsystatic.com`), while the listings themselves answer 403. Take a Commons author and licence from its file page.
+- Ask for the silhouette first (where it hinges, the profile from the side): both disk boxes came back with matching modes and
+  passing checks, but a plain diagonal split and the wrong hinge, and needed a second round.
 
 **Building**
 
@@ -298,6 +302,12 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - Booleans: `MANIFOLD`, and `EXACT` with `use_self` only for cutters that overlap. A recess deeper than its part shows what is
   behind it: open that too.
 - Triangulate before the glTF export (`Could not calculate tangents`). The exporter writes a root's children by name.
+- A node with two materials: `materials.clear()` resets every `material_index`, and indices set on a mesh without slots are lost
+  when the `.blend` is saved. Make the slots first. Where triangle order matters (`Standin` of `diskbox*`), write the mesh with
+  `from_pydata`, as `bmesh.ops.triangulate` reorders, and check the order in the `.glb`.
+- Two models' `layout.py` in one process: import the other's by `importlib` and pop it from `sys.modules`.
+- A bright streak seen only through a blended lid in Cycles is the light's reflection: render once with the lid's specular off.
+- A lid on low side pins clears the tray only with the pin a few mm from the back wall, or a back panel that starts well above it.
 - Importing a `.glb`: use `merge_vertices`, or each grid cell becomes a lightmap island. With several clips its nodes are not at rest: pose
   them after `animation_data_clear()`. Import before making a node group named "glTF Material Output" (`KeyError: "Iridescence Factor"`).
 - Cloth: simulate one sheet and add thickness afterwards, put a solid box under pillows, and leave 5-6 cm for what hangs.

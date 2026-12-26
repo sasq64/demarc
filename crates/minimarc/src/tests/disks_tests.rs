@@ -43,3 +43,24 @@ fn a_directory_of_disks_is_kept_whole() {
     let FileSource::Path(path) = &set.file.path else { panic!() };
     assert_eq!(std::fs::read(path.join("b.adf")).unwrap(), b"b.adf");
 }
+
+#[test]
+fn a_destroyed_floppy_stays_gone_until_the_set_is_restored() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, from) = (dir.path().join("disks"), dir.path().join("eod.zip"));
+    std::fs::write(&from, "data").unwrap();
+    let set = save_in(&root, &release(), &from, 6).unwrap();
+    // As those were written before.
+    let info = root.join(&set.name).join(INFO);
+    let mut old: serde_json::Value = serde_json::from_slice(&std::fs::read(&info).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("gone");
+    std::fs::write(&info, old.to_string()).unwrap();
+    let gone = || read(&root, &set.name).unwrap().gone;
+    assert!(gone().is_empty());
+    for first in [2, 0] {
+        change_gone(&root, &set.name, |gone| gone.push(first)).unwrap();
+    }
+    assert_eq!(gone(), [2, 0]);
+    change_gone(&root, &set.name, Vec::clear).unwrap();
+    assert!(gone().is_empty() && read(&root, &set.name).unwrap().look == set.look);
+}
