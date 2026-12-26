@@ -73,11 +73,12 @@ fn every_kind_has_a_model_with_a_label() {
 #[test]
 fn a_hand_has_every_letter_of_what_it_writes() {
     let plain = ["Edge of Disgrace".to_owned()];
-    let digits = ["Disk 0123456789".to_owned()];
+    let digits = ["0123456789".to_owned()];
     for lines in [&plain, &digits] {
         let hands: Vec<_> = (0..HANDS.len()).map(|pick| hand(lines, pick)).collect();
         assert!(HANDS.iter().all(|font| hands.contains(font)));
     }
+    assert!((0..HANDS.len()).all(|pick| hand(&["#0123456789+".to_owned()], pick) != crate::ui::FONT));
     assert_eq!(hand(&["\u{4e16}\u{754c}".to_owned()], 3), crate::ui::FONT);
     for (pick, font) in HANDS.iter().enumerate() {
         Made::new(Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], font, &plain).unwrap_or_else(|e| panic!("{pick}: {e}"));
@@ -106,6 +107,18 @@ fn a_small_floppy_has_one_disk_image_and_a_large_one_two() {
     assert_eq!(images("C64", 3), [(0, 1), (2, 3)]);
     assert_eq!(images("Amiga OCS/ECS", 1), [(0, 0)]);
     assert_eq!(images("Amiga OCS/ECS", 3), [(0, 0), (1, 1), (2, 2)]);
+}
+
+#[test]
+fn a_floppy_is_numbered_by_its_disk_images() {
+    let numbers = |sides: u32, images: u32| -> Vec<_> {
+        (0..images.div_ceil(sides)).map(|disk| number(disk * sides, sides, images)).collect()
+    };
+    assert_eq!(numbers(1, 1), [""]);
+    assert_eq!(numbers(1, 2), ["#1", "#2"]);
+    assert_eq!(numbers(2, 1), [""]);
+    assert_eq!(numbers(2, 2), ["#1+2"]);
+    assert_eq!(numbers(2, 3), ["#1+2", "#3"]);
 }
 
 #[test]

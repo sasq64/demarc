@@ -241,6 +241,16 @@ impl Medium {
     }
 }
 
+/// Which of a set's disk images a floppy has, `first` and up to `sides` of them. None if there is just one.
+fn number(first: u32, sides: u32, images: u32) -> String {
+    let one = first + 1;
+    match images {
+        0 | 1 => String::new(),
+        _ if sides > 1 && one < images => format!("#{one}+{}", one + 1),
+        _ => format!("#{one}"),
+    }
+}
+
 /// What is needed to put one in the room.
 pub(super) struct Made {
     pub(super) kind: Kind,
@@ -285,8 +295,7 @@ impl Made {
         let print = PRINTS[(look >> 24) % PRINTS.len()];
         let count = set.images.div_ceil(sides);
         let lines = |disk: u32| -> Vec<String> {
-            let number = if count > 1 { format!("Disk {}", disk + 1) } else { String::new() };
-            let lines = [info.title.to_owned(), info.group.to_owned(), number];
+            let lines = [info.title.to_owned(), info.group.to_owned(), number(disk * sides, sides, set.images)];
             lines.into_iter().filter(|line| !line.is_empty()).collect()
         };
         let font = hand(&(0..count).flat_map(lines).collect::<Vec<_>>(), look);

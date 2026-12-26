@@ -400,7 +400,7 @@ on its `Shell`, and the label's indices with the picture.
 **Create** in the picker's long-press menu (in VR only) downloads the release at once (`Loader::create`) and puts its
 floppies on the desk (`Made::of`): 3.5" for an Amiga's, one per disk image, else 5.25", one per two images. A set
 shares its colours, label and handwriting (one of `models/media/fonts` that has all of its letters, `hand`), and
-those of more than one floppy are numbered. Create on a release that has floppies puts those back where they started, with the destroyed ones.
+those of more than one disk image are numbered by them: `#1`, or `#1+2` when both sides of a 5.25" are used. Create on a release that has floppies puts those back where they started, with the destroyed ones.
 
 `disks.rs` keeps each set in a directory of its own: `download/`, and `disks.json` with the release and its look. That is
 `disks/` in the external files dir on the headset and beside the Local folder on the desktop. They are all there at the next
