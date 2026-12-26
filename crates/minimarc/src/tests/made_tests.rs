@@ -12,10 +12,10 @@ fn a_label_has_its_text_and_all_levels() {
     let levels = (0..=height.ilog2()).map(|level| (width >> level) * (height >> level) * 4);
     assert_eq!(made.label.pixels.len() as u32, levels.sum::<u32>());
     let top = &made.label.pixels[..(width * height * 4) as usize];
-    let dark = top.chunks_exact(4).filter(|p| p[0] < 100).count();
+    let dark = top.as_chunks::<4>().0.iter().filter(|p| p[0] < 100).count();
     // Text, and not all of it.
     assert!(dark > 2000 && dark < (width * height / 3) as usize, "{dark}");
-    assert!(top.chunks_exact(4).all(|p| p[3] == 255));
+    assert!(top.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
 }
 
 #[test]
@@ -44,7 +44,7 @@ fn a_ruled_label_has_its_bar_and_a_rule_under_each_line() {
         for made in [&left, &top] {
             let rules = (1..height).filter(|&y| is(made, width - 1, y) && !is(made, width - 1, y - 1));
             assert!(rules.count() >= lines().len(), "{kind:?}");
-            let ink = made.label.pixels[..(width * height * 4) as usize].chunks_exact(4);
+            let ink = made.label.pixels[..(width * height * 4) as usize].as_chunks::<4>().0.iter();
             assert!(ink.filter(|p| p[0] < 100).count() > 1000, "{kind:?}");
         }
     }

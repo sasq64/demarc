@@ -5,7 +5,7 @@
 //! # Why there is no async runtime here
 //!
 //! Every I/O crate demarc uses is blocking (`ureq`, `suppaftp`, `zip`,
-//! `unarc-rs`, `fatfs`), so there is nothing to `.await`; adding tokio or smol
+//! `unarc-rs`), so there is nothing to `.await`; adding tokio or smol
 //! would only mean calling the same blocking code through a runtime. What this
 //! module borrows from `async` is just its *handle* type. [`bevy::tasks::Task`]
 //! is a future-like object that can be polled without blocking, and Bevy's

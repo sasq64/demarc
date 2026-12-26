@@ -21,8 +21,8 @@ fn quality(image: &image::RgbImage) -> f32 {
     let decoded = texture.decode().unwrap();
     let levels: u32 = levels().map(|size| size * size * 4).sum();
     assert_eq!(decoded.len(), levels as usize);
-    assert!(decoded.chunks_exact(4).all(|p| p[3] == 255));
-    let pairs = image.pixels().zip(decoded.chunks_exact(4));
+    assert!(decoded.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+    let pairs = image.pixels().zip(decoded.as_chunks::<4>().0);
     let off = pairs.flat_map(|(a, b)| (0..3).map(|i| (a[i] as f32 - b[i] as f32).powi(2)));
     let mean = off.sum::<f32>() / (SIZE * SIZE * 3) as f32;
     10.0 * (255.0f32.powi(2) / mean.max(1e-6)).log10()
@@ -97,7 +97,7 @@ fn the_room_has_a_sheet_for_every_slot() {
     assert_eq!(vertices.len(), room.vertices().len());
     let surface = room.surfaces().iter().find(|s| s.texture == "posters");
     let [start, end] = surface.unwrap().indices;
-    let indices: Vec<_> = room.indices().chunks_exact(2).collect();
+    let indices: Vec<_> = room.indices().as_chunks::<2>().0.iter().collect();
     assert_eq!(sheets.len(), slots.len());
     for sheet in &sheets {
         assert!(start <= sheet.start && sheet.end <= end && sheet.len() >= 6);

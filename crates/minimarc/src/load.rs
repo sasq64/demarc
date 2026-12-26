@@ -22,7 +22,7 @@ use crate::roms::{MissingRoms, RomKind};
 pub enum Loaded {
     Db(Result<Vec<(String, &'static [EmuFile])>>),
     /// A release ready to start, tagged with the load it answers.
-    Demo(u32, Result<Demo>),
+    Demo(u32, Result<Box<Demo>>),
     /// A download asked for with [`Loader::fetch`] is in the cache.
     Fetched(Result<()>),
     /// Whether [`Loader::sync_db`] downloaded anything.
@@ -203,7 +203,9 @@ fn decode_picture(path: &Path) -> Result<Picture> {
     let (width, height) = img.dimensions();
     let pixels = img
         .into_raw()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|px| u32::from_ne_bytes([px[0], px[1], px[2], 255]))
         .collect();
     let cycle = ilbm::load_indexed_from_memory(&bytes)
@@ -308,7 +310,7 @@ impl Loader {
         self.current += 1;
         let (tx, id) = (self.tx.clone(), self.current);
         std::thread::spawn(move || {
-            let _ = tx.send(Loaded::Demo(id, prepare(file)));
+            let _ = tx.send(Loaded::Demo(id, prepare(file).map(Box::new)));
         });
     }
 

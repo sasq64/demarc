@@ -779,7 +779,9 @@ fn parse(bytes: &[u8]) -> Result<Parsed> {
         .find("CMAP")
         .map(|c| {
             c.data()
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|c| [c[0], c[1], c[2]])
                 .collect()
         })

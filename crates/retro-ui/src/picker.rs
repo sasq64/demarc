@@ -449,6 +449,7 @@ impl<T: 'static> Picker<T> {
     /// search text and the selected row; `prompt` replaces the search text and
     /// `selected` is the source id of the row to highlight, if it is among the
     /// results. `title` is shown above the search box, and hidden while empty.
+    #[allow(clippy::too_many_arguments)]
     pub fn open(
         &mut self,
         id: usize,
@@ -1004,6 +1005,7 @@ fn visible_rows(ctx: &egui::Context, extra: f32, row_height: f32, fill: bool) ->
 ///
 /// Sizes itself: as wide as `ui` leaves room for, and [`visible_rows`] rows tall.
 /// Returns the row clicked, if any, and how.
+#[allow(clippy::too_many_arguments)]
 fn scroll_area<T>(
     ui: &mut Ui,
     selected: usize,

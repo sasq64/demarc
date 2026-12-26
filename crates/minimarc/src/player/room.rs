@@ -142,7 +142,6 @@ pub(super) struct Room {
     /// Its lightmap has the screen's light.
     pub(super) by_map: bool,
     /// `Shapes::at`.
-    #[cfg_attr(not(feature = "quest"), allow(dead_code))]
     at: Vec3,
 }
 
@@ -155,8 +154,8 @@ impl Room {
         let (head, data) = head(location)?;
         let shapes = &SHAPES[location as usize];
         let part = |span| pack::part(data, span);
-        let positions = part(head.vertices)?.chunks_exact(VERTEX_SIZE);
-        let normals = part(head.normals)?.chunks_exact(12);
+        let positions = part(head.vertices)?.as_chunks::<VERTEX_SIZE>().0;
+        let normals = part(head.normals)?.as_chunks::<12>().0;
         part(head.indices)?;
         for image in head.textures.values() {
             part(image.data)?;
@@ -164,8 +163,8 @@ impl Room {
         let lit = head.surfaces.iter().filter(|s| s.lit);
         let lit = lit.map(|s| s.vertices[1]).max().unwrap_or(0);
         Ok(Self {
-            positions: positions.map(vector).collect(),
-            normals: normals.map(vector).collect(),
+            positions: positions.iter().map(|p| vector(p)).collect(),
+            normals: normals.iter().map(|n| vector(n)).collect(),
             lit,
             by_map: shapes.is_hall(),
             at: shapes.at,
@@ -197,7 +196,7 @@ impl Room {
     pub(super) fn sheets(&self, rects: &[[f32; 4]]) -> (Vec<u8>, Vec<std::ops::Range<usize>>) {
         let mut vertices = self.vertices().to_vec();
         if self.at != Vec3::ZERO {
-            for vertex in vertices.chunks_exact_mut(VERTEX_SIZE) {
+            for vertex in vertices.as_chunks_mut::<VERTEX_SIZE>().0 {
                 let at = (vector(vertex) + self.at).to_array();
                 vertex[..12].copy_from_slice(bytemuck::cast_slice(&at));
             }
@@ -209,7 +208,7 @@ impl Room {
         };
         let [first, last] = surface.vertices;
         let mut of = vec![None; last - first];
-        let own = vertices.chunks_exact_mut(VERTEX_SIZE).skip(first);
+        let own = vertices.as_chunks_mut::<VERTEX_SIZE>().0.iter_mut().skip(first);
         for (vertex, of) in own.zip(&mut of) {
             let get = |at: usize| f32::from_le_bytes(vertex[at..at + 4].try_into().unwrap());
             let (u, v) = (get(12), get(16));
@@ -222,7 +221,7 @@ impl Room {
             }
         }
         let [start, end] = surface.indices;
-        let indices = self.indices()[start * 2..end * 2].chunks_exact(2);
+        let indices = self.indices()[start * 2..end * 2].as_chunks::<2>().0;
         for (i, index) in (start..).zip(indices) {
             let vertex = u16::from_le_bytes([index[0], index[1]]) as usize;
             if let Some(sheet) = of[vertex - first] {
@@ -241,12 +240,12 @@ impl Room {
         mut values: Vec<[f32; N]>,
         times: usize,
     ) -> Vec<[f32; N]> {
-        let indices = self.indices().chunks_exact(2);
+        let indices = self.indices().as_chunks::<2>().0.iter();
         let indices: Vec<_> = indices
             .map(|i| u16::from_le_bytes([i[0], i[1]]) as usize)
             .collect();
-        let lit = |t: &&[usize]| t.iter().all(|&i| i < values.len());
-        let triangles: Vec<_> = indices.chunks_exact(3).filter(lit).collect();
+        let lit = |t: &&[usize; 3]| t.iter().all(|&i| i < values.len());
+        let triangles: Vec<_> = indices.as_chunks::<3>().0.iter().filter(lit).collect();
         for _ in 0..times {
             let mut sums: Vec<_> = values.iter().map(|v| (*v, 1.0)).collect();
             for t in &triangles {

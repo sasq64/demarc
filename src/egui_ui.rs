@@ -489,7 +489,6 @@ impl Plugin for EguiUiPlugin {
         // Bindless egui loses the device on WARP (D3D12 software rendering).
         let egui = EguiPlugin {
             bindless_mode_array_size: None,
-            ..default()
         };
         app.add_plugins((egui, crate::ui_shader::UiShaderPlugin));
         // `EguiPlugin::build` has already run and inserted the resource, so this

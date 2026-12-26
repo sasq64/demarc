@@ -68,7 +68,9 @@ fn decodes_pixels_and_colours() {
     let (ink, paper) = (0x02, 0x05);
     assert!(
         img.indices
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .all(|px| px == [ink, paper].as_slice())
     );
 

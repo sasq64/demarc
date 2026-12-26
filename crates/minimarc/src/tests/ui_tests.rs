@@ -45,7 +45,7 @@ fn the_heart_is_not_part_of_the_key_bar() {
     let mut ui = Ui::new();
     ui.keys_open = true;
     let ctx = ui.ctx.clone();
-    let mut draw = |ui: &mut Ui| {
+    let draw = |ui: &mut Ui| {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,

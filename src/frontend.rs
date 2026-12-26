@@ -127,9 +127,9 @@ pub(crate) fn setup_frontend(world: &mut World) {
         }
     } else {
         spawn_emulator(world, color_cycle, max_time, speed_test, 0, None);
-        world
-            .get_resource_mut::<HideMouse>()
-            .map(|mut h| h.0 = true);
+        if let Some(mut hide) = world.get_resource_mut::<HideMouse>() {
+            hide.0 = true;
+        }
     }
 
     // With `--select` the user picks a file from the selector before anything

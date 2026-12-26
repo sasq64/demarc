@@ -41,14 +41,17 @@ mod pace;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod panel;
 #[cfg(any(test, feature = "quest"))]
+#[cfg_attr(not(feature = "quest"), allow(dead_code))]
 mod objects;
 #[cfg(any(test, feature = "quest"))]
+#[cfg_attr(not(feature = "quest"), allow(dead_code))]
 mod room;
 #[cfg(feature = "quest")]
 mod made;
 #[cfg(feature = "quest")]
 mod posters;
 #[cfg(any(test, feature = "quest"))]
+#[cfg_attr(not(feature = "quest"), allow(dead_code))]
 mod scene;
 #[cfg(any(test, feature = "quest"))]
 #[cfg_attr(not(feature = "quest"), allow(dead_code))]
@@ -291,7 +294,7 @@ impl App {
                     self.redraw();
                     continue;
                 }
-                Loaded::Demo(_, demo) => (true, demo.and_then(|demo| self.start(demo))),
+                Loaded::Demo(_, demo) => (true, demo.and_then(|demo| self.start(*demo))),
                 Loaded::Fetched(result) => {
                     self.ui.fetched(result);
                     self.redraw();

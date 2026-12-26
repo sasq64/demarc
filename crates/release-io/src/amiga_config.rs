@@ -27,7 +27,7 @@ impl From<Kickstart> for &'static str {
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Machine {
-    A500_KS12,
+    A500Ks12,
     A500_512KB,
     A500,
     A500PLUS,
@@ -43,7 +43,7 @@ impl std::str::FromStr for Machine {
 
     fn from_str(s: &str) -> Result<Self> {
         Ok(match s.to_ascii_uppercase().as_str() {
-            "A500_KS12" => Machine::A500_KS12,
+            "A500_KS12" => Machine::A500Ks12,
             "A500_512KB" => Machine::A500_512KB,
             "A500" => Machine::A500,
             "A500PLUS" | "A500P" => Machine::A500PLUS,
@@ -60,7 +60,7 @@ impl std::str::FromStr for Machine {
 // impl From<Machine> for String {
 //     fn from(value: Machine) -> Self {
 //         (match value {
-//             Machine::A500_KS12 => "A500OG",
+//             Machine::A500Ks12 => "A500OG",
 //             Machine::A500_512KB => "A500",
 //             Machine::A500 => "A500",
 //             Machine::A500PLUS => "A500P",
@@ -84,7 +84,7 @@ impl AmigaMeta for WorkFile {
     }
     fn set_machine(&mut self, machine: Machine) {
         let settings = match machine {
-            Machine::A500_KS12 => {
+            Machine::A500Ks12 => {
                 vec![
                     ("amiberry_model", "A500"),
                     ("amiberry_kickstart", Kickstart::V12.into()),
@@ -196,7 +196,7 @@ pub fn set_amiga_config(file: &mut WorkFile) -> Result<()> {
         && let Ok(year) = file.get_meta_or("year", "").parse::<u32>()
     {
         if year < 1990 {
-            machine = Machine::A500_KS12;
+            machine = Machine::A500Ks12;
         } else if aga {
             if year >= 1995 {
                 machine = Machine::A1230;
@@ -210,7 +210,7 @@ pub fn set_amiga_config(file: &mut WorkFile) -> Result<()> {
     }
 
     if file.has_tag("requires-kickstart-1.2") {
-        machine = Machine::A500_KS12;
+        machine = Machine::A500Ks12;
     }
     if file.has_tag("requires-1mb-chipmem") {
         machine = Machine::A500PLUS;

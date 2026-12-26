@@ -129,7 +129,7 @@ fn subtitles_are_drawn_and_cycled() {
         [(Subtitle::File(_), _), (Subtitle::Text(0), _)]
     ));
     assert_eq!(emu.subtitle_name().as_deref(), Some("None"));
-    let mut frame_lit = |emu: &mut FfmpegEmu| {
+    let frame_lit = |emu: &mut FfmpegEmu| {
         emu.run();
         lit(emu)
     };

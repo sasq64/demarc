@@ -1062,8 +1062,8 @@ fn awards(f: &EmuFile) -> impl Iterator<Item = (String, Award, bool)> {
             .and_then(|y| y.parse::<u32>().ok()),
         y => Some(y),
     };
-    let wins = f.get_wins().into_iter().map(|a| (a, true));
-    let nominees = f.get_nominees().into_iter().map(|a| (a, false));
+    let wins = f.get_wins().map(|a| (a, true));
+    let nominees = f.get_nominees().map(|a| (a, false));
     wins.chain(nominees).map(move |(award, win)| {
         let event = match (award.series(), year) {
             ((series, true), Some(year)) => format!("{series} {}", year + 1),

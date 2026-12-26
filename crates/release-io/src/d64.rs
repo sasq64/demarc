@@ -51,7 +51,7 @@ pub fn prg_names(path: &Path) -> Result<Vec<String>> {
         }
         visited.push(at);
         let block = &data[at..at + SECTOR];
-        for entry in block.chunks_exact(32) {
+        for entry in block.as_chunks::<32>().0 {
             // Directory art is empty PRGs.
             let blocks = u16::from_le_bytes([entry[30], entry[31]]);
             if entry[2] & 0x87 == 0x82 && blocks > 0 {

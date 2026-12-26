@@ -34,7 +34,6 @@ walkdir = "2.5.0"
 cab = "0.6.0"
 # Disk-image file systems: FAT for the DOS/Windows builders, and the C64
 # containers cbmconvert speaks.
-fatfs = "0.3.6"
 
 # Fetching releases and cores, into the content-addressed cache.
 percent-encoding.workspace = true

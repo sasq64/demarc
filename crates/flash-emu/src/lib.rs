@@ -383,11 +383,8 @@ fn worker_loop(
 
 type PlayerHandle = Arc<std::sync::Mutex<ruffle_core::Player>>;
 
-/// Build the wgpu instance, load the movie, and construct the Ruffle player.
-/// Returns the player, an audio pull-proxy, and the movie geometry/fps.
-fn build_player(
-    game: &Path,
-) -> Result<(
+/// The player, its audio, executor and GPU, and the movie's width, height and fps.
+type BuiltPlayer = (
     PlayerHandle,
     ruffle_core::backend::audio::AudioMixerProxy,
     NullExecutor,
@@ -395,7 +392,11 @@ fn build_player(
     u32,
     u32,
     f64,
-)> {
+);
+
+/// Build the wgpu instance, load the movie, and construct the Ruffle player.
+/// Returns the player, an audio pull-proxy, and the movie geometry/fps.
+fn build_player(game: &Path) -> Result<BuiltPlayer> {
     let instance = create_wgpu_instance(wgpu::Backends::all(), wgpu::BackendOptions::default());
     let (adapter, device, queue) = pollster::block_on(request_adapter_and_device(
         wgpu::Backends::all(),
@@ -529,7 +530,9 @@ fn capture_frame_fast(
         // premultiplied alpha.
         out.extend(
             row[..dims.unpadded_bytes_per_row]
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|px| u32::from_ne_bytes([px[0], px[1], px[2], 255])),
         );
     }
@@ -606,20 +609,20 @@ fn apply_cmd(
                 });
             }
             // Text-field input: emit a character on key-down for printable keys.
-            if down {
-                if let Some(ch) = printable_char(code) {
-                    p.handle_event(PlayerEvent::TextInput { codepoint: ch });
-                }
+            if down
+                && let Some(ch) = printable_char(code)
+            {
+                p.handle_event(PlayerEvent::TextInput { codepoint: ch });
             }
         }
         FlashCmd::Reset => {
             // A full reset would rebuild the movie; not supported for v1.
         }
         FlashCmd::SavePng(path) => {
-            if let Some(rgba) = capture_frame(player) {
-                if let Some(img) = image::RgbaImage::from_raw(width, height, rgba) {
-                    let _ = img.save(&path);
-                }
+            if let Some(rgba) = capture_frame(player)
+                && let Some(img) = image::RgbaImage::from_raw(width, height, rgba)
+            {
+                let _ = img.save(&path);
             }
         }
         FlashCmd::Unload => {}

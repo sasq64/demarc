@@ -191,6 +191,7 @@ pub(super) struct Panel {
 
 impl Panel {
     /// Centred at `center` and facing the eyes, at the origin.
+    #[cfg(test)]
     pub(super) fn facing_eyes(center: Vec3, size: Vec2) -> Self {
         let pitch = center.y.atan2(center.x.hypot(center.z));
         let yaw = (-center.x).atan2(-center.z);

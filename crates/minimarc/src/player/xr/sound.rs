@@ -82,7 +82,7 @@ impl Spatial {
 
     /// Interleaved stereo, in place. Late by what did not fill a block.
     pub(super) fn run(&mut self, output: &mut [f32]) {
-        for frame in output.chunks_exact(2) {
+        for frame in output.as_chunks::<2>().0 {
             self.input[0].push(frame[0]);
             self.input[1].push(frame[1]);
         }

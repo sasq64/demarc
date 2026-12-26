@@ -180,6 +180,12 @@ impl Pager {
     }
 }
 
+impl Default for Pager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 #[path = "tests/pager_tests.rs"]
 mod tests;

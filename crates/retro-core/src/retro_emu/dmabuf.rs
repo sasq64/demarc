@@ -101,8 +101,8 @@ impl Mapping {
 
     fn fits(&self, width: usize, height: usize) -> bool {
         height > 0
-            && self.stride % 4 == 0
-            && self.offset % 4 == 0
+            && self.stride.is_multiple_of(4)
+            && self.offset.is_multiple_of(4)
             && self.offset + (height - 1) * self.stride + width * 4 <= self.len
     }
 

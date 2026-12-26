@@ -163,13 +163,16 @@ fn a_warping_worker_runs_unheard_with_its_queue_full() {
     .unwrap();
     emu.set_latency(1);
     emu.set_warp(true);
-    std::thread::sleep(Duration::from_millis(300));
-    let before = emu.frames_stepped();
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(emu.frames_stepped() > before);
+    // Far more than the queue holds.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while emu.frames_stepped() < 20 {
+        assert!(Instant::now() < deadline, "{} frames", emu.frames_stepped());
+        std::thread::sleep(Duration::from_millis(5));
+    }
 
     emu.set_warp(false);
-    std::thread::sleep(Duration::from_millis(100));
+    // The frame it was in may still be counted.
+    std::thread::sleep(Duration::from_millis(300));
     let before = emu.frames_stepped();
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(emu.frames_stepped(), before);

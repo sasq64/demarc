@@ -168,11 +168,8 @@ fn update_navigator(
     } else if input.just_pressed(KeyCode::ArrowRight) {
         navigator.forward();
         navigator.show(&mut list_writer);
-    } else if input.just_pressed(KeyCode::F11) {
-        if navigator.pos > 0 {
-            navigator.pop();
-        }
-        //navigator.get_selected();
+    } else if input.just_pressed(KeyCode::F11) && navigator.pos > 0 {
+        navigator.pop();
     }
 }
 

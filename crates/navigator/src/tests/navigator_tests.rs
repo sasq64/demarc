@@ -388,7 +388,7 @@ fn shuffle_launches_and_is_undone_on_return() {
     let shuffled = navigator.get_showing();
     assert_ne!(shuffled, normal);
     assert_eq!(navigator.current_launch.as_ref().unwrap().index, 0);
-    assert!(shuffled[0].contains(&file.game_info.title));
+    assert!(shuffled[0].contains(file.game_info.title));
 
     let launch = navigator.current_launch.as_mut().unwrap();
     assert!(launch.has(1) && !launch.has(-1));

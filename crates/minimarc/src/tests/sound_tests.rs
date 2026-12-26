@@ -12,12 +12,12 @@ fn ears(head: &Pose, at: Vec3) -> (f32, f32) {
     let mut phase = 0.0f32;
     for _ in 0..8 {
         let mut output = vec![0.0; BLOCK * 2];
-        for frame in output.chunks_exact_mut(2) {
+        for frame in output.as_chunks_mut::<2>().0 {
             phase += 2000.0 * std::f32::consts::TAU / 44100.0;
             frame[0] = phase.sin() * 0.25;
         }
         spatial.run(&mut output);
-        for frame in output.chunks_exact(2) {
+        for frame in output.as_chunks::<2>().0 {
             energy.0 += frame[0] * frame[0];
             energy.1 += frame[1] * frame[1];
         }

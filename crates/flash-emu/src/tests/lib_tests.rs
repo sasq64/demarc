@@ -69,24 +69,24 @@ fn flash_bench() {
     let loop_start = Instant::now();
 
     for frame_idx in 0..frames {
-        if let Some((nx, ny)) = click_xy {
-            if frame_idx == click_at {
-                let (px, py) = (nx * width as f64, ny * height as f64);
-                let mut p = player.lock().unwrap();
-                p.handle_event(PlayerEvent::MouseMove { x: px, y: py });
-                p.handle_event(PlayerEvent::MouseDown {
-                    x: px,
-                    y: py,
-                    button: RuffleMouseButton::Left,
-                    index: None,
-                });
-                p.handle_event(PlayerEvent::MouseUp {
-                    x: px,
-                    y: py,
-                    button: RuffleMouseButton::Left,
-                });
-                eprintln!("injected click at ({px:.0},{py:.0}) on frame {frame_idx}");
-            }
+        if let Some((nx, ny)) = click_xy
+            && frame_idx == click_at
+        {
+            let (px, py) = (nx * width as f64, ny * height as f64);
+            let mut p = player.lock().unwrap();
+            p.handle_event(PlayerEvent::MouseMove { x: px, y: py });
+            p.handle_event(PlayerEvent::MouseDown {
+                x: px,
+                y: py,
+                button: RuffleMouseButton::Left,
+                index: None,
+            });
+            p.handle_event(PlayerEvent::MouseUp {
+                x: px,
+                y: py,
+                button: RuffleMouseButton::Left,
+            });
+            eprintln!("injected click at ({px:.0},{py:.0}) on frame {frame_idx}");
         }
         let live_fps = {
             let mut p = player.lock().unwrap();
@@ -137,15 +137,15 @@ fn flash_bench() {
     // (e.g. that a click started the real content).
     if let Ok(png) = std::env::var("FLASH_TEST_PNG") {
         let mut frame = Vec::new();
-        if capture_frame_fast(&player, &descriptors, &mut frame) {
-            if let Some(img) = image::RgbaImage::from_raw(
+        if capture_frame_fast(&player, &descriptors, &mut frame)
+            && let Some(img) = image::RgbaImage::from_raw(
                 width,
                 height,
                 retro_core::backend::frame_bytes(&frame).to_vec(),
-            ) {
-                let _ = img.save(&png);
-                eprintln!("wrote {png} ({width}x{height})");
-            }
+            )
+        {
+            let _ = img.save(&png);
+            eprintln!("wrote {png} ({width}x{height})");
         }
     }
 

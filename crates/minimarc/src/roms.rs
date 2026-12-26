@@ -56,6 +56,7 @@ impl RomKind {
 }
 
 /// What the user picks files for.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pick {
     Roms(RomKind),

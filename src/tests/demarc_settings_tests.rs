@@ -88,7 +88,6 @@ fn wine_settings_write_and_clear_meta() {
     let new = WineSettings {
         resolution: Resolution::Res1024x768,
         show_startup_dialog: true,
-        ..default()
     };
     apply_wine(&new, &old, &mut meta);
     assert_eq!(meta[META_RES], "1024x768");

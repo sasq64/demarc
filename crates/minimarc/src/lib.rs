@@ -14,4 +14,5 @@ mod settings;
 mod stars;
 mod tos;
 mod ui;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod web;

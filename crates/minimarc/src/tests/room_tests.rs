@@ -5,7 +5,7 @@ fn the_room_is_whole() {
     let room = Room::new().unwrap();
     // As the shader has it.
     assert_eq!(room.head.light_max, 4.0);
-    let indices = room.indices().chunks_exact(2);
+    let indices = room.indices().as_chunks::<2>().0.iter();
     let indices: Vec<_> = indices.map(|i| u16::from_le_bytes([i[0], i[1]])).collect();
     let mut last = 0;
     for surface in room.surfaces() {
@@ -54,7 +54,7 @@ fn the_hall_is_whole_and_not_too_heavy() {
         let room = Room::of(location).unwrap();
         assert!(room.by_map);
         assert_eq!(room.head.light_max, 4.0);
-        let indices = room.indices().chunks_exact(2);
+        let indices = room.indices().as_chunks::<2>().0.iter();
         let indices: Vec<_> = indices.map(|i| u16::from_le_bytes([i[0], i[1]])).collect();
         let mut last = 0;
         for surface in room.surfaces() {

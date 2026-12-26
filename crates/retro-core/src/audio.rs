@@ -142,7 +142,7 @@ impl AudioResampler {
             self.from = from;
         }
 
-        for frame in samples.chunks_exact(2) {
+        for frame in samples.as_chunks::<2>().0 {
             self.in_buf[0].push(frame[0]);
             self.in_buf[1].push(frame[1]);
         }

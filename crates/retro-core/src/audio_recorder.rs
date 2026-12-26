@@ -83,7 +83,7 @@ impl AudioRecorder {
             return;
         }
         self.set_rate(rate);
-        for frame in samples.chunks_exact(2) {
+        for frame in samples.as_chunks::<2>().0 {
             self.push_frame(frame[0], frame[1]);
         }
     }
@@ -245,8 +245,8 @@ fn write_mp3(path: &Path, rate: u32, samples: &[f32], tags: &Tags) -> Result<()>
     builder.set_quality(Quality::Best).map_err(err)?;
     let mut encoder = builder.build().map_err(err)?;
 
-    let mut out = Vec::new();
-    out.reserve(mp3lame_encoder::max_required_buffer_size(samples.len() / 2));
+    let size = mp3lame_encoder::max_required_buffer_size(samples.len() / 2);
+    let mut out = Vec::with_capacity(size);
     encoder
         .encode_to_vec(InterleavedPcm(samples), &mut out)
         .map_err(|e| anyhow::anyhow!("{e}"))?;

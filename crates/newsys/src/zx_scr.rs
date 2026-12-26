@@ -106,6 +106,8 @@ fn row_offset(y: usize) -> usize {
     ((y & 0xc0) << 5) | ((y & 0x07) << 8) | ((y & 0x38) << 2)
 }
 
+type Attributes = (Vec<[u8; 3]>, Vec<CycleRange>, [(u8, u8); 256]);
+
 /// The palette, its cycling ranges, and the ink/paper registers each of the 256
 /// possible attribute bytes resolves to.
 ///
@@ -114,7 +116,7 @@ fn row_offset(y: usize) -> usize {
 /// combination present in the picture instead gets a private pair of registers
 /// with a two-entry cycle range over them, which rotating swaps — exactly the
 /// exchange the ROM performs.
-fn resolve_attributes(attrs: &[u8]) -> (Vec<[u8; 3]>, Vec<CycleRange>, [(u8, u8); 256]) {
+fn resolve_attributes(attrs: &[u8]) -> Attributes {
     let mut palette: Vec<[u8; 3]> = (0..PALETTE_COLOURS as u8).map(colour).collect();
     let mut ranges = Vec::new();
     let mut registers = [(0u8, 0u8); 256];

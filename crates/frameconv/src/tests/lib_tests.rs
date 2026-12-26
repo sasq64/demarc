@@ -144,7 +144,7 @@ fn fill_rect(pixels: &mut [u32], width: i32, x: i32, y: i32, size: (i32, i32)) {
 
 fn scale(frame: &[u32]) -> Vec<u32> {
     let mut six = Vec::with_capacity(frame.len() * (SCALE * SCALE) as usize);
-    for line in frame.chunks_exact(W as usize) {
+    for line in frame.as_chunks::<{ W as usize }>().0 {
         let row: Vec<u32> = line.iter().flat_map(|p| [*p; SCALE as usize]).collect();
         for _ in 0..SCALE {
             six.extend_from_slice(&row);

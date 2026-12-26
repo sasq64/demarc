@@ -81,17 +81,11 @@ impl WorkFile {
     }
 
     pub fn is_enabled(&self, arg: &str) -> bool {
-        match self.meta.get(arg).cloned().unwrap_or_default().as_str() {
-            "enabled" | "true" => true,
-            _ => false,
-        }
+        self.meta.get(arg).is_some_and(|v| matches!(v.as_str(), "enabled" | "true"))
     }
 
     pub fn is_disabled(&self, arg: &str) -> bool {
-        match self.meta.get(arg).cloned().unwrap_or_default().as_str() {
-            "disabled" | "false" => true,
-            _ => false,
-        }
+        self.meta.get(arg).is_some_and(|v| matches!(v.as_str(), "disabled" | "false"))
     }
 
     pub fn get_all_meta(&self) -> HashMap<String, String> {

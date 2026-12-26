@@ -148,7 +148,8 @@ fn frame_stats_bench() {
         }
 
         let iters = (60_000_000 / count).max(20);
-        let bench = |name: &str, mut f: Box<dyn FnMut(&[u32], &[u32], f32) -> f32>| {
+        type Diff = Box<dyn FnMut(&[u32], &[u32], f32) -> f32>;
+        let bench = |name: &str, mut f: Diff| {
             let mut agg = 0.0f32;
             for _ in 0..iters / 10 {
                 agg = f(black_box(&a), black_box(&b), agg);

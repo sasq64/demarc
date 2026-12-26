@@ -1126,13 +1126,13 @@ impl EmuFile {
         let Some(party) = self.meta.get("party") else {
             return "";
         };
-        party.splitn(3, ";").next().unwrap_or("")
+        party.split(";").next().unwrap_or("")
     }
     pub fn get_compo(&self) -> &'static str {
         let Some(party) = self.meta.get("party") else {
             return "";
         };
-        party.splitn(3, ";").nth(1).unwrap_or("")
+        party.split(";").nth(1).unwrap_or("")
     }
     pub fn get_party_and_compo(&self) -> (&'static str, &'static str) {
         let Some(party) = self.meta.get("party") else {

@@ -481,7 +481,7 @@ fn the_drop_down_reports_every_choice() {
     let mut picker = opened(&mut h, Arc::new(Sortable) as ListSource<()>);
     step(&mut h, &mut picker, vec![]);
     step(&mut h, &mut picker, vec![]);
-    let face = format!("{} \u{f0d7}", SortOrder::Shuffle.icon());
+    let face = format!("{} \u{eab4} ", SortOrder::Shuffle.icon());
     for order in SortOrder::CHOICES {
         h.click_text(&face, |ctx| {
             picker.show(ctx, |_, _, _| vec![]);

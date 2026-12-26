@@ -85,10 +85,11 @@ fn self_served_page(script: &[u8]) -> Option<Vec<u8>> {
 fn unpack_self_served(file: &mut WorkFile) -> Result<bool> {
     let mut found = None;
     walk_dir(file, 0, |path, ext, _| {
-        if found.is_none() && ext == "sh" {
-            if let Some(page) = self_served_page(&std::fs::read(path)?) {
-                found = Some((path.strip_prefix(&file.path)?.with_extension("html"), page));
-            }
+        if found.is_none()
+            && ext == "sh"
+            && let Some(page) = self_served_page(&std::fs::read(path)?)
+        {
+            found = Some((path.strip_prefix(&file.path)?.with_extension("html"), page));
         }
         Ok(())
     })?;

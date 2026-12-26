@@ -4,7 +4,7 @@ use ::newsys::SysOpts;
 use bevy::MinimalPlugins;
 
 use super::*;
-use crate::emu_file::{DOWNLOAD_COUNTER, FileSource, GameInfo, UrlList};
+use crate::emu_file::{FileSource, GameInfo, UrlList};
 
 /// Spins up the task pools `load_async` needs, and nothing else.
 fn task_pools() -> App {

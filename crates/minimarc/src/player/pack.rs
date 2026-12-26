@@ -116,15 +116,17 @@ impl Mesh {
         let (head, data) = load(&object.model)?;
         let mut mesh = Self {
             positions: part(data, head.positions)?
-                .chunks_exact(12)
-                .map(vector)
+                .as_chunks::<12>()
+                .0
+                .iter()
+                .map(|p| vector(p))
                 .collect(),
             normals: Vec::new(),
             surface: part(data, head.surface)?,
             indices: Vec::new(),
             parts: head.parts,
         };
-        let indices = part(data, head.indices)?.chunks_exact(2);
+        let indices = part(data, head.indices)?.as_chunks::<2>().0.iter();
         mesh.indices = indices.map(|i| u16::from_le_bytes([i[0], i[1]])).collect();
         if let Some(node) = &object.node {
             let own = mesh.parts.iter().find(|part| part.name == *node);
@@ -143,7 +145,7 @@ impl Mesh {
         for part in &mut mesh.parts {
             part.position = object.origin + part.position * object.scale;
         }
-        let normals = mesh.surface.chunks_exact(SURFACE_SIZE).map(|v| {
+        let normals = mesh.surface.as_chunks::<SURFACE_SIZE>().0.iter().map(|v| {
             let axis = |i: usize| i16::from_le_bytes([v[i * 2], v[i * 2 + 1]]) as f32;
             Vec3::from_array([0, 1, 2].map(axis)).normalize_or_zero()
         });

@@ -210,7 +210,7 @@ impl Msg {
             self.x.to_bits(),
             self.y.to_bits(),
         ];
-        for (chunk, field) in out.chunks_exact_mut(4).zip(fields) {
+        for (chunk, field) in out.as_chunks_mut::<4>().0.iter_mut().zip(fields) {
             chunk.copy_from_slice(&field.to_ne_bytes());
         }
         out

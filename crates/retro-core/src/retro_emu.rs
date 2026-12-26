@@ -200,6 +200,8 @@ pub const RETRO_ENVIRONMENT_GET_AUDIO_SAMPLE_BATCH_FLOAT: u32 = RETRO_ENVIRONMEN
 pub type AudioSampleBatchFloat = unsafe extern "C" fn(data: *const f32, frames: usize) -> usize;
 
 thread_local! {
+    // It is const, but clippy misses that in what the macro makes for Android.
+    #[allow(clippy::missing_const_for_thread_local)]
     static CURRENT_EMU: Cell<*mut RetroCoreDirect> = const { Cell::new(std::ptr::null_mut()) }
 }
 

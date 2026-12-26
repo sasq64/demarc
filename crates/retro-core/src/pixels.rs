@@ -64,7 +64,7 @@ pub fn convert_16bpp(
     for y in 0..height {
         let src_row = &src[y * pitch..y * pitch + width * 2];
         let dst_row = &mut dst[y * width..(y + 1) * width];
-        for (out, px) in dst_row.iter_mut().zip(src_row.chunks_exact(2)) {
+        for (out, px) in dst_row.iter_mut().zip(src_row.as_chunks::<2>().0) {
             let p = u16::from_le_bytes([px[0], px[1]]) as usize;
             *out = lut[p];
         }
