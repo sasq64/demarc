@@ -515,6 +515,18 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     assert!(sum(&off) * 2 < sum(&on));
     click(&mut world);
     assert!(world.room.lamp);
+    // The stick dims it, and has it brighter than it was.
+    let mut push = |by: f32, name: &str| {
+        world.flight.stick.y = by;
+        run(&mut world, 2);
+        (world.room.lamp_level, sum(&save(&world, name)))
+    };
+    let (_, half) = push(-0.6, "lamp_half");
+    let (least, low) = push(-9.0, "lamp_low");
+    let (most, high) = push(9.0, "lamp_high");
+    assert_eq!((least, most), LAMP_LEVEL);
+    assert!(sum(&off) < low && low < half && half < sum(&on) && sum(&on) < high, "{low} {half} {high}");
+    world.room.lamp_level = 1.0;
     *left(&mut world, Role::Screen) = None;
     run(&mut world, 2);
     wait(&mut world);

@@ -66,6 +66,9 @@ const BEAM_LENGTH: f32 = 1.0;
 const TURN_SPEED: f32 = 1.5;
 const PUSH_SPEED: f32 = 1.2;
 const DEAD_ZONE: f32 = 0.2;
+/// How bright the stick makes the lamp, as it looks, and how much that changes in a second.
+const LAMP_LEVEL: (f32, f32) = (0.2, 1.2);
+const LAMP_SPEED: f32 = 0.6;
 /// How far the stick is pushed for the joystick to go that way.
 const STICK_PUSH: f32 = 0.5;
 /// How far the desk may be from who puts something on it.
@@ -448,6 +451,8 @@ struct Room {
     mixed: bool,
     /// The desk lamp of the drawn room is on.
     lamp: bool,
+    /// How bright it looks then, 1 being the usual.
+    lamp_level: f32,
     /// Where the scene is, once the head has been found. In the real room it
     /// goes with the monitor.
     place: Option<Pose>,
@@ -506,6 +511,7 @@ impl Room {
         let mut room = Self {
             mixed,
             lamp: true,
+            lamp_level: 1.0,
             place: None,
             things: things.collect(),
             place_file: None,
@@ -1288,8 +1294,10 @@ impl App {
             let level = if room.mixed {
                 // Squared, for steps that look even.
                 (room.brightness as f32 / 100.0).powi(2)
+            } else if super::room::shapes().is_hall() {
+                1.0
             } else {
-                room.lamp as u32 as f32
+                room.lamp as u32 as f32 * room.lamp_level.powi(2)
             };
             room.renderer.set_light(&patches, level);
             Ok(())
@@ -1593,6 +1601,11 @@ impl App {
             room.lamp ^= true;
             self.redraw();
             pulled = false;
+        }
+        let dim = push(now.stick.y, actions) * LAMP_SPEED;
+        if dim != 0.0 && room.lamp && lamp.is_some() && !busy {
+            room.lamp_level = (room.lamp_level + dim).clamp(LAMP_LEVEL.0, LAMP_LEVEL.1);
+            self.redraw();
         }
         let latch = room.hit_latch(&place, from, dir);
         if pulled && let Some((owner, _)) = latch {

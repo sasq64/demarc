@@ -119,10 +119,10 @@ struct Interior {
     indices: wgpu::Buffer,
     /// `Baked::room`.
     light: wgpu::Buffer,
-    /// Those of each of `Room::surfaces`, with the lamp off and on.
-    textures: Vec<[wgpu::BindGroup; 2]>,
+    /// Those of each of `Room::surfaces`.
+    textures: Vec<wgpu::BindGroup>,
     /// The indices of each picture on the wall, and its textures as above.
-    posters: Vec<(Range<u32>, [wgpu::BindGroup; 2])>,
+    posters: Vec<(Range<u32>, wgpu::BindGroup)>,
     /// Which one it is.
     location: crate::settings::Location,
 }
@@ -134,22 +134,19 @@ impl Interior {
         let light = load("light")?;
         // A hall has no lamp to turn off.
         let night = load("night").unwrap_or_else(|_| light.clone());
-        let lights = [night, light];
-        let groups = |color: &wgpu::TextureView| {
+        let group = |color: &wgpu::TextureView| {
             let entry = |binding, view| wgpu::BindGroupEntry {
                 binding,
                 resource: wgpu::BindingResource::TextureView(view),
             };
-            lights.each_ref().map(|light| {
-                xr.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("room"),
-                    layout,
-                    entries: &[entry(0, color), entry(1, light)],
-                })
+            xr.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("room"),
+                layout,
+                entries: &[entry(0, color), entry(1, &light), entry(2, &night)],
             })
         };
         let textures = room.surfaces().iter();
-        let textures = textures.map(|surface| Ok(groups(&load(&surface.texture)?)));
+        let textures = textures.map(|surface| Ok(group(&load(&surface.texture)?)));
         let textures = textures.collect::<Result<_>>()?;
         let hung = room.surfaces().iter().any(|s| s.texture == "posters");
         let slots = if hung { posters::slots()? } else { Vec::new() };
@@ -158,7 +155,7 @@ impl Interior {
         let (vertices, sheets) = room.sheets(&rects);
         let posters = pictures.iter().zip(sheets).map(|(picture, sheet)| {
             let color = astc_texture(xr, picture.texture(), true)?;
-            Ok((sheet.start as u32..sheet.end as u32, groups(&color)))
+            Ok((sheet.start as u32..sheet.end as u32, group(&color)))
         });
         let posters = posters.collect::<Result<_>>()?;
         info!("loaded the room in {:?}", started.elapsed());
@@ -366,7 +363,7 @@ pub(super) struct Renderer {
     /// Unless `mixed`.
     room: Option<Interior>,
     /// For what is lit, the same seen from both sides, what shines, the desk, and the pictures on the walls.
-    room_pipelines: [wgpu::RenderPipeline; 5],
+    room_pipelines: [wgpu::RenderPipeline; 6],
     /// `Baked::desk`.
     desk_shade: wgpu::Texture,
     /// As `Room::things`.
@@ -389,6 +386,7 @@ pub(super) struct Renderer {
     object_pipelines: [wgpu::RenderPipeline; 2],
     ghost_pipeline: wgpu::RenderPipeline,
     texture_layout: wgpu::BindGroupLayout,
+    room_layout: wgpu::BindGroupLayout,
     /// Those of each file in use.
     textures: Vec<(&'static str, wgpu::BindGroup)>,
     hands: [Option<Hand>; 2],
@@ -561,6 +559,10 @@ impl Renderer {
             label: Some("textures"),
             entries: &[texture_entry(0), texture_entry(1)],
         });
+        let room_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("room"),
+            entries: &[texture_entry(0), texture_entry(1), texture_entry(2)],
+        });
         let sampler_entry = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -639,25 +641,22 @@ impl Renderer {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let textured_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("textured"),
-            bind_group_layouts: &[Some(&layout), Some(&texture_layout)],
-            immediate_size: 0,
-        });
+        let with = |textures| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("textured"),
+                bind_group_layouts: &[Some(&layout), Some(textures)],
+                immediate_size: 0,
+            })
+        };
+        let (object_layout, interior_layout) = (with(&texture_layout), with(&room_layout));
         let pipeline =
             |vertex, fragment, buffers: &[Option<wgpu::VertexBufferLayout>], primitive, blend| {
-                let layout = if [
-                    "object_fragment",
-                    "room_fragment",
-                    "desk_fragment",
-                    "poster_fragment",
-                    "unlit_fragment",
-                ]
-                .contains(&fragment)
-                {
-                    &textured_layout
-                } else {
-                    &pipeline_layout
+                let layout = match fragment {
+                    "object_fragment" => &object_layout,
+                    "room_fragment" | "desk_fragment" | "poster_fragment" | "unlit_fragment" | "bulb_fragment" => {
+                        &interior_layout
+                    }
+                    _ => &pipeline_layout,
                 };
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some(fragment),
@@ -784,6 +783,7 @@ impl Renderer {
                 room_pipeline("unlit_fragment", culled),
                 room_pipeline("desk_fragment", culled),
                 room_pipeline("poster_fragment", culled),
+                room_pipeline("bulb_fragment", culled),
             ],
             desk_shade,
             things,
@@ -802,6 +802,7 @@ impl Renderer {
                 .map(|fragment| object_pipeline(fragment, None)),
             ghost_pipeline: object_pipeline("object_fragment", Some(ghost)),
             texture_layout,
+            room_layout,
             textures: Vec::new(),
             hands: [None, None],
             hand_pipelines: [
@@ -1101,7 +1102,7 @@ impl Renderer {
     fn load_room(&mut self, xr: &Device) -> Result<()> {
         let here = |loaded: &Interior| loaded.location == room::location();
         self.room = match (self.room.take().filter(here), &self.model.scene.room) {
-            (None, Some(room)) => Some(Interior::new(xr, &self.texture_layout, room)?),
+            (None, Some(room)) => Some(Interior::new(xr, &self.room_layout, room)?),
             (loaded, room) => loaded.filter(|_| room.is_some()),
         };
         self.light_room(&xr.queue);
@@ -1152,7 +1153,7 @@ impl Renderer {
     }
 
     /// Light the room by what the screen shows, and its own light, at `level`
-    /// times the usual. In the drawn one that is 0 with the lamp off, else 1.
+    /// times the usual. In the drawn one that is the lamp's, 0 when it is off.
     pub(super) fn set_light(&mut self, patches: &scene::Patches, level: f32) {
         self.level = level;
         self.patches = *patches;
@@ -1187,7 +1188,6 @@ impl Renderer {
         for (i, thing) in self.things.iter_mut().enumerate() {
             thing.place(queue, of(&i), &self.model, self.mixed);
         }
-        let lamp = (self.level > 0.0) as usize;
         let background = if self.mixed {
             wgpu::Color::TRANSPARENT
         } else {
@@ -1292,20 +1292,20 @@ impl Renderer {
                         for (surface, textures) in shape.surfaces().iter().zip(&room.textures) {
                             let kind = match surface {
                                 // Off, it is a thing like others.
-                                surface if surface.texture == "bulb" && lamp == 0 => 0,
+                                surface if surface.texture == "bulb" => if self.level > 0.0 { 5 } else { 0 },
                                 room::Surface { lit: false, .. } => 2,
                                 surface if surface.texture == "Desk" => 3,
                                 room::Surface { both_sides, .. } => *both_sides as usize,
                             };
                             pass.set_pipeline(&self.room_pipelines[kind]);
-                            pass.set_bind_group(1, &textures[lamp], &[]);
+                            pass.set_bind_group(1, textures, &[]);
                             for indices in room.rest(surface.indices.map(|i| i as u32)) {
                                 pass.draw_indexed(indices, surface.base as i32, 0..1);
                             }
                         }
                         pass.set_pipeline(&self.room_pipelines[4]);
                         for (sheet, textures) in &room.posters {
-                            pass.set_bind_group(1, &textures[lamp], &[]);
+                            pass.set_bind_group(1, textures, &[]);
                             pass.draw_indexed(sheet.clone(), 0, 0..1);
                         }
                     }

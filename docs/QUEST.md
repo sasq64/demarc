@@ -49,6 +49,7 @@ place of OpenXR (`xr/headset.rs`). Mixed Reality shows grey for the real room.
 | Mouse, WASD, E and Q | look, fly, up and down; Shift is faster |
 | Left button | the trigger: click, turn the desk lamp off and on, press a key of the keyboard, or hold and look to drag, or to slide the mouse |
 | Right button | the grip: carry the monitor, the keyboard, the phone or the mouse; the wheel pushes it, Shift and the wheel turn it |
+| The wheel | the desk lamp's light, when it is pointed at |
 | Z and X | A and B of the controller: the left and the right button of the mouse, while it is held; Z aims what is in the hand |
 | Left button and the wheel | fire and the stick of the joystick, while it is held |
 | B | Back, in the navigator |
@@ -136,7 +137,7 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
 - **What keeps it light:**
   - Textures: 43 MB with their smaller copies, where `room.glb`'s are about 300 uncompressed. Nothing to decode at launch.
   - Two texture lookups a pixel. The normal maps are left out, as the lightmap has the shape's light in it, and the
-    lamp's lightmap has the street's added to it. With the lamp off the street's own takes its place.
+    lamp's lightmap has the street's added to it. With the lamp off the street's own takes its place, and dimmed it is a mix, with one more lookup.
   - 53k triangles, 43k vertices, 11 draws an eye. `pack_room.py` splits long edges near the screen.
     `room_tests.rs` has limits for these.
   - The screen's light on it is added up in the vertex shader (`room_vertex`), as it is on the objects
@@ -183,7 +184,8 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
 - `player/xr/render.rs` and `scene.wgsl`: draws it for each eye, 4x MSAA, and
   cuts the hole with its round corners. The picture's layer is a little larger
   than the hole (`OVERSCAN`) and has the black bars of a picture that is not 4:3.
-- **The trigger on the desk lamp turns it off and on** (`Room::lamp`, `scene::hit_lamp`), until the next start. Off, there is the
+- **The trigger on the desk lamp turns it off and on** (`Room::lamp`, `scene::hit_lamp`), until the next start. The stick
+  dims it or makes it brighter meanwhile (`Room::lamp_level`). Off, there is the
   street's light and the screen's. Nothing is baked anew: the lightmap is another, and the lamp's light on the objects is left out by the shader.
 - **The grip carries the monitor**, as the keyboard: upright, alone.
   Its `Thing::pose` is where the scene would be for it to start where it is. The picture's layer, the sound and the screen's light go

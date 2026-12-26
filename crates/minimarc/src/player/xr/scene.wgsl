@@ -6,7 +6,7 @@ struct Uniforms {
     // Where the eye is, and 1 in the real room.
     eye: vec4<f32>,
     // And how strong the room's own light is, 1 being the usual. In the drawn room the
-    // lamp's, on or off.
+    // lamp's, 0 when it is off.
     dirt_light: vec4<f32>,
     // The colour of each part of the screen, as a lamp.
     patches: array<vec4<f32>, 12>,
@@ -167,6 +167,8 @@ fn object_fragment(in: Object) -> @location(0) vec4<f32> {
 }
 
 @group(1) @binding(1) var lightmap: texture_2d<f32>;
+// The street's light alone.
+@group(1) @binding(2) var night: texture_2d<f32>;
 
 struct Interior {
     @builtin(position) position: vec4<f32>,
@@ -196,11 +198,19 @@ fn room_vertex(
 const LIGHT_MAX: f32 = 4.0;
 
 fn room(in: Interior, color: vec4<f32>, lamp: f32) -> vec4<f32> {
+    let level = u.dirt_light.w;
+    var map = vec4<f32>(0.0);
+    // Only a dimmed lamp needs both.
+    if level > 0.0 {
+        let lit = textureSample(lightmap, repeat_sampler, in.baked_uv);
+        map = vec4<f32>(lit.rgb * lamp * level, lit.a * min(level, 1.0));
+    }
     // The street's has none of these shadows.
-    let left = LIGHT_MAX * mix(1.0, lamp, u.dirt_light.w);
-    let map = textureSample(lightmap, repeat_sampler, in.baked_uv);
+    if level < 1.0 {
+        map += textureSample(night, repeat_sampler, in.baked_uv) * (1.0 - level);
+    }
     // A hall's has the share of the screen's light that gets there, as its root.
-    let baked = map.rgb * left + map.a * map.a * u.hall.rgb;
+    let baked = map.rgb * LIGHT_MAX + map.a * map.a * u.hall.rgb;
     return surface(color.rgb * (baked + color.a * in.light.rgb), in.position.xy);
 }
 
@@ -222,10 +232,16 @@ fn desk_fragment(in: Interior) -> @location(0) vec4<f32> {
     return room(in, color, select(in.light.a, shade, in.at.y > u.desk.y - 0.004));
 }
 
-// The street and the bulb: as they look.
+// The street: as it looks.
 @fragment
 fn unlit_fragment(in: Interior) -> @location(0) vec4<f32> {
     return vec4<f32>(dither(textureSample(colors, repeat_sampler, in.uv).rgb, in.position.xy), 1.0);
+}
+
+@fragment
+fn bulb_fragment(in: Interior) -> @location(0) vec4<f32> {
+    let color = textureSample(colors, repeat_sampler, in.uv).rgb * min(sqrt(u.dirt_light.w), 1.0);
+    return vec4<f32>(dither(color, in.position.xy), 1.0);
 }
 
 struct Glass {
