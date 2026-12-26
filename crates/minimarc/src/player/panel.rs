@@ -72,24 +72,24 @@ impl Pose {
     /// Back from `to_saved`, unless that is too far from `head`: another room,
     /// or the boundary was drawn anew.
     pub(super) fn from_saved(saved: &[f32], head: Vec3) -> Option<Self> {
-        let (position, rotation, scale) = match *saved {
+        // The last one is a size, from when things could be resized.
+        let (position, rotation) = match *saved {
             // Older files have the yaw alone.
-            [x, y, z, yaw, scale] => (Vec3::new(x, y, z), Quat::from_rotation_y(yaw), scale),
-            [x, y, z, a, b, c, w, scale] => {
+            [x, y, z, yaw, _] => (Vec3::new(x, y, z), Quat::from_rotation_y(yaw)),
+            [x, y, z, a, b, c, w, _] => {
                 let rotation = Quat::from_xyzw(a, b, c, w);
                 if rotation.length_squared() < 1e-6 {
                     return None;
                 }
-                (Vec3::new(x, y, z), rotation.normalize(), scale)
+                (Vec3::new(x, y, z), rotation.normalize())
             }
             _ => return None,
         };
-        let (small, large) = Grab::SCALE;
         (saved.iter().all(|v| v.is_finite()) && position.distance(head) < LEFT_REACH).then(|| {
             Self {
                 position,
                 rotation,
-                scale: scale.clamp(small, large),
+                scale: 1.0,
             }
         })
     }
@@ -125,16 +125,10 @@ pub(super) struct Grab {
     scale: f32,
     /// It turns every way with the hand, else it stays upright.
     free: bool,
-    /// How far apart the hands were when the second one took hold, and the
-    /// scale then.
-    stretch: Option<(f32, f32)>,
 }
 
 impl Grab {
     const REACH: (f32, f32) = (0.3, 8.0);
-    const SCALE: (f32, f32) = (0.4, 4.0);
-    /// Hands closer than this count as this far apart.
-    const APART: f32 = 0.05;
 
     pub(super) fn new(hand: &Pose, held: &Pose, pivot: Vec3) -> Self {
         Self {
@@ -144,7 +138,6 @@ impl Grab {
             rotation: held.rotation,
             scale: held.scale,
             free: false,
-            stretch: None,
         }
     }
 
@@ -157,23 +150,11 @@ impl Grab {
             rotation: turn,
             scale: held.scale,
             free: true,
-            stretch: None,
         }
     }
 
     pub(super) fn free(self) -> Self {
         Self { free: true, ..self }
-    }
-
-    /// Resize it by how far `apart` the hands are, with both holding it.
-    pub(super) fn stretch(&mut self, apart: Option<f32>) {
-        self.stretch = apart.map(|apart| {
-            let apart = apart.max(Self::APART);
-            let (from, scale) = self.stretch.unwrap_or((apart, self.scale));
-            let (small, large) = Self::SCALE;
-            self.scale = (scale * apart / from).clamp(small, large);
-            (from, scale)
-        });
     }
 
     /// Turn it around, and have it `factor` times as far away.

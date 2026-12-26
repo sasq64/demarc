@@ -55,7 +55,7 @@ place of OpenXR (`xr/headset.rs`). Mixed Reality shows grey for the real room.
 | F or the middle button | the monitor in front of you, the rest around it |
 | Tab | the keyboard types, in the emulator or a text field, or flies again |
 
-Keys that do not fly always go to the app. Resizing the monitor takes two hands, so not here.
+Keys that do not fly always go to the app.
 The settings are not kept. The ignored test in `desktop_tests.rs` runs it without a window, and saves
 what it sees in `$MINIMARC_SHOTS`.
 
@@ -185,7 +185,7 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   than the hole (`OVERSCAN`) and has the black bars of a picture that is not 4:3.
 - **The trigger on the desk lamp turns it off and on** (`Room::lamp`, `scene::hit_lamp`), until the next start. Off, there is the
   street's light and the screen's. Nothing is baked anew: the lightmap is another, and the lamp's light on the objects is left out by the shader.
-- **The grip carries the monitor**, as the keyboard: upright, resized with both hands, alone.
+- **The grip carries the monitor**, as the keyboard: upright, alone.
   Its `Thing::pose` is where the scene would be for it to start where it is. The picture's layer, the sound and the screen's light go
   with it; the light and the shadows once it lies still (`Scene::bake` with `scene::Placed`). Clicking the stick puts it back, and
   so does a restart or switching Mixed Reality.
@@ -334,7 +334,7 @@ the place of a tablet, whose model (`models/tablet.blend`) is no longer used.
 - `models/phone.blend`, written to `phone.bin` by `export.py` as the first 1084 was: no textures, the material's viewport colour goes into the vertices. The origin is the middle of the
   screen, which has to be `PHONE_SCREEN`. The glass has an opening there: it would flicker against the hole.
 - The text has the same size on the desktop as in the headset (`UI_POINT`).
-- The grip picks it up as it does the monitor, with the stick and both hands too, but it turns every way with the
+- The grip picks it up as it does the monitor, with the stick too, but it turns every way with the
   hand (`Grab::free`). It can be moved in the dark room as well.
 - Its `Thing::pose` is where it is, `None` until something is moved: then it is beside the monitor. Clicking the
   stick puts it back there. Its place is kept in `<data>/phone.json`, in mixed reality.
@@ -430,7 +430,7 @@ A setting, on.
   `HandPath::bare` is such a hand, ignored when the setting is off. The log says `hand 0 tracked: true` (0 is right).
 - **A hand only touches**, with the tip of its index finger (`poke_ext` of `XR_EXT_hand_interaction`): it taps and
   swipes the phone, and presses the keyboard's keys, one for each hand (`App::touch_things`). There is no ray, pinch or fist,
-  so it cannot move or resize anything, nor turn the lamp off or slide the mouse.
+  so it cannot move anything, nor turn the lamp off or slide the mouse.
 - The tip has to go through the surface from the front, and lets go when it is `LIFT` off it or past the edge. It may go
   in as deep as it likes, as nothing stops it.
 - **A tap is not a swipe** until the finger has gone 8 mm along the glass, and as much again as it is in (`TIP_SLOP`, `SLANT`):
@@ -543,10 +543,7 @@ the phosphors look when leaning in, that the mip levels blend (no visible step),
   mixed reality (`Renderer::set_light`). The picture stays as it is. Measuring the light with a
   passthrough camera was tried and dropped: it follows what the head is turned to, not the room. The Quest has
   no light sensor for apps, and its runtime no light estimation that we found.
-- **Resizing:** with the monitor held, the other grip takes hold too, and the distance between the
-  hands scales it, 0.4 to 4 times (`Grab::stretch`). `Pose::scale` has it. It is kept between starts; clicking
-  the stick goes back to the real size.
-- **The place is remembered**, size included, in `<data>/monitor.json`, saved when it is let go
+- **The place is remembered** in `<data>/monitor.json`, saved when it is let go
   or brought back with the stick. It is in STAGE coordinates, so a boundary drawn anew moves it. More than
   5 m from the head it is ignored, and clicking the stick always brings it back. Spatial anchors
   (`XR_FB_spatial_entity`) are the way if STAGE turns out not to last.
@@ -571,7 +568,7 @@ scrolling, and the keyboard opening with `KeyboardView` as its target (the sessi
   small activity in a task of its own, as for `WebActivity`;
 - that taking the headset off and the Meta button's Home stop the sound, and that it comes back in sync;
 - that the place survives a restart of the app and of the headset;
-- resizing, and switching Mixed Reality while a demo runs.
+- switching Mixed Reality while a demo runs.
 
 ### M5: optional
 

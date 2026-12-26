@@ -882,13 +882,13 @@ fn the_party_from_its_seats() {
 }
 
 #[test]
-fn only_newer_files_keep_a_size() {
+fn a_resized_thing_comes_back_in_its_real_size() {
     let pose = Pose {
         scale: 1.5,
         ..Pose::IDENTITY
     };
     let read = |file: String| read_place(file.as_bytes(), Vec3::ZERO);
-    assert_eq!(read(written_place(Some(pose))), Some(pose));
+    assert_eq!(read(written_place(Some(pose))), Some(Pose::IDENTITY));
     let old = serde_json::json!(pose.to_saved()).to_string();
     assert_eq!(read(old), Some(Pose::IDENTITY));
     assert_eq!(read(written_place(None)), None);

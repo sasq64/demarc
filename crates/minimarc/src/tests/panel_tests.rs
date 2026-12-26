@@ -149,23 +149,6 @@ fn a_panel_needs_finer_levels_up_close() {
 }
 
 #[test]
-fn two_hands_resize_what_is_held_around_its_pivot() {
-    let pivot = Vec3::new(0.0, -0.2, -0.8);
-    let mut grab = Grab::new(&Pose::IDENTITY, &Pose::IDENTITY, pivot);
-    grab.stretch(Some(0.3));
-    grab.stretch(Some(0.6));
-    let held = grab.follow(&Pose::IDENTITY);
-    assert!((held.scale - 2.0).abs() < 1e-4);
-    assert!(near(held.at(pivot), pivot));
-    // Letting go and taking hold again goes on from there.
-    grab.stretch(None);
-    grab.stretch(Some(0.2));
-    assert!((grab.follow(&Pose::IDENTITY).scale - 2.0).abs() < 1e-4);
-    grab.stretch(Some(9.0));
-    assert_eq!(grab.follow(&Pose::IDENTITY).scale, Grab::SCALE.1);
-}
-
-#[test]
 fn a_point_is_found_where_it_was_put() {
     let pose = Pose {
         position: Vec3::new(0.5, 1.2, -0.3),
@@ -187,7 +170,7 @@ fn a_saved_place_comes_back_unless_it_is_far_away() {
         let back = Pose::from_saved(&pose.to_saved(), Vec3::Y).unwrap();
         assert!(near(back.position, pose.position));
         assert!(near(back.rotation * Vec3::X, pose.rotation * Vec3::X));
-        assert_eq!(back.scale, pose.scale);
+        assert_eq!(back.scale, 1.0);
         assert!(Pose::from_saved(&pose.to_saved(), Vec3::X * 9.0).is_none());
         let old = Pose::from_saved(&[0.5, 1.2, -0.3, yaw, 1.7], Vec3::Y).unwrap();
         assert!(near(old.rotation * Vec3::X, pose.rotation * Vec3::X));

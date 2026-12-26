@@ -483,13 +483,10 @@ fn written_place(pose: Option<Pose>) -> String {
 
 fn read_place(file: &[u8], head: Vec3) -> Option<Pose> {
     let saved: serde_json::Value = serde_json::from_slice(file).ok()?;
-    // Bare lists are older, with a size for when everything was larger.
-    let old = saved.is_array();
-    let pose = if old { &saved } else { &saved["pose"] };
+    // Older files are bare lists.
+    let pose = if saved.is_array() { &saved } else { &saved["pose"] };
     let pose: Vec<f32> = serde_json::from_value(pose.clone()).ok()?;
-    let pose = Pose::from_saved(&pose, head)?;
-    let scale = if old { 1.0 } else { pose.scale };
-    Some(Pose { scale, ..pose })
+    Pose::from_saved(&pose, head)
 }
 
 impl Room {
@@ -1650,10 +1647,6 @@ impl App {
                 push(now.stick.x, actions) * TURN_SPEED,
                 (push(now.stick.y, actions) * PUSH_SPEED).exp(),
             );
-            let other = 1 - controls.active;
-            let gripping = controls.hands[other].gripping && controls.carried[other].is_none();
-            let other = actions.hands[other].aim.filter(|_| gripping);
-            grab.stretch(other.map(|other| other.position.distance(from)));
             let mut held = grab.follow(&aim);
             let object = room.things[*thing].object;
             if room.mixed && object.role == Role::Screen {
