@@ -1,5 +1,6 @@
 //! What `models/pack.py` writes: a magic, the length of the JSON, the JSON, then the data.
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -95,7 +96,7 @@ pub(super) struct Mesh {
     pub(super) parts: Vec<Part>,
     pub(super) positions: Vec<Vec3>,
     pub(super) normals: Vec<Vec3>,
-    pub(super) surface: &'static [u8],
+    pub(super) surface: Cow<'static, [u8]>,
     pub(super) indices: Vec<u16>,
 }
 
@@ -141,7 +142,7 @@ impl Mesh {
                 .map(|p| vector(p))
                 .collect(),
             normals: Vec::new(),
-            surface: part(data, head.surface)?,
+            surface: Cow::Borrowed(part(data, head.surface)?),
             indices: Vec::new(),
             parts: head.parts,
         };
@@ -152,7 +153,8 @@ impl Mesh {
             let own = own.context("no such node")?.range();
             mesh.parts.clear();
             mesh.positions = mesh.positions[own.clone()].to_vec();
-            mesh.surface = &mesh.surface[own.start * SURFACE_SIZE..own.end * SURFACE_SIZE];
+            let own_surface = own.start * SURFACE_SIZE..own.end * SURFACE_SIZE;
+            mesh.surface = Cow::Borrowed(&part(data, head.surface)?[own_surface]);
             mesh.indices.retain(|i| own.contains(&(*i as usize)));
             for i in &mut mesh.indices {
                 *i -= own.start as u16;
@@ -177,9 +179,14 @@ impl Mesh {
     /// The indices of one of its nodes.
     #[cfg(feature = "quest")]
     pub(super) fn part(&self, name: &str) -> Option<Range<u32>> {
-        let part = self.parts.iter().find(|part| part.name == name)?.range();
+        Some(self.indices_of(&self.parts.iter().find(|part| part.name == name)?.range()))
+    }
+
+    /// The indices of the vertices of one or more whole nodes.
+    #[cfg(feature = "quest")]
+    pub(super) fn indices_of(&self, vertices: &Range<usize>) -> Range<u32> {
         let at = |vertex| self.indices.partition_point(|i| (*i as usize) < vertex) as u32;
-        Some(at(part.start)..at(part.end))
+        at(vertices.start)..at(vertices.end)
     }
 
     /// The indices of its labels, which are its last parts: their picture is not the model's.

@@ -46,6 +46,26 @@ pub(super) struct Bulb {
     pub(super) size: f32,
 }
 
+/// One of the lights that the lightmap has a channel for.
+#[derive(Deserialize)]
+pub(super) struct Light {
+    pub(super) color: Vec3,
+    /// What is pointed at to switch it.
+    pub(super) hit: Option<Bounds>,
+}
+
+/// Where one sits to read.
+#[derive(Deserialize)]
+pub(super) struct Reading {
+    /// What is pointed at to sit there: the bed.
+    pub(super) hit: Bounds,
+    pub(super) eyes: Vec3,
+    /// Of the view about the vertical, in degrees.
+    pub(super) turn: f32,
+    /// What is pointed at from there to get back.
+    pub(super) desk: Bounds,
+}
+
 #[derive(Deserialize)]
 pub(super) struct Rod {
     pub(super) from: Vec3,
@@ -64,6 +84,11 @@ pub(super) struct Shapes {
     /// The arms and the shade of the lamp.
     pub(super) lamp: Vec<Rod>,
     pub(super) lamp_foot: Bounds,
+    pub(super) reading: Option<Reading>,
+    /// The lightmap's red, green, blue and alpha: the desk lamp, the street, and what else can be switched.
+    /// A hall has none, and its lightmap is the light.
+    #[serde(default)]
+    pub(super) lights: Vec<Light>,
     /// Where the pack's mesh is, seen from here.
     #[serde(default)]
     pub(super) at: Vec3,
@@ -262,7 +287,7 @@ impl Room {
         values
     }
 
-    /// That of a surface, or a lightmap: "light" with the lamp on, "night" without.
+    /// That of a surface, or the lightmap, "light". A hall has "night" too, which is not used.
     pub(super) fn texture(&self, name: &str) -> Result<Texture<'static>> {
         let image = self.head.textures.get(name).context("no such texture")?;
         Ok(Texture {

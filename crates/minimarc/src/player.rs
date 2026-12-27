@@ -50,7 +50,9 @@ mod objects;
 #[cfg_attr(not(feature = "quest"), allow(dead_code))]
 mod room;
 #[cfg(feature = "quest")]
-mod made;
+mod book;
+#[cfg(feature = "quest")]
+pub(crate) mod made;
 #[cfg(feature = "quest")]
 mod posters;
 #[cfg(any(test, feature = "quest"))]

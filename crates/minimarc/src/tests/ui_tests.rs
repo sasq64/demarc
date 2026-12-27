@@ -512,8 +512,8 @@ fn the_monitors_and_keyboards_go_around() {
     assert_eq!(Keyboard::Spectrum.step(1), Keyboard::AtariXl);
     assert_eq!(Keyboard::AtariXl.step(1), Keyboard::C64);
     assert_eq!(Monitor::Commodore.step(1), Monitor::Cm14);
-    assert_eq!(Monitor::Tv.step(1), Monitor::Commodore);
-    assert_eq!(Monitor::Commodore.step(-1), Monitor::Tv);
+    assert_eq!(Monitor::Sc1224.step(1), Monitor::Commodore);
+    assert_eq!(Monitor::Commodore.step(-1), Monitor::Sc1224);
     assert_eq!(Monitor::Cm14.step(0), Monitor::Cm14);
 }
 

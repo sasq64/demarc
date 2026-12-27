@@ -114,6 +114,9 @@ impl Object {
     #[cfg(feature = "quest")]
     pub(super) const MADE: &str = "made";
 
+    /// The model of a PDF, which has no file: see `book`.
+    pub(super) const DOCUMENT: &str = "document";
+
     /// One that is carried every way, of all of `model`, with one box.
     #[cfg(feature = "quest")]
     pub(super) fn made(id: String, model: &str, at: Vec3, turn: Quat, min: Vec3, max: Vec3) -> Self {
@@ -193,6 +196,21 @@ impl Object {
     /// A floppy or a tape.
     pub(super) fn is_medium(&self) -> bool {
         self.model.starts_with("floppy") || self.model == "cassette"
+    }
+
+    /// A PDF.
+    pub(super) fn is_document(&self) -> bool {
+        self.model == Self::DOCUMENT
+    }
+
+    /// Whether it lies on a stack with others.
+    pub(super) fn is_stacked(&self) -> bool {
+        self.is_medium() || self.is_document()
+    }
+
+    /// Whether that stack may have `other` in it.
+    pub(super) fn stacks_with(&self, other: &Self) -> bool {
+        self.is_medium() && other.is_medium() || self.is_document() && other.is_document()
     }
 
     /// What it stands on when it is turned by `rotation`.

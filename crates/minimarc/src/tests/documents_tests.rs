@@ -1,0 +1,142 @@
+use super::*;
+
+/// A PDF of `pages` with a `size` in points: the top half of each is red, and the rest the grey of its number.
+pub(crate) fn pdf(pages: usize, size: (u32, u32), info: &str) -> Vec<u8> {
+    let (w, h) = size;
+    let mut objects = vec!["<< /Type /Catalog /Pages 2 0 R >>".to_owned()];
+    let kids: String = (0..pages).map(|i| format!("{} 0 R ", 4 + 2 * i)).collect();
+    objects.push(format!("<< /Type /Pages /Kids [{kids}] /Count {pages} >>"));
+    objects.push(format!("<< {info} >>"));
+    for i in 0..pages {
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Contents {} 0 R >>",
+            5 + 2 * i
+        ));
+        let grey = (i % 10) as f32 / 10.0;
+        let half = h / 2;
+        let draw = format!("{grey} g 0 0 {w} {half} re f 1 0 0 rg 0 {half} {w} {half} re f");
+        objects.push(format!("<< /Length {} >>\nstream\n{draw}\nendstream", draw.len()));
+    }
+    let mut out = "%PDF-1.4\n".to_owned();
+    let mut places = Vec::new();
+    for (i, object) in objects.iter().enumerate() {
+        places.push(out.len());
+        out += &format!("{} 0 obj\n{object}\nendobj\n", i + 1);
+    }
+    let start = out.len();
+    let count = places.len() + 1;
+    out += &format!("xref\n0 {count}\n0000000000 65535 f \n");
+    out.extend(places.iter().map(|at| format!("{at:010} 00000 n \n")));
+    out += &format!("trailer\n<< /Size {count} /Root 1 0 R /Info 3 0 R >>\nstartxref\n{start}\n%%EOF\n");
+    out.into_bytes()
+}
+
+fn at(picture: &Picture, x: f32, y: f32) -> [u8; 4] {
+    let (w, h) = picture.size;
+    let (x, y) = ((x * w as f32) as usize, (y * h as f32) as usize);
+    let at = (y * w as usize + x) * 4;
+    picture.pixels[at..at + 4].try_into().unwrap()
+}
+
+#[test]
+fn the_pdfs_of_the_local_folder_come_and_bad_ones_do_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let documents = dir.path().join(DOCUMENTS);
+    std::fs::create_dir(&documents).unwrap();
+    std::fs::write(documents.join("a.pdf"), "nothing").unwrap();
+    std::fs::write(documents.join("b.PDF"), pdf(3, (595, 842), "")).unwrap();
+    std::fs::write(documents.join("c.txt"), "text").unwrap();
+    std::fs::write(documents.join(".d.pdf"), pdf(1, (595, 842), "")).unwrap();
+    std::fs::write(dir.path().join("e.pdf"), pdf(1, (595, 842), "")).unwrap();
+    let all: Vec<_> = load(dir.path()).into_iter().collect();
+    assert_eq!(all.len(), 1);
+    let document = &all[0];
+    assert_eq!(document.pages, 3);
+    assert!(document.is_magazine);
+    assert!((document.size.0 - 0.21).abs() < 0.001 && (document.size.1 - 0.297).abs() < 0.001);
+    assert_eq!(at(&document.cover, 0.5, 0.2), [255, 0, 0, 255]);
+    assert_eq!(at(&document.cover, 0.5, 0.8), [0, 0, 0, 255]);
+    assert_eq!(at(&document.back, 0.5, 0.8), [51, 51, 51, 255]);
+    let (w, h) = document.cover.size;
+    assert!(document.cover.pixels.len() > (w * h * 5) as usize);
+}
+
+#[test]
+fn a_page_of_another_shape_is_in_the_middle() {
+    let pdf = Pdf::new(pdf(1, (400, 200), "")).unwrap();
+    let picture = render(&pdf.pages()[0], &RenderCache::new(), (0.2, 0.3), None);
+    assert_eq!(at(&picture, 0.5, 0.1), [255; 4]);
+    assert_eq!(at(&picture, 0.5, 0.45), [255, 0, 0, 255]);
+    assert_eq!(at(&picture, 0.02, 0.55), [0, 0, 0, 255]);
+    assert_eq!(at(&picture, 0.5, 0.9), [255; 4]);
+}
+
+#[test]
+fn what_a_magazine_is() {
+    let is = |keywords: &str, title: &str, pages| is_magazine([keywords.into(), String::new(), title.into()], pages);
+    assert!(is("", "Manual", 99));
+    assert!(!is("", "Manual", 100));
+    assert!(is("", "Zzap! Magazine", 200));
+    assert!(is("games, MAGAZINE", "", 200));
+    assert!(!is("book", "", 10));
+    assert!(is("bookmark", "", 10));
+}
+
+#[test]
+fn the_metadata_is_read() {
+    assert_eq!(text(b"Caf\xe9"), "Café");
+    assert_eq!(text(b"\xfe\xff\0C\x01\x7d"), "CŽ");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.pdf");
+    std::fs::write(&path, pdf(2, (595, 842), "/Keywords (a book)")).unwrap();
+    assert!(!open(&path).unwrap().is_magazine);
+}
+
+#[test]
+fn a_reader_gives_the_pages_that_are_wanted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.pdf");
+    std::fs::write(&path, pdf(9, (595, 842), "")).unwrap();
+    let reader = Reader::new(path, (0.21, 0.297), None);
+    reader.want(vec![4, 99, 2]);
+    let wait = std::time::Duration::from_secs(30);
+    for (page, grey) in [(4, 102), (2, 51)] {
+        let (index, picture) = reader.pages.recv_timeout(wait).unwrap();
+        assert_eq!(index, page);
+        assert_eq!(at(&picture, 0.5, 0.8), [grey, grey, grey, 255]);
+    }
+}
+
+#[test]
+fn a_file_says_how_it_looks() {
+    let look = Look::parse(
+        "page_thickness = 0.2\nlayout = \"Datormagazin\"\n[glossy]\n\"1-last\" = 0.1\n1 = 1\n\"last\" = 0.9\n\"3-4\" = 7.0",
+    );
+    let look = look.unwrap();
+    assert!((look.thickness().unwrap() - 0.0002).abs() < 1e-7);
+    assert_eq!(look.layout, Some(Layout::Datormagazin));
+    let gloss = [0, 1, 2, 3, 4, 5].map(|page| look.gloss(page, 6).unwrap());
+    assert_eq!(gloss, [1.0, 0.1, 1.0, 1.0, 0.1, 0.9]);
+    assert_eq!(Look::parse("[glossy]\n2 = 0.5").unwrap().gloss(0, 6), None);
+    for bad in ["thick = 1", "layout = \"x\"", "[glossy]\n0 = 1", "[glossy]\n1 = \"x\""] {
+        assert!(Look::parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_folded_one_has_its_wide_pages_turned_to_the_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.pdf");
+    std::fs::write(&path, pdf(8, (1176, 797), "")).unwrap();
+    std::fs::write(dir.path().join("a.toml"), "layout = \"Datormagazin\"").unwrap();
+    let document = open(&path).unwrap();
+    assert!(document.is_magazine);
+    assert!((document.size.0 - 0.281).abs() < 0.001 && (document.size.1 - 0.415).abs() < 0.001);
+    // What was at the top is to the left.
+    assert_eq!(at(&document.cover, 0.2, 0.5), [255, 0, 0, 255]);
+    assert_eq!(at(&document.cover, 0.8, 0.5), [0, 0, 0, 255]);
+    // And what was to the right is at the top.
+    let turned = turned(&[1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6], 3);
+    let turned: Vec<_> = turned.iter().step_by(4).copied().collect();
+    assert_eq!(turned, [3, 6, 2, 5, 1, 4]);
+}

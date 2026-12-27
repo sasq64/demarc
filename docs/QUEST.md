@@ -47,11 +47,13 @@ place of OpenXR (`xr/headset.rs`). Mixed Reality shows grey for the real room.
 |---|---|
 | Click in the window, Esc | catch the mouse, let it go |
 | Mouse, WASD, E and Q | look, fly, up and down; Shift is faster |
-| Left button | the trigger: click, turn the desk lamp off and on, press a key of the keyboard, or hold and look to drag, or to slide the mouse |
-| Right button | the grip: carry the monitor, the keyboard, the phone or the mouse; the wheel pushes it, Shift and the wheel turn it |
+| Left button | the trigger: click, turn the desk lamp, the wall lamp or the night light off and on, sit down to read on the bed or back at the desk, press a key of the keyboard, or hold and look to drag, to slide the mouse, or to play the joystick |
+| Right button | the grip: a click takes a thing, the next one drops it, held for half a second it aims what is in the hand; the wheel pushes what is at a distance, Shift and the wheel turn it |
+| Shift and the wheel | turn the view, when nothing is held |
 | The wheel | the desk lamp's light, when it is pointed at |
-| Z and X | A and B of the controller: the left and the right button of the mouse, while it is held; Z aims what is in the hand |
-| Left button and the wheel | fire and the stick of the joystick, while it is held |
+| Z and X | A and B of the controller: the left and the right button of the mouse, while it is held; Z is the joystick's fire |
+| Z and the wheel | fire and the stick of the joystick, while it is held or played; the left button fires too while it is in the hand |
+| Left button, or Shift and the wheel | turn a page of the document in the hand; the wheel alone looks for a page |
 | B | Back, in the navigator |
 | F or the middle button | the monitor in front of you, the rest around it |
 | Tab | the keyboard types, in the emulator or a text field, or flies again |
@@ -101,6 +103,11 @@ cargo feature.
   the UI, the pointer's beam and dot. `player/panel.rs` has the
   geometry, `player/xr/input.rs` touches and keys without winit.
 - The trigger is a finger, on the UI and on the emulator. B or Y is Back.
+- **The grip takes a thing with a click, and it stays held** (2026-12-27, only tried in the desktop window's tests). The next click
+  drops it. A controller that goes idle leaves what it has where it is, until it is back. What is in the hand (`Hold::Hand`) drops when that click ends: held for longer than `AIM_DELAY` it aims instead.
+- **The stick of a hand that holds nothing turns the view**, 30 degrees for each push (`Controls::turn_view`, `VIEW_TURN`), but not in Mixed
+  Reality. The headset gets a new reference space, turned around the head (`Spaces::turn`); resetting the view undoes that.
+  **To check in the headset:** that it turns on the spot, and that no frame is seen from the old place.
 - The emulator and UI layers are only drawn again when the app has something new; the
   compositor keeps the last image.
 
@@ -135,10 +142,11 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
 - **`models/room/room.pack`** is what the app has (an asset of the APK, mapped by `startup::pack`; embedded on the desktop), written from `room.glb` by `pack_room.py`: one mesh, already in the
   scene's coordinates, and ASTC textures. `player/room.rs` reads it; a GPU without ASTC gets them decoded.
 - **What keeps it light:**
-  - Textures: 43 MB with their smaller copies, where `room.glb`'s are about 300 uncompressed. Nothing to decode at launch.
+  - Textures: 36 MB with their smaller copies, where `room.glb`'s are about 300 uncompressed. Nothing to decode at launch.
   - Two texture lookups a pixel. The normal maps are left out, as the lightmap has the shape's light in it, and the
-    lamp's lightmap has the street's added to it. With the lamp off the street's own takes its place, and dimmed it is a mix, with one more lookup.
-  - 53k triangles, 43k vertices, 11 draws an eye. `pack_room.py` splits long edges near the screen.
+    lightmap has one light in each channel, without its colour: the desk lamp, the street, the wall lamp and the night
+    light (`LIGHTS` in `pack_room.py`, `Shapes::lights`, `Uniforms::lamps`). A light that is off is a 0 there. The alpha is the root of its light.
+  - 60k triangles, 49k vertices, 14 draws an eye. `pack_room.py` splits long edges near the screen.
     `room_tests.rs` has limits for these.
   - The screen's light on it is added up in the vertex shader (`room_vertex`), as it is on the objects
     (`object_vertex`), so it costs the CPU nothing for an emulated frame.
@@ -172,9 +180,9 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   - **Floppies and the joystick come into the hand** (`Hold::Hand`, `Controls::carried`, 2026-12-26, only tried in the desktop
     window's tests): where the grip pose is, turned as the aim pose (`Grab::in_hand`). The rest stays at a distance.
     - Let go over the desk a floppy falls, beside it or before it has arrived it goes back to where it was taken, and 30 cm
-      under the desk's top (`THROWN`) it is destroyed. The joystick stays until the next grip, which lets it go.
-    - **A or X held aims it**, or for a floppy its hand's stick pushed forward (`Room::target`): a ghost (`Renderer::ghosts`) shows where it lands, anywhere on an open drive in that,
-      and either stick turns it (the other hand's while that has nothing). Letting go of the button or the stick, or of a floppy, puts it there; aimed at nothing it stays in the hand.
+      under the desk's top (`THROWN`) it is destroyed.
+    - **The grip held for half a second aims it** (`Room::target`): a ghost (`Renderer::ghosts`) shows where it lands, anywhere on an open drive in that,
+      and either stick turns it (the other hand's while that has nothing). Letting go of the grip puts it there; aimed at nothing it stays in the hand.
       The joystick does not play meanwhile.
     - The other hand does all it does otherwise (`Controls::carried` has one for each hand), also take a second
       thing. Its grip takes the thing out of the first hand, pointed at or
@@ -187,7 +195,15 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   than the hole (`OVERSCAN`) and has the black bars of a picture that is not 4:3.
 - **The trigger on the desk lamp turns it off and on** (`Room::lamp`, `scene::hit_lamp`), until the next start. The stick
   dims it or makes it brighter meanwhile (`Room::lamp_level`). Off, there is the
-  street's light and the screen's. Nothing is baked anew: the lightmap is another, and the lamp's light on the objects is left out by the shader.
+  street's light and the screen's. Nothing is baked anew: its channel of the lightmap is left out, and the lamp's light on the objects is left out by the shader.
+- **The trigger on the wall lamp or the night light switches that** (`Room::lights`, `Room::hit_switch`, the boxes of `LIGHTS`). The wall lamp
+  starts off. The street's light has no switch. What can be moved gets nothing from these two.
+  **To check in the headset:** that they are easy to hit from the seat, and whether the alpha's light bands.
+- **The trigger on the bed seats one on its edge to read** (`Room::hit_seat`, `Room::change_seat`, `READ_HIT` in `plan.py`; the chair
+  that stood there is left out since 2026-12-27), with the wall lamp on, and the
+  trigger on the desk from there takes one back. The space moves, as for the stick's turn (`Controls::seat`, `Spaces::set_turned`), so what is in
+  the hand comes along and the rest stays. A view reset puts one back in the seat one is in (`Room::seat`); Mixed Reality or another setup leaves it. Not in the hall.
+  **To check in the headset:** the height of the eyes there (`READ_SEAT` and `READ_TURN` in `plan.py`), and that the desk is easy to hit from there, and the bed from the desk.
 - **The grip carries the monitor**, as the keyboard: upright, alone.
   Its `Thing::pose` is where the scene would be for it to start where it is. The picture's layer, the sound and the screen's light go
   with it; the light and the shadows once it lies still (`Scene::bake` with `scene::Placed`). Clicking the stick puts it back, and
@@ -205,8 +221,10 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   object since 2026-12-25, but left out for now (`LEFT_OUT` in `models/objects.py`), as it does not fit on the desk.
 - **A TAC-2** (2026-12-25, only seen in pictures from the test): `models/tac2` on the desk right of the mouse, in the
   hand with the grip. Not in Mixed Reality.
-  - **Held, the controller's stick is its stick and the trigger its fire button** (`Controls::joystick`, `App::set_pad`):
+  - **Held, the controller's stick is its stick, and A (X) or the trigger its fire button** (`Controls::joystick`, `App::set_pad`):
     eight ways, past half a push (`STICK_PUSH`), to the core's first joypad (`JOYSTICK_PORT`). The stick does not turn or push it then.
+  - **The trigger held on it plays it where it lies** (`Controls::plays`): the stick is its stick, and A its fire button. The hand goes to
+    it meanwhile, with a finger on the button (`hands::Grip::Buttons`).
   - The stick leans and both buttons go down (`Renderer::move_joystick`). Tracked hands have neither.
   - **To check in the headset:** that the first joypad is the port demos read (2 on a C64, the joystick's on an Amiga).
 - **Four books can be carried** (left out for now, `LEFT_OUT` in `objects.py`) with the grip: three in the bookcase and one on the desk (`models/books/books.glb`, one node
@@ -234,6 +252,10 @@ The settings page chooses between the Commodore 1084, a "Color Display CM-14" an
   so that the frame covers the picture's edge. The 1084 is 4 mm behind the picture (`back` in `objects.py`), as its tube
   bulges: its black rim showed around the picture.
   The television's is 345x260 mm, so it is drawn at 79% (in `objects.py`), which puts its foot right too.
+- The Commodore 1702 and 1950 and the Atari SC1224 (`models/1702`, `1950`, `sc1224`, built 2026-12-27) are drawn at
+  the scale that makes their picture 275 mm wide (1, 1.03 and 1.22). Their picture is then higher over the foot than
+  the scene's 174.5 mm, so `monitor` in `objects.py` starts them that much higher (28, 43 and 8 mm) and the picture
+  goes with them. Not seen in the app or on the headset yet.
 - Colour with the occlusion as alpha is 4096 squared, the normals half that. They are loaded when the
   monitor is chosen, and only those of what is in the scene are kept.
 - The light is per vertex, as for the rest; the normal map only shades it (`FROM` in `scene.wgsl`).
@@ -266,6 +288,7 @@ root is what its pack is made of.
 
 - **Its keys can be pressed** with the trigger, one for each hand, so that shift, Ctrl and RUN/STOP with RESTORE
   work. A key stays down until the trigger is let go. SHIFT LOCK latches, in the core and halfway down.
+  The one pointed at is lit up alone (`Renderer::pointed_part`); beside the keys the whole keyboard is.
 - `keys::c64_key` has the libretro key of each, as VICE's positional keymap wants it, found by pressing them in the
   core and reading $CB. Other machines get the same ones, so there some of the legends are wrong.
 - Keys move for typing and the key bar too: `App::move_keys` goes by what the core has down (`App::keys_down`).
@@ -289,7 +312,8 @@ The platform picker chooses between the C64, an Amiga 1200, `models/a1200/a1200.
 
 - **The platform picker** (2026-12-27, only seen in a test's screenshots) opens with Change setup in the settings, and takes
   the place of the room, real or drawn: `Ui::platform` is the computer it shows, `Room::void` (`xr/void.rs`) where that is.
-  All of them are as wide there, and go around under lights of their own (`void_vertex` in `scene.wgsl`, `Renderer::draw_void`).
+  They have their real sizes there, and go around flat on a box, seen as if leaning over a desk, under lights of their own
+  (`void_vertex` and `stand_vertex` in `scene.wgsl`, `Renderer::draw_void`).
   Its buttons are the top of the UI's target, on a panel of their own. OK sets the keyboard, Back leaves it. A demo plays on.
 - `the_platform_picker_shows_a_computer_and_takes_it` in `desktop_tests.rs` (ignored) saves pictures of it to `MINIMARC_SHOTS`.
 
@@ -431,6 +455,47 @@ Without a picture the directory's name is written on it. The files stay where th
 next start. To add some, with the package's `files/local` in `/sdcard/Android/data`: `adb push Amiga <it>/`, twice if a
 file is missing (compare with `md5sum`).
 
+### Documents (built 2026-12-27, only seen in pictures from the test)
+
+Every `.pdf` in the Local folder's `Documents` directory is a thing on the desk (`documents.rs`, `player/book.rs`): a box with
+the first page on it, 0.1 mm thick for each sheet, 0.16 for a magazine's. The files are not changed, and nothing destroys them: let go beside the desk
+a document goes back to where it was taken.
+
+- **The grip takes it, and the next grip lets it go**, as the joystick, and closes it. It shows its cover until a page is turned, or opens where
+  it was left since the app started. The other hand's trigger on the right or the left page turns to the next
+  or the one before. The hand that has it does that too: its trigger is the next one, its stick to the side either.
+  **That stick up or down looks for a page**, up for a later one: a plate over the document has its number, which goes faster the further the stick is
+  pushed (`LEAF_SPEED`). Let go, the document opens there at once when the pages are rendered (`Book::jump`).
+  Aiming works as with a floppy.
+- **A magazine** has an edge in place of a spine, and no covers: one with fewer than 100 pages (`MAGAZINE_PAGES`), or with the word
+  "magazine" in the PDF's keywords, subject or title. "book" in the keywords makes it a book.
+- **A `.toml` beside a PDF, with the same name, says how it looks** (`documents::Look`); all of it is optional, and one with an error is
+  left out with a warning in the log:
+
+  ```toml
+  page_thickness = 0.08     # of a sheet of two pages, in mm
+  layout = "Datormagazin"
+  [glossy]                  # 0 (matte) to 1, by pages from 1; a later line goes before an earlier one. 0.3 without, below it
+                          # the ink gets greyer and the paper duller, to newsprint at 0
+  "1-last" = 0.1
+  1 = 0.4
+  last = 0.4
+  ```
+- **The Datormagazin layout** is a magazine folded once across the middle (`book::Fold`). Closed it shows the front half of its first
+  page, with the back half behind; the first turn unfolds it, turns it a quarter and opens it, as a magazine twice as large.
+  The PDF has that first page sideways: pages wider than high are turned to the left (the spine is at the cover's top: in 1990/05
+  the cover's address label shows through page 2).
+- `Book` has three parts, whose vertices are made anew on the CPU while it moves: the pages before and those after, with 6 segments
+  each, and the leaf that is turned, with 18. `Book::at` is how many leaves are turned, with the turn itself as its fraction.
+- `hayro` renders the pages, 1448 pixels high, in a thread for each open document (`Reader`): what is seen and the turns next to it, about 8, of
+  8 MB each and not compressed. One is uploaded in a frame. They go when it is closed. A turn begins when the pages it shows are there (`Book::next`).
+- One in the hand gets some light of its own (`READING` in `render.rs`), or it is too dim to read away from the lamp. With the lamp off it is dark. Where one sits to read it is lit by the wall lamp
+  instead, in that one's colour (`READING_BY_WALL`, `Renderer::seated`).
+- Documents stack on each other. They count among the 64 of `SPARE`.
+- The ignored tests `a_book_opens...`, `a_magazine_...` and `a_leaflet_...` in `desktop_tests.rs` save pictures in `$MINIMARC_SHOTS`, of the PDFs in `$MINIMARC_LOCAL` if that is set.
+- **To check in the headset:** how it lies in the hand (`BOOK_TILT` in `hands.rs`), whether the text is sharp enough, and whether a page's upload
+  drops a frame. `posters::block` could make them ASTC then.
+
 ### 3D audio (built 2026-12-23, not yet heard)
 
 The left and the right channel come out of two speakers beside the screen (`SPEAKER` in `xr/sound.rs`), each heard
@@ -555,6 +620,22 @@ GPU time, of 10 ms:
   monitor 0.8, the picture and the UI 0.7 together, the glass nothing. One sample instead of four saved 1.4 ms,
   eyes at the recommended size (`debug.minimarc.eye 1.0`) about 2.6.
 - The CPU is at 16-23% of a core for the main thread.
+
+Measured 2026-12-27 by leaving things out, head locked, the dark room, the picker at 72 Hz, GPU held at 545 MHz. The app's GPU time:
+
+| | 30 cm | 80 cm |
+|---|---|---|
+| All, by monitor and keyboard | 5.7-6.8 ms | 4.6-5.2 ms |
+| C64, A1200, Atari XL, Spectrum, drawn alone | 4.0, 3.8, 2.9, 2.5 | 1.6, 1.9, 1.35, 1.3 |
+| The monitors, drawn alone | 1.9-2.3 | 1.2-1.5 |
+| Nothing (in each of those too) | 1.0 | 1.1 |
+
+- It goes by the pixels a thing covers. With the 1084 and the C64 at 30 cm, of 6.6 ms: things 3.3, of which 2.4 is what
+  `object_fragment` costs over `plain_fragment`, the room 1.8, all vertices (about 100k triangles) 0.4.
+- Textures at half size saved 0.2 ms at 30 cm, about the noise, and 42% of the memory bandwidth. Anisotropy 1 saved nothing.
+  A 4096 colour and a 2048 normal map are 28 MB on the GPU, whatever the pack's size; the app had 513 MB of GL memory.
+- `Renderer::load_textures` also loads things that are not `there`, such as the 1050 beside a C64.
+- Not measured: textures at 80 cm, mixed reality, a running demo, the eyes' size.
 
 **To check in the headset:** that a scroller is smooth and the raster does not shimmer, how
 the phosphors look when leaning in, that the mip levels blend (no visible step), lip sync.

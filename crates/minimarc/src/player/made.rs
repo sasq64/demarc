@@ -238,7 +238,7 @@ fn trimmed(picture: &image::RgbaImage) -> (u32, u32, u32, u32) {
 }
 
 /// `pixels` and each half of it down to the last, as a texture has them.
-fn with_levels(mut pixels: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
+pub(crate) fn with_levels(mut pixels: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
     let (mut w, mut h) = (width as usize, height as usize);
     let mut last = pixels.clone();
     for _ in 0..width.min(height).ilog2() {

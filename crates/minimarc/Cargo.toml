@@ -11,7 +11,7 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 # The VR app for Meta Quest, or in a window on the desktop, see docs/QUEST.md.
-quest = ["dep:openxr", "dep:ash", "dep:glam", "dep:bytemuck", "dep:libc", "dep:hrtf", "dep:texture2ddecoder", "dep:ab_glyph"]
+quest = ["dep:openxr", "dep:ash", "dep:glam", "dep:bytemuck", "dep:libc", "dep:hrtf", "dep:texture2ddecoder", "dep:ab_glyph", "dep:hayro"]
 
 [dependencies]
 database = { path = "../database", default-features = false }
@@ -36,6 +36,7 @@ crc32fast = "1"
 flate2 = "1.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
+toml = { version = "1.1.4", features = ["preserve_order"] }
 ureq.workspace = true
 ilbm = { path = "../ilbm" }
 psid64 = { path = "../psid64" }
@@ -47,6 +48,8 @@ bytemuck = { version = "1", optional = true }
 hrtf = { version = "0.10", optional = true }
 # The text on what is made in the VR room.
 ab_glyph = { version = "0.2", optional = true }
+# The PDFs in it.
+hayro = { version = "0.10", optional = true }
 winit.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]

@@ -122,15 +122,18 @@ fn the_screen_lights_what_is_in_front_of_it() {
 fn mixed_reality_has_only_the_monitor_and_the_keyboard() {
     for monitor in Monitor::ALL {
         let scene = scene_of(true, monitor, Keyboard::C64);
+        let screen = object(Role::Screen, monitor, Keyboard::C64);
         for at in scene
             .bodies
             .iter()
             .flat_map(|body| &scene.positions[body.model.clone()])
         {
             let up = Vec3::new(at.x, 1.0, at.z);
-            let hit = object(Role::Screen, monitor, Keyboard::C64).hit(0.03, up, Vec3::NEG_Y);
-            let hit = hit.or(a(Role::Keys).hit(0.0, up, Vec3::NEG_Y));
-            assert!(hit.is_some() && at.y > DESK - 1e-3, "{at}");
+            let of_screen = screen.hit(0.03, up, Vec3::NEG_Y).is_some();
+            let hit = of_screen || a(Role::Keys).hit(0.0, up, Vec3::NEG_Y).is_some();
+            // A monitor starts as much higher as it reaches below the desk.
+            let lift = if of_screen { screen.start().position.y } else { 0.0 };
+            assert!(hit && at.y + lift > DESK - 1e-3, "{at}");
         }
     }
     // Lit by the real room, from above.

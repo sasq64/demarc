@@ -325,6 +325,14 @@ fn packed(transfer: &Transfer, ambient: Vec3) -> Light {
     out
 }
 
+/// Have more of the room's own light there.
+#[cfg(feature = "quest")]
+pub(super) fn add_light(light: &mut Light, more: Vec3) {
+    for (own, v) in light[PATCH_COUNT..].iter_mut().zip(more.to_array()) {
+        *own = own.saturating_add(fraction(v / AMBIENT_MAX));
+    }
+}
+
 /// What a screen that shows `patches` adds to the light, for the shader, and what is there with
 /// the lamp off.
 pub(super) fn shine(patches: &Patches, mixed: bool) -> (Patches, Vec3) {

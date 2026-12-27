@@ -352,6 +352,8 @@ struct World<'a> {
     controls: Controls,
     input: Input,
     flight: Flight,
+    /// Where the flight's space is, as `Controls::seat` has it.
+    seat: Pose,
     pace: Pace,
     sound: sound::Sound,
     modifiers: egui::Modifiers,
@@ -386,6 +388,7 @@ impl<'a> World<'a> {
             controls: Controls::default(),
             input: Input::new(),
             flight: Flight::default(),
+            seat: Pose::IDENTITY,
             pace: Pace::default(),
             sound: Default::default(),
             modifiers: Default::default(),
@@ -422,7 +425,9 @@ impl<'a> World<'a> {
             if !typing && down {
                 match code {
                     code if FLY_KEYS.contains(&code)
-                        || (self.controls.has_mouse(&self.room) || self.controls.is_carrying())
+                        || (self.controls.has_mouse(&self.room)
+                            || self.controls.is_carrying()
+                            || self.controls.plays)
                             && CLICK_KEYS.contains(&code) =>
                     {
                         self.flight.held.insert(code);
@@ -473,6 +478,13 @@ impl<'a> World<'a> {
             }
         }
         app.controls(room, &mut self.controls, &mut self.input, &actions);
+        self.flight.yaw += std::mem::take(&mut self.controls.turn);
+        if let Some(seat) = self.controls.seat.take() {
+            let by = self.seat.within(&seat);
+            self.flight.position = by.at(self.flight.position);
+            self.flight.yaw += by.rotation.to_euler(glam::EulerRot::YXZ).0;
+            self.seat = seat;
+        }
         self.sound.update(&app.audio, room.heard(Some(head)));
         let place = room.place.unwrap_or(Pose::IDENTITY);
         app.redraw |= room.pick_level(&head);

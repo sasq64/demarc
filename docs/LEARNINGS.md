@@ -261,6 +261,8 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 
 ## Quest and the VR room
 
+- The document tests (`opens_in_the_hand`) with real PDFs (`MINIMARC_LOCAL`) take minutes and miss their waits in a debug build, as `hayro` is slow
+  there: use `--cargo-profile release-fast`, about a minute each.
 - Black captures: the compositor's fade-in just after launch (check `LCnt` and `FPS` in `logcat -s VrApi`, shoot later), or
   `secure layer detected`, a system panel. A `screencap` can hold parts of two frames, so judge tearing by `Tear` in VrApi's log.
 - An `am start` during a Guardian dialog is lost. Start again once it is answered.
@@ -276,6 +278,10 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - Gradle strips bytes appended to a `.so`, so to fake a changed library change a byte inside it.
 - Placed things keep their saved size and place: read `files/monitor.json` with `run-as` before tuning sizes.
 - Timing: pick a demo that moves, as the light is only computed when the picture changes.
+- To compare GPU times, hold the clock: `setprop debug.oculus.gpuLevel 4` and `cpuLevel 4` give 545 MHz (clear them afterwards).
+  `ovrgpuprofiler -r"<ids>"` has counters for stalls, bandwidth and shading without a relaunch. A switch polled while running
+  beats a relaunch per setting.
+- The PC's USB port does not keep the headset charged: a series takes about 1% in 2 minutes. Start above 50%, or on a charger.
 - `cfg(feature = "quest")` is also the desktop's VR window. What depends on the headset needs `target_os = "android"` too.
 - `Passthrough::start` in `openxr` 0.23 pauses it: pause and resume the layer. The camera cannot give the room's light, as
   its exposure follows the head.
@@ -342,9 +348,62 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - Do not render while a build rewrites the `.glb`: old textures on new UVs look like a bug. A Cycles view at full size passes the
   120 s tool timeout: run batches in the background.
 - A second look at the agent's renders was wrong once ("the dark band is 10-14 mm"): ask it to measure and overlay, not to match a number.
+- Reading sizes off a gridded crop: grid it at native scale and read the labels only. Mixing displayed pixels with labels put the
+  1050's overlays 20% off, twice. A disk lying in the photo (133.35 mm) or a half-height bezel (146 mm) gives a 5.25" drive's scale.
+- `bmesh.ops.triangle_fill` over a face with a hole: the hole must lie wholly inside the outline, or it is filled without a word.
+- A part that turns: check the poses in between too (the 1050 lever's tail went through the bezel's lip mid-turn), and hide it and
+  every other mesh during the occlusion bake, or it leaves its shadow where it rested.
+- A ragged edge on a slope that is a few texels high in a planar chart is grain and occlusion noise stretched over it (the grey
+  render is clean): give such slopes a flat colour chart.
+- A colour from one flash photo can be a reflection (a black lever looked grey): check three photos.
+- A background chain of renders goes on after its first part reports: stop it by PID before the next build.
+- The system `python3` has no PIL or numpy: `uv run --no-project --with pillow --with numpy python`. archive.org gives a manual's
+  text at `/download/<id>/<name>_djvu.txt` and its pages at `/download/<id>/page/n<N>.jpg`; the owner's guide showed the latch shut.
 - Cloth: simulate one sheet and add thickness afterwards, put a solid box under pillows, and leave 5-6 cm for what hangs.
 - Lights from a 40 cm model's scene overexpose furniture about threefold. A spot's watts are per angle: a narrower cone is not brighter.
 - PIL cannot `GaussianBlur` a float image; blur in numpy.
+- A monitor's first build had the tube in a deep plain funnel, three times out of three: ask for the frame's steps and the glass's
+  depth by name. Widths of each step from a near-orthographic front photo, only the depths from an oblique one.
+- A published depth can exceed the case (SC1224: 367 in the manual, 355.5 in a true side photo). With no published size, a
+  replacement part's STL gives the scale (the 1702's door).
+- A silhouette fit of a camera works on a plain backdrop without picked points: cut cables and the floor shadow out of the mask
+  (a cable made it 1% large), and give it a second mask (the tube opening) or it finds the mirrored pose. It can also hide a wrong
+  edge as camera roll: measure a suspect edge against a known line.
+- A monitor on a tilt/swivel base is tilted in its photos: fit the camera to the cabinet and give the base its own tilt.
+- Change a part's size only when two views agree; a straight rear photo cannot tell a small near part from a large far one.
+- "Boxes inside the surface" from an agent were the parts' outlines, with a third of the vertices inside them
+  (`stand_ins_are_inside_their_objects`): inset them and count the vertices inside before `objects.py`.
+- A monitor for the slot must have its picture's height over the foot, times its scale, checked against the scene's 174.5 mm before
+  it is built, or it starts higher (`monitor` in `objects.py`).
+- A Bing image result page (`bing.com/images/search?q=...`, a browser User-Agent) has direct shop and auction image URLs as
+  `murl&quot;:&quot;...`: auctionet, tradera, 1stdibs and pamono all downloaded.
+- A listing's "seat height" is the seat's lowest point, not its front edge (the Jetson: 0.40 against 0.48).
+- A first build of padded furniture came back as a thin sheet: ask for the cushion's thickness, the rolls and the bolsters by
+  name, and for the model's side outline over the side photo. A side raised over a tube is measured from the tube.
+- `bmesh.ops.recalc_face_normals` turns an open shell (a lamp's foot without a bottom) inside out: dark in the occlusion bake.
+- Place a lamp from where its light must fall before it is modelled: a lamp 12 cm from the wall is behind whoever sits with
+  the back to that wall, and the wall lamp needed a second build with an arm.
+- An agent's `cmd | tail -1 &` with `wait` hung after its work was done; image-search hits for a model include look-alikes: read the badge.
+- An agent reported "stopped at the time limit" after 31 of 100 minutes and 16 of 70, with checks skipped: give the limit as a
+  clock time, and send it back with the skipped checks by name.
+- Photos when Bing returns decoys and shops answer 403: radiomuseum.org's model pages (small) and iFixit's API
+  (`/api/2.0/categories/<Device>`, `/api/2.0/guides/<id>`, the image URL plus `.huge`) answer plain curl. Radiomuseum can have two
+  entries for a model with different depths (the RQ-2102: 251 the body, 260 over the handle).
+- A near-top photo made straight by a homography of the body's four corners at 5 px/mm gives the whole top layout in one overlay.
+  The side outline over a true side photo moved a seam 2 mm and sockets 4.5 mm that reading by eye had wrong.
+- Count slats from pitch and length: threshold crossings gave 23, 25 and 27 on one photo while the pitch was stable.
+- Silver print on gloss black inverts between photos (dark on light in one, white on black in another): decide from three.
+- An occlusion bake leaves unbaked texels black, also in an image with alpha: set the charts of parts kept out of the bake to 1.
+- A part's second-material faces: build them as their own mesh with both slots and join, as `bmesh.ops.triangulate` reorders
+  faces ("the last two polygons" was wrong). Print triangle counts per node: a lathe that went round twice hid behind `remove_doubles`.
+- A bay within 2 mm of a separately charted plate cuts the plate's edge; it showed on the flat decal only.
+- A bright band at the edge of a crop can be the neighbouring part: the name plate's "bevel" was the door's silver line, and the plate
+  was 3 mm too deep for two rounds. `render.py` writes PNG whatever the name's extension; a wrong view name fails without a file.
+- Paint many small shapes into one mask per kind (11 s against 2 minutes one by one), and blur the PIL `L` mask, not the array.
+- The 1702's logo strip was a 26.5 mm deep notch for want of a side photo; it slopes out to the bezel's plane. "<model> side view"
+  on Bing gave eBay side photos at once. Take a side photo's scale from table to top: the sleeve's own lower edge was 6 mm off (a plinth).
+- Parts on a sloped face: build them upright and shift y by the slope's depth at each z, and a painter that goes by (x, z) needs no change.
+- TurboSquid answers a captcha to curl, and Bing serves decoys after about ten image queries in a few minutes.
 
 **Lightmaps** (`models/room`, `models/party`)
 
@@ -353,10 +412,15 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - A lamp's bulb needs `visible_shadow = False`, or it shuts its light in. Cycles does not denoise bakes: use a compositor Denoise node.
 - Spots on small parts are islands under two texels wide: count them before raising the size, and widen thin ones (`widen`). Fill the gaps
   between islands, from the nearest island first and after the denoiser, or edges glow and mip levels go dark.
+- The four lights can bake at once, 12 minutes against 32: a copy of `room/` for each with links to the parts beside it, `only=<light>`
+  and `-t 10`, 2.3 GB each. Combine the maps only if each copy's `room.glb` has the same hash.
 - Noise or a real fault: bake one map at 512 with two seeds and compare (30 s). Try a cure on the last bake's PNG first. Grey base
   colours in `pack_room.py` show the lightmap alone.
 - Look at the test's pictures after every bake, with the lamp off too, and judge the `realtime` render, not Cycles': glowing things
   light the bake by a factor but are drawn at their texture's colour.
 - Hundreds of small things: lay the lightmap out in the build instead of unwrapping, and let small ones share the texels of what is beside
   them, kept out of the baked mesh.
+- A bake at 512 is no trial: every island is thin, and a whole wall came out black. 1024 with 24 samples is the least.
+- A lamp's shade or bulb that should glow when on: a lit node of the room whose texels in that light's map are set after the
+  bake (`GLOWS`), with `visible_shadow` off. No emissive material, and it is switched with its light for nothing.
 - `pack_room.py` needs `uv run --no-project --with astc-encoder-py --with numpy --with pillow python pack_room.py`.

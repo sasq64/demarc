@@ -2,15 +2,14 @@
 
 use super::*;
 
-/// How large the computers are in it, all as wide, in metres.
-const WIDTH: f32 = 0.5;
-/// Where the middle of one is from the head, and the buttons.
-const CENTER: Vec3 = Vec3::new(0.0, -0.04, -0.75);
-const BUTTONS: Vec3 = Vec3::new(0.0, -0.37, -0.66);
+/// The box that the computers stand on, in metres.
+pub(super) const BOX: Vec3 = Vec3::new(0.5, 1.0, 0.5);
+/// Where the middle of its top is from the head, and the buttons, behind the computer.
+const TOP: Vec3 = Vec3::new(0.0, -0.38, -0.5);
+const BUTTONS: Vec3 = Vec3::new(0.0, -0.16, -0.8);
 const BUTTONS_WIDTH: f32 = 0.34;
-/// How far the computer leans to the eyes, and the buttons.
-const TILT: f32 = 0.8;
-const BUTTONS_TILT: f32 = -0.45;
+/// How far the buttons lean to the eyes.
+const BUTTONS_TILT: f32 = -0.2;
 /// How long it takes to go around, in seconds.
 const TURN_TIME: f32 = 16.0;
 
@@ -43,14 +42,14 @@ impl Void {
     /// Where the computer is, turned around its middle.
     pub(super) fn computer(&self) -> Pose {
         let bounds = self.object().bounds();
-        let scale = WIDTH / (bounds.max.x - bounds.min.x);
-        let turn = Quat::from_rotation_y(self.turn * std::f32::consts::TAU);
-        let rotation = Quat::from_rotation_x(TILT) * turn;
-        self.place.put(&Pose {
-            position: CENTER - rotation * bounds.middle() * scale,
-            rotation,
-            scale,
-        })
+        let foot = bounds.middle().with_y(bounds.min.y);
+        let rotation = Quat::from_rotation_y(self.turn * std::f32::consts::TAU);
+        self.place.put(&Pose { position: TOP - rotation * foot, rotation, scale: 1.0 })
+    }
+
+    /// Where the middle of the box's top is.
+    pub(super) fn stand(&self) -> Pose {
+        self.place.put(&Pose { position: TOP, ..Pose::IDENTITY })
     }
 
     pub(super) fn buttons(&self) -> Panel {

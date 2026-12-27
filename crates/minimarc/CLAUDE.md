@@ -21,6 +21,7 @@ crates/minimarc/src/player.rs   App: loading, stepping the core, events
 crates/minimarc/src/player/     gfx.rs (wgpu 30, CRT pass, egui pass), window.rs (winit), keys.rs, touch.rs
                                 (gestures), timing.rs (A/V delay, perf), startup.rs
                                 (android_main, iOS setup, asset unpacking), xr.rs, panel.rs, pace.rs, scene.rs, room.rs and posters.rs (VR, feature `quest`)
+crates/minimarc/src/documents.rs, player/book.rs   the PDFs of the Local folder's `Documents` in VR: pages by hayro, and the book they are drawn as
 crates/minimarc/src/crt.wgsl    minimarc's own cut-down lottes, and a plain entry point
 crates/minimarc/src/pager.rs    scroll position between the picker and the emulator
 crates/minimarc/src/stars.rs    star field behind the picker, with stars.wgsl; `Camera::advance` steers it

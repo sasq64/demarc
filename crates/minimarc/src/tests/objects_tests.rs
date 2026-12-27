@@ -19,11 +19,14 @@ fn a_choice_only_changes_what_is_in_its_slot() {
 #[test]
 fn what_is_in_a_slot_starts_where_the_scene_is() {
     for object in ALL.iter().filter(|o| o.slot.is_some() && o.mixed) {
-        assert_eq!(object.start(), Pose::IDENTITY);
+        // Only higher, by what its picture is higher over its foot.
+        let start = object.start();
+        assert_eq!(Pose { position: start.position * Vec3::X + start.position * Vec3::Z, ..start }, Pose::IDENTITY);
+        assert!((0.0..0.05).contains(&start.position.y), "{}", object.id);
         // Its foot is on the desk, under it.
         let foot = object.foot(Quat::IDENTITY);
         assert!(object.hit(0.0, foot + Vec3::Y, Vec3::NEG_Y).is_some());
-        assert!((foot.y + 0.45).abs() < 1e-5, "{}", object.id);
+        assert!((start.at(foot).y + 0.45).abs() < 1e-5, "{}", object.id);
     }
 }
 
@@ -64,6 +67,8 @@ fn the_drive_and_the_mouse_come_with_their_computers() {
         };
         assert_eq!(there("1541", false), keyboard == Keyboard::C64);
         assert!(!there("1541", true));
+        assert_eq!(there("atari1050", false), keyboard == Keyboard::AtariXl);
+        assert_eq!(there("rq2102", false), keyboard == Keyboard::Spectrum);
         for mixed in [false, true] {
             assert_eq!(there("mouse", mixed), matches!(keyboard, Keyboard::C64 | Keyboard::A1200));
             assert!(there(keyboard.id(), mixed) && there("phone", mixed));

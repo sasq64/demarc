@@ -102,6 +102,15 @@ fn look_at(flight: &mut Flight, point: Vec3) {
     flight.pitch = to.y.atan2(to.x.hypot(to.z));
 }
 
+/// Have the hand drop what it has.
+fn drop_it(world: &mut World, shot: &Shot) {
+    for grip in [false, true, false] {
+        world.flight.grip = grip;
+        world.frame(&shot.view, PERIOD).unwrap();
+        std::thread::sleep(PERIOD);
+    }
+}
+
 /// Fly so that `thing`, which is in the hand, gets to `to`, once it has arrived there.
 fn bring(world: &mut World, shot: &Shot, thing: usize, to: Vec3) {
     for _ in 0..20 {
@@ -252,6 +261,9 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     run(&mut world, 2);
     world.flight.grip = false;
     run(&mut world, 2);
+    assert!(world.controls.grab.is_some());
+    drop_it(&mut world, &shot);
+    run(&mut world, 2);
     let after = world.room.place.unwrap().position;
     save(&world, "carried");
     assert!(after.distance(before) > 0.2);
@@ -270,7 +282,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     look_at(&mut world.flight, place.at(scene::SCREEN_CENTER));
     world.flight.pitch += 0.15;
     run(&mut world, 2);
-    world.flight.grip = false;
+    drop_it(&mut world, &shot);
     run(&mut world, 2);
     let after = world.room.pose_of(&place, Role::Ui);
     save(&world, "phone");
@@ -344,8 +356,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     run(&mut world, 2);
     world.flight.look(200.0, -300.0);
     run(&mut world, 2);
-    world.flight.grip = false;
-    run(&mut world, 1);
+    drop_it(&mut world, &shot);
     assert!(mouse(&world).position.y > slid.position.y + 0.01);
     run(&mut world, 25);
     assert!((mouse(&world).position.y - slid.position.y).abs() < 1e-4);
@@ -353,7 +364,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     save(&world, "mouse_carried");
     *left(&mut world, Role::Mouse) = None;
 
-    // Held, the joystick has the controller's stick, and the trigger is its fire button.
+    // Held, the joystick has the controller's stick, and the trigger and A are its fire button.
     let joystick_index = world.room.index(Role::Joystick);
     let joystick = world.room.pose_of(&place, Role::Joystick);
     world.flight.position = joystick.position + Vec3::new(-0.1, 0.25, 0.3);
@@ -368,6 +379,13 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
         run(&mut world, 1);
     }
     assert_eq!(world.app.pad, [true, false, false, true, true]);
+    world.flight.select = false;
+    run(&mut world, 1);
+    assert_eq!(world.app.pad, [false; 5]);
+    world.flight.held.insert(KeyCode::KeyZ);
+    run(&mut world, 1);
+    assert_eq!(world.app.pad, [false, false, false, false, true]);
+    world.flight.held.clear();
     // It stays in the hand until the next grip, which drops it.
     world.flight.grip = false;
     run(&mut world, 25);
@@ -378,17 +396,46 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     let free = Vec3::new(-0.35, scene::DESK + 0.2, -0.55);
     bring(&mut world, &shot, joystick_index, free);
     run(&mut world, 2);
-    world.flight.select = false;
-    world.flight.grip = true;
-    run(&mut world, 2);
+    drop_it(&mut world, &shot);
     assert_eq!(world.app.pad, [false; 5]);
     assert!(!holds(&world, Role::Joystick));
-    world.flight.grip = false;
     run(&mut world, 25);
     let dropped = world.room.pose_of(&place, Role::Joystick);
     assert!(dropped.position.with_y(0.0).distance(free.with_y(0.0)) < 0.05, "{dropped:?}");
     assert!((dropped.position.y - scene::DESK).abs() < 1e-4);
     *left(&mut world, Role::Joystick) = None;
+
+    // The trigger plays it where it is, with A to fire, and does not turn the view.
+    world.flight.position = joystick.position + Vec3::new(-0.1, 0.25, 0.3);
+    look_at(&mut world.flight, joystick.at(Vec3::Y * 0.02));
+    let yaw = world.flight.yaw;
+    let push = Vec2::X * 2.6 * PERIOD.as_secs_f32();
+    run(&mut world, 2);
+    world.flight.select = true;
+    run(&mut world, 1);
+    assert!(world.controls.plays);
+    assert_eq!(world.app.pad, [false; 5]);
+    world.flight.held.insert(KeyCode::KeyZ);
+    world.flight.stick = push;
+    run(&mut world, 1);
+    assert_eq!(world.app.pad, [false, false, false, true, true]);
+    assert_eq!(world.flight.yaw, yaw);
+    assert!(world.controls.grab.is_none() && !world.controls.is_carrying());
+    assert!(world.room.pose_of(&place, Role::Joystick).is_near(&joystick));
+    world.flight.held.clear();
+    world.flight.select = false;
+    run(&mut world, 1);
+    assert_eq!(world.app.pad, [false; 5]);
+    // With nothing held the stick turns the view, once for each push.
+    for _ in 0..3 {
+        world.flight.stick = push;
+        run(&mut world, 1);
+    }
+    assert!((yaw - world.flight.yaw - VIEW_TURN).abs() < 1e-5);
+    run(&mut world, 1);
+    world.flight.stick = -push;
+    run(&mut world, 1);
+    assert!((world.flight.yaw - yaw).abs() < 1e-5);
     world.flight.position = place.at(Vec3::new(0.0, -0.05, -0.25));
 
     // The keyboard too, and its light follows.
@@ -414,7 +461,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
         // There is no room to turn it.
         world.flight.position += Vec3::new(-0.05, 0.05, 0.0);
         run(world, 2);
-        world.flight.grip = false;
+        drop_it(world, &shot);
         run(world, 20);
         let keyboard = world.room.pose_of(&home, Role::Keys);
         assert!(keyboard.position.distance(home.position) > 0.04);
@@ -492,7 +539,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     assert!(holds(&world, Role::Screen));
     world.flight.position.x -= 0.15;
     run(&mut world, 2);
-    world.flight.grip = false;
+    drop_it(&mut world, &shot);
     run(&mut world, 20);
     let monitor = world.room.pose_of(&home, Role::Screen);
     assert!(screen(&world).distance(before) > 0.1 && world.room.place == Some(home));
@@ -527,6 +574,32 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     assert_eq!((least, most), LAMP_LEVEL);
     assert!(sum(&off) < low && low < half && half < sum(&on) && sum(&on) < high, "{low} {half} {high}");
     world.room.lamp_level = 1.0;
+    // A click on the night light in the bookcase turns it off, and one more on.
+    look_at(&mut world.flight, Vec3::new(-2.095, 0.36, -0.49));
+    run(&mut world, 2);
+    click(&mut world);
+    assert_eq!(world.room.lights, [true, false, false]);
+    save(&world, "night_light_off");
+    click(&mut world);
+    assert!(world.room.lights[2]);
+    // A click on the bed seats one there with the wall lamp on, and one on the desk takes one back.
+    let before = world.flight.position;
+    look_at(&mut world.flight, Vec3::new(-1.6, -0.64, 1.2));
+    run(&mut world, 2);
+    click(&mut world);
+    run(&mut world, 2);
+    let eyes = crate::player::room::shapes().reading.as_ref().unwrap().eyes;
+    assert!(world.room.seated && world.room.lights[1]);
+    assert!(world.flight.position.distance(eyes) < 0.3, "{}", world.flight.position);
+    save(&world, "reading");
+    look_at(&mut world.flight, Vec3::new(-0.6, -0.8, -0.5));
+    run(&mut world, 2);
+    save(&world, "desk_from_reading");
+    click(&mut world);
+    run(&mut world, 2);
+    assert!(!world.room.seated);
+    assert!(world.flight.position.distance(before) < 1e-3, "{}", world.flight.position);
+    world.room.lights[1] = false;
     *left(&mut world, Role::Screen) = None;
     run(&mut world, 2);
     wait(&mut world);
@@ -541,6 +614,11 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     let (space, at) = key(&world, libretro::RETROK_SPACE);
     look_at(&mut world.flight, at);
     run(&mut world, 2);
+    let keyboard = world.room.index(Role::Keys);
+    let part = render::PointedPart::Key(space);
+    assert_eq!(world.room.renderer.pointed_part, Some((keyboard, part)));
+    assert_eq!(world.room.renderer.pointed, None);
+    save(&world, "key_pointed");
     world.flight.select = true;
     run(&mut world, 15);
     assert_eq!(world.controls.keys, [Some(space), None]);
@@ -761,16 +839,19 @@ fn the_drawn_room_from_all_sides() {
         ),
         ("left", Vec3::new(0.3, 0.3, 0.6), Vec3::new(-2.2, 0.3, 0.6)),
         ("right", Vec3::new(-1.2, 0.3, 0.3), Vec3::new(0.8, 0.3, 0.3)),
+        ("rug", Vec3::new(0.2, 0.3, 0.2), Vec3::new(-1.0, -0.5, 1.7)),
     ];
     let blue = Vec3::new(0.2, 0.3, 0.9);
     let lights = [
-        ("dark", Vec3::ZERO, 1.0),
-        ("lit", blue, 1.0),
-        ("night", Vec3::ZERO, 0.0),
-        ("night_lit", blue, 0.0),
+        ("dark", Vec3::ZERO, 1.0, [true; 3]),
+        ("lit", blue, 1.0, [true; 3]),
+        ("night", Vec3::ZERO, 0.0, [true, false, false]),
+        ("night_lit", blue, 0.0, [true, false, false]),
+        ("reading", Vec3::ZERO, 0.0, [false, true, true]),
     ];
-    for (light, patch, level) in lights {
+    for (light, patch, level, others) in lights {
         renderer.set_light(&[patch; 12], level);
+        renderer.lights = others;
         for (name, from, to) in views {
             let mut flight = Flight {
                 position: from,
@@ -1060,7 +1141,7 @@ fn a_floppy_goes_into_the_drive_and_the_latch_gives_it_back() {
     run(&mut world, 2);
     assert!(at(&world, floppy).is_near(&mouth), "{:?}", at(&world, floppy));
     save(&world, "drive_snapped");
-    world.flight.grip = false;
+    drop_it(&mut world, &shot);
     run(&mut world, 10);
     let sliding = at(&world, floppy).position.z;
     assert!(sliding < mouth.position.z && sliding > inside.position.z);
@@ -1078,7 +1159,7 @@ fn a_floppy_goes_into_the_drive_and_the_latch_gives_it_back() {
     look_at(&mut world.flight, latch);
     run(&mut world, 2);
     save(&world, "drive_latch");
-    assert_eq!(world.room.renderer.latch, Some((drive, "Latch")));
+    assert_eq!(world.room.renderer.pointed_part, Some((drive, render::PointedPart::Node("Latch"))));
     assert_eq!(world.room.renderer.pointed, None);
     world.flight.select = true;
     run(&mut world, 2);
@@ -1123,7 +1204,9 @@ fn a_floppy_put_in_upside_down_starts_its_release_with_the_disk_on_that_side() {
     };
     for (owner, keyboard, release, side) in [
         ("1541", Keyboard::C64, release("Edge of Disgrace", "C64"), 1),
+        ("atari1050", Keyboard::AtariXl, release("Numen", "Atari XL"), 1),
         ("a1200", Keyboard::A1200, release("Desert Dream", "Amiga AGA"), 0),
+        ("rq2102", Keyboard::Spectrum, release("Across the Edge", "ZX Spectrum"), 0),
     ] {
         settings.keyboard = keyboard;
         crate::settings::set(settings);
@@ -1162,7 +1245,7 @@ fn a_floppy_put_in_upside_down_starts_its_release_with_the_disk_on_that_side() {
             let image = shot.read(&world.device);
             image.save(Path::new(&dir).join(format!("flipped_{owner}.png"))).unwrap();
         }
-        world.flight.grip = false;
+        drop_it(&mut world, &shot);
         world.app.ui.playing = None;
         for _ in 0..60 {
             run(&mut world, 1);
@@ -1171,7 +1254,9 @@ fn a_floppy_put_in_upside_down_starts_its_release_with_the_disk_on_that_side() {
             }
             assert!(world.app.ui.playing.is_none());
         }
-        assert!(at(&world, floppy).is_near(&inside), "{owner}");
+        if owner != "rq2102" {
+            assert!(at(&world, floppy).is_near(&inside), "{owner}");
+        }
         let playing = world.app.ui.playing.as_ref().map(|file| file.game_info.title);
         assert_eq!((playing, world.app.side), (Some(release.game_info.title), side));
     }
@@ -1346,7 +1431,7 @@ fn the_platform_picker_shows_a_computer_and_takes_it() {
         assert_eq!(world.room.screens(&Pose::IDENTITY).len(), 1);
         for turn in [0.0, 0.125, 0.5, 0.75] {
             world.room.void.as_mut().unwrap().turn = turn;
-            look_at(&mut world.flight, Vec3::new(0.0, -0.2, -0.75));
+            look_at(&mut world.flight, Vec3::new(0.0, -0.38, -0.5));
             run(&mut world, 1);
             if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
                 let name = format!("platform_{}_{}.png", keyboard.id(), (turn * 360.0) as u32);
@@ -1355,8 +1440,8 @@ fn the_platform_picker_shows_a_computer_and_takes_it() {
         }
         // The legends from near by.
         world.room.void.as_mut().unwrap().turn = 0.0;
-        world.flight.position = Vec3::new(-0.08, 0.02, -0.5);
-        look_at(&mut world.flight, Vec3::new(-0.08, -0.05, -0.75));
+        world.flight.position = Vec3::new(-0.08, -0.13, -0.22);
+        look_at(&mut world.flight, Vec3::new(-0.08, -0.33, -0.5));
         run(&mut world, 1);
         if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
             let name = format!("platform_{}_near.png", keyboard.id());
@@ -1506,8 +1591,7 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
         grip(world, thing);
         bring(world, &shot, thing, to);
         run(world, 2);
-        world.flight.grip = false;
-        run(world, 1);
+        drop_it(world, &shot);
     };
     let thick = 0.0016;
     let height = |world: &World, thing: usize| at(world, thing).position.y - scene::DESK;
@@ -1597,10 +1681,14 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     let aim = |world: &mut World, thing: usize, to: Vec3| {
         grip(world, thing);
         run(world, 20);
+        world.flight.grip = false;
+        run(world, 1);
+        world.flight.grip = true;
+        run(world, 10);
+        assert!(world.room.renderer.ghosts.is_empty());
         world.flight.position = to + hand;
         look_at(&mut world.flight, to);
-        world.flight.held.insert(KeyCode::KeyZ);
-        run(world, 3);
+        run(world, 30);
     };
     aim(&mut world, stick, free);
     save(&world, "aim_joystick");
@@ -1614,7 +1702,6 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     let turned = world.room.renderer.ghosts[0].1;
     assert!(turned.rotation.angle_between(ghost.1.rotation) > 0.1);
     world.flight.select = false;
-    world.flight.held.clear();
     world.flight.grip = false;
     run(&mut world, 25);
     assert!(held(&world).is_none() && world.room.renderer.ghosts.is_empty());
@@ -1632,13 +1719,10 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     // Aimed at nothing it stays in the hand, and the next grip has it go back.
     aim(&mut world, stick, middle + Vec3::new(0.0, 0.0, 1.0));
     assert!(world.room.renderer.ghosts.is_empty());
-    world.flight.held.clear();
     world.flight.grip = false;
     run(&mut world, 2);
     assert!(world.controls.carried[0].is_some());
-    world.flight.grip = true;
-    run(&mut world, 1);
-    world.flight.grip = false;
+    drop_it(&mut world, &shot);
     run(&mut world, 25);
     assert!(at(&world, stick).is_near(&lies), "{:?}", at(&world, stick));
 
@@ -1649,7 +1733,7 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     run(&mut world, 25);
     assert!(at(&world, b).is_near(&lay), "{:?}", at(&world, b));
     grip(&mut world, b);
-    world.flight.grip = false;
+    drop_it(&mut world, &shot);
     run(&mut world, 25);
     assert!(at(&world, b).is_near(&lay), "{:?}", at(&world, b));
     // Far under it, one is gone, now and at the next start.
@@ -1666,14 +1750,13 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     let c = floppy(&world, 4);
     let zone = world.room.things[drive].object.zone.as_ref().unwrap();
     let mouth = zone.pose(&at(&world, drive), 0.0, false).position;
-    // Aimed at anywhere, with the grip opened instead of the button.
+    // Aimed at anywhere.
     let middle = at(&world, drive).at(world.room.things[drive].object.bounds().middle());
     aim(&mut world, c, middle);
     save(&world, "aim_drive");
     assert_eq!(world.controls.carried[0].as_ref().unwrap().target.unwrap().zone, Some((drive, false)));
     world.flight.grip = false;
     run(&mut world, 1);
-    world.flight.held.clear();
     let a = floppy(&world, 0);
     run(&mut world, 60);
     assert_eq!(world.room.things[drive].slot.locked(), Some(c));
@@ -1736,7 +1819,7 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
                 aim: Some(aim),
                 palm: Some(right),
                 tracked: true,
-                clicks: [aims, false],
+                grip: aims,
                 stick,
                 ..Hand::default()
             };
@@ -1759,11 +1842,12 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     two(&mut world, left(front), Vec2::ZERO, false, 1);
     assert!(world.controls.held.is_none());
     // Its stick turns what the right one aims.
-    two(&mut world, left(front), Vec2::ZERO, true, 2);
+    two(&mut world, left(front), Vec2::ZERO, true, 30);
     let ghost = world.room.renderer.ghosts[0].1;
     two(&mut world, Hand { stick: Vec2::X, ..left(front) }, Vec2::ZERO, true, 10);
     let turned = world.room.renderer.ghosts[0].1;
     assert!((turned.rotation.angle_between(ghost.rotation) - 0.3).abs() < 0.02);
+    assert_eq!(world.controls.turn, 0.0);
     // Or it would be put there now.
     world.controls.carried[0].as_mut().unwrap().target = None;
     // It carries at a distance, and has a thing of its own.
@@ -1773,6 +1857,13 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     assert!(world.controls.carried[0].is_some());
     two(&mut world, Hand { grip: true, ..left(monitor) }, Vec2::ZERO, false, 2);
     assert_eq!(world.controls.grab.map(|(thing, _)| thing), Some(screen));
+    two(&mut world, left(monitor), Vec2::ZERO, false, 2);
+    // Also when the controller goes idle.
+    two(&mut world, Hand::default(), Vec2::ZERO, false, 5);
+    two(&mut world, left(monitor), Vec2::ZERO, false, 2);
+    assert!(world.controls.grab.is_some());
+    two(&mut world, Hand { grip: true, ..left(monitor) }, Vec2::ZERO, false, 2);
+    assert!(world.controls.grab.is_none());
     two(&mut world, left(monitor), Vec2::ZERO, false, 30);
     let lines = ["Second"].map(String::from);
     let made = Made::new(made::Kind::Floppy35, [0; 3], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
@@ -1783,18 +1874,30 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     two(&mut world, Hand { grip: true, ..left(disk) }, Vec2::ZERO, false, 20);
     let both = |world: &World| world.controls.carried.each_ref().map(|c| c.as_ref().map(|c| c.thing));
     assert_eq!(both(&world), [Some(stick), Some(a)]);
-    // Its stick forward aims it, and then turns it to the side.
+    // The grip held aims it, and its stick turns it then.
     let turn = |world: &World| world.controls.carried[1].as_ref().unwrap().turn;
-    let pushed = |x: f32, y: f32| Hand { grip: true, stick: Vec2::new(x, y), ..left(disk) };
-    two(&mut world, pushed(0.0, 0.5), Vec2::ZERO, false, 1);
+    let pushed = |x: f32| Hand { grip: true, stick: Vec2::new(x, 0.0), ..left(disk) };
+    two(&mut world, left(disk), Vec2::ZERO, false, 2);
+    // It stays where it is while the controller is idle, also when that was with the grip held.
+    let there = at(&world, a);
+    for hand in [Hand::default(), pushed(0.0), Hand::default()] {
+        two(&mut world, hand, Vec2::ZERO, false, 2);
+        assert_eq!(both(&world), [Some(stick), Some(a)]);
+        assert!(at(&world, a).is_near(&there));
+    }
+    two(&mut world, left(disk), Vec2::ZERO, false, 2);
+    assert_eq!(both(&world), [Some(stick), Some(a)]);
+    two(&mut world, pushed(0.0), Vec2::ZERO, false, 20);
     assert_eq!(turn(&world), None);
-    two(&mut world, pushed(0.3, 0.9), Vec2::ZERO, false, 5);
+    two(&mut world, pushed(0.0), Vec2::ZERO, false, 10);
     assert_eq!(turn(&world), Some(0.0));
-    two(&mut world, pushed(0.9, 0.1), Vec2::ZERO, false, 5);
+    two(&mut world, pushed(0.9), Vec2::ZERO, false, 5);
     assert!(turn(&world).unwrap() > 0.1);
     world.controls.carried[1].as_mut().unwrap().target = None;
-    two(&mut world, pushed(0.0, 0.0), Vec2::ZERO, false, 1);
+    two(&mut world, left(disk), Vec2::ZERO, false, 1);
+    assert_eq!(both(&world), [Some(stick), Some(a)]);
     assert_eq!(turn(&world), None);
+    two(&mut world, pushed(0.0), Vec2::ZERO, false, 2);
     two(&mut world, left(disk), Vec2::ZERO, false, 1);
     assert_eq!(both(&world), [Some(stick), None]);
     world.controls.put_back(&mut world.room);
@@ -1818,7 +1921,7 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     run(&mut world, 60);
     assert!(at(&world, c).position.distance(mouth) < 1e-3);
     grip(&mut world, drive);
-    world.flight.grip = false;
+    drop_it(&mut world, &shot);
     run(&mut world, 25);
     assert!(near(height(&world, c), 0.0), "{}", height(&world, c));
 
@@ -1922,13 +2025,7 @@ fn a_hand_closes_around_what_is_in_it() {
                 }
             }
         }
-        world.flight.grip = false;
-        run(&mut world, 2);
-        if name == "joystick" {
-            world.flight.grip = true;
-            run(&mut world, 2);
-            world.flight.grip = false;
-        }
+        drop_it(&mut world, &shot);
         run(&mut world, 25);
         assert!(world.controls.grips[0].is_none());
         assert!(free(&world).iter().all(|joint| joint.position.is_finite()));
@@ -2029,11 +2126,13 @@ fn a_hand_goes_to_the_mouse_and_back() {
     assert!(slid.position.distance(start.position) > 0.01);
     assert!(palm(&world).distance(slid.position) < 0.1);
 
-    for side in 0..2 {
+    let joystick = world.room.pose_of(&place, Role::Joystick);
+    let things = [("mouse", hands::Grip::Mouse, slid), ("buttons", hands::Grip::Buttons, joystick)];
+    for (side, (name, grip, on)) in (0..2).flat_map(|side| things.map(|thing| (side, thing))) {
         world.room.renderer.set_hand(&world.device, side, hands::Mesh::plain(side));
         let shape = *world.room.renderer.hand_shape(side).unwrap();
         let mut drawn = [None; 2];
-        drawn[side] = Some(hands::Grip::Mouse.joints(&shape, side).map(|joint| slid.put(&joint)));
+        drawn[side] = Some(grip.joints(&shape, side).map(|joint| on.put(&joint)));
         let poses = world.room.poses(&place);
         let World { room, device, .. } = &mut world;
         room.renderer.move_hands(&device.queue, &place, drawn);
@@ -2044,8 +2143,8 @@ fn a_hand_goes_to_the_mouse_and_back() {
             ("right", Vec3::new(0.3, 0.06, 0.0)),
             ("front", Vec3::new(0.05, 0.12, -0.28)),
         ] {
-            let mut fly = Flight { position: slid.position + from, ..Default::default() };
-            look_at(&mut fly, slid.position + Vec3::new(0.0, 0.02, 0.02));
+            let mut fly = Flight { position: on.position + from, ..Default::default() };
+            look_at(&mut fly, on.position + Vec3::new(0.0, 0.02, 0.02));
             let eye = render::View {
                 position: fly.position,
                 rotation: fly.head().rotation,
@@ -2054,7 +2153,7 @@ fn a_hand_goes_to_the_mouse_and_back() {
             room.renderer.draw(device, &[eye], &place, &poses, false, true).unwrap();
             let image = read(room.renderer.targets().next().unwrap().image.texture(), device);
             if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
-                image.save(Path::new(&dir).join(format!("mouse_{side}_{view}.png"))).unwrap();
+                image.save(Path::new(&dir).join(format!("{name}_{side}_{view}.png"))).unwrap();
             }
         }
     }
@@ -2063,4 +2162,305 @@ fn a_hand_goes_to_the_mouse_and_back() {
     run(&mut world, 25);
     assert!(world.controls.grips[0].is_none());
     assert!(palm(&world).distance(slid.position) > 0.15);
+}
+
+/// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it, and `MINIMARC_LOCAL` a Local folder
+/// with other documents.
+#[test]
+#[ignore]
+fn a_book_opens_in_the_hand_and_its_pages_turn() {
+    read_document(0);
+}
+
+#[test]
+#[ignore]
+fn a_magazine_opens_in_the_hand_and_its_pages_turn() {
+    read_document(1);
+}
+
+#[test]
+#[ignore]
+fn a_leaflet_opens_in_the_hand_and_its_pages_turn() {
+    read_document(2);
+}
+
+#[test]
+#[ignore]
+fn a_folded_magazine_opens_in_the_hand_and_its_pages_turn() {
+    read_document(3);
+}
+
+/// Take one of the documents, and turn its pages.
+fn read_document(n: usize) {
+    let dir = tempfile::tempdir().unwrap();
+    let local = std::env::var_os("MINIMARC_LOCAL").map_or(dir.path().to_owned(), PathBuf::from);
+    let documents = dir.path().join("Documents");
+    std::fs::create_dir(&documents).unwrap();
+    for (name, pages, size) in [("a.pdf", 300, (420, 595)), ("b.pdf", 40, (595, 842)), ("c.pdf", 3, (595, 842)), ("d.pdf", 48, (1176, 797))] {
+        let pdf = crate::documents::tests::pdf(pages, size, "");
+        std::fs::write(documents.join(name), pdf).unwrap();
+    }
+    std::fs::write(documents.join("d.toml"), "layout = \"Datormagazin\"").unwrap();
+    crate::ui::set_local_dir(local);
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    let save = |world: &World, name: &str| {
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            shot.read(&world.device).save(Path::new(&dir).join(format!("{name}.png"))).unwrap();
+        }
+    };
+    let documents = |world: &World| -> Vec<usize> {
+        (0..world.room.things.len()).filter(|&i| world.room.things[i].paper.is_some()).collect()
+    };
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(10) && documents(&world).len() < 4 {
+        run(&mut world, 1);
+    }
+    let all = documents(&world);
+    let Some(&thing) = all.get(n) else { return };
+    let place = world.room.place.unwrap();
+    world.flight.position = Vec3::new(0.2, 0.1, 0.0);
+    look_at(&mut world.flight, Vec3::new(0.35, scene::DESK, -0.5));
+    run(&mut world, 3);
+    save(&world, "documents");
+    for side in 0..2 {
+        world.room.renderer.set_hand(&world.device, side, hands::Mesh::plain(side));
+    }
+    let at = |world: &World| {
+        let paper = |thing: usize| world.room.things[thing].paper.as_ref().unwrap();
+        let held = held(world).filter(|&thing| !paper(thing).book.is_at_cover());
+        held.and_then(|thing| paper(thing).book.page(Part::Front))
+    };
+
+    // Alone, for its pictures.
+    let start = Vec3::new(0.35, scene::DESK, -0.4);
+    for &other in &all {
+        let away = if other == thing { Vec3::ZERO } else { Vec3::X * 3.0 };
+        world.room.things[other].pose = Some(Pose { position: start + away, ..Pose::IDENTITY });
+    }
+    // Where the desk lamp is mirrored in it.
+    let under = Vec3::new(-0.2, scene::DESK, -0.55);
+    world.room.things[thing].pose = Some(Pose { position: under, ..Pose::IDENTITY });
+    world.flight.position = under + Vec3::new(0.1, 0.47, 0.28);
+    look_at(&mut world.flight, under);
+    run(&mut world, 2);
+    save(&world, &format!("document{n}_lamp"));
+    world.room.things[thing].pose = Some(Pose { position: start, ..Pose::IDENTITY });
+    for (view, from) in [("above", Vec3::new(-0.05, 0.35, 0.2)), ("spine", Vec3::new(-0.25, 0.06, 0.1))] {
+        world.flight.position = start + from;
+        look_at(&mut world.flight, start);
+        run(&mut world, 2);
+        save(&world, &format!("document{n}_{view}"));
+    }
+    world.flight.position = start + Vec3::new(0.0, 0.35, 0.35);
+    look_at(&mut world.flight, start);
+    run(&mut world, 2);
+    world.flight.grip = true;
+    run(&mut world, 20);
+    // It stays in the hand, with its cover up.
+    world.flight.grip = false;
+    run(&mut world, 20);
+    assert_eq!(held(&world), Some(thing));
+    assert_eq!(at(&world), None);
+    world.flight.position = Vec3::new(0.0, 0.2, 0.3);
+    (world.flight.yaw, world.flight.pitch) = (0.0, 0.0);
+    run(&mut world, 10);
+    save(&world, &format!("document{n}_cover"));
+    world.flight.select = true;
+    run(&mut world, 1);
+    world.flight.select = false;
+    for i in 0..4 {
+        run(&mut world, 8);
+        save(&world, &format!("document{n}_opens{i}"));
+    }
+    let started = Instant::now();
+    let is_open = |world: &World| !world.room.things[thing].paper.as_ref().unwrap().moves();
+    while !is_open(&world) && started.elapsed() < Duration::from_secs(20) {
+        run(&mut world, 1);
+    }
+    run(&mut world, 60);
+    save(&world, &format!("document{n}_open"));
+    let first = at(&world);
+    assert_eq!(first, Some(2));
+
+    // The trigger is the next one, once.
+    world.flight.select = true;
+    run(&mut world, 6);
+    save(&world, &format!("document{n}_turns1"));
+    run(&mut world, 6);
+    save(&world, &format!("document{n}_turns2"));
+    run(&mut world, 6);
+    save(&world, &format!("document{n}_turns3"));
+    run(&mut world, 30);
+    world.flight.select = false;
+    run(&mut world, 2);
+    save(&world, &format!("document{n}_turned"));
+    let pages = world.room.things[thing].paper.as_ref().unwrap().book.wanted();
+    if pages.contains(&4) {
+        assert_eq!(at(&world), Some(4));
+    }
+    assert!(world.room.renderer.keep_pages(thing, &pages).is_empty());
+    world.flight.stick.x = -NOTCH;
+    run(&mut world, 40);
+    assert_eq!(at(&world), first);
+
+    // The stick up looks for a page further on, faster than it turns them, and down for one before.
+    let leaves = world.room.things[thing].paper.as_ref().unwrap().book.leaves();
+    let mut look_for = |way: f32, frames: u32, name: &str| {
+        for _ in 0..frames {
+            world.flight.stick.y = way * PERIOD.as_secs_f32();
+            run(&mut world, 1);
+        }
+        assert_eq!(world.room.renderer.notes.len(), 1);
+        save(&world, &format!("document{n}_{name}"));
+        run(&mut world, 1);
+        let started = Instant::now();
+        while !is_open(&world) && started.elapsed() < Duration::from_secs(20) {
+            run(&mut world, 1);
+        }
+        run(&mut world, 10);
+        assert!(world.room.renderer.notes.is_empty());
+        save(&world, &format!("document{n}_{name}_there"));
+        world.room.things[thing].paper.as_ref().unwrap().book.target()
+    };
+    let further = look_for(2.0, 40, "further");
+    assert!(further > leaves / 4, "{further} of {leaves}");
+    assert_eq!(look_for(-2.0, 150, "back"), 0);
+    world.room.things[thing].paper.as_mut().unwrap().book.jump(1);
+    run(&mut world, 60);
+    assert_eq!(at(&world), first);
+
+    // Where one sits to read the wall lamp is what it is read by, and not the desk's.
+    let (position, yaw) = (world.flight.position, world.flight.yaw);
+    let sit = |world: &mut World| {
+        let seat = world.room.change_seat();
+        assert_eq!(world.room.seat(), seat);
+        world.controls.seat = Some(seat);
+        run(world, 3);
+    };
+    sit(&mut world);
+    let mut bright = |lamp: bool, wall: bool, name: &str| {
+        (world.room.lamp, world.room.lights[1]) = (lamp, wall);
+        world.app.redraw();
+        run(&mut world, 3);
+        save(&world, &format!("document{n}_read_{name}"));
+        let image = shot.read(&world.device);
+        // The page.
+        let part = image::imageops::crop_imm(&image, SIZE.0 * 55 / 100, SIZE.1 * 60 / 100, 80, 60).to_image();
+        part.pixels().map(|p| p[1] as f32).sum::<f32>() / 4800.0
+    };
+    let (both, wall, desk) = (bright(true, true, "both"), bright(false, true, "wall"), bright(true, false, "desk"));
+    assert!((both - wall).abs() < 3.0 && desk < both / 2.0, "{both} {wall} {desk}");
+    (world.room.lamp, world.room.lights[1]) = (true, false);
+    sit(&mut world);
+    assert!(world.flight.position.distance(position) < 1e-3);
+    (world.flight.position, world.flight.yaw) = (position, yaw);
+    run(&mut world, 3);
+
+    // The other hand points at a side and pulls its trigger, and then takes it.
+    let two = |world: &mut World, target: Vec3, select: bool, grip: bool| {
+        let first = world.flight.actions(0.02).hands[0];
+        let mut other = Flight { position: Vec3::new(-0.1, 0.3, 0.3), ..Default::default() };
+        look_at(&mut other, target);
+        let hand = Hand { select, grip, ..other.actions(0.02).hands[0] };
+        let actions = Actions { hands: [first, hand], seconds: 0.02, ..Default::default() };
+        let World { app, room, controls, input, .. } = world;
+        app.controls(room, controls, input, &actions);
+    };
+    let side = |world: &World, x: f32| world.room.pose(&place, thing).at(Vec3::new(x, 0.03, 0.0));
+    for (x, page) in [(0.07, 4), (-0.07, 2)] {
+        for select in [false, true, false] {
+            let target = side(&world, x);
+            two(&mut world, target, select, false);
+        }
+        for _ in 0..60 {
+            let target = side(&world, x);
+            two(&mut world, target, false, false);
+        }
+        if pages.contains(&4) {
+            assert_eq!(at(&world), Some(page));
+        }
+    }
+    for grip in [false, true] {
+        let target = side(&world, 0.07);
+        two(&mut world, target, false, grip);
+    }
+    assert!(world.controls.carried[0].is_none());
+    assert_eq!(world.controls.carried[1].as_ref().map(|carried| carried.thing), Some(thing));
+    assert!(world.room.has_open_book(thing));
+    world.flight.grip = false;
+    run(&mut world, 1);
+    world.flight.position = start + Vec3::new(-0.1, 0.4, 0.35);
+    look_at(&mut world.flight, start);
+    // That controller is idle, and the book stays open where it was.
+    let there = world.room.rest(&place, thing);
+    run(&mut world, 30);
+    assert!(world.room.has_open_book(thing) && world.controls.carried[1].is_some());
+    let now = world.room.pose(&place, thing);
+    assert!(now.is_near(&there), "{now:?} {there:?}");
+
+    // Let go it is a box where it was taken.
+    for grip in [false, true, false] {
+        let target = side(&world, 0.07);
+        two(&mut world, target, false, grip);
+    }
+    assert!(!world.controls.is_carrying());
+    run(&mut world, 60);
+    assert!(world.room.things[thing].paper.as_ref().unwrap().book.is_closed());
+    let left = world.room.pose(&place, thing);
+    assert!((left.rotation * Vec3::Y).y > 0.999);
+    assert!((left.position.y - scene::DESK).abs() < 1e-3);
+    save(&world, &format!("document{n}_closed"));
+
+    // To the last page.
+    world.flight.position = start + Vec3::new(0.0, 0.35, 0.35);
+    world.room.things[thing].pose = Some(Pose { position: start, ..Pose::IDENTITY });
+    look_at(&mut world.flight, start);
+    run(&mut world, 2);
+    world.flight.grip = true;
+    run(&mut world, 30);
+    world.flight.grip = false;
+    assert_eq!(held(&world), Some(thing));
+    for _ in 0..leaves + 1 {
+        world.room.things[thing].paper.as_mut().unwrap().book.turn(true);
+    }
+    world.flight.position = Vec3::new(0.0, 0.2, 0.3);
+    (world.flight.yaw, world.flight.pitch) = (0.0, 0.0);
+    while world.room.things[thing].paper.as_ref().unwrap().moves() {
+        run(&mut world, 1);
+    }
+    assert_eq!(at(&world), None);
+    save(&world, &format!("document{n}_last"));
+    for _ in 0..leaves + 1 {
+        world.room.things[thing].paper.as_mut().unwrap().book.turn(false);
+    }
+    while world.room.things[thing].paper.as_ref().unwrap().moves() {
+        run(&mut world, 1);
+    }
+    assert_eq!(at(&world), None);
+    save(&world, &format!("document{n}_first"));
+    drop_it(&mut world, &shot);
+    assert_eq!(held(&world), None);
+    run(&mut world, 30);
+
+    // At the next start it is where it was left.
+    world.room.place_file = Some(dir.path().join("monitor.json"));
+    world.room.save_places();
+    let left = world.room.pose(&place, thing);
+    let again = documents::load(&crate::ui::local_dir()).into_iter().nth(n).unwrap();
+    let World { room, device, .. } = &mut world;
+    room.things[thing].pose = Some(Pose { position: Vec3::X * 3.0, ..Pose::IDENTITY });
+    room.add_document(device, again).unwrap();
+    assert!(room.pose(&place, room.things.len() - 1).is_near(&left));
 }

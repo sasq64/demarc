@@ -204,6 +204,9 @@ struct Spaces {
     head: xr::Space,
     /// The panels are locked to the head, at this place.
     headlock: Option<Pose>,
+    kind: xr::ReferenceSpaceType,
+    /// Where `space` is in that of its `kind`: the view was turned.
+    turned: Pose,
 }
 
 impl Spaces {
@@ -224,7 +227,27 @@ impl Spaces {
             space: space(xr::ReferenceSpaceType::VIEW)?,
             head: space(xr::ReferenceSpaceType::VIEW)?,
             headlock,
+            kind: xr::ReferenceSpaceType::VIEW,
+            turned: Pose::IDENTITY,
         })
+    }
+
+    /// Turn the view by `angle` to the left, around the head.
+    fn turn(&mut self, xr: &Device, head: &Pose, angle: f32) -> Result<()> {
+        if self.headlock.is_some() {
+            return Ok(());
+        }
+        let rotation = Quat::from_rotation_y(angle);
+        let position = head.position - rotation * head.position;
+        let turn = Pose { position, rotation, scale: 1.0 };
+        self.set_turned(xr, self.turned.put(&Pose::IDENTITY.within(&turn)))
+    }
+
+    fn set_turned(&mut self, xr: &Device, turned: Pose) -> Result<()> {
+        let turned = Pose { rotation: turned.rotation.normalize(), ..turned };
+        self.space = xr.session.create_reference_space(self.kind, posef(&turned))?;
+        self.turned = turned;
+        Ok(())
     }
 
     /// Choose the space and the place for the real room or the drawn one.
@@ -237,16 +260,15 @@ impl Spaces {
                 .enumerate_reference_spaces()?
                 .contains(&xr::ReferenceSpaceType::STAGE);
         info!("mixed reality: {}, stage: {stage}", room.mixed);
-        let kind = if self.headlock.is_some() {
+        self.kind = if self.headlock.is_some() {
             xr::ReferenceSpaceType::VIEW
         } else if stage {
             xr::ReferenceSpaceType::STAGE
         } else {
             xr::ReferenceSpaceType::LOCAL
         };
-        self.space = xr
-            .session
-            .create_reference_space(kind, xr::Posef::IDENTITY)?;
+        self.set_turned(xr, Pose::IDENTITY)?;
+        room.seated = false;
         room.forget_places();
         room.place = self
             .headlock
@@ -305,25 +327,12 @@ impl Spaces {
         target: &'a Target,
         rect: (f32, f32, f32, f32),
     ) -> xr::CompositionLayerQuad<'a, xr::Vulkan> {
-        let (p, q) = (panel.center, panel.rotation);
         xr::CompositionLayerQuad::new()
             .layer_flags(xr::CompositionLayerFlags::BLEND_TEXTURE_SOURCE_ALPHA)
             .space(&self.space)
             .eye_visibility(xr::EyeVisibility::BOTH)
             .sub_image(sub_image(target, rect))
-            .pose(xr::Posef {
-                orientation: xr::Quaternionf {
-                    x: q.x,
-                    y: q.y,
-                    z: q.z,
-                    w: q.w,
-                },
-                position: xr::Vector3f {
-                    x: p.x,
-                    y: p.y,
-                    z: p.z,
-                },
-            })
+            .pose(posef(&Pose { position: panel.center, rotation: panel.rotation, scale: 1.0 }))
             .size(xr::Extent2Df {
                 width: panel.size.x,
                 height: panel.size.y,
@@ -334,6 +343,14 @@ impl Spaces {
 fn is_valid(flags: xr::SpaceLocationFlags) -> bool {
     flags
         .contains(xr::SpaceLocationFlags::POSITION_VALID | xr::SpaceLocationFlags::ORIENTATION_VALID)
+}
+
+fn posef(pose: &Pose) -> xr::Posef {
+    let (p, q) = (pose.position, pose.rotation);
+    xr::Posef {
+        orientation: xr::Quaternionf { x: q.x, y: q.y, z: q.z, w: q.w },
+        position: xr::Vector3f { x: p.x, y: p.y, z: p.z },
+    }
 }
 
 fn pose(pose: xr::Posef) -> Pose {
@@ -589,6 +606,13 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
                     info!("display: {} Hz", event.to_display_refresh_rate());
                     continue;
                 }
+                // The user has a new front.
+                xr::Event::ReferenceSpaceChangePending(event) => {
+                    if event.reference_space_type() == spaces.kind {
+                        spaces.set_turned(&xr, room.seat())?;
+                    }
+                    continue;
+                }
                 _ => continue,
             };
             info!("XR session: {:?}", event.state());
@@ -753,6 +777,14 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
         }
         xr.stream
             .end(time, xr::EnvironmentBlendMode::OPAQUE, &layers)?;
+
+        if let Some(seat) = controls.seat.take() {
+            spaces.set_turned(&xr, seat)?;
+        }
+        let angle = std::mem::take(&mut controls.turn);
+        if angle != 0.0 && let Some(head) = &actions.head {
+            spaces.turn(&xr, head, angle)?;
+        }
 
         // Not before the frame is handed in: the runtime times them by how long
         // they take, and one in two is late if only those have this to do.

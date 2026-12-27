@@ -9,15 +9,22 @@ use glam::Mat4;
 
 use super::scene::{self, Baked, Placed, Scene};
 use super::*;
+use crate::documents::{Document, Picture};
+use crate::player::book::{Part, Shape};
 use crate::player::{pack, posters, room};
 use objects::{Object, Role};
 
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
 /// Bytes of the shader's `Uniforms`.
-const UNIFORMS: u64 = 448;
+const UNIFORMS: u64 = 512;
 /// How many things can be made after the start.
 const SPARE: u64 = 64;
+/// What is added to the light on a document in the hand, which is too dim to read away from the lamp.
+const READING: Vec3 = Vec3::new(0.5, 0.45, 0.37);
+/// The same where one sits to read, from the wall lamp, and which of `Shapes::lights` that is.
+const READING_BY_WALL: Vec3 = Vec3::new(0.58, 0.44, 0.28);
+const WALL_LAMP: usize = 2;
 /// How much of the ghost covers what is behind it.
 const GHOST: f64 = 0.5;
 /// From one thing's to the next one's.
@@ -241,6 +248,56 @@ struct Lit {
     shade: scene::Shade,
 }
 
+/// The pictures of a document.
+struct Pages {
+    /// The indices of each of `Part::ALL`, and the page on it.
+    parts: Vec<Range<u32>>,
+    pages: [Option<usize>; Part::ALL.len()],
+    cover: wgpu::BindGroup,
+    rear: wgpu::BindGroup,
+    edges: wgpu::BindGroup,
+    blank: wgpu::BindGroup,
+    /// Those that are there, while it is open.
+    inside: Vec<(usize, wgpu::BindGroup)>,
+    /// How much of `READING` it has, of 1.
+    light: f32,
+    /// The positions and the surface of the closed one, for a ghost.
+    closed: [wgpu::Buffer; 2],
+}
+
+impl Pages {
+    fn picture(&self, part: usize) -> &wgpu::BindGroup {
+        match Part::ALL[part] {
+            Part::Cover => &self.cover,
+            Part::Rear => &self.rear,
+            Part::Edges => &self.edges,
+            _ => {
+                let page = self.pages[part];
+                let own = self.inside.iter().find(|(own, _)| Some(*own) == page);
+                own.map_or(&self.blank, |(_, picture)| picture)
+            }
+        }
+    }
+
+    fn draw(&self, pass: &mut wgpu::RenderPass) {
+        for (i, indices) in self.parts.iter().enumerate() {
+            pass.set_bind_group(1, self.picture(i), &[]);
+            pass.draw_indexed(indices.clone(), 0, 0..1);
+        }
+    }
+}
+
+/// The sides of a pile of sheets, seen from close up.
+fn sheets() -> Picture {
+    const SIZE: (u32, u32) = (256, 4);
+    let line = |x: u32| {
+        let shade = 222 - (x.wrapping_mul(2654435761) >> 27) as u8;
+        [shade, shade, shade - 8, 255]
+    };
+    let pixels = (0..SIZE.1).flat_map(|_| (0..SIZE.0).flat_map(line)).collect();
+    Picture { size: SIZE, pixels: made::with_levels(pixels, SIZE.0, SIZE.1) }
+}
+
 /// One of `Room::things`, on the GPU.
 struct Shown {
     object: &'static Object,
@@ -263,11 +320,16 @@ struct Shown {
     tint: Vec3,
     /// Its own picture, and the indices that are drawn with it.
     label: Option<(wgpu::BindGroup, Range<u32>)>,
+    /// Of a document.
+    pages: Option<Pages>,
 }
 
 impl Shown {
     fn new(device: &wgpu::Device, object: &'static Object) -> Result<Self> {
-        let mesh = pack::Mesh::new(object)?;
+        Ok(Self::with_mesh(device, object, pack::Mesh::new(object)?))
+    }
+
+    fn with_mesh(device: &wgpu::Device, object: &'static Object, mesh: pack::Mesh) -> Self {
         let keys = if object.role == Role::Keys {
             scene::keys(object, &mesh)
         } else {
@@ -286,7 +348,7 @@ impl Shown {
                 *at = part.position + lock.turn(0.0) * (*at - part.position);
             }
         }
-        Ok(Self {
+        Self {
             object,
             there: true,
             depths: vec![0.0; keys.len()],
@@ -297,7 +359,7 @@ impl Shown {
                 vertex | wgpu::BufferUsages::COPY_DST,
             ),
             leds: None,
-            surface: buffer(device, mesh.surface, vertex | wgpu::BufferUsages::COPY_DST),
+            surface: buffer(device, &mesh.surface, vertex | wgpu::BufferUsages::COPY_DST),
             indices: buffer(
                 device,
                 bytemuck::cast_slice(&indices),
@@ -307,8 +369,9 @@ impl Shown {
             lit: None,
             tint: Vec3::ONE,
             label: None,
+            pages: None,
             mesh,
-        })
+        }
     }
 
     /// It throws shadows, and its light is baked.
@@ -317,7 +380,7 @@ impl Shown {
     }
 
     /// Light it where it is, in the scene, if it is not a body.
-    fn place(&mut self, queue: &wgpu::Queue, pose: Pose, model: &Model, mixed: bool) {
+    fn place(&mut self, queue: &wgpu::Queue, pose: Pose, model: &Model, mixed: bool, seated: bool) {
         if self.is_body() || !self.there {
             return;
         }
@@ -341,9 +404,13 @@ impl Shown {
             }
         }
         let shade = self.lit.as_ref().expect("just set").shade;
-        // The phone is large and flat.
-        let points = if self.object.role == Role::Ui { 2 } else { 1 };
-        let light = scene::light_alone(&self.mesh, &pose, monitor, shade, mixed, points);
+        // The phone and a page are large and flat.
+        let points = if self.object.role == Role::Ui || self.object.is_document() { 2 } else { 1 };
+        let mut light = scene::light_alone(&self.mesh, &pose, monitor, shade, mixed, points);
+        let reading = if seated { READING_BY_WALL } else { READING };
+        if let Some(pages) = self.pages.as_ref().filter(|pages| pages.light > 0.0 && !mixed) {
+            light.iter_mut().for_each(|light| scene::add_light(light, reading * pages.light));
+        }
         queue.write_buffer(&self.light, 0, bytemuck::cast_slice(&light));
     }
 
@@ -354,9 +421,13 @@ impl Shown {
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
     }
 
-    fn draw_part(&self, pass: &mut wgpu::RenderPass, node: &str) {
+    fn draw_part(&self, pass: &mut wgpu::RenderPass, part: PointedPart) {
+        let indices = match part {
+            PointedPart::Node(node) => self.mesh.part(node),
+            PointedPart::Key(key) => self.keys.get(key).map(|key| self.mesh.indices_of(&key.vertices)),
+        };
         self.set_buffers(pass);
-        if let Some(indices) = self.mesh.part(node) {
+        if let Some(indices) = indices {
             pass.draw_indexed(indices, 0, 0..1);
         }
     }
@@ -364,6 +435,9 @@ impl Shown {
     /// All but its label, then that with its own picture.
     fn draw(&self, pass: &mut wgpu::RenderPass) {
         self.set_buffers(pass);
+        if let Some(pages) = &self.pages {
+            return pages.draw(pass);
+        }
         let all = self.mesh.indices.len() as u32;
         let rest = self.label.as_ref().map_or(all, |(_, label)| label.start);
         pass.draw_indexed(0..rest, 0, 0..1);
@@ -371,6 +445,18 @@ impl Shown {
             pass.set_bind_group(1, picture, &[]);
             pass.draw_indexed(label.clone(), 0, 0..1);
         }
+    }
+}
+
+impl Shown {
+    /// Where it would go, a document closed.
+    fn draw_ghost(&self, pass: &mut wgpu::RenderPass) {
+        let Some(pages) = &self.pages else { return self.draw(pass) };
+        self.set_buffers(pass);
+        for (slot, buffer) in pages.closed.iter().enumerate() {
+            pass.set_vertex_buffer(slot as u32, buffer.slice(..));
+        }
+        pages.draw(pass);
     }
 }
 
@@ -382,6 +468,51 @@ struct Hand {
     seen: bool,
 }
 
+/// The size of a note, how far over a document's back it is, and its picture's.
+const NOTE_SIZE: Vec2 = Vec2::new(0.09, 0.03);
+const NOTE_HEIGHT: f32 = 0.05;
+const NOTE_PIXELS: (u32, u32) = (384, 128);
+/// Of its text, and of its round corners.
+const NOTE_TEXT: f32 = 76.0;
+const NOTE_CORNER: f32 = 28.0;
+
+/// `text` in the middle of a plate, as `note_fragment` has them.
+fn note(text: &str) -> Picture {
+    use ab_glyph::{Font, ScaleFont};
+    let (width, height) = NOTE_PIXELS;
+    let size = Vec2::new(width as f32, height as f32);
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    for (y, x) in (0..height).flat_map(|y| (0..width).map(move |x| (y, x))) {
+        let at = (Vec2::new(x as f32, y as f32) + 0.5 - size / 2.0).abs();
+        let out = (at - size / 2.0 + NOTE_CORNER + 1.0).max(Vec2::ZERO).length() - NOTE_CORNER;
+        pixels.extend([0, 0, 0, ((0.5 - out).clamp(0.0, 1.0) * 255.0) as u8]);
+    }
+    let font = ab_glyph::FontRef::try_from_slice(crate::ui::FONT).expect("our own font");
+    let long = |scale: f32| {
+        let font = font.as_scaled(scale);
+        text.chars().map(|c| font.h_advance(font.glyph_id(c))).sum::<f32>()
+    };
+    let scale = NOTE_TEXT * ((size.x - 2.0 * NOTE_CORNER) / long(NOTE_TEXT).max(1.0)).min(1.0);
+    let scaled = font.as_scaled(scale);
+    let base = (size.y + scaled.ascent() + scaled.descent()) / 2.0;
+    let mut x = (size.x - long(scale)) / 2.0;
+    for c in text.chars() {
+        let id = scaled.glyph_id(c);
+        let glyph = id.with_scale_and_position(scale, ab_glyph::point(x, base));
+        x += scaled.h_advance(id);
+        let Some(outline) = font.outline_glyph(glyph) else { continue };
+        let from = outline.px_bounds().min;
+        outline.draw(|gx, gy, cover| {
+            let (px, py) = (from.x as i32 + gx as i32, from.y as i32 + gy as i32);
+            if (0..width as i32).contains(&px) && (0..height as i32).contains(&py) {
+                let red = &mut pixels[((py as u32 * width + px as u32) * 4) as usize];
+                *red = (*red).max((cover.min(1.0) * 255.0) as u8);
+            }
+        });
+    }
+    Picture { size: NOTE_PIXELS, pixels: made::with_levels(pixels, width, height) }
+}
+
 /// The corners of a hole for the UI: the phone's screen, or the platform picker's buttons.
 fn hole(size: Vec2) -> Vec<u8> {
     let corners = [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)].map(|(x, y)| {
@@ -389,6 +520,25 @@ fn hole(size: Vec2) -> Vec<u8> {
         [at.x, at.y, 0.0, at.x, at.y]
     });
     floats(corners.into_iter().flatten())
+}
+
+/// The corners of the platform picker's box and their normals, from the middle of its top.
+fn stand() -> Vec<u8> {
+    let sides = [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z];
+    let corners = sides.into_iter().flat_map(|normal| {
+        let (u, v) = normal.any_orthonormal_pair();
+        [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+            .map(|(x, y)| ((normal + u * x + v * y - Vec3::Y) * void::BOX / 2.0, normal))
+    });
+    floats(corners.flat_map(|(at, normal)| [at.to_array(), normal.to_array()].concat()))
+}
+
+/// What is lit up of a thing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum PointedPart {
+    Node(&'static str),
+    /// One of `Renderer::keys`.
+    Key(usize),
 }
 
 pub(super) struct Renderer {
@@ -403,10 +553,16 @@ pub(super) struct Renderer {
     things: Vec<Shown>,
     /// Which of them is lit up, as the one pointed at.
     pub(super) pointed: Option<usize>,
-    /// Or only one of its nodes.
-    pub(super) latch: Option<(usize, &'static str)>,
+    /// Or only a part of it.
+    pub(super) pointed_part: Option<(usize, PointedPart)>,
     /// Which of them also show where they would go, one for each hand at most.
     pub(super) ghosts: Vec<(usize, Pose)>,
+    /// Text over the documents that are at these places, one for each hand at most.
+    pub(super) notes: Vec<(String, Pose)>,
+    /// Those last drawn.
+    note_pictures: Vec<(String, wgpu::BindGroup)>,
+    note_corners: wgpu::Buffer,
+    note_pipeline: wgpu::RenderPipeline,
     /// The phone's screen.
     hole: wgpu::Buffer,
     /// The buttons of the mouse that are down.
@@ -430,12 +586,19 @@ pub(super) struct Renderer {
     /// The computers that the platform picker has shown, with their textures, the current one last.
     shown: Vec<(Shown, wgpu::BindGroup)>,
     void_pipeline: wgpu::RenderPipeline,
+    /// The box under them.
+    stand: wgpu::Buffer,
+    stand_pipeline: wgpu::RenderPipeline,
     glass_pipeline: wgpu::RenderPipeline,
     hole_pipeline: wgpu::RenderPipeline,
     panel_pipeline: wgpu::RenderPipeline,
     dirt_light: Vec3,
     /// How strong the room's own light is, 1 being the usual.
     level: f32,
+    /// Which of `Shapes::lights` after the lamp's are on.
+    pub(super) lights: [bool; 3],
+    /// One sits where the wall lamp is what a document in the hand is lit by.
+    pub(super) seated: bool,
     mixed: bool,
     eyes: [Eye; 2],
     color: wgpu::TextureView,
@@ -737,7 +900,7 @@ impl Renderer {
         let pipeline =
             |vertex, fragment, buffers: &[Option<wgpu::VertexBufferLayout>], primitive, blend| {
                 let layout = match fragment {
-                    "object_fragment" => &object_layout,
+                    "object_fragment" | "note_fragment" => &object_layout,
                     "room_fragment" | "desk_fragment" | "poster_fragment" | "unlit_fragment" | "bulb_fragment" => {
                         &interior_layout
                     }
@@ -879,8 +1042,18 @@ impl Renderer {
             things,
             hole: buffer(device, &hole(scene::PHONE_SCREEN), wgpu::BufferUsages::VERTEX),
             pointed: None,
-            latch: None,
+            pointed_part: None,
             ghosts: Vec::new(),
+            notes: Vec::new(),
+            note_pictures: Vec::new(),
+            note_corners: changing(device, 2 * 4 * 20),
+            note_pipeline: pipeline(
+                "glass_vertex",
+                "note_fragment",
+                &[each(20, &SCREEN)],
+                strip,
+                Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            ),
             pressed: [false; 2],
             stick: Vec3::ZERO,
             patches: Default::default(),
@@ -894,6 +1067,8 @@ impl Renderer {
             ghost_pipeline: object_pipeline("object_vertex", "object_fragment", Some(ghost)),
             shown: Vec::new(),
             void_pipeline: object_pipeline("void_vertex", "object_fragment", None),
+            stand: buffer(device, &stand(), wgpu::BufferUsages::VERTEX),
+            stand_pipeline: pipeline("stand_vertex", "plain_fragment", &[each(24, &HAND)], culled, None),
             texture_layout,
             room_layout,
             textures: Vec::new(),
@@ -928,6 +1103,8 @@ impl Renderer {
             ),
             dirt_light: Vec3::ZERO,
             level: 1.0,
+            lights: [true; 3],
+            seated: false,
             mixed,
             eyes: [eye()?, eye()?],
             color: attachment(xr, FORMAT),
@@ -1177,32 +1354,115 @@ impl Renderer {
         thing.there = there;
         thing.tint = made.color;
         let label = thing.mesh.label().context("no label")?;
-        let color = wgpu::TextureFormat::Rgba8UnormSrgb;
-        // No relief: x and y of a normal map are its red and alpha.
+        thing.label = Some((self.picture(xr, made.label.size, &made.label.pixels), label));
+        self.things.push(thing);
+        self.load_textures(xr)
+    }
+
+    /// A picture without relief, sRGB with all of its levels.
+    fn picture(&self, xr: &Device, size: (u32, u32), pixels: &[u8]) -> wgpu::BindGroup {
+        // x and y of a normal map are its red and alpha.
         let flat = [128, 128, 255, 128];
         let views = [
-            texture(xr, made.label.size, color, &made.label.pixels),
+            texture(xr, size, wgpu::TextureFormat::Rgba8UnormSrgb, pixels),
             texture(xr, (1, 1), wgpu::TextureFormat::Rgba8Unorm, &flat),
         ];
         let entry = |binding| wgpu::BindGroupEntry {
             binding,
             resource: wgpu::BindingResource::TextureView(&views[binding as usize]),
         };
-        let picture = xr.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        xr.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("label"),
             layout: &self.texture_layout,
             entries: &[entry(0), entry(1)],
-        });
-        thing.label = Some((picture, label));
-        self.things.push(thing);
-        self.load_textures(xr)
+        })
+    }
+
+    /// The same as `add` for a document, whose closed shape is `shape`.
+    pub(super) fn add_document(
+        &mut self,
+        xr: &Device,
+        object: &'static Object,
+        document: &Document,
+        shape: &Shape,
+        there: bool,
+    ) -> Result<()> {
+        anyhow::ensure!(self.spare() > 0, "No room for more");
+        let picture = |picture: &Picture| self.picture(xr, picture.size, &picture.pixels);
+        let vertex = wgpu::BufferUsages::VERTEX;
+        let pages = Pages {
+            parts: shape.parts.clone(),
+            pages: [None; Part::ALL.len()],
+            cover: picture(&document.cover),
+            rear: picture(&document.back),
+            edges: picture(&sheets()),
+            blank: self.picture(xr, (1, 1), &[255; 4]),
+            inside: Vec::new(),
+            light: 0.0,
+            closed: [
+                buffer(&xr.device, vectors(&shape.positions), vertex),
+                buffer(&xr.device, &shape.surface, vertex),
+            ],
+        };
+        let mesh = pack::Mesh {
+            parts: Vec::new(),
+            positions: shape.positions.clone(),
+            normals: shape.normals.clone(),
+            surface: shape.surface.clone().into(),
+            indices: shape.indices.clone(),
+        };
+        let shown = Shown::with_mesh(&xr.device, object, mesh);
+        self.things.push(Shown { there, pages: Some(pages), ..shown });
+        Ok(())
+    }
+
+    /// Have a document in another shape, with these pages on its parts.
+    pub(super) fn bend(
+        &mut self,
+        queue: &wgpu::Queue,
+        thing: usize,
+        shape: &Shape,
+        pages: [Option<usize>; Part::ALL.len()],
+        light: f32,
+    ) {
+        let shown = &mut self.things[thing];
+        queue.write_buffer(&shown.positions, 0, vectors(&shape.positions));
+        queue.write_buffer(&shown.surface, 0, &shape.surface);
+        shown.mesh.positions.clone_from(&shape.positions);
+        shown.mesh.normals.clone_from(&shape.normals);
+        shown.lit = None;
+        if let Some(own) = &mut shown.pages {
+            own.pages = pages;
+            own.light = light;
+        }
+    }
+
+    /// Keep only those pages of a document that are `wanted`. Which of them are missing.
+    pub(super) fn keep_pages(&mut self, thing: usize, wanted: &[usize]) -> Vec<usize> {
+        let Some(own) = &mut self.things[thing].pages else { return Vec::new() };
+        own.inside.retain(|(page, _)| wanted.contains(page));
+        let has = |page: &usize| own.inside.iter().any(|(own, _)| own == page);
+        wanted.iter().copied().filter(|page| !has(page)).collect()
+    }
+
+    pub(super) fn has_page(&self, thing: usize, page: usize) -> bool {
+        let own = self.things[thing].pages.as_ref();
+        own.is_some_and(|own| own.inside.iter().any(|(own, _)| *own == page))
+    }
+
+    pub(super) fn add_page(&mut self, xr: &Device, thing: usize, page: usize, picture: &Picture) {
+        let picture = self.picture(xr, picture.size, &picture.pixels);
+        if let Some(own) = &mut self.things[thing].pages {
+            own.inside.retain(|(other, _)| *other != page);
+            own.inside.push((page, picture));
+        }
     }
 
     /// Take away one that was added.
     pub(super) fn remove(&mut self, thing: usize) {
         self.things.remove(thing);
         self.pointed = None;
-        self.latch = None;
+        self.pointed_part = None;
         self.ghosts.clear();
     }
 
@@ -1211,6 +1471,7 @@ impl Renderer {
         let models: Vec<_> = self
             .things
             .iter()
+            .filter(|thing| thing.pages.is_none())
             .map(|thing| thing.object.model.as_str())
             .collect();
         self.textures.retain(|(own, _)| models.contains(own));
@@ -1312,8 +1573,9 @@ impl Renderer {
         };
         let (screen, phone) = (index(Role::Screen), index(Role::Ui));
         for (i, thing) in self.things.iter_mut().enumerate() {
-            thing.place(queue, of(&i), &self.model, self.mixed);
+            thing.place(queue, of(&i), &self.model, self.mixed, self.seated);
         }
+        self.write_notes(xr, place);
         let background = if self.mixed {
             wgpu::Color::TRANSPARENT
         } else {
@@ -1326,20 +1588,35 @@ impl Renderer {
         let table = shapes.table();
         let raw = self.patches.iter().sum::<Vec3>() / self.patches.len() as f32;
         let hall = (raw * shapes.big).extend(shapes.is_hall() as u32 as f32);
+        let levels = std::iter::once(self.level).chain(self.lights.map(|on| on as u32 as f32));
+        let mut lamps = [glam::Vec4::ZERO; 4];
+        for ((lamp, light), level) in lamps.iter_mut().zip(&shapes.lights).zip(levels) {
+            *lamp = (light.color * level).extend(0.0);
+        }
+        // How much of the lamp's light on each is the wall lamp's instead.
+        let read = |thing: &Shown| {
+            thing.pages.as_ref().filter(|_| self.seated && !self.mixed).map_or(0.0, |pages| pages.light)
+        };
+        let wall_lamp = shapes.lights.get(WALL_LAMP).and_then(|light| light.hit);
+        let wall_lamp = wall_lamp.map_or(shapes.bulb.at, |hit| hit.middle());
+        let wall_level = self.lights[WALL_LAMP - 1] as u32 as f32;
+        // The street's.
+        let night = night * self.lights[0] as u32 as f32;
         let desk = [table.min.with_y(table.max.y), table.max - table.min].map(|v| v.extend(0.0));
         for (eye, view) in self.eyes.iter_mut().zip(views) {
             let matrix = scene::view_projection(view.position, view.rotation, view.tan, NEAR);
             let size = scene::SCREEN_SIZE;
             let shown = [size.x, size.y, picture as u32 as f32, off as u32 as f32];
-            let dirt_light = self.dirt_light.extend(self.level).to_array();
             let mut uniforms = Vec::with_capacity(STRIDE as usize * (poses.len() + 4));
             let tints = self.things.iter().enumerate().map(|(i, thing)| {
                 thing.tint.extend((self.pointed == Some(i)) as u32 as f32)
             });
-            let tints = std::iter::once(Vec3::ONE.extend(0.0)).chain(tints);
-            let ghosts = self.ghosts.iter().map(|(i, pose)| (pose, self.things[*i].tint.extend(1.0)));
-            let latch = self.latch.map(|(i, _)| (&poses[i], self.things[i].tint.extend(1.0)));
-            for (pose, tint) in std::iter::once(place).chain(poses).zip(tints).chain(ghosts).chain(latch) {
+            let tints = tints.zip(self.things.iter().map(read));
+            let tints = std::iter::once((Vec3::ONE.extend(0.0), 0.0)).chain(tints);
+            let pointed = |i: usize| (self.things[i].tint.extend(1.0), read(&self.things[i]));
+            let ghosts = self.ghosts.iter().map(|(i, pose)| (pose, pointed(*i)));
+            let part = self.pointed_part.map(|(i, _)| (&poses[i], pointed(i)));
+            for (pose, (tint, read)) in std::iter::once(place).chain(poses).zip(tints).chain(ghosts).chain(part) {
                 let own = Mat4::from_scale_rotation_translation(
                     Vec3::splat(pose.scale),
                     pose.rotation,
@@ -1347,7 +1624,10 @@ impl Renderer {
                 );
                 let eye_at = pose.find(view.position).extend(self.mixed as u32 as f32);
                 let from = pose.within(place).rotation.inverse() * FROM;
-                let bulb = pose.find(place.at(shapes.bulb.at));
+                let bulb = if read > 0.0 { wall_lamp } else { shapes.bulb.at };
+                let bulb = pose.find(place.at(bulb));
+                let level = self.level + (wall_level - self.level) * read;
+                let dirt_light = self.dirt_light.extend(level).to_array();
                 let screen_at = pose.find(poses[screen].at(scene::SCREEN_CENTER));
                 uniforms.extend(floats(
                     (matrix * own)
@@ -1363,7 +1643,8 @@ impl Renderer {
                         .chain(bulb.extend(0.0).to_array())
                         .chain(screen_at.extend(0.0).to_array())
                         .chain(mean.extend(0.0).to_array())
-                        .chain(hall.to_array()),
+                        .chain(hall.to_array())
+                        .chain(lamps.iter().flat_map(|l| l.to_array())),
                 ));
                 uniforms.resize(uniforms.len().next_multiple_of(STRIDE as usize), 0);
             }
@@ -1383,14 +1664,15 @@ impl Renderer {
                     for (i, thing) in large.chain(small).filter(there) {
                         let textures = textures_of(&self.textures, &thing.object.model);
                         let [textured, plain] = &self.object_pipelines;
-                        pass.set_pipeline(if textures.is_some() { textured } else { plain });
+                        let is_textured = textures.is_some() || thing.pages.is_some();
+                        pass.set_pipeline(if is_textured { textured } else { plain });
                         if textures.is_some() {
                             pass.set_bind_group(1, textures, &[]);
                         }
                         // Before the whole, which then does not cover it: it is as far away.
-                        if let Some((_, node)) = self.latch.filter(|(owner, _)| *owner == i) {
+                        if let Some((_, part)) = self.pointed_part.filter(|(owner, _)| *owner == i) {
                             pass.set_bind_group(0, &eye.bind_group, &own(poses.len() + 1 + self.ghosts.len()));
-                            thing.draw_part(&mut pass, node);
+                            thing.draw_part(&mut pass, part);
                         }
                         pass.set_bind_group(0, &eye.bind_group, &own(i + 1));
                         thing.draw(&mut pass);
@@ -1423,13 +1705,13 @@ impl Renderer {
                     for (i, (thing, _)) in self.ghosts.iter().enumerate() {
                         let thing = &self.things[*thing];
                         let textures = textures_of(&self.textures, &thing.object.model);
-                        if textures.is_some() {
+                        if textures.is_some() || thing.pages.is_some() {
                             pass.set_pipeline(&self.ghost_pipeline);
                             let part = GHOST;
                             pass.set_blend_constant(wgpu::Color { r: part, g: part, b: part, a: part });
                             pass.set_bind_group(0, &eye.bind_group, &own(poses.len() + 1 + i));
                             pass.set_bind_group(1, textures, &[]);
-                            thing.draw(&mut pass);
+                            thing.draw_ghost(&mut pass);
                         }
                     }
                     pass.set_bind_group(0, &eye.bind_group, &own(phone + 1));
@@ -1446,12 +1728,44 @@ impl Renderer {
                         pass.draw(4..8, 0..1);
                     }
                     pass.set_bind_group(0, &eye.bind_group, &own(0));
+                    for (i, (text, _)) in (0..).zip(&self.notes) {
+                        let mut pictures = self.note_pictures.iter();
+                        let Some((_, picture)) = pictures.find(|(own, _)| own == text) else { continue };
+                        pass.set_pipeline(&self.note_pipeline);
+                        pass.set_bind_group(1, picture, &[]);
+                        pass.set_vertex_buffer(0, self.note_corners.slice(..));
+                        pass.draw(4 * i..4 * i + 4, 0..1);
+                    }
                     draw_hands(&mut pass, &self.hand_pipelines, &self.hands);
                 }
                 xr.queue.submit([encoder.finish()]);
             })?;
         }
         Ok(())
+    }
+
+    fn write_notes(&mut self, xr: &Device, place: &Pose) {
+        let notes = &self.notes;
+        self.note_pictures.retain(|(own, _)| notes.iter().any(|(text, _)| text == own));
+        for (text, _) in &self.notes {
+            if !self.note_pictures.iter().any(|(own, _)| own == text) {
+                let Picture { size, pixels } = note(text);
+                let picture = self.picture(xr, size, &pixels);
+                self.note_pictures.push((text.clone(), picture));
+            }
+        }
+        let corners = self.notes.iter().flat_map(|(_, pose)| {
+            let pose = pose.within(place);
+            [(0.0, 1.0), (1.0, 1.0), (0.0, 0.0), (1.0, 0.0)].map(|(u, v)| {
+                let at = (Vec2::new(u, v) - 0.5) * NOTE_SIZE;
+                let at = pose.at(Vec3::new(at.x, NOTE_HEIGHT, at.y));
+                [at.x, at.y, at.z, u, v]
+            })
+        });
+        let corners = floats(corners.flatten());
+        if !corners.is_empty() {
+            xr.queue.write_buffer(&self.note_corners, 0, &corners);
+        }
     }
 
     /// Have `draw_void` draw `object`.
@@ -1475,8 +1789,8 @@ impl Renderer {
         self.shown.clear();
     }
 
-    /// Draw what `views` see of the platform picker: the last computer that `show` got, and a hole
-    /// for the buttons.
+    /// Draw what `views` see of the platform picker: the last computer that `show` got, its box, and
+    /// a hole for the buttons.
     pub(super) fn draw_void(&mut self, xr: &Device, views: &[View], void: &Void) -> Result<()> {
         let Some((computer, textures)) = self.shown.last() else { return Ok(()) };
         let (at, buttons) = (void.computer(), void.buttons());
@@ -1484,8 +1798,8 @@ impl Renderer {
         let hole = buffer(&xr.device, &hole(buttons.size - VOID_INSET), wgpu::BufferUsages::VERTEX);
         for (eye, view) in self.eyes.iter_mut().zip(views) {
             let matrix = scene::view_projection(view.position, view.rotation, view.tan, NEAR);
-            let mut uniforms = Vec::with_capacity(STRIDE as usize * 3);
-            for pose in [&void.place, &at, &panel] {
+            let mut uniforms = Vec::with_capacity(STRIDE as usize * 4);
+            for pose in [&void.place, &at, &panel, &void.stand()] {
                 let own = Mat4::from_scale_rotation_translation(
                     Vec3::splat(pose.scale),
                     pose.rotation,
@@ -1518,6 +1832,10 @@ impl Renderer {
                     pass.set_bind_group(0, &eye.bind_group, &own(1));
                     pass.set_bind_group(1, textures, &[]);
                     computer.draw(&mut pass);
+                    pass.set_pipeline(&self.stand_pipeline);
+                    pass.set_bind_group(0, &eye.bind_group, &own(3));
+                    pass.set_vertex_buffer(0, self.stand.slice(..));
+                    pass.draw(0..36, 0..1);
                     pass.set_pipeline(&self.hole_pipeline);
                     pass.set_bind_group(0, &eye.bind_group, &own(2));
                     pass.set_vertex_buffer(0, hole.slice(..));

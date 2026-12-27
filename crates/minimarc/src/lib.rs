@@ -7,6 +7,8 @@ mod amiga;
 mod dbsync;
 #[cfg(feature = "quest")]
 mod disks;
+#[cfg(feature = "quest")]
+mod documents;
 mod load;
 mod media;
 pub mod pager;

@@ -55,16 +55,22 @@ const SKIN: f32 = 0.0065;
 pub(super) enum Grip {
     /// Flat between the thumb and the side of the index finger, by the near edge.
     Disk { size: Vec3 },
+    /// By the lower end of its spine, with the thumb on the pages.
+    Book { size: Vec3 },
     /// By the right side of its base, with the thumb on a button.
     Joystick { size: Vec3 },
     /// From above, with two fingers on its buttons. The places are as the mouse has them.
     Mouse,
+    /// From above, with a finger on a button of the joystick, which has the places.
+    Buttons,
 }
 
 /// The near edge of a disk's underside.
 const DISK: Vec3 = Vec3::new(-0.02, 0.031, -0.045);
 /// How far in the thumb is.
 const PINCH: f32 = 0.022;
+/// How far an open book is turned up to the eyes.
+const BOOK_TILT: f32 = 0.95;
 /// The middle of the joystick's underside, and its button from there.
 const JOYSTICK: Vec3 = Vec3::new(-0.06, 0.02, -0.01);
 const BUTTON: Vec3 = Vec3::new(0.0311, 0.041, -0.0324);
@@ -80,6 +86,16 @@ const MOUSE_TIPS: [Vec3; 4] = [
     Vec3::new(0.0348, 0.01, 0.008),
 ];
 const MOUSE_THUMB: Vec3 = Vec3::new(-0.0348, 0.014, 0.014);
+
+/// The same on the joystick's right side: the first finger is on the button.
+const ON_JOYSTICK: Vec3 = Vec3::new(0.058, 0.062, 0.068);
+const JOYSTICK_TIPS: [Vec3; 4] = [
+    Vec3::new(0.0311, 0.041, -0.0289),
+    Vec3::new(0.0545, 0.03, -0.028),
+    Vec3::new(0.0545, 0.024, -0.008),
+    Vec3::new(0.0545, 0.02, 0.012),
+];
+const JOYSTICK_THUMB: Vec3 = Vec3::new(0.024, 0.038, 0.026);
 
 /// How a finger is spread to the right, and bent at each knuckle.
 type Bend = (f32, [f32; 3]);
@@ -201,6 +217,7 @@ impl Grip {
         let size = (bounds.max - bounds.min) * held.scale;
         match object.role {
             Role::Joystick => Self::Joystick { size },
+            _ if object.is_document() => Self::Book { size },
             _ => Self::Disk { size },
         }
     }
@@ -209,8 +226,11 @@ impl Grip {
     pub(super) fn middle(self, side: usize) -> Vec3 {
         let at = match self {
             Self::Disk { size } => DISK + Vec3::new(0.0, size.y, -size.z) / 2.0,
+            Self::Book { size } => {
+                DISK + Quat::from_rotation_x(BOOK_TILT) * Vec3::new(0.0, size.y, -size.z) / 2.0
+            }
             Self::Joystick { size } => JOYSTICK + Vec3::Y * size.y / 2.0,
-            Self::Mouse => Vec3::ZERO,
+            Self::Mouse | Self::Buttons => Vec3::ZERO,
         };
         if side == LEFT { at * Vec3::new(-1.0, 1.0, 1.0) } else { at }
     }
@@ -218,14 +238,19 @@ impl Grip {
     /// `held` in the hand at that `side`.
     pub(super) fn grab(self, object: &Object, held: &Pose, side: usize) -> Grab {
         let turn = object.to_seat(held.rotation);
+        let turn = match self {
+            Self::Book { .. } => Quat::from_rotation_x(BOOK_TILT) * turn,
+            _ => turn,
+        };
         Grab::in_hand(held, object.bounds().middle(), self.middle(side), turn)
     }
 
     /// The joints of a hand of that `shape` around it.
     pub(super) fn joints(self, shape: &Joints, side: usize) -> Joints {
         let own = right(shape, side);
+        let tilt = Quat::from_rotation_x(if matches!(self, Self::Book { .. }) { BOOK_TILT } else { 0.0 });
         let (palm, fingers, thumb) = match self {
-            Self::Disk { size } => (
+            Self::Disk { size } | Self::Book { size } => (
                 // The palm to the left, as around the controller.
                 Quat::from_rotation_z(-1.45),
                 [
@@ -235,8 +260,8 @@ impl Grip {
                     (0.0, [1.05, 1.25, 0.7]),
                 ],
                 (
-                    DISK + Vec3::new(0.0, size.y + SKIN, -PINCH),
-                    DISK + Vec3::new(0.012, size.y + SKIN + 0.012, 0.015),
+                    DISK + tilt * Vec3::new(0.0, size.y + SKIN, -PINCH),
+                    DISK + tilt * Vec3::new(0.012, size.y + SKIN + 0.012, 0.015),
                 ),
             ),
             Self::Joystick { .. } => (
@@ -263,6 +288,17 @@ impl Grip {
                 });
                 let thumb = MOUSE_THUMB - Vec3::X * SKIN;
                 let knuckle = thumb + Vec3::new(-0.008, 0.006, 0.03);
+                return to_side(bent(&own, palm, fingers, Some((thumb, knuckle))), side);
+            }
+            Self::Buttons => {
+                let turn = Quat::from_rotation_x(ON_MOUSE_TILT);
+                let palm = Pose { position: ON_JOYSTICK, rotation: turn, scale: 1.0 };
+                let out = [Vec3::Y, Vec3::X, Vec3::X, Vec3::X];
+                let fingers = std::array::from_fn(|i| {
+                    curl(&own, i, palm.find(JOYSTICK_TIPS[i] + out[i] * SKIN))
+                });
+                let thumb = JOYSTICK_THUMB + Vec3::Y * SKIN;
+                let knuckle = thumb + Vec3::new(0.004, 0.012, 0.03);
                 return to_side(bent(&own, palm, fingers, Some((thumb, knuckle))), side);
             }
         };
