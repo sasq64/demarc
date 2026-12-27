@@ -978,8 +978,7 @@ impl Room {
         if let Some(owner) = *inside
             && let Some(zone) = &self.things[owner].object.zone
         {
-            let slot = &self.things[owner].slot;
-            return zone.pose(&self.pose(place, owner), slot.slide, slot.flipped);
+            return zone.held(&self.pose(place, owner), &self.things[owner].slot);
         }
         pose.unwrap_or_else(|| place.put(&object.start()))
     }
@@ -1526,8 +1525,7 @@ impl App {
                 && let Some(node) = &lock.node
                 && let Some(gfx) = self.gfx.as_ref()
             {
-                let turn = Quat::IDENTITY.slerp(lock.shut.normalize(), slot.shut);
-                room.renderer.turn_part(&gfx.queue, owner, node, turn);
+                room.renderer.turn_part(&gfx.queue, owner, node, lock.turn(slot.shut));
             }
         }
         for (file, image) in loaded {

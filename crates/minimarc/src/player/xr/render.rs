@@ -278,6 +278,14 @@ impl Shown {
         let mut indices = mesh.indices.clone();
         indices.resize(indices.len().next_multiple_of(2), 0);
         let light = (mesh.positions.len() * size_of::<scene::Light>()) as u64;
+        let mut open = mesh.positions.clone();
+        if let Some(lock) = object.zone.as_ref().and_then(|zone| zone.lock.as_ref())
+            && let Some(part) = mesh.parts.iter().find(|part| Some(&part.name) == lock.node.as_ref())
+        {
+            for at in &mut open[part.range()] {
+                *at = part.position + lock.turn(0.0) * (*at - part.position);
+            }
+        }
         Ok(Self {
             object,
             there: true,
@@ -285,7 +293,7 @@ impl Shown {
             keys,
             positions: buffer(
                 device,
-                vectors(&mesh.positions),
+                vectors(&open),
                 vertex | wgpu::BufferUsages::COPY_DST,
             ),
             leds: None,

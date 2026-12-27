@@ -32,24 +32,51 @@ pub(super) struct Zone {
 pub(super) struct Lock {
     /// Where what is taken slides to.
     at: Vec3,
-    /// The node that is its latch, if any, how that is turned when shut, and what a ray hits it by.
+    /// The node that is its latch, if any, how that is turned when open and when shut, and what a ray hits it by.
     pub(super) node: Option<String>,
-    pub(super) shut: Quat,
+    #[serde(default)]
+    open: Quat,
+    shut: Quat,
     pub(super) hit: Bounds,
+    /// What the latch turns about, when what is taken turns with it.
+    #[serde(default)]
+    hinge: Option<Vec3>,
+}
+
+impl Lock {
+    /// How the latch is turned, `shut` of the way.
+    pub(super) fn turn(&self, shut: f32) -> Quat {
+        self.open.normalize().slerp(self.shut.normalize(), shut)
+    }
 }
 
 impl Zone {
     /// Where what it takes is with its owner at `owner`, `slide` of the way in, `flipped` when
     /// its back is up.
     pub(super) fn pose(&self, owner: &Pose, slide: f32, flipped: bool) -> Pose {
+        self.shut_pose(owner, slide, 0.0, flipped)
+    }
+
+    /// The same for what is in `slot`.
+    pub(super) fn held(&self, owner: &Pose, slot: &Slot) -> Pose {
+        self.shut_pose(owner, slot.slide, slot.shut, slot.flipped)
+    }
+
+    fn shut_pose(&self, owner: &Pose, slide: f32, shut: f32, flipped: bool) -> Pose {
         let to = self.lock.as_ref().map_or(self.at, |lock| lock.at);
         let turn = self.turn.normalize();
         let (lift, turn) = match self.flip.filter(|_| flipped) {
             Some(thick) => (turn * Vec3::Y * thick, turn * Quat::from_rotation_z(PI)),
             None => (Vec3::ZERO, turn),
         };
+        let at = self.at.lerp(to, slide) + lift;
+        let carried = self.lock.as_ref().and_then(|lock| Some((lock, lock.hinge?)));
+        let (at, turn) = carried.map_or((at, turn), |(lock, hinge)| {
+            let with = lock.turn(shut) * lock.open.normalize().inverse();
+            (hinge + with * (at - hinge), with * turn)
+        });
         Pose {
-            position: owner.at(self.at.lerp(to, slide) + lift),
+            position: owner.at(at),
             rotation: owner.rotation * turn,
             scale: owner.scale,
         }

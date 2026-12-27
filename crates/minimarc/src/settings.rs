@@ -9,16 +9,22 @@ pub enum Monitor {
     Commodore,
     Cm14,
     Tv,
+    C1702,
+    C1950,
+    Sc1224,
 }
 
 impl Monitor {
-    pub const ALL: [Self; 3] = [Self::Commodore, Self::Cm14, Self::Tv];
+    pub const ALL: [Self; 6] = [Self::Commodore, Self::Cm14, Self::Tv, Self::C1702, Self::C1950, Self::Sc1224];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Commodore => "Commodore 1084",
             Self::Cm14 => "Color Display CM-14",
             Self::Tv => "Color Television CT-17",
+            Self::C1702 => "Commodore 1702",
+            Self::C1950 => "Commodore 1950",
+            Self::Sc1224 => "Atari SC1224",
         }
     }
 
@@ -29,6 +35,9 @@ impl Monitor {
             Self::Commodore => "1084",
             Self::Cm14 => "cm14",
             Self::Tv => "tv",
+            Self::C1702 => "1702",
+            Self::C1950 => "1950",
+            Self::Sc1224 => "sc1224",
         }
     }
 

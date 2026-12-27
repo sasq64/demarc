@@ -110,3 +110,28 @@ fn the_a1200_takes_a_floppy_at_its_right_side() {
         assert!(amiga.hit(0.0, button + from, -from).is_some_and(|case| box_at < case), "{from}");
     }
 }
+
+#[test]
+fn the_recorder_shuts_its_door_on_a_cassette() {
+    let objects = chosen(Monitor::Commodore, Keyboard::Spectrum);
+    let recorder = objects.iter().find(|object| object.id == "rq2102").unwrap();
+    let zone = recorder.zone.as_ref().unwrap();
+    assert_eq!(zone.takes, "cassette");
+    let lock = zone.lock.as_ref().unwrap();
+    assert!(Mesh::new(recorder).unwrap().parts.iter().any(|part| Some(&part.name) == lock.node.as_ref()));
+    // The door is up at the front until it shuts.
+    assert!((lock.turn(0.0) * Vec3::Z).y > 0.5 && lock.turn(1.0).abs_diff_eq(Quat::IDENTITY, 1e-5));
+    for (flipped, up, lift) in [(false, Vec3::Y, 0.0), (true, Vec3::NEG_Y, 0.01205)] {
+        let mut slot = Slot::default();
+        let out = zone.held(&Pose::IDENTITY, &slot);
+        assert!(out.is_near(&zone.pose(&Pose::IDENTITY, 0.0, false)));
+        // Out of the open door, over the keys.
+        assert!(out.position.y > 0.09 && out.position.z > 0.09);
+        slot.take(0, flipped);
+        assert_eq!(run(&mut slot, 2.0), None);
+        // Flat in the well, where rq2102/README.md has `Tape_Slot`.
+        let shut = zone.held(&Pose::IDENTITY, &slot);
+        assert!(shut.position.abs_diff_eq(Vec3::new(0.0, 0.035 + lift, 0.04), 1e-5), "{:?}", shut.position);
+        assert!((shut.rotation * Vec3::Y).abs_diff_eq(up, 1e-5) && (shut.rotation * Vec3::Z).abs_diff_eq(Vec3::Z, 1e-5));
+    }
+}
