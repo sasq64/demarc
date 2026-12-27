@@ -57,6 +57,8 @@ pub(super) enum Grip {
     Disk { size: Vec3 },
     /// By the right side of its base, with the thumb on a button.
     Joystick { size: Vec3 },
+    /// From above, with two fingers on its buttons. The places are as the mouse has them.
+    Mouse,
 }
 
 /// The near edge of a disk's underside.
@@ -66,6 +68,18 @@ const PINCH: f32 = 0.022;
 /// The middle of the joystick's underside, and its button from there.
 const JOYSTICK: Vec3 = Vec3::new(-0.06, 0.02, -0.01);
 const BUTTON: Vec3 = Vec3::new(0.0311, 0.041, -0.0324);
+
+/// The palm on the mouse, and how far its front is up.
+const ON_MOUSE: Vec3 = Vec3::new(0.007, 0.041, 0.074);
+const ON_MOUSE_TILT: f32 = 0.2;
+/// The skin of the fingertips there, from the index finger on, and of the thumb's.
+const MOUSE_TIPS: [Vec3; 4] = [
+    Vec3::new(-0.0125, 0.025, -0.037),
+    Vec3::new(0.0125, 0.025, -0.037),
+    Vec3::new(0.0348, 0.014, -0.018),
+    Vec3::new(0.0348, 0.01, 0.008),
+];
+const MOUSE_THUMB: Vec3 = Vec3::new(-0.0348, 0.014, 0.014);
 
 /// How a finger is spread to the right, and bent at each knuckle.
 type Bend = (f32, [f32; 3]);
@@ -100,6 +114,29 @@ fn reach(at: &mut [Vec3; 4], to: Vec3) {
             at[i + 1] = at[i] + (at[i + 1] - at[i]).normalize_or(Vec3::NEG_Z) * lengths[i];
         }
     }
+}
+
+/// How a `finger` of a right hand of `own` bones is bent for its tip to be at `to`, as the palm has
+/// that, or as near as it gets.
+fn curl(own: &Joints, finger: usize, to: Vec3) -> Bend {
+    /// How much the last knuckle is bent for each radian of the middle one.
+    const LAST: f32 = 0.6;
+    let first = FINGERS + 5 * finger + 1;
+    let lengths = [0, 1, 2].map(|i| own[first + i].position.distance(own[first + i + 1].position));
+    // Ahead and down.
+    let chain = |bend: f32| {
+        let angles = [0.0, bend, bend * (1.0 + LAST)];
+        let bones = lengths.into_iter().zip(angles);
+        bones.map(|(length, angle)| Vec2::from_angle(angle) * length).sum::<Vec2>()
+    };
+    let to = to - own[first].position;
+    let (mut least, mut most) = (0.0, 1.9);
+    for _ in 0..20 {
+        let bend = (least + most) / 2.0;
+        if chain(bend).length() > to.length() { least = bend } else { most = bend }
+    }
+    let down = (-to.y).atan2(to.x.hypot(to.z));
+    (to.x.atan2(-to.z), [down - chain(least).to_angle(), least, least * LAST])
 }
 
 /// A right hand of `own` bones with the palm at `palm`, and the tip of its thumb at `thumb`, if that
@@ -173,6 +210,7 @@ impl Grip {
         let at = match self {
             Self::Disk { size } => DISK + Vec3::new(0.0, size.y, -size.z) / 2.0,
             Self::Joystick { size } => JOYSTICK + Vec3::Y * size.y / 2.0,
+            Self::Mouse => Vec3::ZERO,
         };
         if side == LEFT { at * Vec3::new(-1.0, 1.0, 1.0) } else { at }
     }
@@ -185,6 +223,7 @@ impl Grip {
 
     /// The joints of a hand of that `shape` around it.
     pub(super) fn joints(self, shape: &Joints, side: usize) -> Joints {
+        let own = right(shape, side);
         let (palm, fingers, thumb) = match self {
             Self::Disk { size } => (
                 // The palm to the left, as around the controller.
@@ -214,9 +253,21 @@ impl Grip {
                     JOYSTICK + BUTTON + Vec3::new(0.04, 0.02, -0.005),
                 ),
             ),
+            Self::Mouse => {
+                let turn = Quat::from_rotation_x(ON_MOUSE_TILT);
+                let palm = Pose { position: ON_MOUSE, rotation: turn, scale: 1.0 };
+                // The first two lie on top, the others against the side.
+                let out = [Vec3::Y, Vec3::Y, Vec3::X, Vec3::X];
+                let fingers = std::array::from_fn(|i| {
+                    curl(&own, i, palm.find(MOUSE_TIPS[i] + out[i] * SKIN))
+                });
+                let thumb = MOUSE_THUMB - Vec3::X * SKIN;
+                let knuckle = thumb + Vec3::new(-0.008, 0.006, 0.03);
+                return to_side(bent(&own, palm, fingers, Some((thumb, knuckle))), side);
+            }
         };
         let palm = Pose { rotation: palm, ..Pose::IDENTITY };
-        to_side(bent(&right(shape, side), palm, fingers, Some(thumb)), side)
+        to_side(bent(&own, palm, fingers, Some(thumb)), side)
     }
 }
 

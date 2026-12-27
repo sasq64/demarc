@@ -285,7 +285,9 @@ impl Controls {
     /// Have the hands drawn as the controllers have them, and around what is in one.
     fn move_hands(&mut self, room: &Room, actions: &Actions) {
         for (i, now) in actions.hands.iter().enumerate() {
+            let slides = self.slide.is_some() && self.active == i;
             let holds = self.carried[i].as_ref().map(|carried| carried.grip);
+            let holds = holds.or(slides.then_some(hands::Grip::Mouse));
             let step = actions.seconds / GRIP_TIME;
             let part = self.grips[i].map_or(0.0, |(_, part)| part);
             self.grips[i] = match (holds, self.grips[i]) {
@@ -303,7 +305,15 @@ impl Controls {
             self.joints[i] = Some(match self.grips[i] {
                 Some((grip, part)) => {
                     let part = part * part * (3.0 - 2.0 * part);
-                    hands::between(&free, &there(grip.joints(shape, i)), part)
+                    let joints = grip.joints(shape, i);
+                    let around = match (grip, room.place) {
+                        (hands::Grip::Mouse, Some(place)) => {
+                            let mouse = room.pose_of(&place, Role::Mouse);
+                            joints.map(|joint| mouse.put(&joint))
+                        }
+                        _ => there(joints),
+                    };
+                    hands::between(&free, &around, part)
                 }
                 None => free,
             });
@@ -1641,8 +1651,8 @@ impl App {
             controls.slide = Some(Grab::new(&aim, &room.pose_of(&place, Role::Mouse), Vec3::ZERO));
         }
         if let Some(slide) = &controls.slide {
-            let to = self.slide_mouse(room, &place, slide.follow(&aim).position);
-            return Some(Pointer { from, to, on: None });
+            self.slide_mouse(room, &place, slide.follow(&aim).position);
+            return None;
         }
         let nearest = room.nearest(&place, None, GRIP_MARGIN, from, dir);
         if gripped && let Some((thing, _)) = nearest {
@@ -1865,9 +1875,8 @@ impl App {
         }
     }
 
-    /// Slide the mouse towards `to` on what it is on, and the emulator's with
-    /// it. Where it got.
-    fn slide_mouse(&mut self, room: &mut Room, place: &Pose, to: Vec3) -> Vec3 {
+    /// Slide the mouse towards `to` on what it is on, and the emulator's with it.
+    fn slide_mouse(&mut self, room: &mut Room, place: &Pose, to: Vec3) {
         let index = room.index(Role::Mouse);
         let mouse = room.rest(place, index);
         room.things[index].fall = None;
@@ -1876,7 +1885,6 @@ impl App {
         let moved = mouse.find(position) * MOUSE_COUNTS;
         self.move_mouse(moved.x as f64, moved.z as f64);
         room.things[index].pose = Some(Pose { position, ..mouse });
-        position
     }
 
     /// Follow the settings, and draw what is out of date.

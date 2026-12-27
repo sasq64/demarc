@@ -1890,3 +1890,74 @@ fn the_floppies_of_a_local_folder() {
         shot.read(&world.device).save(Path::new(&dir).join("local.png")).unwrap();
     }
 }
+
+/// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
+#[test]
+#[ignore]
+fn a_hand_goes_to_the_mouse_and_back() {
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    run(&mut world, 3);
+    let place = world.room.place.unwrap();
+    let mouse = |world: &World| world.room.pose_of(&place, Role::Mouse);
+    let palm = |world: &World| world.controls.joints[0].unwrap()[0].position;
+    let start = mouse(&world);
+    world.flight.position = start.position + Vec3::new(-0.1, 0.25, 0.3);
+    look_at(&mut world.flight, start.at(Vec3::Y * 0.015));
+    run(&mut world, 2);
+    let free = palm(&world);
+    assert!(free.distance(start.position) > 0.15);
+    world.flight.select = true;
+    run(&mut world, 25);
+    world.flight.look(60.0, 20.0);
+    run(&mut world, 2);
+    let slid = mouse(&world);
+    assert!(slid.position.distance(start.position) > 0.01);
+    assert!(palm(&world).distance(slid.position) < 0.1);
+
+    for side in 0..2 {
+        world.room.renderer.set_hand(&world.device, side, hands::Mesh::plain(side));
+        let shape = *world.room.renderer.hand_shape(side).unwrap();
+        let mut drawn = [None; 2];
+        drawn[side] = Some(hands::Grip::Mouse.joints(&shape, side).map(|joint| slid.put(&joint)));
+        let poses = world.room.poses(&place);
+        let World { room, device, .. } = &mut world;
+        room.renderer.move_hands(&device.queue, &place, drawn);
+        for (view, from) in [
+            ("eye", Vec3::new(-0.05, 0.25, 0.25)),
+            ("top", Vec3::new(0.0, 0.33, 0.02)),
+            ("left", Vec3::new(-0.3, 0.06, 0.0)),
+            ("right", Vec3::new(0.3, 0.06, 0.0)),
+            ("front", Vec3::new(0.05, 0.12, -0.28)),
+        ] {
+            let mut fly = Flight { position: slid.position + from, ..Default::default() };
+            look_at(&mut fly, slid.position + Vec3::new(0.0, 0.02, 0.02));
+            let eye = render::View {
+                position: fly.position,
+                rotation: fly.head().rotation,
+                tan: [-0.56, 0.56, 0.35, -0.35],
+            };
+            room.renderer.draw(device, &[eye], &place, &poses, false, true).unwrap();
+            let image = read(room.renderer.targets().next().unwrap().image.texture(), device);
+            if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+                image.save(Path::new(&dir).join(format!("mouse_{side}_{view}.png"))).unwrap();
+            }
+        }
+    }
+
+    world.flight.select = false;
+    run(&mut world, 25);
+    assert!(world.controls.grips[0].is_none());
+    assert!(palm(&world).distance(slid.position) > 0.15);
+}

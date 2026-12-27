@@ -37,7 +37,8 @@ fn floppy() -> Grip {
 fn a_grip_bends_but_does_not_stretch() {
     let shape = Mesh::plain(0).rest;
     let stick = Grip::Joystick { size: Vec3::new(0.109, 0.116, 0.109) };
-    for joints in [floppy().joints(&shape, 0), stick.joints(&shape, 0), idle(&shape, 0, true, false)] {
+    let grips = [floppy(), stick, Grip::Mouse].map(|grip| grip.joints(&shape, 0));
+    for joints in grips.into_iter().chain([idle(&shape, 0, true, false)]) {
         for i in (THUMB..JOINTS - 1).filter(|i| ![5, 10, 15, 20].contains(i)) {
             let length = |of: &Joints| of[i].position.distance(of[i + 1].position);
             assert!((length(&joints) - length(&shape)).abs() < 1e-4, "{i}");
@@ -65,4 +66,15 @@ fn the_left_hand_is_the_right_one_mirrored() {
     }
     let middle = [0, 1].map(|side| floppy().middle(side).x);
     assert_eq!(middle[0], -middle[1]);
+}
+
+#[test]
+fn the_fingertips_are_on_the_mouse() {
+    let joints = Grip::Mouse.joints(&Mesh::plain(0).rest, 0);
+    for (finger, tip) in MOUSE_TIPS.into_iter().enumerate() {
+        let away = joints[FINGERS + 5 * finger + 4].position.distance(tip);
+        assert!((away - SKIN).abs() < 1e-3, "{finger}: {away}");
+    }
+    let away = joints[THUMB + 3].position.distance(MOUSE_THUMB);
+    assert!((away - SKIN).abs() < 1e-3, "thumb: {away}");
 }
