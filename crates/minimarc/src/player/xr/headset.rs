@@ -671,7 +671,6 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
         if let Some(head) = &actions.head {
             app.redraw |= room.pick_level(head);
         }
-        let picture = room.picture && lit;
 
         let (flags, views) = xr.session.locate_views(
             xr::ViewConfigurationType::PRIMARY_STEREO,
@@ -682,10 +681,7 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
         let place = room.place.filter(|_| seen);
         let eyes = views.iter().map(eye_view).collect::<Vec<_>>();
         if let Some(place) = &place {
-            let off = !room.picture;
-            let poses = room.poses(place);
-            room.renderer.move_hands(&xr.queue, place, controls.joints);
-            room.renderer.draw(&xr, &eyes, place, &poses, picture, off)?;
+            room.draw(&xr, &eyes, place, controls.joints, lit)?;
         }
         let projections = projections(&room.renderer, &views);
         let projection = xr::CompositionLayerProjection::new()
@@ -702,7 +698,8 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
                 layers.push(spaces.layer(panel, &room.emulator_target, part));
                 continue;
             }
-            let layer = spaces.layer(panel, &room.ui_target, full(&room.ui_target));
+            let (w, h) = room.ui_size();
+            let layer = spaces.layer(panel, &room.ui_target, (0.0, 0.0, w as f32, h as f32));
             let mut layer = layer.into_raw();
             if xr.instance.exts().fb_composition_layer_settings.is_some() {
                 layer.next = (&raw const FILTER).cast();

@@ -30,6 +30,15 @@ const HOLE_INSET: f32 = 0.001;
 const ANISOTROPY: u16 = 4;
 /// How much more light comes from above, the left and the front, for the normals' relief.
 const FROM: Vec3 = Vec3::new(-0.15, 0.4, 0.15);
+/// The platform picker's lights, from the head: one above on the left, off the mirror of the keys, and a weaker one from the right.
+const VOID_KEY: Vec3 = Vec3::new(-0.6, 0.5, 0.4);
+const VOID_FILL: Vec3 = Vec3::new(1.0, 0.1, 0.1);
+const VOID_FILL_COLOR: Vec3 = Vec3::new(0.35, 0.42, 0.55);
+/// What light there is besides those.
+const VOID_NIGHT: Vec3 = Vec3::splat(0.35);
+const VOID_RELIEF: f32 = 0.5;
+/// The buttons are further away than the phone, so `HOLE_INSET` is less than a pixel there.
+const VOID_INSET: f32 = 0.004;
 /// The larger, the faster a key gets where it goes.
 const KEY_SPEED: f32 = 45.0;
 
@@ -365,10 +374,10 @@ struct Hand {
     seen: bool,
 }
 
-/// The corners of the phone's screen.
-fn hole() -> Vec<u8> {
+/// The corners of a hole for the UI: the phone's screen, or the platform picker's buttons.
+fn hole(size: Vec2) -> Vec<u8> {
     let corners = [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)].map(|(x, y)| {
-        let at = Vec2::new(x, y) * (scene::PHONE_SCREEN - HOLE_INSET);
+        let at = Vec2::new(x, y) * (size - HOLE_INSET);
         [at.x, at.y, 0.0, at.x, at.y]
     });
     floats(corners.into_iter().flatten())
@@ -410,6 +419,9 @@ pub(super) struct Renderer {
     hands: [Option<Hand>; 2],
     /// How far away they are, then how they look: only the nearest of a hand shows.
     hand_pipelines: [wgpu::RenderPipeline; 2],
+    /// The computers that the platform picker has shown, with their textures, the current one last.
+    shown: Vec<(Shown, wgpu::BindGroup)>,
+    void_pipeline: wgpu::RenderPipeline,
     glass_pipeline: wgpu::RenderPipeline,
     hole_pipeline: wgpu::RenderPipeline,
     panel_pipeline: wgpu::RenderPipeline,
@@ -495,6 +507,53 @@ fn texture(
         data,
     );
     texture.create_view(&Default::default())
+}
+
+/// Begin to draw what an eye sees on `target`.
+fn begin_eye<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    [color, depth]: [&wgpu::TextureView; 2],
+    target: &wgpu::TextureView,
+    background: wgpu::Color,
+) -> wgpu::RenderPass<'a> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("scene"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: color,
+            depth_slice: None,
+            resolve_target: Some(target),
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(background),
+                store: wgpu::StoreOp::Discard,
+            },
+        })],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: depth,
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(0.0),
+                store: wgpu::StoreOp::Discard,
+            }),
+            stencil_ops: None,
+        }),
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    })
+}
+
+fn draw_hands(
+    pass: &mut wgpu::RenderPass,
+    pipelines: &[wgpu::RenderPipeline; 2],
+    hands: &[Option<Hand>; 2],
+) {
+    for pipeline in pipelines {
+        pass.set_pipeline(pipeline);
+        for hand in hands.iter().flatten().filter(|hand| hand.seen) {
+            pass.set_vertex_buffer(0, hand.vertices.slice(..));
+            pass.set_index_buffer(hand.indices.slice(..), wgpu::IndexFormat::Uint16);
+            pass.draw_indexed(0..hand.mesh.indices.len() as u32, 0, 0..1);
+        }
+    }
 }
 
 /// What an eye is drawn on before it is resolved.
@@ -755,13 +814,13 @@ impl Renderer {
             pipeline("room_vertex", fragment, &buffers, primitive, None)
         };
 
-        let object_pipeline = |fragment, blend| {
+        let object_pipeline = |vertex, fragment, blend| {
             let buffers = [
                 each(12, &POSITION[..]),
                 each(pack::SURFACE_SIZE as u64, &SURFACE[..]),
                 each(size_of::<scene::Light>() as u64, &LIGHT[..]),
             ];
-            pipeline("object_vertex", fragment, &buffers, culled, blend)
+            pipeline(vertex, fragment, &buffers, culled, blend)
         };
 
         let hand_pipeline = |blend| {
@@ -810,7 +869,7 @@ impl Renderer {
             ],
             desk_shade,
             things,
-            hole: buffer(device, &hole(), wgpu::BufferUsages::VERTEX),
+            hole: buffer(device, &hole(scene::PHONE_SCREEN), wgpu::BufferUsages::VERTEX),
             pointed: None,
             latch: None,
             ghosts: Vec::new(),
@@ -823,8 +882,10 @@ impl Renderer {
                 wgpu::BufferUsages::VERTEX,
             ),
             object_pipelines: ["object_fragment", "plain_fragment"]
-                .map(|fragment| object_pipeline(fragment, None)),
-            ghost_pipeline: object_pipeline("object_fragment", Some(ghost)),
+                .map(|fragment| object_pipeline("object_vertex", fragment, None)),
+            ghost_pipeline: object_pipeline("object_vertex", "object_fragment", Some(ghost)),
+            shown: Vec::new(),
+            void_pipeline: object_pipeline("void_vertex", "object_fragment", None),
             texture_layout,
             room_layout,
             textures: Vec::new(),
@@ -1296,29 +1357,8 @@ impl Renderer {
             let mut encoder = xr.device.create_command_encoder(&Default::default());
             eye.target.draw(|target| {
                 {
-                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("scene"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &self.color,
-                            depth_slice: None,
-                            resolve_target: Some(target),
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(background),
-                                store: wgpu::StoreOp::Discard,
-                            },
-                        })],
-                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                            view: &self.depth,
-                            depth_ops: Some(wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(0.0),
-                                store: wgpu::StoreOp::Discard,
-                            }),
-                            stencil_ops: None,
-                        }),
-                        timestamp_writes: None,
-                        occlusion_query_set: None,
-                        multiview_mask: None,
-                    });
+                    let attached = [&self.color, &self.depth];
+                    let mut pass = begin_eye(&mut encoder, attached, target, background);
                     let own = |i: usize| [i as u32 * STRIDE as u32];
                     // What is large first, as it hides the rest.
                     let things = || self.things.iter().enumerate();
@@ -1391,17 +1431,84 @@ impl Renderer {
                         pass.draw(4..8, 0..1);
                     }
                     pass.set_bind_group(0, &eye.bind_group, &own(0));
-                    for pipeline in &self.hand_pipelines {
-                        pass.set_pipeline(pipeline);
-                        for hand in self.hands.iter().flatten().filter(|hand| hand.seen) {
-                            pass.set_vertex_buffer(0, hand.vertices.slice(..));
-                            pass.set_index_buffer(
-                                hand.indices.slice(..),
-                                wgpu::IndexFormat::Uint16,
-                            );
-                            pass.draw_indexed(0..hand.mesh.indices.len() as u32, 0, 0..1);
-                        }
-                    }
+                    draw_hands(&mut pass, &self.hand_pipelines, &self.hands);
+                }
+                xr.queue.submit([encoder.finish()]);
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Have `draw_void` draw `object`.
+    pub(super) fn show(&mut self, xr: &Device, object: &'static Object) -> Result<()> {
+        let seen = self.shown.iter().position(|(shown, _)| std::ptr::eq(shown.object, object));
+        let shown = match seen {
+            Some(i) => self.shown.remove(i),
+            None => {
+                let textures = match textures_of(&self.textures, &object.model) {
+                    Some(textures) => textures.clone(),
+                    None => self.textures(xr, &object.model)?.context("no textures")?,
+                };
+                (Shown::new(&xr.device, object)?, textures)
+            }
+        };
+        self.shown.push(shown);
+        Ok(())
+    }
+
+    pub(super) fn clear_shown(&mut self) {
+        self.shown.clear();
+    }
+
+    /// Draw what `views` see of the platform picker: the last computer that `show` got, and a hole
+    /// for the buttons.
+    pub(super) fn draw_void(&mut self, xr: &Device, views: &[View], void: &Void) -> Result<()> {
+        let Some((computer, textures)) = self.shown.last() else { return Ok(()) };
+        let (at, buttons) = (void.computer(), void.buttons());
+        let panel = Pose { position: buttons.center, rotation: buttons.rotation, scale: 1.0 };
+        let hole = buffer(&xr.device, &hole(buttons.size - VOID_INSET), wgpu::BufferUsages::VERTEX);
+        for (eye, view) in self.eyes.iter_mut().zip(views) {
+            let matrix = scene::view_projection(view.position, view.rotation, view.tan, NEAR);
+            let mut uniforms = Vec::with_capacity(STRIDE as usize * 3);
+            for pose in [&void.place, &at, &panel] {
+                let own = Mat4::from_scale_rotation_translation(
+                    Vec3::splat(pose.scale),
+                    pose.rotation,
+                    pose.position,
+                );
+                let [key, fill] = [VOID_KEY, VOID_FILL].map(|light| pose.find(void.place.at(light)));
+                let towards = (key - pose.find(at.position)).normalize() * VOID_RELIEF;
+                let vectors = [Vec3::ZERO, pose.find(view.position), Vec3::ZERO]
+                    .into_iter()
+                    // The screen's patches and the desk.
+                    .chain([Vec3::ZERO; 14])
+                    .chain([VOID_NIGHT, towards, Vec3::ONE, key, fill, VOID_FILL_COLOR, Vec3::ZERO]);
+                uniforms.extend(floats(
+                    (matrix * own)
+                        .to_cols_array()
+                        .into_iter()
+                        .chain(vectors.flat_map(|v| v.extend(0.0).to_array())),
+                ));
+                uniforms.resize(uniforms.len().next_multiple_of(STRIDE as usize), 0);
+            }
+            xr.queue.write_buffer(&eye.uniforms, 0, &uniforms);
+
+            let mut encoder = xr.device.create_command_encoder(&Default::default());
+            eye.target.draw(|target| {
+                {
+                    let attached = [&self.color, &self.depth];
+                    let mut pass = begin_eye(&mut encoder, attached, target, wgpu::Color::BLACK);
+                    let own = |i: u32| [i * STRIDE as u32];
+                    pass.set_pipeline(&self.void_pipeline);
+                    pass.set_bind_group(0, &eye.bind_group, &own(1));
+                    pass.set_bind_group(1, textures, &[]);
+                    computer.draw(&mut pass);
+                    pass.set_pipeline(&self.hole_pipeline);
+                    pass.set_bind_group(0, &eye.bind_group, &own(2));
+                    pass.set_vertex_buffer(0, hole.slice(..));
+                    pass.draw(0..4, 0..1);
+                    pass.set_bind_group(0, &eye.bind_group, &own(0));
+                    draw_hands(&mut pass, &self.hand_pipelines, &self.hands);
                 }
                 xr.queue.submit([encoder.finish()]);
             })?;

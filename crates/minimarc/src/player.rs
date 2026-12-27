@@ -751,6 +751,8 @@ impl App {
                 if self.ui.has_menu() {
                     self.ui.close_menu();
                     self.redraw();
+                } else if self.ui.platform.take().is_some() {
+                    self.redraw();
                 } else if self.ui.has_settings() {
                     self.ui.close_settings();
                     self.redraw();
@@ -772,6 +774,7 @@ impl App {
         if self.ui.is_open()
             && self.ui.takes_input()
             && !self.ui.has_menu()
+            && self.ui.platform.is_none()
             && let PhysicalKey::Code(code @ (KeyCode::ArrowLeft | KeyCode::ArrowRight)) =
                 physical_key
         {

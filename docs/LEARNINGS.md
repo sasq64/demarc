@@ -283,6 +283,8 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - A field added to `Uniforms` in `scene.wgsl` needs `UNIFORMS` in `render.rs` raised.
 - The lamp's direct light is not what a surface mirrors: a Fresnel term on all of a vertex's light greys everything (`shine`).
 - wgpu wants an ASTC block size that divides the texture's: 4x4 or 8x8. The desktop decodes any, so only the headset shows it.
+- A hole for a layer has to be more than a pixel smaller than that, as far away as it is (`HOLE_INSET`, `VOID_INSET`), or
+  specks of the real room show along its edge.
 - A device model needs an opening where its screen is; glass in that plane z-fights with the picture.
 - The ignored GPU tests go by the clock: run them with nothing else building, or one that looks at a thing halfway fails.
   Run them with `--cargo-profile release-fast` too: a debug build is so slow per frame that the same one always fails, and takes twice as long.

@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::pager::{Page, Pager};
 use crate::roms::RomKind;
+use crate::settings::Keyboard;
 use database::emu_file::{EmuFile, FileSource, bytes_in_progress};
 use database::playlists::Playlists;
 use indexmap::IndexMap;
@@ -285,6 +286,8 @@ pub struct Ui {
     pub db_updated: Option<Option<String>>,
     pub db_updating: bool,
     pub db_update_requested: bool,
+    /// The computer the platform picker shows, while that is open. In VR it has the room.
+    pub platform: Option<Keyboard>,
 }
 
 /// The pages of [`Ui::lists`].
@@ -293,8 +296,42 @@ const RIGHT: Page = Page::Emulator;
 /// The page of [`Ui::settings`] with the settings in view.
 const SETTINGS: Page = Page::Emulator;
 
+/// How much of the UI the platform picker takes, from the top, in points.
+pub const PLATFORM_HEIGHT: f32 = 160.0;
+
 const BRIGHTNESS_STEP: i32 = 10;
 const MAX_BRIGHTNESS: i32 = 150;
+
+fn boxed(text: egui::RichText, min_size: egui::Vec2) -> egui::Button<'static> {
+    egui::Button::new(text)
+        .fill(egui::Color32::BLACK)
+        .stroke(egui::Stroke::new(2.0, egui::Color32::WHITE))
+        .corner_radius(6.0)
+        .min_size(min_size)
+}
+
+/// A settings row with a button. Whether it was clicked.
+fn button_row(ui: &mut egui::Ui, title: &str, sub: &str, enabled: bool) -> bool {
+    let theme = retro_ui::theme::theme(ui.ctx());
+    let colors = &theme.picker;
+    let size = egui::vec2(ui.available_width(), SETTINGS_ROW_HEIGHT);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    let row = egui::UiBuilder::new().max_rect(rect).layout(layout);
+    ui.scope_builder(row, |ui| {
+        let text = |text: &str, size: f32| {
+            egui::RichText::new(text).font(retro_ui::picker_font(ui.ctx(), size))
+        };
+        let title = text(title, SETTINGS_ROW_SIZE).color(colors.text);
+        let sub = text(sub, SETTINGS_SUB_SIZE).color(colors.info);
+        let button = boxed(title, egui::vec2(0.0, SETTINGS_ROW_SIZE * 1.8));
+        let clicked = ui.add_enabled(enabled, button).clicked();
+        ui.add_space(12.0);
+        ui.label(sub);
+        clicked
+    })
+    .inner
+}
 
 /// A settings row with a button for each way to step the value: -1, 0 or 1.
 #[cfg_attr(not(feature = "quest"), allow(dead_code))]
@@ -316,12 +353,7 @@ fn step_row(
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(layout), |ui| {
         let button = egui::Vec2::splat(SETTINGS_ROW_SIZE * 1.8);
         let mut step = |ui: &mut egui::Ui, sign: &str, by: i32| {
-            let button = egui::Button::new(label(sign.into()))
-                .fill(egui::Color32::BLACK)
-                .stroke(egui::Stroke::new(2.0, egui::Color32::WHITE))
-                .corner_radius(6.0)
-                .min_size(button);
-            if ui.add(button).clicked() {
+            if ui.add(boxed(label(sign.into()), button)).clicked() {
                 stepped = by;
             }
         };
@@ -424,6 +456,7 @@ impl Ui {
             db_updated: None,
             db_updating: false,
             db_update_requested: false,
+            platform: None,
             launch: None,
             import_kind: RomKind::Kickstart,
             load_failed: false,
@@ -653,15 +686,9 @@ impl Ui {
                                     theme.picker.info,
                                 );
                                 new.monitor = new.monitor.step(by);
-                                let by = step_row(
-                                    ui,
-                                    ["<", ">"],
-                                    new.keyboard.name().into(),
-                                    "The keyboard in VR",
-                                    theme.picker.text,
-                                    theme.picker.info,
-                                );
-                                new.keyboard = new.keyboard.step(by);
+                                if button_row(ui, "Change setup", new.keyboard.name(), true) {
+                                    self.platform = Some(new.keyboard);
+                                }
                                 let by = step_row(
                                     ui,
                                     ["<", ">"],
@@ -673,40 +700,14 @@ impl Ui {
                                 new.location = new.location.step(by);
                             }
                             if let Some(updated) = &self.db_updated {
-                                let label = "Update databases";
                                 let sub = match updated {
                                     _ if self.db_updating => "Updating...".to_owned(),
                                     Some(day) => format!("Last updated {day}"),
                                     None => "Not downloaded".to_owned(),
                                 };
-                                let size = egui::vec2(ui.available_width(), SETTINGS_ROW_HEIGHT);
-                                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                                let layout = egui::Layout::left_to_right(egui::Align::Center);
-                                ui.scope_builder(
-                                    egui::UiBuilder::new().max_rect(rect).layout(layout),
-                                    |ui| {
-                                        let text = egui::RichText::new(label)
-                                            .font(retro_ui::picker_font(ui.ctx(), SETTINGS_ROW_SIZE))
-                                            .color(theme.picker.text);
-                                        let button = egui::Button::new(text)
-                                            .fill(egui::Color32::BLACK)
-                                            .stroke(egui::Stroke::new(2.0, egui::Color32::WHITE))
-                                            .corner_radius(6.0)
-                                            .min_size(egui::vec2(0.0, SETTINGS_ROW_SIZE * 1.8));
-                                        if ui.add_enabled(!self.db_updating, button).clicked() {
-                                            self.db_update_requested = true;
-                                        }
-                                        ui.add_space(12.0);
-                                        ui.label(
-                                            egui::RichText::new(&sub)
-                                                .font(retro_ui::picker_font(
-                                                    ui.ctx(),
-                                                    SETTINGS_SUB_SIZE,
-                                                ))
-                                                .color(theme.picker.info),
-                                        );
-                                    },
-                                );
+                                if button_row(ui, "Update databases", &sub, !self.db_updating) {
+                                    self.db_update_requested = true;
+                                }
                             }
                         });
                     });
@@ -717,6 +718,46 @@ impl Ui {
         if new.hide_ai != old.hide_ai {
             self.new_releases_dirty = true;
         }
+    }
+
+    /// The name of the computer that is shown, the arrows to the others, and OK to have that one.
+    fn draw_platform(&mut self, ctx: &egui::Context, shown: Keyboard) {
+        self.key_rects.clear();
+        let area = egui::Rect::from_min_size(
+            ctx.content_rect().min,
+            egui::vec2(ctx.content_rect().width(), PLATFORM_HEIGHT),
+        );
+        let text = |text: &str| {
+            egui::RichText::new(text)
+                .font(retro_ui::picker_font(ctx, SETTINGS_TEXT_SIZE))
+                .color(egui::Color32::WHITE)
+        };
+        let side = egui::Vec2::splat(64.0);
+        let row = area.shrink(8.0).with_max_y(area.min.y + 8.0 + side.y);
+        let left = egui::Rect::from_min_size(row.min, side);
+        let right = egui::Rect::from_min_size(row.right_top() - egui::vec2(side.x, 0.0), side);
+        let ok = egui::vec2(140.0, side.y);
+        let ok = egui::Rect::from_min_size(egui::pos2(row.center().x - ok.x / 2.0, row.max.y + 8.0), ok);
+        egui::Area::new(egui::Id::new("platform"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(area.min)
+            .fade_in(false)
+            .show(ctx, |ui| {
+                ui.allocate_rect(area, egui::Sense::hover());
+                let name = egui::Label::new(text(shown.name())).selectable(false);
+                ui.put(row.shrink2(egui::vec2(side.x, 0.0)), name);
+                for (rect, sign, by) in [(left, "<", -1), (right, ">", 1)] {
+                    if ui.put(rect, boxed(text(sign), side)).clicked() {
+                        self.platform = Some(shown.step(by));
+                    }
+                }
+                if ui.put(ok, boxed(text("OK"), ok.size())).clicked() {
+                    let mut settings = crate::settings::get();
+                    settings.keyboard = shown;
+                    crate::settings::set(settings);
+                    self.platform = None;
+                }
+            });
     }
 
     /// Open the menu of a long pressed row, if there is anything to do with it.
@@ -849,6 +890,9 @@ impl Ui {
     /// A drag began towards `dx`; `running`: there is an emulator page.
     /// Whether there is anything that way.
     pub fn pan_start(&mut self, dx: f64, running: bool) -> bool {
+        if self.platform.is_some() {
+            return false;
+        }
         let now = Instant::now();
         let on_picker = self.is_open() && self.pager.tick(now) <= 0.0;
         self.pan_settings = on_picker && self.settings.tick(now) > 0.0;
@@ -1092,7 +1136,7 @@ impl Ui {
 
     /// The key bar button at a physical position.
     pub fn key_at(&self, x: f64, y: f64) -> Option<Button> {
-        if !self.bar_visible() {
+        if !self.bar_visible() || self.platform.is_some() {
             return None;
         }
         let scale = self.ctx.pixels_per_point();
@@ -1248,6 +1292,10 @@ impl Ui {
             if self.has_list() {
                 self.refresh();
             }
+        }
+        if let Some(shown) = self.platform {
+            self.draw_platform(ctx, shown);
+            return None;
         }
         let margin = INFO_MARGIN / ctx.pixels_per_point();
         let place = ctx.viewport_rect();

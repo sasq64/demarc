@@ -87,6 +87,24 @@ fn object_vertex(
     return Object(at, glow.rgb, light, normal.xyz, uv, tangent, normal.w, position, own, glow.a);
 }
 
+// The platform picker's lamp, which is at `Uniforms::bulb`.
+const VOID_LAMP: vec3<f32> = vec3<f32>(1.45, 1.4, 1.3);
+
+// Lit by that and by one at `screen_at`, as `picture` has it, wherever it is turned.
+@vertex
+fn void_vertex(
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec4<f32>,
+    @location(2) tangent: vec4<f32>,
+    @location(3) uv: vec2<f32>,
+    @location(4) glow: vec4<f32>,
+) -> Object {
+    let lamp = VOID_LAMP * max(dot(normal.xyz, normalize(u.bulb.xyz - position)), 0.0);
+    let fill = u.picture.rgb * max(dot(normal.xyz, normalize(u.screen_at.xyz - position)), 0.0);
+    let at = u.view_projection * vec4<f32>(position, 1.0);
+    return Object(at, glow.rgb, u.night.rgb + fill + lamp, normal.xyz, uv, tangent, normal.w, position, lamp, glow.a);
+}
+
 fn from_screen(a: vec4<f32>, b: vec4<f32>, c: vec4<f32>) -> vec3<f32> {
     var light = vec3<f32>(0.0);
     for (var i = 0; i < 4; i++) {

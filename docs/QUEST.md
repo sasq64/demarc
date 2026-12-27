@@ -284,8 +284,14 @@ root is what its pack is made of.
 
 ### The Amiga 1200, and moving the keyboard (built 2026-12-23, only seen in the desktop window)
 
-The settings page chooses between the C64, an Amiga 1200, `models/a1200/a1200.glb` in the repo's root, and a ZX Spectrum,
-`models/spectrum/spectrum.glb` (`settings::Keyboard`). It does not follow the machine that runs.
+The platform picker chooses between the C64, an Amiga 1200, `models/a1200/a1200.glb` in the repo's root, a ZX Spectrum,
+`models/spectrum/spectrum.glb`, and an Atari XL (`settings::Keyboard`). It does not follow the machine that runs.
+
+- **The platform picker** (2026-12-27, only seen in a test's screenshots) opens with Change setup in the settings, and takes
+  the place of the room, real or drawn: `Ui::platform` is the computer it shows, `Room::void` (`xr/void.rs`) where that is.
+  All of them are as wide there, and go around under lights of their own (`void_vertex` in `scene.wgsl`, `Renderer::draw_void`).
+  Its buttons are the top of the UI's target, on a panel of their own. OK sets the keyboard, Back leaves it. A demo plays on.
+- `the_platform_picker_shows_a_computer_and_takes_it` in `desktop_tests.rs` (ignored) saves pictures of it to `MINIMARC_SHOTS`.
 
 - `keys::a1200_key` has the key of each for amiberry. The keypad's two brackets do nothing: amiberry has them on F14 and
   F15, which its libretro keyboard callback does not pass on. The caps lock's LED does not light up.

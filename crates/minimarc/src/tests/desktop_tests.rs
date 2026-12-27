@@ -217,7 +217,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     run(&mut world, 3);
     save(&world, "key_bar");
     let bar = Vec2::new(0.45, 0.98);
-    let pos = App::xr_pos(Screen::Ui, bar);
+    let pos = world.room.pixel(Screen::Ui, bar);
     let button = world.app.ui.key_at(pos.0, pos.1).expect("no key bar");
     let at = world
         .room
@@ -1275,6 +1275,77 @@ fn the_spectrum_comes_without_the_drive_and_the_mouse() {
     crate::settings::set(settings);
     run(&mut world, 5);
     assert_eq!(there(&world), [true; 3]);
+}
+
+/// Needs a GPU. Each computer from its sides, in `MINIMARC_SHOTS`.
+#[test]
+#[ignore]
+fn the_platform_picker_shows_a_computer_and_takes_it() {
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = true;
+    settings.keyboard = Keyboard::C64;
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    let click = |world: &mut World, x: f32, y: f32| {
+        let at = world.room.void.as_ref().unwrap().buttons().at(Vec2::new(x, y));
+        look_at(&mut world.flight, at);
+        run(world, 2);
+        world.flight.select = true;
+        run(world, 3);
+        world.flight.select = false;
+        run(world, 4);
+    };
+    let (next, ok) = ((0.915, 0.25), (0.5, 0.7));
+    run(&mut world, 5);
+    world.app.ui.platform = Some(Keyboard::C64);
+    run(&mut world, 4);
+    for keyboard in Keyboard::ALL {
+        let void = world.room.void.as_ref().unwrap();
+        assert!(void.shown == keyboard && crate::settings::get().keyboard == Keyboard::C64);
+        assert_eq!(world.room.screens(&Pose::IDENTITY).len(), 1);
+        for turn in [0.0, 0.125, 0.5, 0.75] {
+            world.room.void.as_mut().unwrap().turn = turn;
+            look_at(&mut world.flight, Vec3::new(0.0, -0.2, -0.75));
+            run(&mut world, 1);
+            if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+                let name = format!("platform_{}_{}.png", keyboard.id(), (turn * 360.0) as u32);
+                shot.read(&world.device).save(Path::new(&dir).join(name)).unwrap();
+            }
+        }
+        // The legends from near by.
+        world.room.void.as_mut().unwrap().turn = 0.0;
+        world.flight.position = Vec3::new(-0.08, 0.02, -0.5);
+        look_at(&mut world.flight, Vec3::new(-0.08, -0.05, -0.75));
+        run(&mut world, 1);
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            let name = format!("platform_{}_near.png", keyboard.id());
+            shot.read(&world.device).save(Path::new(&dir).join(name)).unwrap();
+        }
+        world.flight.position = Vec3::ZERO;
+        if keyboard != Keyboard::AtariXl {
+            click(&mut world, next.0, next.1);
+        }
+    }
+    click(&mut world, ok.0, ok.1);
+    assert!(world.room.void.is_none() && world.app.ui.platform.is_none());
+    assert_eq!(world.room.keyboard_model, Keyboard::AtariXl);
+
+    // Back changes nothing.
+    world.app.ui.platform = Some(Keyboard::C64);
+    run(&mut world, 2);
+    world.flight.back = true;
+    run(&mut world, 3);
+    assert!(world.room.void.is_none());
+    assert_eq!(world.room.keyboard_model, Keyboard::AtariXl);
 }
 
 /// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.

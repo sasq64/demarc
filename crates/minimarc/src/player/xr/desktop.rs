@@ -476,7 +476,6 @@ impl<'a> World<'a> {
         self.sound.update(&app.audio, room.heard(Some(head)));
         let place = room.place.unwrap_or(Pose::IDENTITY);
         app.redraw |= room.pick_level(&head);
-        let picture = room.picture && self.lit;
 
         let aspect = device.eye_size.0 as f32 / device.eye_size.1 as f32;
         let tan = [-TAN_UP * aspect, TAN_UP * aspect, TAN_UP, -TAN_UP];
@@ -485,11 +484,7 @@ impl<'a> World<'a> {
             rotation: head.rotation,
             tan,
         };
-        let off = !room.picture;
-        let poses = room.poses(&place);
-        room.renderer.move_hands(&device.queue, &place, self.controls.joints);
-        room.renderer
-            .draw(device, &[eye], &place, &poses, picture, off)?;
+        room.draw(device, &[eye], &place, self.controls.joints, self.lit)?;
 
         let matrix = scene::view_projection(head.position, head.rotation, tan, render::NEAR);
         let clear = if room.mixed { REAL } else { wgpu::Color::BLACK };
@@ -502,7 +497,7 @@ impl<'a> World<'a> {
             for (screen, panel) in room.screens(&place) {
                 let (target, size) = match screen {
                     Screen::Emulator => (&room.emulator_target, room.picture_size),
-                    Screen::Ui => (&room.ui_target, room.ui_target.size),
+                    Screen::Ui => (&room.ui_target, room.ui_size()),
                 };
                 layers.draw(gpu, &mut pass, matrix * panel_matrix(&panel), target, size);
             }

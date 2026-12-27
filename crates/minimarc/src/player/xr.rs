@@ -22,6 +22,7 @@ use desktop::{Device, Target};
 use device::{Device, Target};
 use input::Input;
 use render::Renderer;
+use void::Void;
 
 mod crt;
 #[cfg(not(target_os = "android"))]
@@ -36,6 +37,7 @@ mod input;
 mod keyboard;
 mod render;
 mod sound;
+mod void;
 
 #[cfg(not(target_os = "android"))]
 pub use desktop::run;
@@ -488,6 +490,10 @@ struct Room {
     /// The part of the screen with the picture on it.
     emulator: Panel,
     ui: Panel,
+    /// The platform picker is open.
+    void: Option<Void>,
+    /// Where it was last.
+    head: Option<Pose>,
     emulator_target: Target,
     ui_target: Target,
     /// `ui_target` has been drawn: a layer without an image is an error.
@@ -550,6 +556,8 @@ impl Room {
                 rotation: Quat::IDENTITY,
                 size: scene::PHONE_SCREEN,
             },
+            void: None,
+            head: None,
             emulator_target,
             ui_target: Target::new(xr, UI_PIXELS)?,
             ui_drawn: false,
@@ -995,6 +1003,9 @@ impl Room {
     }
 
     fn panel(&self, place: &Pose, screen: Screen) -> Panel {
+        if screen == Screen::Ui && let Some(void) = &self.void {
+            return void.buttons();
+        }
         let panel = match screen {
             Screen::Emulator => &self.emulator,
             Screen::Ui => &self.ui,
@@ -1002,10 +1013,45 @@ impl Room {
         self.pose_of(place, screen.role()).panel(panel)
     }
 
+    /// The part of `ui_target` that is seen, from the top left.
+    fn ui_size(&self) -> (u32, u32) {
+        if self.void.is_some() { void::PIXELS } else { UI_PIXELS }
+    }
+
+    /// Where a point on `screen` is, in pixels. The emulator's are left of
+    /// the UI, off its key bar.
+    fn pixel(&self, screen: Screen, uv: Vec2) -> (f64, f64) {
+        let ui = self.ui_size();
+        let (x, y) = match screen {
+            Screen::Ui => (uv.x * ui.0 as f32, uv.y * ui.1 as f32),
+            Screen::Emulator => ((uv.x - 2.0) * TOUCH_PIXELS.0, uv.y * TOUCH_PIXELS.1),
+        };
+        (x as f64, y as f64)
+    }
+
+    /// Draw what `eyes` see from the scene at `place`, or of the platform picker, with the hands
+    /// at `joints`. The picture is `lit`, see `Settings::black_frames`.
+    fn draw(
+        &mut self,
+        xr: &Device,
+        eyes: &[render::View],
+        place: &Pose,
+        joints: [Option<hands::Joints>; 2],
+        lit: bool,
+    ) -> Result<()> {
+        if let Some(void) = &self.void {
+            self.renderer.move_hands(&xr.queue, &void.place, joints);
+            return self.renderer.draw_void(xr, eyes, void);
+        }
+        let poses = self.poses(place);
+        self.renderer.move_hands(&xr.queue, place, joints);
+        self.renderer.draw(xr, eyes, place, &poses, self.picture && lit, !self.picture)
+    }
+
     /// How far along a ray a thing is, with `margin` around it.
     fn hit(&self, place: &Pose, thing: usize, margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
         let object = self.things[thing].object;
-        if !self.is_there(thing) || self.things[thing].inside.is_some() {
+        if self.void.is_some() || !self.is_there(thing) || self.things[thing].inside.is_some() {
             return None;
         }
         let pose = self.pose(place, thing);
@@ -1044,6 +1090,9 @@ impl Room {
 
     /// The keyboard's key that a ray gets to, and how far that is.
     fn hit_key(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<(usize, f32)> {
+        if self.void.is_some() {
+            return None;
+        }
         let keyboard = self.pose_of(place, Role::Keys);
         let (at, turned) = (keyboard.find(from), keyboard.rotation.inverse() * dir);
         let (key, distance) = self.renderer.hit_key(at, turned)?;
@@ -1054,7 +1103,7 @@ impl Room {
 
     /// How far along a ray the desk lamp is, if nothing is before it.
     fn hit_lamp(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<f32> {
-        if self.mixed {
+        if self.mixed || self.void.is_some() {
             return None;
         }
         let (at, turned) = (place.find(from), place.rotation.inverse() * dir);
@@ -1198,7 +1247,7 @@ impl Room {
         let things = self.things.iter().enumerate();
         let hits = things.filter_map(|(i, thing)| {
             let lock = thing.object.zone.as_ref()?.lock.as_ref()?;
-            if !self.is_there(i) {
+            if self.void.is_some() || !self.is_there(i) {
                 return None;
             }
             let pose = self.pose(place, i);
@@ -1224,7 +1273,7 @@ impl Room {
     fn screens(&self, place: &Pose) -> Vec<(Screen, Panel)> {
         let ui = self.panel(place, Screen::Ui);
         let mut screens = Vec::new();
-        if self.picture {
+        if self.picture && self.void.is_none() {
             screens.push((Screen::Emulator, self.whole_screen(place)));
         }
         if self.ui_drawn {
@@ -1370,16 +1419,6 @@ impl App {
         self.redraw();
     }
 
-    /// Where a point on `screen` is, in pixels. The emulator's are left of
-    /// the UI, off its key bar.
-    fn xr_pos(screen: Screen, uv: Vec2) -> (f64, f64) {
-        let (x, y) = match screen {
-            Screen::Ui => (uv.x * UI_PIXELS.0 as f32, uv.y * UI_PIXELS.1 as f32),
-            Screen::Emulator => ((uv.x - 2.0) * TOUCH_PIXELS.0, uv.y * TOUCH_PIXELS.1),
-        };
-        (x as f64, y as f64)
-    }
-
     /// Press a key of the keyboard, or let it go.
     fn xr_key(&mut self, room: &Room, key: usize, down: bool) {
         let Some(key) = room.renderer.keys().get(key) else {
@@ -1446,6 +1485,10 @@ impl App {
         input: &mut Input,
         actions: &Actions,
     ) -> Vec<Pointer> {
+        room.head = actions.head.or(room.head);
+        if let Some(void) = &mut room.void {
+            void.advance(actions.seconds);
+        }
         let mut pointers = Vec::new();
         let pointer = self.point(room, controls, input, actions, &mut pointers);
         pointers.extend(pointer);
@@ -1537,12 +1580,16 @@ impl App {
             && actions.summon
             && let Some(head) = actions.head
         {
-            if room.mixed {
-                room.place = Some(head.upright());
+            if let Some(void) = &mut room.void {
+                void.place = head.upright();
+            } else {
+                if room.mixed {
+                    room.place = Some(head.upright());
+                }
+                room.forget_places();
+                room.tidy();
+                room.save_places();
             }
-            room.forget_places();
-            room.tidy();
-            room.save_places();
         }
         for (held, now) in controls.keys.iter_mut().zip(&actions.hands) {
             if now.tip.is_none()
@@ -1726,7 +1773,7 @@ impl App {
             Some(screen) => hit(screen),
             None => [
                 hit(Screen::Ui),
-                hit(Screen::Emulator).filter(|_| room.picture),
+                hit(Screen::Emulator).filter(|_| room.picture && room.void.is_none()),
             ]
             .into_iter()
             .flatten()
@@ -1738,7 +1785,7 @@ impl App {
             })
             .min_by(|a, b| a.1.total_cmp(&b.1)),
         };
-        let mut pos = on.map_or(controls.pos, |(screen, _, uv)| Self::xr_pos(screen, uv));
+        let mut pos = on.map_or(controls.pos, |(screen, _, uv)| room.pixel(screen, uv));
         if controls.held.is_some() && !controls.dragging {
             let (x, y) = (pos.0 - controls.pos.0, pos.1 - controls.pos.1);
             controls.dragging = x.hypot(y) > SLOP;
@@ -1821,7 +1868,7 @@ impl App {
                     self.xr_touch(input, Screen::Ui, TouchPhase::Ended, finger.pos);
                 } else {
                     if let Some(offset) = finger.offset {
-                        let pos = Self::xr_pos(Screen::Ui, uv - offset);
+                        let pos = room.pixel(Screen::Ui, uv - offset);
                         if pos != finger.pos {
                             finger.pos = pos;
                             self.xr_touch(input, Screen::Ui, TouchPhase::Moved, pos);
@@ -1838,7 +1885,7 @@ impl App {
                 && controls.held.is_none()
                 && controls.keys[i].is_none()
             {
-                let pos = Self::xr_pos(Screen::Ui, start);
+                let pos = room.pixel(Screen::Ui, start);
                 controls.finger = Some(Finger {
                     hand: i,
                     pos,
@@ -1854,6 +1901,9 @@ impl App {
                 continue;
             }
 
+            if room.void.is_some() {
+                continue;
+            }
             let tip = keyboard.find(tip);
             let keys = room.renderer.keys();
             if let Some(key) = controls.keys[i] {
@@ -1887,6 +1937,45 @@ impl App {
         room.things[index].pose = Some(Pose { position, ..mouse });
     }
 
+    /// Go to the platform picker's place or back, or have it show another computer.
+    fn update_void(
+        &mut self,
+        xr: &Device,
+        room: &mut Room,
+        controls: &mut Controls,
+    ) -> Result<()> {
+        let last = room.void.as_ref().map(|void| (void.place, void.shown));
+        if self.ui.platform == last.map(|(_, shown)| shown) {
+            return Ok(());
+        }
+        room.void = None;
+        self.redraw();
+        let Some(platform) = self.ui.platform else {
+            room.renderer.clear_shown();
+            return Ok(());
+        };
+        if last.is_none() {
+            self.release_keys(room, controls);
+            controls.put_back(room);
+            room.save_places();
+            controls.slide = None;
+        }
+        let place = last.map(|(place, _)| place).or(room.head).or(room.place);
+        let void = Void::new(place.unwrap_or(Pose::IDENTITY), platform);
+        room.renderer.show(xr, void.object())?;
+        room.void = Some(void);
+        Ok(())
+    }
+
+    /// Let go of the keyboard's keys that the hands have down.
+    fn release_keys(&mut self, room: &Room, controls: &mut Controls) {
+        for held in &mut controls.keys {
+            if let Some(key) = held.take() {
+                self.xr_key(room, key, false);
+            }
+        }
+    }
+
     /// Follow the settings, and draw what is out of date.
     fn refresh_room(
         &mut self,
@@ -1897,12 +1986,9 @@ impl App {
         input: &mut Input,
     ) -> Result<()> {
         if crate::settings::get().keyboard != room.keyboard_model {
-            for held in &mut controls.keys {
-                if let Some(key) = held.take() {
-                    self.xr_key(room, key, false);
-                }
-            }
+            self.release_keys(room, controls);
         }
+        self.update_void(xr, room, controls)?;
         if let Some(file) = self.ui.created.take() {
             let name = disks::name(&file);
             if !room.has_set(&name) {

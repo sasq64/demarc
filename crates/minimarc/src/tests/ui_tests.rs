@@ -598,3 +598,51 @@ fn a_long_press_offers_to_create_in_vr_only() {
         assert_eq!(ui.menu_actions.contains(&MenuAction::Create), vr);
     }
 }
+
+#[test]
+fn the_platform_picker_is_all_there_is() {
+    let mut ui = browse();
+    ui.one_page = true;
+    ui.platform = Some(crate::settings::Keyboard::Spectrum);
+    settle(&mut ui);
+    let texts: Vec<_> = frame(&mut ui, vec![]).into_iter().map(|(text, _)| text).collect();
+    assert_eq!(texts, ["ZX Spectrum", "<", ">", "OK"]);
+    assert!(!ui.pan_start(50.0, false) && ui.key_at(269.0, 590.0).is_none());
+}
+
+#[test]
+#[cfg(feature = "quest")]
+fn change_setup_opens_the_platform_picker() {
+    let mut ui = browse();
+    ui.one_page = true;
+    ui.settings.go(SETTINGS, Instant::now());
+    std::thread::sleep(Duration::from_millis(250));
+    let mut draw = |events| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 1600.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ui.ctx.clone().run_ui(input, |egui_ui| {
+            ui.draw(egui_ui.ctx());
+        });
+        out.textures_delta.clear();
+        let at = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Change setup" => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        });
+        (at, ui.platform)
+    };
+    draw(vec![]);
+    let pos = draw(vec![]).0.expect("no button");
+    let press = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    draw(vec![egui::Event::PointerMoved(pos), press(true)]);
+    assert_eq!(draw(vec![press(false)]).1, Some(crate::settings::get().keyboard));
+}
