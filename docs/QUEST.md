@@ -284,8 +284,8 @@ root is what its pack is made of.
 
 ### The Amiga 1200, and moving the keyboard (built 2026-12-23, only seen in the desktop window)
 
-The settings page chooses between the C64 and an Amiga 1200, `models/a1200/a1200.glb` in the repo's root
-(`settings::Keyboard`). It does not follow the machine that runs.
+The settings page chooses between the C64, an Amiga 1200, `models/a1200/a1200.glb` in the repo's root, and a ZX Spectrum,
+`models/spectrum/spectrum.glb` (`settings::Keyboard`). It does not follow the machine that runs.
 
 - `keys::a1200_key` has the key of each for amiberry. The keypad's two brackets do nothing: amiberry has them on F14 and
   F15, which its libretro keyboard callback does not pass on. The caps lock's LED does not light up.
@@ -295,7 +295,9 @@ The settings page chooses between the C64 and an Amiga 1200, `models/a1200/a1200
 - Carrying it costs nothing. Its light and its
   shadow stay behind until it lies still: then `Scene::bake` runs again on half of the cores, in a thread
   (`Model::place`).
-- Another one needs a `Keyboard`, an entry in `models/objects.py` and its keys.
+- Another one needs a `Keyboard`, an entry in `models/objects.py` and its keys (`scene::keys`).
+- `computers` in `models/objects.py` is which of them a thing comes with: the 1541 with the C64, the mouse with the C64 and
+  the Amiga. What is in a drive that is not there is not there either, and is back with it.
 - **To check in the headset:** whether the display misses frames while it bakes, and how long that takes.
 
 ### The glass (built 2026-12-20)

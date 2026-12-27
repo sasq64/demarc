@@ -179,7 +179,7 @@ fn keyboards_are_on_the_table_in_front_of_the_monitor() {
 
 #[test]
 fn each_key_is_hit_from_the_eyes() {
-    for (keyboard, count) in [(Keyboard::C64, 66), (Keyboard::A1200, 96)] {
+    for (keyboard, count) in [(Keyboard::C64, 66), (Keyboard::A1200, 96), (Keyboard::Spectrum, 40), (Keyboard::AtariXl, 62)] {
         let object = object(Role::Keys, Monitor::Tv, keyboard);
         let mesh = Mesh::new(object).unwrap();
         let keys = keys(object, &mesh);

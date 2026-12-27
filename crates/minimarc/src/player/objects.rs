@@ -86,6 +86,8 @@ pub(super) struct Object {
     pub(super) mixed: bool,
     /// And in the party's hall.
     party: bool,
+    /// The keyboards it is there with, if not all.
+    computers: Option<Vec<String>>,
     /// Where it takes another.
     pub(super) zone: Option<Zone>,
 }
@@ -132,6 +134,7 @@ impl Object {
             rests: true,
             mixed: true,
             party: true,
+            computers: None,
             zone: None,
         }
     }
@@ -156,8 +159,11 @@ impl Object {
         self.start().rotation * over
     }
 
-    /// Whether it is drawn and taken where the app is now.
-    pub(super) fn is_there(&self, mixed: bool) -> bool {
+    /// Whether it is drawn and taken where the app is now, with the keyboard `computer`.
+    pub(super) fn is_there(&self, mixed: bool, computer: &str) -> bool {
+        if self.computers.as_ref().is_some_and(|own| !own.iter().any(|id| id == computer)) {
+            return false;
+        }
         if mixed {
             self.mixed
         } else {

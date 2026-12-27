@@ -341,6 +341,60 @@ pub(super) fn a1200_key(name: &str) -> Option<libretro::retro_key> {
     })
 }
 
+/// What fuse has for the key `name` of the Spectrum's model.
+#[cfg(any(test, feature = "quest"))]
+pub(super) fn spectrum_key(name: &str) -> Option<libretro::retro_key> {
+    use libretro::*;
+    Some(match name {
+        "ENTER" => RETROK_RETURN,
+        "CAPS_SHIFT" => RETROK_LSHIFT,
+        "SYMBOL_SHIFT" => RETROK_LCTRL,
+        "SPACE" => RETROK_SPACE,
+        name => match name.as_bytes() {
+            [c @ (b'A'..=b'Z' | b'0'..=b'9')] => c.to_ascii_lowercase() as retro_key,
+            _ => return None,
+        },
+    })
+}
+
+/// What atari800 has for the key `name` of the 800XL's model.
+#[cfg(any(test, feature = "quest"))]
+pub(super) fn atari_key(name: &str) -> Option<libretro::retro_key> {
+    use libretro::*;
+    Some(match name {
+        "ESC" => RETROK_ESCAPE,
+        "LESS" => RETROK_LESS,
+        "GREATER" => RETROK_GREATER,
+        "DELETE" => RETROK_BACKSPACE,
+        "BREAK" => RETROK_PAUSE,
+        "TAB" => RETROK_TAB,
+        "MINUS" => RETROK_MINUS,
+        "EQUALS" => RETROK_EQUALS,
+        "RETURN" => RETROK_RETURN,
+        "CONTROL" => RETROK_LCTRL,
+        "SEMICOLON" => RETROK_SEMICOLON,
+        "PLUS" => RETROK_PLUS,
+        "ASTERISK" => RETROK_ASTERISK,
+        "CAPS" => RETROK_CAPSLOCK,
+        "LSHIFT" => RETROK_LSHIFT,
+        "RSHIFT" => RETROK_RSHIFT,
+        "COMMA" => RETROK_COMMA,
+        "PERIOD" => RETROK_PERIOD,
+        "SLASH" => RETROK_SLASH,
+        "INVERSE" => RETROK_BACKQUOTE,
+        "SPACE" => RETROK_SPACE,
+        "RESET" => RETROK_F5,
+        "OPTION" => RETROK_F2,
+        "SELECT" => RETROK_F3,
+        "START" => RETROK_F4,
+        "HELP" => RETROK_F6,
+        name => match name.as_bytes() {
+            [c @ (b'A'..=b'Z' | b'0'..=b'9')] => c.to_ascii_lowercase() as retro_key,
+            _ => return None,
+        },
+    })
+}
+
 /// The C64's own key that `key` presses, with or without shift.
 #[cfg(any(test, feature = "quest"))]
 pub(super) fn unshifted(key: libretro::retro_key) -> libretro::retro_key {

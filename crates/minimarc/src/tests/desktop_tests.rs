@@ -469,7 +469,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     world.flight.select = false;
     run(&mut world, 10);
     let up = press(&mut world, libretro::RETROK_UP, "a1200_up");
-    assert_eq!(world.room.renderer.depth(up), scene::Key::TRAVEL);
+    assert_eq!(world.room.renderer.depth(up), 0.004);
     world.flight.select = false;
     run(&mut world, 10);
     world.app.shift_lock = false;
@@ -546,7 +546,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     assert_eq!(world.controls.keys, [Some(space), None]);
     assert!(world.app.keys_down.contains_key(&libretro::RETROK_SPACE));
     assert!(world.app.ui.emulator_keys);
-    assert_eq!(world.room.renderer.depth(space), scene::Key::TRAVEL);
+    assert_eq!(world.room.renderer.depth(space), 0.004);
     save(&world, "key_down");
     // It stays with the hand that pressed it.
     let (lock, at) = key(&world, libretro::RETROK_CAPSLOCK);
@@ -560,12 +560,12 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     // Shift lock stays halfway.
     click(&mut world);
     run(&mut world, 30);
-    assert_eq!(world.room.renderer.depth(lock), scene::Key::TRAVEL / 2.0);
+    assert_eq!(world.room.renderer.depth(lock), 0.004 / 2.0);
     // Typed ones move too.
     world.app.key(KeyCode::KeyG, None, true);
     run(&mut world, 15);
     let (g, _) = key(&world, libretro::RETROK_g);
-    assert_eq!(world.room.renderer.depth(g), scene::Key::TRAVEL);
+    assert_eq!(world.room.renderer.depth(g), 0.004);
     save(&world, "typed");
     world.app.key(KeyCode::KeyG, None, false);
     assert!(!world.room.mixed);
@@ -1102,7 +1102,7 @@ fn a_floppy_put_in_upside_down_starts_its_release_with_the_disk_on_that_side() {
     let (device, shot) = device().expect("no GPU");
     let mut settings = crate::settings::get();
     settings.mixed_reality = false;
-    settings.keyboard = Keyboard::A1200;
+    settings.keyboard = Keyboard::C64;
     crate::settings::set(settings);
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
     let mut app = App::new(vec![
@@ -1121,7 +1121,13 @@ fn a_floppy_put_in_upside_down_starts_its_release_with_the_disk_on_that_side() {
         platforms: Box::new([platform]),
         ..EmuFile::new(title, "nowhere".into())
     };
-    for (owner, release, side) in [("1541", release("Edge of Disgrace", "C64"), 1), ("a1200", release("Desert Dream", "Amiga AGA"), 0)] {
+    for (owner, keyboard, release, side) in [
+        ("1541", Keyboard::C64, release("Edge of Disgrace", "C64"), 1),
+        ("a1200", Keyboard::A1200, release("Desert Dream", "Amiga AGA"), 0),
+    ] {
+        settings.keyboard = keyboard;
+        crate::settings::set(settings);
+        run(&mut world, 2);
         let set = DiskSet {
             name: owner.into(),
             file: release.clone(),
@@ -1169,6 +1175,106 @@ fn a_floppy_put_in_upside_down_starts_its_release_with_the_disk_on_that_side() {
         let playing = world.app.ui.playing.as_ref().map(|file| file.game_info.title);
         assert_eq!((playing, world.app.side), (Some(release.game_info.title), side));
     }
+}
+
+/// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
+#[test]
+#[ignore]
+fn the_spectrum_comes_without_the_drive_and_the_mouse() {
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    settings.keyboard = Keyboard::C64;
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    let save = |world: &World, name: &str| {
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            let image = shot.read(&world.device);
+            image.save(Path::new(&dir).join(format!("{name}.png"))).unwrap();
+        }
+    };
+    run(&mut world, 5);
+    let find = |world: &World, id: &str| {
+        world.room.things.iter().position(|thing| thing.object.id == id).unwrap()
+    };
+    let (drive, mouse) = (find(&world, "1541"), find(&world, "mouse"));
+    let lines = ["Edge of Disgrace", "Booze Design"].map(String::from);
+    let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
+    world.room.add(&world.device, &made).unwrap();
+    let floppy = world.room.things.len() - 1;
+    world.room.insert(drive, floppy, false);
+    run(&mut world, 60);
+    let there = |world: &World| [drive, mouse, floppy].map(|thing| world.room.is_there(thing));
+    let views = |world: &mut World, name: &str| {
+        for (view, from, to) in [
+            ("seat", Vec3::ZERO, Vec3::new(0.0, -0.3, -0.8)),
+            ("keys", Vec3::new(0.0, -0.15, -0.4), Vec3::new(0.0, -0.44, -0.64)),
+            ("side", Vec3::new(0.35, -0.25, -0.35), Vec3::new(0.0, -0.44, -0.64)),
+        ] {
+            world.flight.position = from;
+            look_at(&mut world.flight, to);
+            run(world, 2);
+            save(world, &format!("{name}_{view}"));
+        }
+    };
+    assert_eq!(there(&world), [true; 3]);
+    views(&mut world, "with_c64");
+
+    settings.keyboard = Keyboard::Spectrum;
+    crate::settings::set(settings);
+    run(&mut world, 60);
+    assert_eq!(there(&world), [false; 3]);
+    let place = world.room.place.unwrap();
+    for thing in [drive, mouse] {
+        let at = world.room.pose(&place, thing).position;
+        assert!(world.room.hit(&place, thing, 0.0, at + Vec3::Y, Vec3::NEG_Y).is_none());
+    }
+    views(&mut world, "with_spectrum");
+    let keys = world.room.renderer.keys();
+    let q = keys.iter().position(|key| key.code == libretro::RETROK_q).unwrap();
+    let at = world.room.pose_of(&place, Role::Keys).at(keys[q].pose.position);
+    look_at(&mut world.flight, at);
+    run(&mut world, 2);
+    world.flight.select = true;
+    run(&mut world, 30);
+    assert_eq!(world.room.renderer.depth(q), 0.0025);
+    save(&world, "with_spectrum_pressed");
+    world.flight.select = false;
+    run(&mut world, 10);
+
+    settings.keyboard = Keyboard::AtariXl;
+    crate::settings::set(settings);
+    run(&mut world, 60);
+    assert_eq!(there(&world), [false; 3]);
+    views(&mut world, "with_atari");
+    let keys = world.room.renderer.keys();
+    let start = keys.iter().position(|key| key.code == libretro::RETROK_F4).unwrap();
+    let at = world.room.pose_of(&place, Role::Keys).at(keys[start].pose.position);
+    look_at(&mut world.flight, at);
+    run(&mut world, 2);
+    world.flight.select = true;
+    run(&mut world, 30);
+    assert_eq!(world.room.renderer.depth(start), 0.0015);
+    save(&world, "with_atari_pressed");
+    world.flight.select = false;
+    run(&mut world, 10);
+
+    settings.keyboard = Keyboard::A1200;
+    crate::settings::set(settings);
+    run(&mut world, 5);
+    assert_eq!(there(&world), [false, true, false]);
+    settings.keyboard = Keyboard::C64;
+    crate::settings::set(settings);
+    run(&mut world, 5);
+    assert_eq!(there(&world), [true; 3]);
 }
 
 /// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.

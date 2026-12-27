@@ -597,8 +597,9 @@ impl Room {
         for (thing, object) in self.things.iter_mut().zip(&objects) {
             thing.object = object;
         }
-        self.renderer.set_scene(xr, mixed, objects)?;
         self.mixed = mixed;
+        let there: Vec<_> = (0..self.things.len()).map(|i| self.is_there(i)).collect();
+        self.renderer.set_scene(xr, mixed, objects, &there)?;
         Ok(true)
     }
 
@@ -669,17 +670,24 @@ impl Room {
         added
     }
 
+    /// Whether it is drawn: what is in a drive only with that.
+    fn is_there(&self, thing: usize) -> bool {
+        let Thing { object, inside, .. } = &self.things[thing];
+        object.is_there(self.mixed, self.keyboard_model.id())
+            && inside.is_none_or(|owner| self.things[owner].object.zone.is_some() && self.is_there(owner))
+    }
+
     /// Whether it lies where others may not, or on a stack.
     fn is_solid(&self, thing: usize) -> bool {
         let Thing { object, inside, carried, .. } = &self.things[thing];
-        object.rests && object.is_there(self.mixed) && inside.is_none() && !carried
+        object.rests && self.is_there(thing) && inside.is_none() && !carried
     }
 
     /// The thing whose latch has let go of `thing`, while that is still at its mouth.
     fn mouth_of(&self, place: &Pose, thing: usize) -> Option<usize> {
         let at = self.rest(place, thing);
         let model = &self.things[thing].object.model;
-        (0..self.things.len()).find(|&owner| {
+        (0..self.things.len()).filter(|&owner| self.is_there(owner)).find(|&owner| {
             let zone = self.things[owner].object.zone.as_ref();
             zone.filter(|zone| zone.takes == *model).is_some_and(|zone| {
                 let owner = self.rest(place, owner);
@@ -987,7 +995,7 @@ impl Room {
     /// How far along a ray a thing is, with `margin` around it.
     fn hit(&self, place: &Pose, thing: usize, margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
         let object = self.things[thing].object;
-        if !object.is_there(self.mixed) || self.things[thing].inside.is_some() {
+        if !self.is_there(thing) || self.things[thing].inside.is_some() {
             return None;
         }
         let pose = self.pose(place, thing);
@@ -1050,7 +1058,7 @@ impl Room {
         let model = &self.things[thing].object.model;
         let owners = self.things.iter().enumerate().filter(|(i, _)| *i != thing);
         owners
-            .filter(|(_, owner)| owner.object.is_there(self.mixed))
+            .filter(|(i, _)| self.is_there(*i))
             .filter(|(_, owner)| owner.slot.is_open() && owner.inside.is_none())
             .find_map(|(i, owner)| {
                 let zone = owner.object.zone.as_ref().filter(|zone| zone.takes == *model)?;
@@ -1180,7 +1188,7 @@ impl Room {
         let things = self.things.iter().enumerate();
         let hits = things.filter_map(|(i, thing)| {
             let lock = thing.object.zone.as_ref()?.lock.as_ref()?;
-            if !thing.object.is_there(self.mixed) {
+            if !self.is_there(i) {
                 return None;
             }
             let pose = self.pose(place, i);
@@ -1411,9 +1419,9 @@ impl App {
         let typed: Vec<_> = self.keys_down.keys().map(|key| own(*key)).collect();
         room.renderer.move_keys(&gfx.queue, seconds, |i, key| {
             if controls.keys.contains(&Some(i)) || typed.contains(&key.code) {
-                scene::Key::TRAVEL
+                key.travel
             } else if key.code == libretro::RETROK_CAPSLOCK && self.shift_lock {
-                scene::Key::TRAVEL / 2.0
+                key.travel / 2.0
             } else {
                 0.0
             }

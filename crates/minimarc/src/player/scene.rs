@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use serde::Deserialize;
 
-use super::keys::{a1200_key, c64_key};
+use super::keys::{a1200_key, atari_key, c64_key, spectrum_key};
 use super::objects::{Bounds, Object, Role};
 use super::pack::Mesh;
 use super::panel::Pose;
@@ -173,6 +173,8 @@ struct Face {
 /// A key of the keyboard.
 pub(super) struct Key {
     pub(super) code: libretro::retro_key,
+    /// How far it goes down, in the model's own size.
+    pub(super) travel: f32,
     /// Of the keyboard's mesh.
     pub(super) vertices: Range<usize>,
     /// Its middle, with +y the way it comes up.
@@ -183,9 +185,6 @@ pub(super) struct Key {
 }
 
 impl Key {
-    /// How far it goes down, in the model's own size.
-    pub(super) const TRAVEL: f32 = 0.004;
-
     pub(super) fn hit(&self, from: Vec3, dir: Vec3) -> Option<f32> {
         let (from, dir) = (self.pose.find(from), self.pose.rotation.inverse() * dir);
         Some(hit_box(self.min, self.max, 0.0, from, dir)? * self.pose.scale)
@@ -206,10 +205,11 @@ impl Key {
 /// Those of a keyboard.
 pub(super) fn keys(object: &Object, mesh: &Mesh) -> Vec<Key> {
     let mut keys: Vec<Key> = Vec::new();
-    let key_of = if object.id == "a1200" {
-        a1200_key
-    } else {
-        c64_key
+    let (key_of, travel): (fn(&str) -> _, _) = match object.id.as_str() {
+        "a1200" => (a1200_key, 0.004),
+        "spectrum" => (spectrum_key, 0.0025),
+        "atari800xl" => (atari_key, 0.0035),
+        _ => (c64_key, 0.004),
     };
     for part in &mesh.parts {
         // It is on its key.
@@ -228,8 +228,11 @@ pub(super) fn keys(object: &Object, mesh: &Mesh) -> Vec<Key> {
         };
         let own = mesh.positions[part.range()].iter().map(|p| pose.find(*p));
         let (min, max) = own.fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p)));
+        // The 800XL's console keys are in a row of their own.
+        let console = object.id == "atari800xl" && (libretro::RETROK_F2..=libretro::RETROK_F6).contains(&code);
         keys.push(Key {
             code,
+            travel: if console { 0.0015 } else { travel },
             vertices: part.range(),
             pose,
             min,

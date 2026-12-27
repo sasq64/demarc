@@ -74,7 +74,7 @@ impl Model {
     fn new(mixed: bool, things: &[Shown]) -> Self {
         let started = Instant::now();
         let bodies = things.iter().enumerate();
-        let bodies = bodies.filter(|(_, thing)| thing.is_body() && thing.is_there(mixed));
+        let bodies = bodies.filter(|(_, thing)| thing.is_body() && thing.there);
         let bodies: Vec<_> = bodies.map(|(i, _)| i).collect();
         let own = bodies.iter().map(|&i| (things[i].object, &things[i].mesh));
         let scene = Scene::new(mixed, &own.collect::<Vec<_>>());
@@ -235,6 +235,8 @@ struct Lit {
 /// One of `Room::things`, on the GPU.
 struct Shown {
     object: &'static Object,
+    /// It is drawn.
+    there: bool,
     mesh: pack::Mesh,
     keys: Vec<scene::Key>,
     /// How far down each of them is.
@@ -269,6 +271,7 @@ impl Shown {
         let light = (mesh.positions.len() * size_of::<scene::Light>()) as u64;
         Ok(Self {
             object,
+            there: true,
             depths: vec![0.0; keys.len()],
             keys,
             positions: buffer(
@@ -296,13 +299,9 @@ impl Shown {
         !self.object.blocks.is_empty()
     }
 
-    fn is_there(&self, mixed: bool) -> bool {
-        self.object.is_there(mixed)
-    }
-
     /// Light it where it is, in the scene, if it is not a body.
     fn place(&mut self, queue: &wgpu::Queue, pose: Pose, model: &Model, mixed: bool) {
-        if self.is_body() || !self.is_there(mixed) {
+        if self.is_body() || !self.there {
             return;
         }
         let placed = &model.placed;
@@ -792,7 +791,12 @@ impl Renderer {
         };
 
         let things = objects.iter().map(|object| Shown::new(device, object));
-        let things = things.collect::<Result<Vec<_>>>()?;
+        let mut things = things.collect::<Result<Vec<_>>>()?;
+        let computer = objects.iter().find(|object| object.role == Role::Keys);
+        let computer = computer.context("no keyboard")?.id.as_str();
+        for thing in &mut things {
+            thing.there = thing.object.is_there(mixed, computer);
+        }
         let mut renderer = Self {
             model: Model::new(mixed, &things),
             room: None,
@@ -1065,12 +1069,16 @@ impl Renderer {
         xr: &Device,
         mixed: bool,
         objects: Vec<&'static Object>,
+        there: &[bool],
     ) -> Result<()> {
         for (thing, object) in self.things.iter_mut().zip(objects) {
             thing.lit = None;
             if !std::ptr::eq(thing.object, object) {
                 *thing = Shown::new(&xr.device, object)?;
             }
+        }
+        for (thing, there) in self.things.iter_mut().zip(there) {
+            thing.there = *there;
         }
         self.pressed = [false; 2];
         self.model = Model::new(mixed, &self.things);
@@ -1316,7 +1324,7 @@ impl Renderer {
                     let things = || self.things.iter().enumerate();
                     let large = things().filter(|(_, thing)| thing.is_body());
                     let small = things().filter(|(_, thing)| !thing.is_body());
-                    let there = |(_, thing): &(usize, &Shown)| thing.is_there(self.mixed);
+                    let there = |(_, thing): &(usize, &Shown)| thing.there;
                     for (i, thing) in large.chain(small).filter(there) {
                         let textures = textures_of(&self.textures, &thing.object.model);
                         let [textured, plain] = &self.object_pipelines;

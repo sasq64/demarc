@@ -43,15 +43,19 @@ impl Monitor {
 pub enum Keyboard {
     C64,
     A1200,
+    Spectrum,
+    AtariXl,
 }
 
 impl Keyboard {
-    pub const ALL: [Self; 2] = [Self::C64, Self::A1200];
+    pub const ALL: [Self; 4] = [Self::C64, Self::A1200, Self::Spectrum, Self::AtariXl];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::C64 => "Commodore 64",
             Self::A1200 => "Amiga 1200",
+            Self::Spectrum => "ZX Spectrum",
+            Self::AtariXl => "Atari XL",
         }
     }
 
@@ -61,6 +65,8 @@ impl Keyboard {
         match self {
             Self::C64 => "c64",
             Self::A1200 => "a1200",
+            Self::Spectrum => "spectrum",
+            Self::AtariXl => "atari800xl",
         }
     }
 

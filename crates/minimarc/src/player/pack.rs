@@ -118,10 +118,10 @@ macro_rules! files {
     };
 }
 
-static FILES: LazyLock<[(&str, &[u8]); 14]> = LazyLock::new(|| {
+static FILES: LazyLock<[(&str, &[u8]); 16]> = LazyLock::new(|| {
     files!(
         "phone", "mouse", "tac2", "c64", "a1200", "1084", "cm14", "tv", "cassette", "floppy525", "floppy35",
-        "cartridge", "1541", "bigscreen"
+        "cartridge", "1541", "bigscreen", "spectrum", "atari800xl"
     )
 });
 

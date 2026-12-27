@@ -525,3 +525,23 @@ fn an_a1200_key_is_what_amiberry_takes() {
     assert_eq!(a1200_key("LAMIGA"), Some(RETROK_LSUPER));
     assert_eq!(a1200_key("LED_Power"), None);
 }
+
+#[test]
+fn an_atari_key_is_what_atari800_takes() {
+    use libretro::*;
+    assert_eq!(atari_key("Q"), Some(RETROK_q));
+    assert_eq!(atari_key("DELETE"), Some(RETROK_BACKSPACE));
+    assert_eq!(atari_key("BREAK"), Some(RETROK_PAUSE));
+    assert_eq!(atari_key("START"), Some(RETROK_F4));
+    assert_eq!(atari_key("RESET"), Some(RETROK_F5));
+    assert_eq!(atari_key("LED_Power"), None);
+}
+
+#[test]
+fn a_spectrum_key_is_what_fuse_takes() {
+    use libretro::*;
+    assert_eq!(spectrum_key("Q"), Some(RETROK_q));
+    assert_eq!(spectrum_key("0"), Some(RETROK_0));
+    assert_eq!(spectrum_key("CAPS_SHIFT"), Some(RETROK_LSHIFT));
+    assert_eq!(spectrum_key("SYMBOL_SHIFT"), Some(RETROK_LCTRL));
+}

@@ -54,3 +54,19 @@ fn the_party_has_its_screen_in_the_monitors_place() {
         }
     }
 }
+
+#[test]
+fn the_drive_and_the_mouse_come_with_their_computers() {
+    for keyboard in Keyboard::ALL {
+        let objects = chosen(Monitor::Commodore, keyboard);
+        let there = |id: &str, mixed| {
+            objects.iter().find(|o| o.id == id).unwrap().is_there(mixed, keyboard.id())
+        };
+        assert_eq!(there("1541", false), keyboard == Keyboard::C64);
+        assert!(!there("1541", true));
+        for mixed in [false, true] {
+            assert_eq!(there("mouse", mixed), matches!(keyboard, Keyboard::C64 | Keyboard::A1200));
+            assert!(there(keyboard.id(), mixed) && there("phone", mixed));
+        }
+    }
+}

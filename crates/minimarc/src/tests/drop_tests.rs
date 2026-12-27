@@ -97,12 +97,12 @@ fn everything_starts_clear_of_the_rest() {
         let lamp = Footprint::new(&Pose::IDENTITY, &shapes.lamp_foot);
         for (monitor, keyboard) in Monitor::ALL.into_iter().flat_map(|m| Keyboard::ALL.map(|k| (m, k))) {
             let objects = chosen_at(location, monitor, keyboard);
-            let there = objects.iter().filter(|o| o.rests && o.is_there(false));
+            let there = objects.iter().filter(|o| o.rests && o.is_there(false, keyboard.id()));
             let prints = there.map(|o| (&o.id, Footprint::new(&o.start(), &o.bounds()), o.start()));
             let on_desk: Vec<_> = prints
                 .filter(|(_, _, start)| crate::player::scene::over_desk(start.position) || *start == Pose::IDENTITY)
                 .collect();
-            assert!(on_desk.len() >= 4);
+            assert!(on_desk.len() >= 2);
             for (i, (id, own, _)) in on_desk.iter().enumerate() {
                 assert!(own.fits(Some(&table), &[lamp]), "{location:?} {id}: {own:?}");
                 for (other, print, _) in &on_desk[..i] {

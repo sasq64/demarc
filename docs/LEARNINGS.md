@@ -285,6 +285,9 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - wgpu wants an ASTC block size that divides the texture's: 4x4 or 8x8. The desktop decodes any, so only the headset shows it.
 - A device model needs an opening where its screen is; glass in that plane z-fights with the picture.
 - The ignored GPU tests go by the clock: run them with nothing else building, or one that looks at a thing halfway fails.
+  Run them with `--cargo-profile release-fast` too: a debug build is so slow per frame that the same one always fails, and takes twice as long.
+- A keyboard's `hits` in `objects.py` must not stand more than about a centimetre over any key, seen from the seat: the 800XL's
+  console keys are lower than the keys beside them and needed stepped boxes of their own (`each_key_is_hit_from_the_eyes`).
 - Shoot every kind of a thing that is made, from close up: a bug in the 3.5" floppy passed a test that shot only the 5.25".
 
 ## Blender models
@@ -314,8 +317,29 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - Two models' `layout.py` in one process: import the other's by `importlib` and pop it from `sys.modules`.
 - A bright streak seen only through a blended lid in Cycles is the light's reflection: render once with the lid's specular off.
 - A lid on low side pins clears the tray only with the pin a few mm from the back wall, or a back panel that starts well above it.
+- A crease or dark band: render the `.glb` flat grey before blaming textures. On the Spectrum it showed slivers with smoothed
+  normals, and a missing strip of faces that black paint had hidden for a round.
+- Raised lettering is its own faces on top (a grid of cells, walls at the outline), not a boolean union into a large flat face:
+  that becomes an n-gon with holes and triangulates into slivers. Run `dissolve_limit` only over what the boolean touched.
+- An end inset by more than a profile corner's radius crosses itself, and `EXACT` with `use_self` then drops faces without a word.
+  For the inward normal of a swept profile's end use the section's own winding, not the distance to a centre (wrong when concave).
+- Check legends on the flat decal, in quadrants beside the same crops of the top photo: renders hid a dozen differences.
+- A brief describes the look from the photos, not from memory: "ZX Spectrum top right" and "ridges on the rear" were both wrong.
+- Get a low-angle or side photo before accepting any height. The Spectrum passed three rounds as a flat 17 mm slab, with heights
+  "estimated" from top and three-quarter photos; it is a 4.5° wedge, 13 mm at the front, the raised part 4 mm, not 12.6.
+  Find where the case halves meet on the rear photo too, before choosing which half is the wedge.
+- A tilted top: build it flat in the plate's frame and tilt the mesh, with the texture painter inverting the same transform.
 - Importing a `.glb`: use `merge_vertices`, or each grid cell becomes a lightmap island. With several clips its nodes are not at rest: pose
   them after `animation_data_clear()`. Import before making a node group named "glTF Material Output" (`KeyError: "Iridescence Factor"`).
+- One `EXACT` boolean with `use_self` over many joined cutters can leave cutter remnants without a word (the 800XL grew 2 mm): cut in
+  passes of disjoint cutters, and let `verify.py` assert the size.
+- A dished key top made of inset rings shades as an X and cost 10,000 triangles on 57 keys: keep the top flat and put the dish in the normal map.
+- A bright dot at the same corner of every metal key is a tiny facet mirroring a lamp, not a texel fault: `nonormal` and `grey` renders tell them apart.
+- A camera solved from points on one face is off by millimetres a few cm from it. Three square photos with one mm scale give the sizes
+  without a solve, and the key pitch (19.05 mm) checks the scale.
+- Do not render while a build rewrites the `.glb`: old textures on new UVs look like a bug. A Cycles view at full size passes the
+  120 s tool timeout: run batches in the background.
+- A second look at the agent's renders was wrong once ("the dark band is 10-14 mm"): ask it to measure and overlay, not to match a number.
 - Cloth: simulate one sheet and add thickness afterwards, put a solid box under pillows, and leave 5-6 cm for what hangs.
 - Lights from a 40 cm model's scene overexpose furniture about threefold. A spot's watts are per angle: a narrower cone is not brighter.
 - PIL cannot `GaussianBlur` a float image; blur in numpy.
