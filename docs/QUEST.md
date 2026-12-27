@@ -412,7 +412,10 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
 on its `Shell`, and the label's indices with the picture.
 
 **Create** in the picker's long-press menu (in VR only) downloads the release at once (`Loader::create`) and puts its
-floppies on the desk, each size in a stack of its own (`Made::of`, `Kind::stack`): 3.5" for an Amiga's, one per disk image, else 5.25", one per two images. A set
+floppies on the desk, each size in a stack of its own (`Made::of`, `Kind::stack`). `made::home` has what a system's come on: 3.5" for the
+Amiga, Atari ST and MS-DOS, one per disk image, a cassette for the Spectrum, else 5.25", one per two images. They are only there with
+their own computer: those of the ST and MS-DOS with the A1200, of the CPC and TIC-80 with the C64. Nothing takes a cassette yet, nor
+a floppy of the Atari XL's. A set
 shares its colours, label and handwriting (one of `models/media/fonts` that has all of its letters, `hand`), and
 those of more than one disk image are numbered by them: `#1`, or `#1+2` when both sides of a 5.25" are used. Create on a release that has floppies puts those back where they started, with the destroyed ones.
 

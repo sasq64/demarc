@@ -10,6 +10,8 @@ use glam::{Quat, Vec3};
 
 use super::objects::Object;
 use crate::disks::DiskSet;
+use crate::load::Platform;
+use crate::settings::Keyboard;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(dead_code)]
@@ -45,6 +47,11 @@ impl Kind {
     fn label_pixels(self) -> (u32, u32) {
         let (wide, high) = self.label();
         (LABEL_WIDTH, (LABEL_WIDTH as f32 * high / wide / 4.0).round() as u32 * 4)
+    }
+
+    /// How much of its label is written on, from the top: a cassette's hubs are under that.
+    fn written(self) -> f32 {
+        if self == Self::Cassette { 0.3 } else { 1.0 }
     }
 
     /// The top of its label is at the model's near end, away from the shutter.
@@ -121,7 +128,7 @@ impl Label {
                 pixels[at..at + 3].copy_from_slice(&color);
             }
         };
-        let (w, h) = (width as f32, height as f32);
+        let (w, h) = (width as f32, height as f32 * kind.written());
         let (left, top) = match style {
             LabelType::Blank => (0, 0),
             LabelType::LinesLeft => ((w * BAR.0) as u32, 0),
@@ -270,13 +277,28 @@ fn hand(lines: &[String], pick: usize) -> &'static [u8] {
     able.get(pick % able.len().max(1)).map_or(crate::ui::FONT, |font| **font)
 }
 
-/// What a 3.5" floppy is made of, sRGB.
+/// What a 3.5" floppy or a cassette is made of, sRGB.
 const PLASTICS: [[u8; 3]; 5] = [[40, 70, 150], [120, 120, 125], [25, 25, 28], [170, 35, 35], [205, 170, 40]];
 
 /// What a label's bar and rules are printed in, sRGB.
 const PRINTS: [[u8; 3]; 5] = [[200, 45, 40], [45, 85, 180], [50, 140, 75], [130, 70, 150], [235, 140, 30]];
 
-/// What is on a floppy.
+/// The computer that `file` is there with, what it comes on, and how many disk images one of those has.
+/// A system without a computer of its own is with the one whose drive takes its floppies.
+fn home(file: &EmuFile) -> (Keyboard, Kind, u32) {
+    match Platform::of(file) {
+        Platform::C64 | Platform::Cpc | Platform::Tic80 => (Keyboard::C64, Kind::Floppy525, 2),
+        Platform::AtariXl => (Keyboard::AtariXl, Kind::Floppy525, 2),
+        Platform::Spectrum => (Keyboard::Spectrum, Kind::Cassette, 1),
+        Platform::Amiga
+        | Platform::AtariSt
+        | Platform::Dos
+        | Platform::Picture
+        | Platform::Tracker(_) => (Keyboard::A1200, Kind::Floppy35, 1),
+    }
+}
+
+/// What is on a floppy or a tape.
 #[derive(Clone)]
 pub(super) struct Medium {
     /// The `DiskSet` it is of.
@@ -333,22 +355,32 @@ impl Made {
         })
     }
 
-    /// The floppies of a set that are left, alike but for their numbers: 3.5" with a disk image each for an
-    /// Amiga's, else 5.25" with one on either side. On a ruled label is the title and who made it,
-    /// written by one of `HANDS`, unless the set has a picture for it.
+    /// The floppies of a set that are left, alike but for their numbers, of the kind that `home` has. On a
+    /// ruled label is the title and who made it, written by one of `HANDS`, unless the set has a
+    /// picture for it.
     pub(super) fn of(set: &DiskSet) -> Result<Vec<Self>> {
         let info = &set.file.game_info;
         let look = set.look as usize;
-        let amiga = set.file.platforms.iter().any(|platform| platform.starts_with("Amiga"));
-        let (kind, color, sides) = match amiga {
-            true => (Kind::Floppy35, PLASTICS[(look >> 8) % PLASTICS.len()], 1),
-            false => (Kind::Floppy525, [0; 3], 2),
+        let (_, kind, sides) = home(&set.file);
+        let color = match kind {
+            Kind::Floppy525 => [0; 3],
+            _ => PLASTICS[(look >> 8) % PLASTICS.len()],
         };
-        let label = [LabelType::LinesLeft, LabelType::LinesTop][(look >> 16) % 2];
+        let tape = kind == Kind::Cassette;
+        let label = match (look >> 16) % 2 {
+            1 if !tape => LabelType::LinesTop,
+            _ => LabelType::LinesLeft,
+        };
         let print = PRINTS[(look >> 24) % PRINTS.len()];
         let count = set.images.div_ceil(sides);
         let lines = |disk: u32| -> Vec<String> {
-            let lines = [info.title.to_owned(), info.group.to_owned(), number(disk * sides, sides, set.images)];
+            let number = number(disk * sides, sides, set.images);
+            // A tape has room for two.
+            let lines = if tape {
+                [format!("{} {number}", info.title).trim().to_owned(), info.group.to_owned(), String::new()]
+            } else {
+                [info.title.to_owned(), info.group.to_owned(), number]
+            };
             lines.into_iter().filter(|line| !line.is_empty()).collect()
         };
         let font = hand(&(0..count).flat_map(lines).collect::<Vec<_>>(), look);
@@ -382,7 +414,10 @@ impl Made {
             Some(medium) => format!("{}-{}-{}", Object::MADE, medium.set, medium.first),
             None => format!("{}{count}", Object::MADE),
         };
-        Box::leak(Box::new(Object::made(id, self.kind.model(), at, turn, -half, half.with_y(size.y))))
+        let mut object = Object::made(id, self.kind.model(), at, turn, -half, half.with_y(size.y));
+        let computer = |medium: &Medium| vec![home(&medium.file).0.id().to_owned()];
+        object.computers = self.medium.as_ref().map(computer);
+        Box::leak(Box::new(object))
     }
 }
 

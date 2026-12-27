@@ -965,13 +965,13 @@ fn a_made_floppy_lies_on_the_desk() {
     let lines = ["Edge of Disgrace", "Booze Design", "C64  Demo  2008"].map(String::from);
     let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
     let floppy = made.object(0);
-    renderer.add(&device, floppy, &made).unwrap();
+    renderer.add(&device, floppy, &made, true).unwrap();
     let tape = Made::new(made::Kind::Cassette, [200, 40, 30], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
     let cassette = tape.object(4);
-    renderer.add(&device, cassette, &tape).unwrap();
+    renderer.add(&device, cassette, &tape, true).unwrap();
     let made35 = Made::new(made::Kind::Floppy35, [40, 70, 150], made::LabelType::LinesTop, [200, 45, 40], crate::ui::FONT, &lines).unwrap();
     let small = made35.object(5);
-    renderer.add(&device, small, &made35).unwrap();
+    renderer.add(&device, small, &made35, true).unwrap();
     let mut poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
     poses.push(floppy.start());
     poses.push(Pose {
@@ -1213,6 +1213,30 @@ fn the_spectrum_comes_without_the_drive_and_the_mouse() {
     world.room.insert(drive, floppy, false);
     run(&mut world, 60);
     let there = |world: &World| [drive, mouse, floppy].map(|thing| world.room.is_there(thing));
+    let set = |platform: &'static str, images| {
+        let file = EmuFile {
+            platforms: Box::new([platform]),
+            game_info: database::emu_file::GameInfo { title: "Shock Megademo", group: "ESI", ..Default::default() },
+            ..Default::default()
+        };
+        DiskSet { name: platform.into(), file, images, look: 0x0301_0200, gone: Vec::new(), labels: Vec::new() }
+    };
+    let mut media = Vec::new();
+    for (platform, images) in [("C64", 1), ("ZX Spectrum", 2), ("Atari XL", 1), ("MS-Dos", 1)] {
+        world.room.add_set(&world.device, &set(platform, images)).unwrap();
+        media.push(world.room.things.len() - 1);
+    }
+    let shown = |world: &World| -> Vec<_> {
+        media.iter().map(|&thing| world.room.is_there(thing)).collect()
+    };
+    let on_desk = |world: &mut World, thing: usize, name: &str| {
+        let at = world.room.pose(&world.room.place.unwrap(), thing).position;
+        assert!((at.y - scene::DESK).abs() < 0.02, "{at}");
+        world.flight.position = at + Vec3::new(0.0, 0.2, 0.14);
+        look_at(&mut world.flight, at);
+        run(world, 2);
+        save(world, name);
+    };
     let views = |world: &mut World, name: &str| {
         for (view, from, to) in [
             ("seat", Vec3::ZERO, Vec3::new(0.0, -0.3, -0.8)),
@@ -1226,12 +1250,16 @@ fn the_spectrum_comes_without_the_drive_and_the_mouse() {
         }
     };
     assert_eq!(there(&world), [true; 3]);
+    assert_eq!(shown(&world), [true, false, false, false]);
     views(&mut world, "with_c64");
+    on_desk(&mut world, media[0], "media_c64");
 
     settings.keyboard = Keyboard::Spectrum;
     crate::settings::set(settings);
     run(&mut world, 60);
     assert_eq!(there(&world), [false; 3]);
+    assert_eq!(shown(&world), [false, true, false, false]);
+    on_desk(&mut world, media[1], "media_spectrum");
     let place = world.room.place.unwrap();
     for thing in [drive, mouse] {
         let at = world.room.pose(&place, thing).position;
@@ -1254,6 +1282,8 @@ fn the_spectrum_comes_without_the_drive_and_the_mouse() {
     crate::settings::set(settings);
     run(&mut world, 60);
     assert_eq!(there(&world), [false; 3]);
+    assert_eq!(shown(&world), [false, false, true, false]);
+    on_desk(&mut world, media[2], "media_atari");
     views(&mut world, "with_atari");
     let keys = world.room.renderer.keys();
     let start = keys.iter().position(|key| key.code == libretro::RETROK_F4).unwrap();
@@ -1271,6 +1301,8 @@ fn the_spectrum_comes_without_the_drive_and_the_mouse() {
     crate::settings::set(settings);
     run(&mut world, 5);
     assert_eq!(there(&world), [false, true, false]);
+    assert_eq!(shown(&world), [false, false, false, true]);
+    on_desk(&mut world, media[3], "media_a1200");
     settings.keyboard = Keyboard::C64;
     crate::settings::set(settings);
     run(&mut world, 5);

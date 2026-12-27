@@ -1156,10 +1156,17 @@ impl Renderer {
         SPARE as usize - made.count()
     }
 
-    /// Have one more thing, the last of them.
-    pub(super) fn add(&mut self, xr: &Device, object: &'static Object, made: &Made) -> Result<()> {
+    /// Have one more thing, the last of them, drawn if it is `there`.
+    pub(super) fn add(
+        &mut self,
+        xr: &Device,
+        object: &'static Object,
+        made: &Made,
+        there: bool,
+    ) -> Result<()> {
         anyhow::ensure!(self.spare() > 0, "No room for more");
         let mut thing = Shown::new(&xr.device, object)?;
+        thing.there = there;
         thing.tint = made.color;
         let label = thing.mesh.label().context("no label")?;
         let color = wgpu::TextureFormat::Rgba8UnormSrgb;

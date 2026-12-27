@@ -60,7 +60,7 @@ const PROTRACKER_CORE: &str = "pt2clone";
 const FASTTRACKER_CORE: &str = "ft2clone";
 
 impl Platform {
-    fn of(file: &EmuFile) -> Self {
+    pub(crate) fn of(file: &EmuFile) -> Self {
         let is = |cats: &[&str]| file.categories.iter().any(|c| cats.contains(c));
         if file.platforms.contains(&"C64") {
             Platform::C64

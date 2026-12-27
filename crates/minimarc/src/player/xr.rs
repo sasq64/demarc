@@ -641,7 +641,8 @@ impl Room {
     fn add(&mut self, xr: &Device, made: &Made) -> Result<()> {
         let is_same = |thing: &&Thing| thing.object.is_made() && thing.object.model == made.kind.model();
         let object = made.object(self.things.iter().filter(is_same).count());
-        self.renderer.add(xr, object, made)?;
+        let there = object.is_there(self.mixed, self.keyboard_model.id());
+        self.renderer.add(xr, object, made, there)?;
         self.things.push(Thing {
             media: made.medium.clone(),
             ..Thing::new(object)
@@ -726,7 +727,7 @@ impl Room {
         if over && self.land(&place, thing) {
             return;
         }
-        if !over && destroy && object.is_floppy() {
+        if !over && destroy && object.is_medium() {
             self.destroy(thing);
         } else {
             self.reset(thing);
@@ -764,7 +765,7 @@ impl Room {
         let Some((center, at)) = self.spot(place, thing, &self.rest(place, thing)) else {
             return false;
         };
-        if self.things[thing].object.is_floppy() {
+        if self.things[thing].object.is_medium() {
             self.restack(place, center, thing, Some(at));
         } else {
             self.move_to(place, thing, &at);
@@ -776,7 +777,7 @@ impl Room {
     /// stack if it is a floppy over one, turned as that if it must, else on the nearest free spot.
     fn spot(&self, place: &Pose, thing: usize, from: &Pose) -> Option<(Vec2, Pose)> {
         let object = self.things[thing].object;
-        let (bounds, floppy) = (object.bounds(), object.is_floppy());
+        let (bounds, floppy) = (object.bounds(), object.is_medium());
         let mut at = from.within(place);
         let middle = at.at(bounds.middle());
         at.rotation = flat(at.rotation, floppy);
@@ -785,7 +786,7 @@ impl Room {
 
         let others = (0..self.things.len()).filter(|&i| i != thing && self.is_solid(i));
         let (stacked, solid): (Vec<_>, Vec<_>) = others.partition(|&i| {
-            floppy && self.things[i].object.is_floppy() && self.mouth_of(place, i).is_none()
+            floppy && self.things[i].object.is_medium() && self.mouth_of(place, i).is_none()
         });
         let footprints = |things: Vec<usize>| -> Vec<_> {
             things.into_iter().map(|i| self.footprint(place, i)).collect()
@@ -846,7 +847,7 @@ impl Room {
     /// The floppies around `center` but for `thing`, from the lowest up.
     fn stack(&self, place: &Pose, center: Vec2, thing: usize) -> Vec<(usize, Pose)> {
         let mut stack: Vec<_> = (0..self.things.len())
-            .filter(|&i| i != thing && self.is_solid(i) && self.things[i].object.is_floppy())
+            .filter(|&i| i != thing && self.is_solid(i) && self.things[i].object.is_medium())
             .filter(|&i| self.mouth_of(place, i).is_none())
             .filter(|&i| self.footprint(place, i).center.distance(center) < STACKED)
             .map(|i| (i, self.rest(place, i).within(place)))
@@ -884,7 +885,7 @@ impl Room {
         let mut things: Vec<_> = (0..self.things.len())
             .filter(|&i| {
                 let Thing { object, pose, .. } = &self.things[i];
-                object.is_floppy() || (!self.mixed && pose.is_some())
+                object.is_medium() || (!self.mixed && pose.is_some())
             })
             .filter(|&i| self.is_solid(i) && self.mouth_of(&place, i).is_none())
             .map(|i| (i, place.find(self.rest(&place, i).position).y))
@@ -901,7 +902,7 @@ impl Room {
 
     /// Take `thing` out of a stack, and what was at its own mouth falls.
     fn lift(&mut self, place: &Pose, thing: usize) {
-        if self.things[thing].object.is_floppy() && self.mouth_of(place, thing).is_none() {
+        if self.things[thing].object.is_medium() && self.mouth_of(place, thing).is_none() {
             let center = self.footprint(place, thing).center;
             self.restack(place, center, thing, None);
         }
@@ -1195,7 +1196,7 @@ impl Room {
     /// The hand opens with `thing` in it, which was taken at `home`: over the desk it falls, and
     /// a floppy far under it is gone. From elsewhere, or not in the hand yet, it goes back.
     fn drop_from_hand(&mut self, place: &Pose, thing: usize, home: Pose) {
-        let floppy = self.things[thing].object.is_floppy();
+        let floppy = self.things[thing].object.is_medium();
         let thrown = floppy && place.find(self.rest(place, thing).position).y < scene::DESK - THROWN;
         let arrived = self.things[thing].fall.is_none();
         if arrived && (thrown || self.is_over_desk(place, thing)) {

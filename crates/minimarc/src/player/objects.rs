@@ -87,7 +87,7 @@ pub(super) struct Object {
     /// And in the party's hall.
     party: bool,
     /// The keyboards it is there with, if not all.
-    computers: Option<Vec<String>>,
+    pub(super) computers: Option<Vec<String>>,
     /// Where it takes another.
     pub(super) zone: Option<Zone>,
 }
@@ -152,9 +152,9 @@ impl Object {
         }
     }
 
-    /// How it is turned to the seat, a floppy with the side up that `rotation` has.
+    /// How it is turned to the seat, a medium with the side up that `rotation` has.
     pub(super) fn to_seat(&self, rotation: Quat) -> Quat {
-        let over = self.is_floppy() && (rotation * Vec3::Y).y < 0.0;
+        let over = self.is_medium() && (rotation * Vec3::Y).y < 0.0;
         let over = Quat::from_rotation_z(if over { std::f32::consts::PI } else { 0.0 });
         self.start().rotation * over
     }
@@ -190,8 +190,9 @@ impl Object {
         hits.reduce(around).unwrap_or(Bounds { min: self.pivot, max: self.pivot })
     }
 
-    pub(super) fn is_floppy(&self) -> bool {
-        self.model.starts_with("floppy")
+    /// A floppy or a tape.
+    pub(super) fn is_medium(&self) -> bool {
+        self.model.starts_with("floppy") || self.model == "cassette"
     }
 
     /// What it stands on when it is turned by `rotation`.

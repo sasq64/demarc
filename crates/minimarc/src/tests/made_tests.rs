@@ -110,6 +110,44 @@ fn a_small_floppy_has_one_disk_image_and_a_large_one_two() {
 }
 
 #[test]
+fn a_release_comes_on_its_systems_medium_and_with_its_computer() {
+    for (platform, kind, computer) in [
+        ("C64", Kind::Floppy525, Keyboard::C64),
+        ("Amstrad CPC", Kind::Floppy525, Keyboard::C64),
+        ("Atari XL", Kind::Floppy525, Keyboard::AtariXl),
+        ("ZX Spectrum", Kind::Cassette, Keyboard::Spectrum),
+        ("Amiga AGA", Kind::Floppy35, Keyboard::A1200),
+        ("Atari ST", Kind::Floppy35, Keyboard::A1200),
+        ("MS-Dos", Kind::Floppy35, Keyboard::A1200),
+    ] {
+        let made = Made::of(&set(platform, 1)).unwrap();
+        assert_eq!((made.len(), made[0].kind), (1, kind), "{platform}");
+        let object = made[0].object(0);
+        assert!(object.is_medium());
+        for keyboard in Keyboard::ALL {
+            for mixed in [false, true] {
+                assert_eq!(object.is_there(mixed, keyboard.id()), keyboard == computer, "{platform}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cassette_is_written_on_above_its_hubs() {
+    let made = Made::of(&DiskSet { look: 0x0401_0000, ..set("ZX Spectrum", 2) }).unwrap();
+    assert_eq!(made.len(), 2);
+    for made in &made {
+        let (width, height) = made.label.size;
+        let top = made.label.pixels[..(width * height * 4) as usize].as_chunks::<4>().0;
+        let hubs = (height as f32 * 12.2 / 39.0) as usize * width as usize;
+        let ink = |pixels: &[[u8; 4]]| pixels.iter().filter(|p| p.iter().take(3).all(|v| *v < 100)).count();
+        assert_eq!(ink(&top[hubs..]), 0);
+        assert!(ink(&top[..hubs]) > 400, "{}", ink(&top[..hubs]));
+    }
+    assert!(made[0].label.pixels != made[1].label.pixels);
+}
+
+#[test]
 fn a_floppy_is_numbered_by_its_disk_images() {
     let numbers = |sides: u32, images: u32| -> Vec<_> {
         (0..images.div_ceil(sides)).map(|disk| number(disk * sides, sides, images)).collect()
