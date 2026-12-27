@@ -18,7 +18,7 @@ export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}"
 # AGP does not run on JDK 26, which is what this machine's `java` is.
 if [[ -z "${JAVA_HOME:-}" ]]; then
-    for jbr in /opt/android-studio/jbr "$HOME/sdk/android-studio/jbr"; do
+    for jbr in /opt/android-studio/jbr "$HOME/sdk/android-studio/jbr" "$HOME/.local/share/mise/installs/java/21"; do
         if [[ -d "$jbr" ]]; then export JAVA_HOME=$jbr; break; fi
     done
 fi
@@ -105,7 +105,7 @@ if [[ "$FLAVOR" == quest ]]; then
     mkdir -p "$PACKS"
     cp models/packs/*.pack models/room/room.pack models/party/party.pack "$PACKS/"
     # Part of room.pack.
-    rm "$PACKS"/{books,boombox}.pack
+    rm -f "$PACKS"/{books,boombox}.pack
 fi
 
 echo "==> cargo ndk ($ABI, API $API)"
