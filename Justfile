@@ -297,3 +297,28 @@ vr:
     scripts/run-android.sh --quest
 
 
+
+PACK_PY := "uv run --no-project --with astc-encoder-py --with numpy --with pillow python"
+
+# `just vr-model room nobake` skips the lightmaps, which take 16 minutes.
+#
+# Rebuild and check a model's .glb from its scripts, by its directory in models/.
+vr-model dir *args:
+    models/{{dir}}/build.sh {{args}}
+    cd models/{{dir}} && blender -b -t 5 --python-exit-code 1 -P verify.py
+
+# Pack the .glb of what can be moved, all or by their names in pack_objects.py, and write objects.json.
+vr-objects *names:
+    python3 models/objects.py
+    {{PACK_PY}} models/pack_objects.py {{names}}
+
+# Pack room.glb into room.pack.
+vr-room:
+    {{PACK_PY}} models/room/pack_room.py
+
+# Pack party.glb into party.pack.
+vr-party:
+    {{PACK_PY}} models/party/pack_party.py
+
+# Pack everything that minimarc's VR mode reads from models/.
+vr-pack: vr-objects vr-room vr-party
