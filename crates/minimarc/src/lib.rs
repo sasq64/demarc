@@ -15,6 +15,8 @@ pub mod pager;
 pub mod player;
 mod roms;
 mod settings;
+#[cfg(feature = "quest")]
+mod ssh;
 mod stars;
 mod tos;
 mod ui;

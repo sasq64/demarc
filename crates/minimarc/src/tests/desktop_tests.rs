@@ -2489,3 +2489,67 @@ fn read_document(n: usize) {
     room.add_document(device, again).unwrap();
     assert!(room.pose(&place, room.things.len() - 1).is_near(&left));
 }
+
+/// Needs a GPU, and in `MINIMARC_SSH` a server, as user@host:port, that takes the key in
+/// `$XDG_CONFIG_HOME/demarc/ssh`. `MINIMARC_SHOTS` is a directory for pictures of it.
+#[test]
+#[ignore]
+fn a_terminal_on_the_monitor() {
+    let Ok(target) = std::env::var("MINIMARC_SSH") else { return };
+    let (device, shot) = device().expect("no GPU");
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    crate::settings::set(settings);
+    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    let save = |world: &World, name: &str| {
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            shot.read(&world.device).save(Path::new(&dir).join(format!("{name}.png"))).unwrap();
+        }
+    };
+    run(&mut world, 25);
+    let close_to = |world: &mut World, screen, away: f32| {
+        let place = world.room.place.unwrap();
+        let panel = world.room.panel(&place, screen);
+        world.flight.position = panel.center + panel.rotation * Vec3::Z * away;
+        look_at(&mut world.flight, panel.center);
+    };
+    world.app.ui.open_ssh();
+    close_to(&mut world, Screen::Ui, 0.14);
+    run(&mut world, 5);
+    save(&world, "ssh_page");
+    world.app.ssh_request(crate::ui::SshRequest::Connect {
+        target: target.parse().unwrap(),
+        password: String::new(),
+    });
+    run(&mut world, 60);
+    save(&world, "ssh_unknown");
+    world.app.ssh_request(crate::ui::SshRequest::Trust);
+    run(&mut world, 60);
+    assert!(world.app.terminal.is_some() && world.app.ui.ssh_open && !world.app.ui.has_ssh());
+    for c in "ls --color=always /; tput setaf 3; echo åäö ┌─┐ '~|' ➜ ❯ ✗; printf '\\ue0a0 \\ue0b0 \\uf303 \\uf120'\n".chars() {
+        let (code, text) = if c == '\n' { (Some(KeyCode::Enter), None) } else { (None, Some(c)) };
+        let key = Key::Unidentified(winit::keyboard::NativeKey::Unidentified);
+        let World { app, input, .. } = &mut world;
+        input.press(app, code, &key, text, Default::default(), true, false);
+    }
+    run(&mut world, 40);
+    close_to(&mut world, Screen::Emulator, 0.8);
+    run(&mut world, 5);
+    save(&world, "ssh_far");
+    close_to(&mut world, Screen::Emulator, 0.25);
+    run(&mut world, 5);
+    save(&world, "ssh_near");
+    let key = Key::Unidentified(winit::keyboard::NativeKey::Unidentified);
+    let World { app, input, .. } = &mut world;
+    input.press(app, Some(KeyCode::KeyD), &key, None, egui::Modifiers::CTRL, true, false);
+    run(&mut world, 40);
+    assert!(world.app.terminal.is_none() && !world.app.ui.ssh_open);
+}

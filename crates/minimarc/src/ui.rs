@@ -15,6 +15,11 @@ use retro_ui::message_box::MessageBox;
 use retro_ui::popup_menu::PopupMenu;
 use retro_ui::{Hud, HudLocation, Picker, TitleClick};
 
+#[cfg(feature = "quest")]
+mod ssh;
+#[cfg(feature = "quest")]
+pub use ssh::SshRequest;
+
 pub(crate) const FONT: &[u8] = include_bytes!("../../../system/font.ttf");
 
 /// What a key bar button does.
@@ -288,6 +293,13 @@ pub struct Ui {
     pub db_update_requested: bool,
     /// What the setup picker shows, while that is open. In VR it has the room.
     pub setup: Option<Setup>,
+    /// The page that connects a terminal, while that is open.
+    #[cfg(feature = "quest")]
+    ssh: Option<ssh::Form>,
+    #[cfg(feature = "quest")]
+    pub ssh_request: Option<SshRequest>,
+    /// There is a terminal on the monitor.
+    pub ssh_open: bool,
 }
 
 /// The pages of [`Ui::lists`].
@@ -457,6 +469,11 @@ impl Ui {
             db_updating: false,
             db_update_requested: false,
             setup: None,
+            #[cfg(feature = "quest")]
+            ssh: None,
+            #[cfg(feature = "quest")]
+            ssh_request: None,
+            ssh_open: false,
             launch: None,
             import_kind: RomKind::Kickstart,
             load_failed: false,
@@ -692,6 +709,14 @@ impl Ui {
                                     theme.picker.info,
                                 );
                                 new.location = new.location.step(by);
+                            }
+                            #[cfg(feature = "quest")]
+                            if self.ssh_open {
+                                if button_row(ui, "Disconnect", "Close the terminal", true) {
+                                    self.ssh_request = Some(SshRequest::Disconnect);
+                                }
+                            } else if button_row(ui, "Connect", "An ssh terminal on the monitor", true) {
+                                self.open_ssh();
                             }
                             if let Some(updated) = &self.db_updated {
                                 let sub = match updated {
@@ -1300,6 +1325,11 @@ impl Ui {
             self.draw_setup(ctx, shown);
             return None;
         }
+        #[cfg(feature = "quest")]
+        if self.has_ssh() {
+            self.draw_ssh(ctx);
+            return None;
+        }
         let margin = INFO_MARGIN / ctx.pixels_per_point();
         let place = ctx.viewport_rect();
         let place = place
@@ -1475,6 +1505,12 @@ pub fn local_dir() -> std::path::PathBuf {
         .get()
         .cloned()
         .unwrap_or_else(database::playlists::local_dir)
+}
+
+/// Where the terminal's key and known hosts are.
+#[cfg(feature = "quest")]
+pub fn ssh_dir() -> std::path::PathBuf {
+    playlist_dir().with_file_name("ssh")
 }
 
 fn playlist_dir() -> std::path::PathBuf {

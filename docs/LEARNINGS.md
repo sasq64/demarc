@@ -291,6 +291,7 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - wgpu wants an ASTC block size that divides the texture's: 4x4 or 8x8. The desktop decodes any, so only the headset shows it.
 - A hole for a layer has to be more than a pixel smaller than that, as far away as it is (`HOLE_INSET`, `VOID_INSET`), or
   specks of the real room show along its edge.
+- The monitor's frame hides the picture's edges, about one and a half of 50 columns on each side: text on it needs a border.
 - A device model needs an opening where its screen is; glass in that plane z-fights with the picture.
 - The ignored GPU tests go by the clock: run them with nothing else building, or one that looks at a thing halfway fails.
   Run them with `--cargo-profile release-fast` too: a debug build is so slow per frame that the same one always fails, and takes twice as long.

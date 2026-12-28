@@ -653,3 +653,69 @@ fn opens(label: &str, setup: Setup) {
     draw(vec![egui::Event::PointerMoved(pos), press(true)]);
     assert_eq!(draw(vec![press(false)]).1, Some(setup));
 }
+
+#[test]
+#[cfg(feature = "quest")]
+fn the_connect_page_asks_for_a_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    // SAFETY: nextest has a process for each test.
+    unsafe { std::env::set_var("XDG_CONFIG_HOME", dir.path()) };
+    std::fs::create_dir_all(ssh_dir()).unwrap();
+    let mut ui = browse();
+    ui.one_page = true;
+    ui.settings.go(SETTINGS, Instant::now());
+    std::thread::sleep(Duration::from_millis(250));
+    let draw = |ui: &mut Ui, events| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 1800.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ui.ctx.clone().run_ui(input, |egui_ui| {
+            ui.draw(egui_ui.ctx());
+        });
+        out.textures_delta.clear();
+        out.shapes
+    };
+    let click = |ui: &mut Ui, label: &str| {
+        draw(ui, vec![]);
+        let pos = draw(ui, vec![]).iter().rev().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect().center()),
+            _ => None,
+        });
+        let pos = pos.unwrap_or_else(|| panic!("no {label}"));
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        draw(ui, vec![egui::Event::PointerMoved(pos), press(true)]);
+        draw(ui, vec![press(false)]);
+        draw(ui, vec![]);
+    };
+    click(&mut ui, "Connect");
+    assert!(ui.has_ssh() && !ui.soft_keyboard);
+    click(&mut ui, "Connect");
+    assert!(ui.ssh_request.is_none());
+    click(&mut ui, "user@host");
+    assert!(ui.soft_keyboard);
+    draw(&mut ui, vec![egui::Event::Text("me@pc".into())]);
+    click(&mut ui, "password");
+    draw(&mut ui, vec![egui::Event::Text("secret".into())]);
+    click(&mut ui, "Connect");
+    let Some(SshRequest::Connect { target, password }) = ui.ssh_request.take() else {
+        panic!("not asked for");
+    };
+    assert_eq!((target, password.as_str()), ("me@pc".parse().unwrap(), "secret"));
+    ui.ssh_unknown("SHA256:abc".into());
+    click(&mut ui, "Trust");
+    assert!(matches!(ui.ssh_request.take(), Some(SshRequest::Trust)));
+    assert!(ui.close_ssh() && !ui.close_ssh());
+    assert!(matches!(ui.ssh_request.take(), Some(SshRequest::Cancel)));
+    // The target is kept, and the password is not.
+    ui.open_ssh();
+    let shapes = draw(&mut ui, vec![]);
+    let has = |text: &str| shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == text));
+    assert!(has("me@pc") && has("password"));
+}

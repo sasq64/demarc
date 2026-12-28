@@ -506,6 +506,21 @@ a document goes back to where it was taken.
 - **To check in the headset:** how it lies in the hand (`BOOK_TILT` in `hands.rs`), whether the text is sharp enough, and whether a page's upload
   drops a frame. `posters::block` could make them ASTC then.
 
+### The terminal (built 2026-12-28, only seen in pictures from the test)
+
+Connect, in the settings on the phone, opens an ssh shell on the monitor in place of the demo (`ssh.rs`, `player/terminal.rs`, `ui/ssh.rs`).
+Starting a demo, stop or Disconnect closes it, as does the end of the shell.
+
+- `russh` runs in a thread of its own; `alacritty_terminal` has the screen, which is drawn on the CPU and goes the way of a `Picture`, CRT filter
+  included. The font is JetBrains Mono's Nerd Font (`crates/minimarc/fonts`), the "Mono" one, whose icons are one cell wide. 50x25 characters (`COLUMNS`, `LINES`): 80 would have 6 of the headset's pixels each from 80 cm. The border is for the monitor's frame.
+- **The app's own key**, the known hosts and the last target are in `<data>/ssh`, `~/.config/demarc/ssh` on the desktop. The key is tried first,
+  then the password, which is not kept. An unknown host's fingerprint has to be trusted, and one whose key has changed is refused.
+- The keyboard is the terminal's after a click on the monitor, Escape too; a click on the phone takes it back. Shift with Page Up and Down
+  scrolls. The keyboard in the room types as a US one, whatever is printed on its keys.
+- `a_terminal_on_the_monitor` in `desktop_tests.rs` (ignored) needs a server in `$MINIMARC_SSH`: an `sshd -D -f` of one's own on 127.0.0.1 will do.
+- **To check in the headset:** whether it can be read, Ctrl, AltGr and dead keys on a Bluetooth keyboard, the system's keyboard in the two fields, and
+  what happens to the connection when the headset is taken off.
+
 ### 3D audio (built 2026-12-23, not yet heard)
 
 The left and the right channel come out of two speakers beside the screen (`SPEAKER` in `xr/sound.rs`), each heard

@@ -63,6 +63,8 @@ mod scene;
 mod zone;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod startup;
+#[cfg(feature = "quest")]
+mod terminal;
 mod timing;
 mod touch;
 mod window;
@@ -98,6 +100,12 @@ pub struct App {
     core: Option<RetroCoreThreaded>,
     /// What is shown in place of a core.
     picture: Option<Picture>,
+    /// Shown in place of a core too.
+    #[cfg(feature = "quest")]
+    terminal: Option<terminal::Terminal>,
+    /// Not a terminal yet.
+    #[cfg(feature = "quest")]
+    connecting: Option<crate::ssh::Connection>,
     platform: Platform,
     /// The release `core` is running, kept for the temp dir it may sit in.
     work: Option<WorkFile>,
@@ -212,6 +220,10 @@ impl App {
         Self {
             core: None,
             picture: None,
+            #[cfg(feature = "quest")]
+            terminal: None,
+            #[cfg(feature = "quest")]
+            connecting: None,
             platform: Platform::C64,
             work: None,
             core_frames: 0,
@@ -364,11 +376,16 @@ impl App {
         self.click = None;
         self.core = None;
         self.picture = None;
+        #[cfg(feature = "quest")]
+        {
+            self.terminal = None;
+        }
         self.work = None;
         self.autoplayed = false;
         self.audio.reset_silence();
         self.ui.clear_load_error();
         self.ui.paused = false;
+        self.ui.ssh_open = false;
         self.ui.touch_input = false;
         self.ui.amiga = false;
         self.ui.dos = false;
@@ -558,6 +575,8 @@ impl App {
             self.audio.activate();
         }
         self.poll_loader();
+        #[cfg(feature = "quest")]
+        self.step_terminal();
         for m in media::take() {
             self.media(m);
         }
@@ -712,6 +731,10 @@ impl App {
                 self.load(file);
             }
         }
+        #[cfg(feature = "quest")]
+        if let Some(request) = self.ui.ssh_request.take() {
+            self.ssh_request(request);
+        }
         if let Some(url) = self.ui.fetch_request.take() {
             self.loader.fetch(url);
         }
@@ -721,6 +744,24 @@ impl App {
             self.ui.db_updating = true;
             self.loader.sync_db(dir.clone(), self.db_paths.clone(), true);
         }
+    }
+
+    #[cfg(feature = "quest")]
+    fn has_ssh(&self) -> bool {
+        self.ui.has_ssh()
+    }
+
+    #[cfg(not(feature = "quest"))]
+    fn has_ssh(&self) -> bool {
+        false
+    }
+
+    /// Whether the page that connects a terminal was there.
+    fn close_ssh(&mut self) -> bool {
+        #[cfg(feature = "quest")]
+        return self.ui.close_ssh();
+        #[cfg(not(feature = "quest"))]
+        false
     }
 
     /// Whether a key was for the app itself.
@@ -755,6 +796,8 @@ impl App {
                     self.redraw();
                 } else if self.ui.setup.take().is_some() {
                     self.redraw();
+                } else if self.close_ssh() {
+                    self.redraw();
                 } else if self.ui.has_settings() {
                     self.ui.close_settings();
                     self.redraw();
@@ -774,6 +817,7 @@ impl App {
             return true;
         }
         if self.ui.is_open()
+            && !self.has_ssh()
             && self.ui.takes_input()
             && !self.ui.has_menu()
             && self.ui.setup.is_none()

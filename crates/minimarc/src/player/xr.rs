@@ -1705,6 +1705,9 @@ impl App {
         if down {
             self.ui.emulator_keys = true;
         }
+        if self.terminal_room_key(key.code, down) {
+            return;
+        }
         if self.core.is_some() {
             self.press(key.code, down, self.mods());
         }
