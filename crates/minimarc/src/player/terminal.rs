@@ -1,4 +1,4 @@
-//! A terminal on the VR monitor, in place of a demo.
+//! A terminal in VR, on the monitor in place of a demo, or in a window of its own.
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use alacritty_terminal::event::{Event as TermEvent, EventListener};
@@ -15,15 +15,36 @@ use crate::ssh::{Connection, Event};
 use crate::ui::SshRequest;
 
 const FONT: &[u8] = include_bytes!("../../fonts/JetBrainsMonoNerdFontMono-Regular.ttf");
-/// Few, to be readable on a monitor across the desk.
-const COLUMNS: usize = 50;
-const LINES: usize = 25;
-/// Of a character, in pixels.
-const CELL: (usize, usize) = (12, 18);
-/// Around the text, as the monitor's frame hides the picture's edges.
-const BORDER: (usize, usize) = (24, 18);
-const WIDTH: usize = COLUMNS * CELL.0 + 2 * BORDER.0;
-const HEIGHT: usize = LINES * CELL.1 + 2 * BORDER.1;
+
+/// How the text lies in the picture.
+pub(super) struct Layout {
+    columns: usize,
+    lines: usize,
+    /// Of a character, in pixels.
+    cell: (usize, usize),
+    /// Around the text, in pixels.
+    border: (usize, usize),
+    /// In a window, not on the monitor.
+    floats: bool,
+}
+
+/// Few characters, to be readable across the desk. The frame hides the picture's edges.
+const MONITOR: Layout = Layout { columns: 50, lines: 25, cell: (12, 18), border: (24, 18), floats: false };
+pub(super) const WINDOW: Layout = Layout { columns: 100, lines: 30, cell: (16, 34), border: (16, 16), floats: true };
+
+impl Layout {
+    pub(super) const fn pixels(&self) -> (usize, usize) {
+        let (columns, lines) = (self.columns * self.cell.0, self.lines * self.cell.1);
+        (columns + 2 * self.border.0, lines + 2 * self.border.1)
+    }
+
+    /// The first pixel of a character.
+    fn corner(&self, column: usize, line: usize) -> usize {
+        let row = self.border.1 + line * self.cell.1;
+        row * self.pixels().0 + self.border.0 + column * self.cell.0
+    }
+}
+
 const ASPECT: f32 = 4.0 / 3.0;
 const FRAME_RATE: f64 = 60.0;
 
@@ -86,28 +107,31 @@ impl EventListener for Replies {
 /// The characters drawn so far, as how much of each pixel they cover.
 struct Glyphs {
     font: FontRef<'static>,
+    cell: (usize, usize),
     scale: PxScale,
     drawn: HashMap<char, Vec<u8>>,
 }
 
 impl Glyphs {
-    fn new() -> Self {
+    fn new(cell: (usize, usize)) -> Self {
         let font = FontRef::try_from_slice(FONT).expect("the terminal's font");
         let advance = font.h_advance_unscaled(font.glyph_id('M')) / font.height_unscaled();
         let scale = PxScale {
-            x: CELL.0 as f32 / advance,
-            y: CELL.1 as f32,
+            x: cell.0 as f32 / advance,
+            y: cell.1 as f32,
         };
         Self {
             font,
+            cell,
             scale,
             drawn: HashMap::new(),
         }
     }
 
     fn get(&mut self, c: char) -> &[u8] {
+        let (width, height) = self.cell;
         self.drawn.entry(c).or_insert_with(|| {
-            let mut cover = vec![0; CELL.0 * CELL.1];
+            let mut cover = vec![0; width * height];
             let base = self.font.as_scaled(self.scale).ascent();
             let glyph = self.font.glyph_id(c);
             let glyph = glyph.with_scale_and_position(self.scale, ab_glyph::point(0.0, base));
@@ -115,8 +139,8 @@ impl Glyphs {
                 let min = outline.px_bounds().min;
                 outline.draw(|x, y, amount| {
                     let (x, y) = (x as i32 + min.x as i32, y as i32 + min.y as i32);
-                    if (0..CELL.0 as i32).contains(&x) && (0..CELL.1 as i32).contains(&y) {
-                        cover[y as usize * CELL.0 + x as usize] = (amount.min(1.0) * 255.0) as u8;
+                    if (0..width as i32).contains(&x) && (0..height as i32).contains(&y) {
+                        cover[y as usize * width + x as usize] = (amount.min(1.0) * 255.0) as u8;
                     }
                 });
             }
@@ -125,33 +149,49 @@ impl Glyphs {
     }
 }
 
+/// How a character looks.
+#[derive(Clone, Copy, PartialEq)]
+struct Look {
+    c: char,
+    ink: Rgb,
+    paper: Rgb,
+    underlined: bool,
+    struck: bool,
+}
+
 pub(super) struct Terminal {
+    pub(super) layout: &'static Layout,
     connection: Connection,
     input: UnboundedSender<Vec<u8>>,
     term: Term<Replies>,
     parser: Processor,
     glyphs: Glyphs,
     pixels: Vec<u32>,
+    /// What `pixels` has.
+    drawn: Vec<Option<Look>>,
     dirty: bool,
     /// Held on the keyboard in the room.
     held: egui::Modifiers,
 }
 
 impl Terminal {
-    fn new(connection: Connection) -> Self {
+    fn new(connection: Connection, layout: &'static Layout) -> Self {
+        let (width, height) = layout.pixels();
         let input = connection.input();
         let term = Term::new(
             Config::default(),
-            &TermSize::new(COLUMNS, LINES),
+            &TermSize::new(layout.columns, layout.lines),
             Replies(input.clone()),
         );
         Self {
+            layout,
             connection,
             input,
             term,
             parser: Processor::new(),
-            glyphs: Glyphs::new(),
-            pixels: vec![mix(BACKGROUND, BACKGROUND, 0); WIDTH * HEIGHT],
+            glyphs: Glyphs::new(layout.cell),
+            pixels: vec![mix(BACKGROUND, BACKGROUND, 0); width * height],
+            drawn: vec![None; layout.columns * layout.lines],
             dirty: true,
             held: egui::Modifiers::NONE,
         }
@@ -162,8 +202,24 @@ impl Terminal {
         self.dirty = true;
     }
 
-    /// Whether the pixels changed.
-    fn draw(&mut self) -> bool {
+    pub(super) fn floats(&self) -> bool {
+        self.layout.floats
+    }
+
+    pub(super) fn pixels(&self) -> &[u32] {
+        &self.pixels
+    }
+
+    /// Scroll `lines` up into what was there before.
+    pub(super) fn scroll(&mut self, lines: i32) {
+        if lines != 0 {
+            self.term.scroll_display(Scroll::Delta(lines));
+            self.dirty = true;
+        }
+    }
+
+    /// The rows of pixels that changed.
+    pub(super) fn draw(&mut self) -> Option<std::ops::Range<usize>> {
         // A program that began a synchronized update and did not end it.
         let late = self.parser.sync_timeout().sync_timeout();
         if late.is_some_and(|at| at <= Instant::now()) {
@@ -171,8 +227,11 @@ impl Terminal {
             self.dirty = true;
         }
         if !std::mem::take(&mut self.dirty) {
-            return false;
+            return None;
         }
+        let layout = self.layout;
+        let (width, _) = layout.pixels();
+        let mut lines: Option<(usize, usize)> = None;
         let content = self.term.renderable_content();
         let scrolled = content.display_offset;
         let cursor = (content.cursor.shape != CursorShape::Hidden)
@@ -197,18 +256,31 @@ impl Terminal {
                 std::mem::swap(&mut ink, &mut paper);
             }
             let hidden = cell.flags.intersects(Flags::HIDDEN | Flags::WIDE_CHAR_SPACER);
-            let cover = self.glyphs.get(if hidden { ' ' } else { cell.c });
-            let start = corner(at.column.0, at.line);
-            for (y, cover) in cover.chunks(CELL.0).enumerate() {
-                let line = (cell.flags.intersects(Flags::ALL_UNDERLINES) && y == CELL.1 - 2)
-                    || (cell.flags.contains(Flags::STRIKEOUT) && y == CELL.1 / 2);
-                let row = &mut self.pixels[start + y * WIDTH..][..CELL.0];
+            let look = Look {
+                c: if hidden { ' ' } else { cell.c },
+                ink,
+                paper,
+                underlined: cell.flags.intersects(Flags::ALL_UNDERLINES),
+                struck: cell.flags.contains(Flags::STRIKEOUT),
+            };
+            let drawn = &mut self.drawn[at.line * layout.columns + at.column.0];
+            if drawn.replace(look) == Some(look) {
+                continue;
+            }
+            let (first, last) = lines.unwrap_or((at.line, at.line));
+            lines = Some((first.min(at.line), last.max(at.line)));
+            let start = layout.corner(at.column.0, at.line);
+            for (y, cover) in self.glyphs.get(look.c).chunks(layout.cell.0).enumerate() {
+                let line = (look.underlined && y == layout.cell.1 - 2)
+                    || (look.struck && y == layout.cell.1 / 2);
+                let row = &mut self.pixels[start + y * width..][..layout.cell.0];
                 for (pixel, cover) in row.iter_mut().zip(cover) {
                     *pixel = mix(paper, ink, if line { 255 } else { *cover });
                 }
             }
         }
-        true
+        let row = |line| layout.border.1 + line * layout.cell.1;
+        lines.map(|(first, last)| row(first)..row(last + 1))
     }
 
     /// Type a key.
@@ -271,11 +343,6 @@ impl Terminal {
             _ => {}
         }
     }
-}
-
-/// The first pixel of a cell.
-fn corner(column: usize, line: usize) -> usize {
-    (BORDER.1 + line * CELL.1) * WIDTH + BORDER.0 + column * CELL.0
 }
 
 fn named(colors: &term::color::Colors, index: usize) -> Rgb {
@@ -384,28 +451,29 @@ impl App {
     /// What the phone asked for.
     pub(super) fn ssh_request(&mut self, request: SshRequest) {
         match request {
-            SshRequest::Connect { target, password } => {
-                let size = (COLUMNS as u32, LINES as u32);
+            SshRequest::Connect { target, password, floats } => {
+                let layout = if floats { &WINDOW } else { &MONITOR };
+                let size = (layout.columns as u32, layout.lines as u32);
                 let dir = crate::ui::ssh_dir();
-                self.connecting = Some(Connection::open(target, password, size, dir));
+                self.connecting = Some((Connection::open(target, password, size, dir), layout));
             }
             SshRequest::Trust => {
-                if let Some(connection) = self.connecting.as_mut() {
+                if let Some((connection, _)) = self.connecting.as_mut() {
                     connection.trust();
                 }
             }
             SshRequest::Cancel => self.connecting = None,
-            SshRequest::Disconnect => self.stop(),
+            SshRequest::Disconnect => self.close_terminal(),
         }
     }
 
     pub(super) fn step_terminal(&mut self) {
-        while let Some(event) = self.connecting.as_mut().and_then(Connection::poll) {
+        while let Some(event) = self.connecting.as_mut().and_then(|(c, _)| c.poll()) {
             match event {
                 Event::Unknown(fingerprint) => self.ui.ssh_unknown(fingerprint),
                 Event::Open => {
-                    if let Some(connection) = self.connecting.take() {
-                        self.start_terminal(connection);
+                    if let Some((connection, layout)) = self.connecting.take() {
+                        self.start_terminal(connection, layout);
                     }
                 }
                 Event::Output(_) => {}
@@ -422,7 +490,7 @@ impl App {
             match event {
                 Event::Output(bytes) => terminal.output(&bytes),
                 Event::Closed(error) => {
-                    self.stop();
+                    self.close_terminal();
                     if let Some(error) = error {
                         self.ui.error(&error);
                     }
@@ -431,15 +499,39 @@ impl App {
                 Event::Unknown(_) | Event::Open => {}
             }
         }
-        if let Some(gfx) = self.gfx.as_mut()
-            && (terminal.draw() || !gfx.has_frame)
+        if !terminal.floats()
+            && let Some(gfx) = self.gfx.as_mut()
+            && (terminal.draw().is_some() || !gfx.has_frame)
         {
+            let (width, height) = terminal.layout.pixels();
             gfx.aspect = ASPECT;
-            gfx.upload(WIDTH as u32, HEIGHT as u32, &terminal.pixels);
+            gfx.upload(width as u32, height as u32, &terminal.pixels);
         }
     }
 
-    fn start_terminal(&mut self, connection: Connection) {
+    fn close_terminal(&mut self) {
+        if self.terminal.as_ref().is_some_and(Terminal::floats) {
+            self.terminal = None;
+            self.ui.ssh_open = false;
+            self.ui.emulator_keys = self.core.is_some();
+        } else {
+            self.stop();
+        }
+    }
+
+    fn start_terminal(&mut self, connection: Connection, layout: &'static Layout) {
+        let terminal = Terminal::new(connection, layout);
+        if terminal.floats() {
+            // Their releases go to the terminal.
+            for code in self.pressed.keys().copied().collect::<Vec<_>>() {
+                self.key(code, None, false);
+            }
+            (self.shift, self.ctrl, self.alt) = (false, false, false);
+            self.ui.ssh_opened();
+            self.ui.emulator_keys = true;
+            self.terminal = Some(terminal);
+            return;
+        }
         self.unload();
         self.ui.playing = None;
         self.ui.info("");
@@ -450,7 +542,7 @@ impl App {
             gfx.zoomed = false;
             gfx.picture = true;
         }
-        self.terminal = Some(Terminal::new(connection));
+        self.terminal = Some(terminal);
     }
 
     /// Whether a key was for the terminal.
@@ -479,9 +571,11 @@ impl App {
         true
     }
 
-    /// Whether a key of the keyboard in the room was for the terminal.
+    /// Whether a key of the keyboard in the room was for the terminal. With that in a window it
+    /// is still the emulator's own.
     pub(super) fn terminal_room_key(&mut self, key: libretro::retro_key, down: bool) -> bool {
-        let terminal = self.terminal.as_mut();
+        let emulates = self.core.is_some();
+        let terminal = self.terminal.as_mut().filter(|terminal| !terminal.floats() || !emulates);
         terminal.map(|terminal| terminal.room_key(key, down)).is_some()
     }
 }

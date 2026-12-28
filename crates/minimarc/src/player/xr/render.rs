@@ -567,6 +567,9 @@ pub(super) struct Renderer {
     note_pipeline: wgpu::RenderPipeline,
     /// The phone's screen.
     hole: wgpu::Buffer,
+    /// The window in the air, and its corners.
+    pub(super) window: Option<Panel>,
+    window_corners: wgpu::Buffer,
     /// The buttons of the mouse that are down.
     pressed: [bool; 2],
     /// How far the joystick's stick leans to the right and away, and how far down its buttons are, each of 1.
@@ -1043,6 +1046,8 @@ impl Renderer {
             desk_shade,
             things,
             hole: buffer(device, &hole(scene::PHONE_SCREEN), wgpu::BufferUsages::VERTEX),
+            window: None,
+            window_corners: changing(device, 4 * 20),
             pointed: None,
             pointed_part: None,
             ghosts: Vec::new(),
@@ -1579,6 +1584,14 @@ impl Renderer {
             thing.place(queue, of(&i), &self.model, self.mixed, self.seated);
         }
         self.write_notes(xr, place);
+        if let Some(window) = &self.window {
+            let inset = Panel { size: window.size - VOID_INSET, ..*window };
+            let corners = [Vec2::Y, Vec2::ONE, Vec2::ZERO, Vec2::X].map(|uv| {
+                let at = place.find(inset.at(uv));
+                [at.x, at.y, at.z, 0.0, 0.0]
+            });
+            queue.write_buffer(&self.window_corners, 0, &floats(corners.into_iter().flatten()));
+        }
         let background = if self.mixed {
             wgpu::Color::TRANSPARENT
         } else {
@@ -1721,6 +1734,11 @@ impl Renderer {
                     pass.set_pipeline(&self.hole_pipeline);
                     pass.set_vertex_buffer(0, self.hole.slice(..));
                     pass.draw(0..4, 0..1);
+                    if self.window.is_some() {
+                        pass.set_bind_group(0, &eye.bind_group, &own(0));
+                        pass.set_vertex_buffer(0, self.window_corners.slice(..));
+                        pass.draw(0..4, 0..1);
+                    }
                     pass.set_bind_group(0, &eye.bind_group, &own(screen + 1));
                     pass.set_pipeline(&self.glass_pipeline);
                     pass.set_vertex_buffer(0, self.glass.slice(..));

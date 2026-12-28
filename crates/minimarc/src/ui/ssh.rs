@@ -1,11 +1,12 @@
-//! The page that connects the terminal on the VR monitor.
+//! The page that connects a terminal in VR.
 
 use super::*;
 use crate::ssh::{Target, public_key};
 
 /// What the page asks of the app.
 pub enum SshRequest {
-    Connect { target: Target, password: String },
+    /// In a window that `floats`, or on the monitor.
+    Connect { target: Target, password: String, floats: bool },
     Trust,
     Cancel,
     Disconnect,
@@ -131,12 +132,17 @@ impl Ui {
                                 enter |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                             }
                             let error = error.clone();
-                            if ui.add(boxed(row("Connect"), tall)).clicked() || enter {
+                            let chosen = ui.horizontal(|ui| {
+                                let window = ui.add(boxed(row("In a window"), tall)).clicked();
+                                let monitor = ui.add(boxed(row("On the monitor"), tall)).clicked();
+                                (window || enter || monitor).then_some(!monitor)
+                            });
+                            if let Some(floats) = chosen.inner {
                                 form.state = match form.target.parse() {
                                     Ok(target) => {
                                         let _ = std::fs::write(target_file(), form.target.trim());
                                         let password = std::mem::take(&mut form.password);
-                                        self.ssh_request = Some(SshRequest::Connect { target, password });
+                                        self.ssh_request = Some(SshRequest::Connect { target, password, floats });
                                         State::Connecting
                                     }
                                     Err(e) => State::Edit { error: format!("{e:#}") },

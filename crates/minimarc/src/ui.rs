@@ -298,7 +298,8 @@ pub struct Ui {
     ssh: Option<ssh::Form>,
     #[cfg(feature = "quest")]
     pub ssh_request: Option<SshRequest>,
-    /// There is a terminal on the monitor.
+    /// There is a terminal.
+    #[cfg(feature = "quest")]
     pub ssh_open: bool,
 }
 
@@ -473,6 +474,7 @@ impl Ui {
             ssh: None,
             #[cfg(feature = "quest")]
             ssh_request: None,
+            #[cfg(feature = "quest")]
             ssh_open: false,
             launch: None,
             import_kind: RomKind::Kickstart,
@@ -715,7 +717,7 @@ impl Ui {
                                 if button_row(ui, "Disconnect", "Close the terminal", true) {
                                     self.ssh_request = Some(SshRequest::Disconnect);
                                 }
-                            } else if button_row(ui, "Connect", "An ssh terminal on the monitor", true) {
+                            } else if button_row(ui, "Connect", "Open an ssh terminal", true) {
                                 self.open_ssh();
                             }
                             if let Some(updated) = &self.db_updated {

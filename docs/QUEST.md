@@ -508,18 +508,26 @@ a document goes back to where it was taken.
 
 ### The terminal (built 2026-12-28, only seen in pictures from the test)
 
-Connect, in the settings on the phone, opens an ssh shell on the monitor in place of the demo (`ssh.rs`, `player/terminal.rs`, `ui/ssh.rs`).
-Starting a demo, stop or Disconnect closes it, as does the end of the shell.
+Connect, in the settings on the phone, opens an ssh shell in a window or on the monitor (`ssh.rs`, `player/terminal.rs`, `ui/ssh.rs`).
+On the monitor it takes the demo's place: starting a demo or stop closes it. Disconnect and the end of the shell close either.
+
+- **The window** (`player/xr/floating.rs`) is 80 cm wide, with 100x30 characters, and a demo plays on beside it. It is a layer of its own, seen through a
+  hole in the scene as the phone's is. It starts over the monitor. The grip takes it and the next grip lets it go; it turns to the head, and the stick
+  moves it closer or away. Clicking the stick brings it back. Its place is in `<data>/window.json`.
+  The stick scrolls it while it is pointed at; the trigger pulled up it opens the system's keyboard, and down it closes that.
+- **With the window open no typed key gets to the emulator**: they are the window's, or the phone's after a click on that. The keyboard in the room
+  still plays the emulator, or types in the window when none runs (`App::terminal_room_key`).
 
 - `russh` runs in a thread of its own; `alacritty_terminal` has the screen, which is drawn on the CPU and goes the way of a `Picture`, CRT filter
-  included. The font is JetBrains Mono's Nerd Font (`crates/minimarc/fonts`), the "Mono" one, whose icons are one cell wide. 50x25 characters (`COLUMNS`, `LINES`): 80 would have 6 of the headset's pixels each from 80 cm. The border is for the monitor's frame.
+  included. The font is JetBrains Mono's Nerd Font (`crates/minimarc/fonts`), the "Mono" one, whose icons are one cell wide. On the monitor 50x25 characters (`MONITOR`): 80 would have 6 of the headset's pixels each from 80 cm. The border is for the monitor's frame.
 - **The app's own key**, the known hosts and the last target are in `<data>/ssh`, `~/.config/demarc/ssh` on the desktop. The key is tried first,
   then the password, which is not kept. An unknown host's fingerprint has to be trusted, and one whose key has changed is refused.
 - The keyboard is the terminal's after a click on the monitor, Escape too; a click on the phone takes it back. Shift with Page Up and Down
   scrolls. The keyboard in the room types as a US one, whatever is printed on its keys.
-- `a_terminal_on_the_monitor` in `desktop_tests.rs` (ignored) needs a server in `$MINIMARC_SSH`: an `sshd -D -f` of one's own on 127.0.0.1 will do.
+- `a_terminal_on_the_monitor` and `a_terminal_in_a_window_beside_a_demo` in `desktop_tests.rs` (ignored) need a server in `$MINIMARC_SSH`: an `sshd -D -f` of one's own on 127.0.0.1 will do.
 - **To check in the headset:** whether it can be read, Ctrl, AltGr and dead keys on a Bluetooth keyboard, the system's keyboard in the two fields, and
-  what happens to the connection when the headset is taken off.
+  what happens to the connection when the headset is taken off,
+  where the window starts, and what its layer costs.
 
 ### 3D audio (built 2026-12-23, not yet heard)
 

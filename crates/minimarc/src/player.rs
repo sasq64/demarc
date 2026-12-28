@@ -105,7 +105,7 @@ pub struct App {
     terminal: Option<terminal::Terminal>,
     /// Not a terminal yet.
     #[cfg(feature = "quest")]
-    connecting: Option<crate::ssh::Connection>,
+    connecting: Option<(crate::ssh::Connection, &'static terminal::Layout)>,
     platform: Platform,
     /// The release `core` is running, kept for the temp dir it may sit in.
     work: Option<WorkFile>,
@@ -377,15 +377,15 @@ impl App {
         self.core = None;
         self.picture = None;
         #[cfg(feature = "quest")]
-        {
+        if !self.terminal.as_ref().is_some_and(terminal::Terminal::floats) {
             self.terminal = None;
+            self.ui.ssh_open = false;
         }
         self.work = None;
         self.autoplayed = false;
         self.audio.reset_silence();
         self.ui.clear_load_error();
         self.ui.paused = false;
-        self.ui.ssh_open = false;
         self.ui.touch_input = false;
         self.ui.amiga = false;
         self.ui.dos = false;

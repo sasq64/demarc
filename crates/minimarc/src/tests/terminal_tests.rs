@@ -42,18 +42,19 @@ fn terminal() -> Terminal {
     // Nobody listens there.
     let target = "me@127.0.0.1:1".parse().unwrap();
     let dir = tempfile::tempdir().unwrap();
-    Terminal::new(Connection::open(target, String::new(), (50, 25), dir.path().into()))
+    Terminal::new(Connection::open(target, String::new(), (50, 25), dir.path().into()), &MONITOR)
 }
 
 /// The colors in the cell at a column and a line.
 fn cell(terminal: &Terminal, column: usize, line: usize) -> Vec<u32> {
-    let start = corner(column, line);
-    (0..CELL.1).flat_map(|y| terminal.pixels[start + y * WIDTH..][..CELL.0].to_vec()).collect()
+    let (start, width) = (MONITOR.corner(column, line), MONITOR.pixels().0);
+    let (across, down) = MONITOR.cell;
+    (0..down).flat_map(|y| terminal.pixels[start + y * width..][..across].to_vec()).collect()
 }
 
 #[test]
 fn the_font_has_a_prompts_symbols() {
-    let mut glyphs = Glyphs::new();
+    let mut glyphs = Glyphs::new(MONITOR.cell);
     let missing = glyphs.get('\u{10ffff}').to_vec();
     for c in "➜❯✗\u{e0a0}\u{e0b0}\u{f303}\u{f08c7}●".chars() {
         let cover = glyphs.get(c);
@@ -64,13 +65,16 @@ fn the_font_has_a_prompts_symbols() {
 #[test]
 fn text_is_drawn_in_its_cell() {
     let mut terminal = terminal();
-    assert!(terminal.draw() && !terminal.draw());
+    let (_, down) = MONITOR.cell;
+    assert_eq!(terminal.draw(), Some(18..18 + 25 * down));
+    assert_eq!(terminal.draw(), None);
     let black = mix(BACKGROUND, BACKGROUND, 0);
     let white = mix(FOREGROUND, FOREGROUND, 0);
     // The cursor.
     assert!(cell(&terminal, 0, 0).iter().all(|p| *p == white));
     terminal.output(b"\x1b[2;3H\x1b[31mX\x1b[41m ");
-    assert!(terminal.draw());
+    // Where the cursor was, and the line it is on.
+    assert_eq!(terminal.draw(), Some(18..18 + 2 * down));
     assert!(cell(&terminal, 0, 0).iter().all(|p| *p == black));
     let red = mix(COLORS[1], COLORS[1], 0);
     let x = cell(&terminal, 2, 1);
@@ -79,6 +83,6 @@ fn text_is_drawn_in_its_cell() {
     // A line of boxes has no gaps.
     terminal.output("\x1b[5;1H\x1b[0m───".as_bytes());
     terminal.draw();
-    let line = |x: usize| (0..CELL.1).any(|y| terminal.pixels[corner(0, 4) + y * WIDTH + x] != black);
-    assert!((0..3 * CELL.0).all(line));
+    let line = |x: usize| (0..down).any(|y| terminal.pixels[MONITOR.corner(0, 4) + y * MONITOR.pixels().0 + x] != black);
+    assert!((0..3 * MONITOR.cell.0).all(line));
 }

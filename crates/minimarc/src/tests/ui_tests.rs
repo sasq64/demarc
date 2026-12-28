@@ -696,15 +696,15 @@ fn the_connect_page_asks_for_a_terminal() {
     };
     click(&mut ui, "Connect");
     assert!(ui.has_ssh() && !ui.soft_keyboard);
-    click(&mut ui, "Connect");
+    click(&mut ui, "In a window");
     assert!(ui.ssh_request.is_none());
     click(&mut ui, "user@host");
     assert!(ui.soft_keyboard);
     draw(&mut ui, vec![egui::Event::Text("me@pc".into())]);
     click(&mut ui, "password");
     draw(&mut ui, vec![egui::Event::Text("secret".into())]);
-    click(&mut ui, "Connect");
-    let Some(SshRequest::Connect { target, password }) = ui.ssh_request.take() else {
+    click(&mut ui, "On the monitor");
+    let Some(SshRequest::Connect { target, password, floats: false }) = ui.ssh_request.take() else {
         panic!("not asked for");
     };
     assert_eq!((target, password.as_str()), ("me@pc".parse().unwrap(), "secret"));

@@ -510,6 +510,10 @@ impl<'a> World<'a> {
                 let (target, size) = match screen {
                     Screen::Emulator => (&room.emulator_target, room.picture_size),
                     Screen::Ui => (&room.ui_target, room.ui_size()),
+                    Screen::Window => match &room.floating {
+                        Some(window) => (&window.target, window.target.size),
+                        None => continue,
+                    },
                 };
                 layers.draw(gpu, &mut pass, matrix * panel_matrix(&panel), target, size);
             }

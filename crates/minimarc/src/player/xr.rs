@@ -22,6 +22,7 @@ use database::emu_file::FileSource;
 use desktop::{Device, Target};
 #[cfg(target_os = "android")]
 use device::{Device, Target};
+use floating::Floating;
 use input::Input;
 use render::Renderer;
 use void::Void;
@@ -31,6 +32,7 @@ mod crt;
 mod desktop;
 #[cfg(target_os = "android")]
 mod device;
+mod floating;
 #[cfg(target_os = "android")]
 mod headset;
 mod hands;
@@ -124,6 +126,8 @@ enum Screen {
     Emulator,
     /// On the phone.
     Ui,
+    /// In the air.
+    Window,
 }
 
 /// One of the things in the room.
@@ -184,11 +188,12 @@ impl Thing {
 }
 
 impl Screen {
-    /// What it is on.
-    fn role(self) -> Role {
+    /// What it is on, if on a thing.
+    fn role(self) -> Option<Role> {
         match self {
-            Self::Emulator => Role::Screen,
-            Self::Ui => Role::Ui,
+            Self::Emulator => Some(Role::Screen),
+            Self::Ui => Some(Role::Ui),
+            Self::Window => None,
         }
     }
 }
@@ -302,6 +307,7 @@ struct Controls {
     zone: Option<(usize, bool)>,
     /// The active hand slides the mouse with the trigger.
     slide: Option<Grab>,
+    window: Option<floating::Hold>,
     /// The active hand plays the joystick where that lies, with the trigger.
     plays: bool,
     /// Each stick is to the side, and not back yet.
@@ -376,7 +382,7 @@ impl Controls {
     /// Turn the view with the stick of a hand that has nothing.
     fn turn_view(&mut self, room: &Room, actions: &Actions) {
         let aims = self.carried.iter().flatten().any(|carried| carried.turn.is_some());
-        let busy = self.held.is_some() || self.grab.is_some() || self.slide.is_some() || self.plays;
+        let busy = self.is_busy();
         for (i, now) in actions.hands.iter().enumerate() {
             let x = now.stick.x;
             let flick = x.abs() > STICK_PUSH.max(now.stick.y.abs());
@@ -386,6 +392,15 @@ impl Controls {
             }
             self.flicked[i] = flick || self.flicked[i] && x.abs() > DEAD_ZONE;
         }
+    }
+
+    /// The active hand is at something at a distance.
+    fn is_busy(&self) -> bool {
+        self.held.is_some()
+            || self.grab.is_some()
+            || self.slide.is_some()
+            || self.window.is_some()
+            || self.plays
     }
 
     fn is_carrying(&self) -> bool {
@@ -413,6 +428,7 @@ impl Controls {
     /// Let go of all that is held. What is in a hand goes back.
     fn put_back(&mut self, room: &mut Room) {
         self.zone = None;
+        self.window = None;
         for carried in &mut self.carried {
             let Some(carried) = carried.take() else { continue };
             room.things[carried.thing].carried = false;
@@ -601,6 +617,7 @@ struct Room {
     /// The part of the screen with the picture on it.
     emulator: Panel,
     ui: Panel,
+    floating: Option<Floating>,
     /// The setup picker is open.
     void: Option<Void>,
     /// Where it was last.
@@ -682,6 +699,7 @@ impl Room {
                 rotation: Quat::IDENTITY,
                 size: scene::PHONE_SCREEN,
             },
+            floating: None,
             void: None,
             head: None,
             emulator_target,
@@ -1170,6 +1188,7 @@ impl Room {
     fn save_places(&self) {
         let things = self.things.iter();
         let things = things.map(|thing| (self.thing_file(thing), thing.pose));
+        self.save_window();
         for (file, pose) in things.chain([(self.place_file.clone(), self.place)]) {
             let Some(file) = file else { continue };
             let saved = written_place(pose);
@@ -1233,11 +1252,11 @@ impl Room {
         if screen == Screen::Ui && let Some(void) = &self.void {
             return void.buttons();
         }
-        let panel = match screen {
-            Screen::Emulator => &self.emulator,
-            Screen::Ui => &self.ui,
+        let (panel, role) = match screen {
+            Screen::Emulator => (&self.emulator, Role::Screen),
+            _ => (&self.ui, Role::Ui),
         };
-        self.pose_of(place, screen.role()).panel(panel)
+        self.pose_of(place, role).panel(panel)
     }
 
     /// The part of `ui_target` that is seen, from the top left.
@@ -1250,7 +1269,7 @@ impl Room {
     fn pixel(&self, screen: Screen, uv: Vec2) -> (f64, f64) {
         let ui = self.ui_size();
         let (x, y) = match screen {
-            Screen::Ui => (uv.x * ui.0 as f32, uv.y * ui.1 as f32),
+            Screen::Ui | Screen::Window => (uv.x * ui.0 as f32, uv.y * ui.1 as f32),
             Screen::Emulator => ((uv.x - 2.0) * TOUCH_PIXELS.0, uv.y * TOUCH_PIXELS.1),
         };
         (x as f64, y as f64)
@@ -1271,6 +1290,7 @@ impl Room {
             return self.renderer.draw_void(xr, eyes, void);
         }
         let poses = self.poses(place);
+        self.renderer.window = self.window();
         self.renderer.move_hands(&xr.queue, place, joints);
         self.renderer.draw(xr, eyes, place, &poses, self.picture && lit, !self.picture)
     }
@@ -1305,7 +1325,7 @@ impl Room {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
-    /// Whether a thing but for `skip` is in front of what a ray gets to at `distance`.
+    /// Whether a thing but for `skip`, or the window, is in front of what a ray gets to at `distance`.
     fn hidden(
         &self,
         place: &Pose,
@@ -1316,6 +1336,7 @@ impl Room {
     ) -> bool {
         let nearest = self.nearest(place, skip, 0.0, from, dir);
         nearest.is_some_and(|(_, other)| other <= distance)
+            || self.ray_to_window(from, dir).is_some_and(|(window, _)| window < distance)
     }
 
     /// The keyboard's key that a ray gets to, and how far that is.
@@ -1556,6 +1577,10 @@ impl Room {
             let over = screens.first().is_none_or(|(_, p)| in_front(&ui, p));
             screens.insert(if over { screens.len() } else { 0 }, (Screen::Ui, ui));
         }
+        if let Some(window) = self.window() {
+            let behind = screens.iter().position(|(_, p)| !in_front(&window, p));
+            screens.insert(behind.unwrap_or(screens.len()), (Screen::Window, window));
+        }
         screens
     }
 
@@ -1688,7 +1713,7 @@ impl App {
         }
         let for_ui = match screen {
             Screen::Ui => self.ui_touch(&touch),
-            Screen::Emulator => None,
+            Screen::Emulator | Screen::Window => None,
         };
         match for_ui {
             Some(touch) => input.touch(&self.ui.ctx, &touch),
@@ -1862,6 +1887,7 @@ impl App {
         if controls.grab.is_none()
             && !controls.is_carrying()
             && controls.slide.is_none()
+            && controls.window.is_none()
             && !controls.plays
             && actions.summon
             && let Some(head) = actions.head
@@ -1874,6 +1900,7 @@ impl App {
                 }
                 room.forget_places();
                 room.tidy();
+                room.summon_window();
                 room.save_places();
             }
         }
@@ -1904,15 +1931,12 @@ impl App {
         let mut gripped = false;
         let mut grips = [false; 2];
         let mut pulls = [false; 2];
+        let busy = controls.is_busy();
         for (i, (hand, now)) in controls.hands.iter_mut().zip(&actions.hands).enumerate() {
             let down = now.select;
             let gripping = now.grip && (hand.open || hand.gripping);
             grips[i] = gripping && !hand.gripping;
             pulls[i] = down && !hand.down;
-            let busy = controls.held.is_some()
-                || controls.grab.is_some()
-                || controls.slide.is_some()
-                || controls.plays;
             if !busy && !pulled && !gripped && controls.carried[i].is_none() {
                 pulled = pulls[i];
                 gripped = grips[i] && !pulled;
@@ -1936,6 +1960,10 @@ impl App {
         }
         *pointers = controls.carry(room, &place, actions, grips, pulls, passed.then_some(to));
         let active = controls.active;
+        if grips[active] && matches!(controls.window, Some(floating::Hold::Carry(_))) {
+            controls.window = None;
+            room.save_places();
+        }
         if grips[active] && let Some((thing, _)) = controls.grab.take() {
             if let Some((owner, flipped)) = controls.zone.take() {
                 room.insert(owner, thing, flipped);
@@ -1946,10 +1974,7 @@ impl App {
         }
         // A hand that cannot point leaves that to the other one.
         controls.plays &= controls.hands[active].down && actions.hands[active].aim.is_some();
-        let busy = controls.held.is_some()
-            || controls.grab.is_some()
-            || controls.slide.is_some()
-            || controls.plays;
+        let busy = controls.is_busy();
         let points = |i: usize| actions.hands[i].aim.is_some() && controls.carried[i].is_none();
         if !busy && !points(controls.active) && points(1 - controls.active) {
             controls.active = 1 - controls.active;
@@ -1966,8 +1991,14 @@ impl App {
             if let Some(screen) = controls.held.take() {
                 self.xr_touch(input, screen, TouchPhase::Cancelled, controls.pos);
             }
+            controls.window.take_if(|hold| matches!(hold, floating::Hold::Press(_)));
             return None;
         };
+        let pointer = self.point_at_window(room, controls, actions, &aim, (pulled, gripped));
+        if pointer.is_some() || controls.window.is_some() {
+            return pointer;
+        }
+        let hand = &controls.hands[controls.active];
         let palm = Pose { position: now.palm.unwrap_or(aim.position), ..aim };
         let from = aim.position;
         let dir = aim.rotation * Vec3::NEG_Z;
@@ -2109,7 +2140,7 @@ impl App {
             .flatten()
             .filter(|(_, _, uv)| lamp.is_none() && inside(*uv))
             .filter(|&(screen, distance, _)| {
-                !room.hidden(&place, Some(screen.role()), distance, from, dir)
+                !room.hidden(&place, screen.role(), distance, from, dir)
                     && key.is_none_or(|(_, key)| key > distance)
             })
             .min_by(|a, b| a.1.total_cmp(&b.1)),
@@ -2185,6 +2216,15 @@ impl App {
                 continue;
             };
 
+            if let Some(window) = room.window()
+                && let Some(last) = last
+                && let (uv, height) = window.find(tip)
+                && height <= 0.0
+                && window.find(last).1 > 0.0
+                && inside(uv)
+            {
+                self.ui.emulator_keys = true;
+            }
             let (uv, height) = phone.find(tip);
             if let Some(mut finger) = controls.finger.take_if(|finger| finger.hand == i) {
                 finger.deepest = finger.deepest.max(-height);
@@ -2340,7 +2380,9 @@ impl App {
             }
         }
         room.update_books(xr);
+        self.update_window(xr, room)?;
         if room.update_scene(xr)? {
+            room.summon_window();
             if std::mem::take(&mut room.seated) {
                 controls.seat = Some(Pose::IDENTITY);
             }

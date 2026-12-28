@@ -722,8 +722,11 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
                 layers.push(spaces.layer(panel, &room.emulator_target, part));
                 continue;
             }
-            let (w, h) = room.ui_size();
-            let layer = spaces.layer(panel, &room.ui_target, (0.0, 0.0, w as f32, h as f32));
+            let (target, (w, h)) = match &room.floating {
+                Some(window) if *screen == Screen::Window => (&window.target, window.target.size),
+                _ => (&room.ui_target, room.ui_size()),
+            };
+            let layer = spaces.layer(panel, target, (0.0, 0.0, w as f32, h as f32));
             let mut layer = layer.into_raw();
             if xr.instance.exts().fb_composition_layer_settings.is_some() {
                 layer.next = (&raw const FILTER).cast();
