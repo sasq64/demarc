@@ -778,7 +778,8 @@ impl Room {
 
     /// Put a document in the room, where it was left or where it starts.
     fn add_document(&mut self, xr: &Device, document: Document) -> Result<()> {
-        let book = Book::new(document.size, document.pages, document.is_magazine).with(&document.look);
+        let mut book = Book::new(document.size, document.pages, document.is_magazine).with(&document.look);
+        book.has_spine = document.spine.is_some();
         let object = document_object(&document.id, book.bounds());
         let there = object.is_there(self.mixed, self.keyboard_model.id());
         let shape = book.shape();

@@ -110,16 +110,35 @@ fn a_reader_gives_the_pages_that_are_wanted() {
 #[test]
 fn a_file_says_how_it_looks() {
     let look = Look::parse(
-        "page_thickness = 0.2\nlayout = \"Datormagazin\"\n[glossy]\n\"1-last\" = 0.1\n1 = 1\n\"last\" = 0.9\n\"3-4\" = 7.0",
+        "layout = \"Datormagazin\"\n[cover]\nthickness = 0.5\nglossy = 7\n[pages]\nthickness = 0.2\nglossy = 0.1",
     );
     let look = look.unwrap();
-    assert!((look.thickness().unwrap() - 0.0002).abs() < 1e-7);
     assert_eq!(look.layout, Some(Layout::Datormagazin));
-    let gloss = [0, 1, 2, 3, 4, 5].map(|page| look.gloss(page, 6).unwrap());
-    assert_eq!(gloss, [1.0, 0.1, 1.0, 1.0, 0.1, 0.9]);
-    assert_eq!(Look::parse("[glossy]\n2 = 0.5").unwrap().gloss(0, 6), None);
-    for bad in ["thick = 1", "layout = \"x\"", "[glossy]\n0 = 1", "[glossy]\n1 = \"x\""] {
+    assert!((look.cover.thickness().unwrap() - 0.0005).abs() < 1e-7);
+    assert!((look.pages.thickness().unwrap() - 0.0002).abs() < 1e-7);
+    assert_eq!((look.cover.gloss(), look.pages.gloss()), (Some(1.0), Some(0.1)));
+    assert_eq!(Look::parse("[cover]\nglossy = 0.5").unwrap().pages.gloss(), None);
+    for bad in [
+        "thick = 1",
+        "layout = \"x\"",
+        "[pages]\nglossy = \"x\"",
+        "[pages]\nglossy = nan",
+        "[spine]\nbg_color = \"x\"",
+        "[spine]\nfront_rects = [[0.5, 0, 0.6, 1]]",
+        "[spine]\ntext = \"x\"\nfront_rects = [[0, 0, 1, 1]]",
+    ] {
         assert!(Look::parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn only_a_book_has_a_spine() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.pdf");
+    std::fs::write(dir.path().join("a.toml"), "[spine]\ntext = \"A\"").unwrap();
+    for (info, has_spine) in [("/Keywords (book)", true), ("", false)] {
+        std::fs::write(&path, pdf(4, (595, 842), info)).unwrap();
+        assert_eq!(open(&path).unwrap().spine.is_some(), has_spine);
     }
 }
 

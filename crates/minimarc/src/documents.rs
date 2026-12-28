@@ -1,5 +1,7 @@
 //! The PDFs of the Local folder, for the VR room.
 
+mod spine;
+
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -11,6 +13,9 @@ use hayro::hayro_syntax::page::Page;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 use serde::Deserialize;
+use spine::Spine;
+
+use crate::player::book::Book;
 
 /// The directory in the Local folder.
 const DOCUMENTS: &str = "Documents";
@@ -48,21 +53,39 @@ pub enum Layout {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Look {
-    /// Of a sheet of two pages, in millimetres.
-    #[serde(alias = "page_tickness")]
-    page_thickness: Option<f32>,
-    /// From 0 to 1 for pages like "1", "3-last" or "last". The last one that has a page counts.
-    glossy: toml::Table,
     pub layout: Option<Layout>,
+    /// The outside of the first page and of the last one.
+    pub cover: Paper,
+    pub pages: Paper,
+    spine: Spine,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Paper {
+    /// Of a sheet, in millimetres.
+    thickness: Option<f32>,
+    /// From 0 to 1.
+    glossy: Option<f32>,
+}
+
+impl Paper {
+    /// In metres.
+    pub fn thickness(&self) -> Option<f32> {
+        self.thickness.map(|thick| thick.clamp(0.01, 5.0) / 1000.0)
+    }
+
+    pub fn gloss(&self) -> Option<f32> {
+        self.glossy.map(|gloss| gloss.clamp(0.0, 1.0))
+    }
 }
 
 impl Look {
     fn parse(text: &str) -> Result<Self> {
         let look: Self = toml::from_str(text)?;
-        for (pages, gloss) in &look.glossy {
-            page_range(pages).with_context(|| format!("glossy: no pages: {pages}"))?;
-            number(gloss).with_context(|| format!("glossy: no number for {pages}"))?;
-        }
+        let numbers = [&look.cover, &look.pages].map(|paper| [paper.thickness, paper.glossy]);
+        ensure!(numbers.iter().flatten().flatten().all(|v| v.is_finite()), "not a number");
+        look.spine.check()?;
         Ok(look)
     }
 
@@ -74,37 +97,6 @@ impl Look {
             Self::default()
         })
     }
-
-    /// In metres.
-    pub fn thickness(&self) -> Option<f32> {
-        self.page_thickness.map(|thick| thick.clamp(0.01, 5.0) / 1000.0)
-    }
-
-    /// How glossy `page` of `pages` is, counted from 0.
-    pub fn gloss(&self, page: usize, pages: usize) -> Option<f32> {
-        let has = |text: &str| {
-            page_range(text).is_some_and(|(first, last)| {
-                (first.min(pages)..=last.min(pages)).contains(&(page + 1))
-            })
-        };
-        let (_, gloss) = self.glossy.iter().rev().find(|(text, _)| has(text))?;
-        number(gloss).map(|gloss| gloss.clamp(0.0, 1.0))
-    }
-}
-
-/// The first and the last page, counted from 1. The document's last is `usize::MAX`.
-fn page_range(text: &str) -> Option<(usize, usize)> {
-    let page = |text: &str| match text.trim() {
-        "last" => Some(usize::MAX),
-        text => text.parse().ok().filter(|page| *page > 0),
-    };
-    let (first, last) = text.split_once('-').unwrap_or((text, text));
-    Some((page(first)?, page(last)?))
-}
-
-fn number(value: &toml::Value) -> Option<f32> {
-    let whole = value.as_integer().map(|v| v as f64);
-    value.as_float().or(whole).map(|v| v as f32).filter(|v| v.is_finite())
 }
 
 pub struct Document {
@@ -118,6 +110,8 @@ pub struct Document {
     pub look: Look,
     pub cover: Picture,
     pub back: Picture,
+    /// None if it is as the edge of the cover.
+    pub spine: Option<Picture>,
 }
 
 fn thread(name: &str, run: impl FnOnce() + Send + 'static) {
@@ -183,13 +177,19 @@ fn open(path: &Path) -> Result<Document> {
         let meta = pdf.metadata();
         let texts = [&meta.keywords, &meta.subject, &meta.title];
         let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let is_magazine = look.layout.is_some()
+            || is_magazine(texts.map(|t| t.as_deref().map(text).unwrap_or_default()), pages.len());
+        let cover = render(first, &cache, size, look.layout);
+        let thick = Book::new(size, pages.len(), is_magazine).with(&look).bounds().y;
+        let dir = path.parent().unwrap_or(Path::new(""));
+        let spine = if is_magazine { None } else { look.spine.picture(dir, &cover, thick / size.1) };
         Ok(Document {
             id: format!("{:08x}", crc32fast::hash(name.as_bytes())),
             pages: pages.len(),
             size,
-            is_magazine: look.layout.is_some()
-                || is_magazine(texts.map(|t| t.as_deref().map(text).unwrap_or_default()), pages.len()),
-            cover: render(first, &cache, size, look.layout),
+            is_magazine,
+            cover,
+            spine,
             back: render(last, &cache, size, look.layout),
             look,
             path: path.to_owned(),

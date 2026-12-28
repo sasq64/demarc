@@ -47,6 +47,18 @@ fn it_is_as_thick_as_its_pages() {
 }
 
 #[test]
+fn covers_can_be_thicker_than_pages() {
+    let thick = |is_magazine, text: &str| {
+        Book::new(SIZE, 100, is_magazine).with(&toml::from_str(text).unwrap()).bounds().y
+    };
+    let pages = "[pages]\nthickness = 0.1\n";
+    let both = format!("{pages}[cover]\nthickness = 0.5");
+    assert!((thick(false, &both) - 0.006).abs() < 1e-6);
+    assert!((thick(true, pages) - 0.005).abs() < 1e-6);
+    assert!((thick(true, &both) - 0.0058).abs() < 1e-6);
+}
+
+#[test]
 fn closed_it_is_its_box() {
     let books = [(300, false), (64, true), (1, true), (2, true), (3, false)];
     let books = books.map(|(pages, is_magazine)| Book::new(SIZE, pages, is_magazine));
@@ -283,4 +295,55 @@ fn a_folded_one_shows_half_a_page_and_unfolds_before_it_opens() {
     }
     settle(&mut book);
     assert!(book.is_closed());
+}
+
+#[test]
+fn a_folded_one_that_is_let_go_shuts_onto_its_cover_and_folds_up() {
+    let mut book = folded(48);
+    let shut = book.shape();
+    book.is_open = true;
+    book.turn(true);
+    settle(&mut book);
+    book.is_open = false;
+    let mut last = book.shape();
+    while !book.is_closed() {
+        book.advance(0.01, |_| true);
+        let shape = book.shape();
+        assert!(around(&shape).0.y > -1e-3, "{} {}", book.open, book.unfolded);
+        let far = shape.positions.iter().zip(&last.positions).map(|(a, b)| a.distance(*b));
+        assert!(far.fold(0.0, f32::max) < 0.04, "{} {}", book.open, book.unfolded);
+        if book.open == 0.0 && book.unfolded == 1.0 {
+            let middle = book.thickness() / 2.0;
+            assert!(vertices(&shape, Part::Cover).iter().all(|p| p.y < middle + 1e-4));
+            assert!(vertices(&shape, Part::Rear).iter().all(|p| p.y > middle - 1e-4));
+        }
+        last = shape;
+    }
+    assert!(book.is_on_cover);
+    for (a, b) in last.positions.iter().zip(&shut.positions) {
+        assert!(a.distance(*b) < 1e-3, "{a} {b}");
+    }
+    for corners in shut.indices.as_chunks::<3>().0 {
+        let corners = corners.map(|i| i as usize);
+        let [a, b, c] = corners.map(|i| shut.positions[i]);
+        // The spine of a magazine has no width, and no side.
+        if (b - a).cross(c - a).length() > 1e-9 {
+            assert!(corners.iter().all(|&i| last.normals[i].distance(shut.normals[i]) < 0.05));
+        }
+    }
+}
+
+#[test]
+fn a_folded_one_that_is_let_go_as_it_unfolds_stays_above_the_desk() {
+    let mut book = folded(48);
+    book.is_open = true;
+    book.turn(true);
+    while book.unfolded < 0.95 {
+        book.advance(0.01, |_| true);
+    }
+    book.is_open = false;
+    while !book.is_closed() {
+        book.advance(0.01, |_| true);
+        assert!(book.light > 0.0 || around(&book.shape()).0.y > -1e-3, "{}", book.unfolded);
+    }
 }

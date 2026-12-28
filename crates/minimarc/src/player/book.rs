@@ -5,7 +5,8 @@
 //! pages at -z. Open, the spine is in the middle.
 //!
 //! One that is folded lies on its lower half, turned for its cover to be upright: the crease is to the
-//! left and its spine at the top. It unfolds before it opens.
+//! left and its spine at the top. It unfolds before it opens. Let go while it is open it shuts onto its
+//! cover, and its upper half folds up and over the lower one.
 
 use std::f32::consts::PI;
 use std::ops::Range;
@@ -57,30 +58,45 @@ pub(super) enum Part {
     Right,
     Front,
     Back,
-    /// The outside of the first page, with the spine, and of the last one.
+    /// The outside of the first page, the spine, and the outside of the last page.
     Cover,
+    Spine,
     Rear,
     /// The sides of the sheets.
     Edges,
 }
 
 impl Part {
-    pub(super) const ALL: [Self; 7] =
-        [Self::Left, Self::Right, Self::Front, Self::Back, Self::Cover, Self::Rear, Self::Edges];
+    pub(super) const ALL: [Self; 8] = [
+        Self::Left,
+        Self::Right,
+        Self::Front,
+        Self::Back,
+        Self::Cover,
+        Self::Spine,
+        Self::Rear,
+        Self::Edges,
+    ];
 }
 
-pub(super) struct Book {
+pub(crate) struct Book {
     /// Of a page.
     size: Vec2,
     pages: usize,
     is_magazine: bool,
     /// How thick a sheet is.
     sheet: f32,
+    /// How much each cover adds to the sheets.
+    cover: f32,
+    /// The spine has a picture of its own.
+    pub(super) has_spine: bool,
     /// Of each page.
     gloss: Vec<f32>,
     is_folded: bool,
     /// How far it is unfolded, of 1.
     unfolded: f32,
+    /// It shuts onto its cover, and folds upwards.
+    is_on_cover: bool,
     /// How many leaves are turned, at least one, and how many are to be. With none it is shut.
     at: f32,
     goal: usize,
@@ -117,6 +133,10 @@ pub(super) struct Shape {
 struct Fold {
     amount: f32,
     turned: f32,
+    /// As `Book::is_on_cover`.
+    is_on_cover: bool,
+    /// How much of the way it is kept above where it lies, of 1.
+    lift: f32,
     size: Vec2,
     thick: f32,
 }
@@ -137,6 +157,11 @@ impl Fold {
     /// Where a point of the flat one is, and how it is turned there.
     fn place(&self, at: Vec3) -> (Vec3, Quat) {
         let (round, bent) = Self::crease(self.thick);
+        // On its cover it is the upper half that bends, the other way.
+        let over = |p: Vec3| {
+            if self.is_on_cover { Vec3::new(p.x, self.thick - p.y, -p.z) } else { p }
+        };
+        let at = over(at);
         let along = (at.z + bent).clamp(0.0, 2.0 * bent);
         let angle = PI * self.amount * along / (2.0 * bent);
         let way = |angle: f32| Vec3::new(0.0, -angle.sin(), angle.cos());
@@ -145,12 +170,14 @@ impl Fold {
         let chord = if half > 1e-4 { along * half.sin() / half } else { along };
         let rest = Vec3::Z * (at.z + bent).min(0.0) + way(angle) * (at.z - bent).max(0.0);
         let bend = Quat::from_rotation_x(angle);
-        let on = Vec3::Z * -bent + way(half) * chord + rest + bend * Vec3::Y * at.y;
+        let on = over(Vec3::new(at.x, 0.0, -bent) + way(half) * chord + rest + bend * Vec3::Y * at.y);
 
         let folded = Self::bounds(self.size, self.thick);
         let middle = (folded.x - self.size.y) / 2.0;
-        let on = on + Vec3::new(at.x, self.thick + 2.0 * round, -middle) * Vec3::new(1.0, self.amount, self.amount);
-        let turn = Quat::from_rotation_y(-PI / 2.0 * (1.0 - self.turned));
+        let (up, side) = if self.is_on_cover { (0.0, 1.0) } else { (self.thick + 2.0 * round, -1.0) };
+        let lift = self.lift * self.size.y / 2.0 * (PI * self.amount).sin();
+        let on = on + Vec3::new(0.0, up * self.amount + lift, side * middle * self.amount);
+        let turn = Quat::from_rotation_y(side * PI / 2.0 * (1.0 - self.turned));
         // The lower edge stays in the hand.
         let up = Vec3::Z * (self.size.x - self.size.y) / 2.0 * self.turned;
         (turn * on + up, turn * bend)
@@ -177,15 +204,18 @@ fn towards(v: &mut f32, goal: f32, step: f32) {
 }
 
 impl Book {
-    pub(super) fn new(size: (f32, f32), pages: usize, is_magazine: bool) -> Self {
+    pub(crate) fn new(size: (f32, f32), pages: usize, is_magazine: bool) -> Self {
         Self {
             size: size.into(),
             pages,
             is_magazine,
             sheet: if is_magazine { MAGAZINE_SHEET } else { SHEET },
+            cover: if is_magazine { 0.0 } else { COVER },
+            has_spine: false,
             gloss: vec![GLOSS; pages],
             is_folded: false,
             unfolded: 0.0,
+            is_on_cover: false,
             at: 1.0,
             goal: 0,
             jump: None,
@@ -196,11 +226,17 @@ impl Book {
         }
     }
 
-    pub(super) fn with(mut self, look: &Look) -> Self {
-        self.sheet = look.thickness().unwrap_or(self.sheet);
+    pub(crate) fn with(mut self, look: &Look) -> Self {
+        self.sheet = look.pages.thickness().unwrap_or(self.sheet);
+        if let Some(cover) = look.cover.thickness() {
+            // A magazine's is one of its sheets.
+            self.cover = if self.is_magazine { (cover - self.sheet).max(0.0) } else { cover };
+        }
         self.is_folded = look.layout.is_some();
         for (page, gloss) in self.gloss.iter_mut().enumerate() {
-            *gloss = look.gloss(page, self.pages).unwrap_or(*gloss);
+            let is_cover = page == 0 || page + 1 == self.pages;
+            let paper = if is_cover { &look.cover } else { &look.pages };
+            *gloss = paper.gloss().unwrap_or(*gloss);
         }
         self
     }
@@ -210,7 +246,7 @@ impl Book {
     }
 
     /// How wide, thick and high it is, closed.
-    pub(super) fn bounds(&self) -> Vec3 {
+    pub(crate) fn bounds(&self) -> Vec3 {
         if self.is_folded {
             return Fold::bounds(self.size, self.thickness());
         }
@@ -219,15 +255,21 @@ impl Book {
 
     /// Not folded.
     fn thickness(&self) -> f32 {
-        let covers = if self.is_magazine { 0.0 } else { 2.0 * COVER };
         let thinnest = if self.is_folded { THINNEST / 2.0 } else { THINNEST };
-        (self.leaves() as f32 * self.sheet + covers).max(thinnest)
+        (self.leaves() as f32 * self.sheet + 2.0 * self.cover).max(thinnest)
     }
 
     fn fold(&self) -> Option<Fold> {
         let amount = 1.0 - smooth(self.unfolded / 0.6);
         let turned = smooth((self.unfolded - 0.4) / 0.6);
-        self.is_folded.then(|| Fold { amount, turned, size: self.size, thick: self.thickness() })
+        self.is_folded.then(|| Fold {
+            amount,
+            turned,
+            is_on_cover: self.is_on_cover,
+            lift: 1.0 - self.light(),
+            size: self.size,
+            thick: self.thickness(),
+        })
     }
 
     fn rows(&self) -> Vec<f32> {
@@ -256,7 +298,7 @@ impl Book {
             Part::Right => first + 2,
             Part::Cover => 0,
             Part::Rear => self.pages.checked_sub(1)?,
-            Part::Edges => return None,
+            Part::Spine | Part::Edges => return None,
         };
         (page < self.pages).then_some(page)
     }
@@ -367,6 +409,10 @@ impl Book {
         let can_turn = self.next().into_iter().flatten().all(ready);
         towards(&mut self.light, self.is_open as u32 as f32, seconds / OPEN_TIME);
         let open = self.is_open && (self.goal > 0 || self.at > 1.0);
+        // Only where it looks the same either way.
+        if self.open == 1.0 || self.open == 0.0 && self.unfolded == 0.0 {
+            self.is_on_cover = self.is_folded && !self.is_open && self.open == 1.0;
+        }
         if self.is_folded && (open || self.open == 0.0) {
             towards(&mut self.unfolded, open as u32 as f32, seconds / UNFOLD_TIME);
         }
@@ -406,7 +452,7 @@ impl Book {
         let open = smooth(self.open);
         let (wide, all) = (self.size.x, self.thickness());
         let share = leaves / self.leaves().max(1) as f32;
-        let cover = if self.is_magazine { 0.0 } else { COVER };
+        let cover = self.cover;
         let thick = cover + (all - 2.0 * cover) * share;
         // Where the outside and the paper are at the spine.
         let (outer, inner) = if self.is_magazine {
@@ -443,12 +489,13 @@ impl Book {
         let open = smooth(self.open);
         let (leaves, leaf) = (self.leaves(), self.leaf());
         let all = self.thickness();
-        let spine = Vec2::new(-self.size.x / 2.0 * (1.0 - open), 0.0);
+        let (side, over) = if self.is_on_cover { (1.0, PI * (1.0 - open)) } else { (-1.0, 0.0) };
+        let spine = Vec2::new(side * self.size.x / 2.0 * (1.0 - open), 0.0);
         let place = |half: Half, left: bool| {
             // Closed, the left one is upside down on the other.
             let turn = if left { PI * open - RISE * open } else { RISE * open };
             let hinge = Vec2::new(0.0, all / 2.0 * (1.0 - open));
-            let turn = Vec2::from_angle(turn);
+            let turn = Vec2::from_angle(turn + over);
             let to = |p: Vec2| {
                 let p = if left { Vec2::new(p.x, all * (1.0 - open) - p.y) } else { p };
                 turn.rotate(p - hinge) + hinge + spine
@@ -477,7 +524,7 @@ impl Book {
             let (a, b) = (right[i + 1] - right[i], left[i + 1] - left[i]);
             // Up and over.
             let over = |angle: f32| (angle + PI / 2.0).rem_euclid(2.0 * PI) - PI / 2.0;
-            let (from, to) = (a.to_angle(), over(b.to_angle()));
+            let (from, to) = (over(a.to_angle()), over(b.to_angle()));
             let step = (BENDS[i + 1] - BENDS[i]) * self.size.x / FINER as f32;
             for j in 0..FINER {
                 let s = mix(BENDS[i], BENDS[i + 1], (j as f32 + 0.5) / FINER as f32);
@@ -540,9 +587,11 @@ impl Book {
 
         shape.gloss = gloss(Part::Cover);
         strip(&mut shape, &out, &|_| none(left.outside.clone(), has_left));
-        // The spine, in the colour of the cover there.
+        shape.end_part();
+        // In the colour of the cover there, without a picture.
+        let us = if self.has_spine { [0.0, 1.0] } else { [0.01, 0.01] };
         let spine = vec![right.outside[0], left.outside[0]];
-        strip(&mut shape, &[0.01, 0.01], &|_| none(spine.clone(), has_left && has_right));
+        strip(&mut shape, &us, &|_| none(spine.clone(), has_left && has_right));
         shape.end_part();
         shape.gloss = gloss(Part::Rear);
         strip(&mut shape, &inwards, &|_| none(back(&right.outside), has_right));

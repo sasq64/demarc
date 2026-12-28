@@ -474,16 +474,25 @@ a document goes back to where it was taken.
   left out with a warning in the log:
 
   ```toml
-  page_thickness = 0.08     # of a sheet of two pages, in mm
   layout = "Datormagazin"
-  [glossy]                  # 0 (matte) to 1, by pages from 1; a later line goes before an earlier one. 0.3 without, below it
-                          # the ink gets greyer and the paper duller, to newsprint at 0
-  "1-last" = 0.1
-  1 = 0.4
-  last = 0.4
+  [cover]                   # the outside of the first and the last page
+  thickness = 0.25          # of a sheet, in mm. A book's covers come on top of its sheets, 1.2 without; a magazine's are two of them
+  glossy = 0.4              # 0 (matte) to 1. 0.3 without, below it the ink gets greyer and the paper duller, to newsprint at 0
+  [pages]
+  thickness = 0.08
+  glossy = 0.1
+  [spine]                   # of a book. Without this it has the colours of the front's edge
+  bg_color = "#009bd9"      # the average of that edge without
+  text = "The title"        # from the top down
+  text_color = "#ffffff"    # black or white without
+  font = "title.ttf"        # beside the `.toml`. The app's own without
+  # Or, in place of a text, [x, y, width, height] of parts of the front, from 0 to 1. They go side by side along the
+  # spine, as high as it is thick, or smaller for all to fit in its length.
+  front_rects = [[0.1, 0.1, 0.8, 0.1]]
   ```
 - **The Datormagazin layout** is a magazine folded once across the middle (`book::Fold`). Closed it shows the front half of its first
   page, with the back half behind; the first turn unfolds it, turns it a quarter and opens it, as a magazine twice as large.
+  Let go while it is open it shuts onto its cover, and the upper half folds up and over the lower one (`Book::is_on_cover`).
   The PDF has that first page sideways: pages wider than high are turned to the left (the spine is at the cover's top: in 1990/05
   the cover's address label shows through page 2).
 - `Book` has three parts, whose vertices are made anew on the CPU while it moves: the pages before and those after, with 6 segments

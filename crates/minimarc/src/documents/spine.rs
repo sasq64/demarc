@@ -1,0 +1,153 @@
+//! What is printed on the spine of a book.
+
+use std::path::Path;
+
+use ab_glyph::{Font, FontArc, ScaleFont};
+use anyhow::{Context, Result, ensure};
+use egui::Color32;
+use image::imageops::{self, FilterType};
+use image::{Rgba, RgbaImage};
+use serde::Deserialize;
+
+use super::Picture;
+
+/// How much of the spine's width a line of text has, and at most of its length.
+const LINE: f32 = 0.8;
+const LONGEST: f32 = 0.92;
+
+/// The `[spine]` of a document's `.toml`. Colours are as "#rrggbb".
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct Spine {
+    /// As the front's edge there without one.
+    bg_color: Option<String>,
+    text: Option<String>,
+    text_color: Option<String>,
+    /// A file, from where the `.toml` is.
+    font: Option<String>,
+    /// The left, top, width and height of parts of the front, of 1, in place of a text.
+    front_rects: Vec<[f32; 4]>,
+}
+
+fn color(text: &str) -> Result<Rgba<u8>> {
+    let color = Color32::from_hex(text).ok().with_context(|| format!("spine: no color: {text}"))?;
+    Ok(Rgba([color.r(), color.g(), color.b(), 255]))
+}
+
+impl Spine {
+    pub(super) fn check(&self) -> Result<()> {
+        for text in [&self.bg_color, &self.text_color].into_iter().flatten() {
+            color(text)?;
+        }
+        ensure!(self.text.is_none() || self.front_rects.is_empty(), "spine: both text and front_rects");
+        for rect in &self.front_rects {
+            let [x, y, w, h] = *rect;
+            let is_inside = x >= 0.0 && y >= 0.0 && w > 0.0 && h > 0.0 && x + w <= 1.001 && y + h <= 1.001;
+            ensure!(is_inside, "spine: not on the front: {rect:?}");
+        }
+        Ok(())
+    }
+
+    /// The spine as it is on a shelf, with the front to the right, for a book this thick, of its height.
+    pub(super) fn picture(&self, dir: &Path, front: &Picture, thick: f32) -> Option<Picture> {
+        if *self == Self::default() {
+            return None;
+        }
+        let (width, height) = front.size;
+        let pixels = front.pixels[..(width * height * 4) as usize].to_vec();
+        let front = RgbaImage::from_raw(width, height, pixels)?;
+        let own = |text: &Option<String>| text.as_deref().and_then(|text| color(text).ok());
+        let back = own(&self.bg_color).unwrap_or_else(|| edge(&front));
+        // Lying, with the front up.
+        let size = (height, ((height as f32 * thick).round() as u32).max(1));
+        let mut spine = RgbaImage::from_pixel(size.0, size.1, back);
+        if let Some(text) = &self.text {
+            let is_light = back.0[..3].iter().map(|&v| v as u32).sum::<u32>() > 3 * 128;
+            let ink = own(&self.text_color).unwrap_or(Rgba(if is_light { [0, 0, 0, 255] } else { [255; 4] }));
+            write(&mut spine, text, &self.font(dir), ink);
+        }
+        self.copy(&mut spine, &front);
+        let spine = imageops::rotate90(&spine);
+        let size = spine.dimensions();
+        let pixels = crate::player::made::with_levels(spine.into_raw(), size.0, size.1);
+        Some(Picture { size, pixels })
+    }
+
+    fn font(&self, dir: &Path) -> FontArc {
+        let load = |name: &String| {
+            let font = std::fs::read(dir.join(name)).map_err(anyhow::Error::from);
+            let font = font.and_then(|font| Ok(FontArc::try_from_vec(font)?));
+            font.inspect_err(|e| tracing::warn!("{name}: {e:#}")).ok()
+        };
+        let own = self.font.as_ref().and_then(load);
+        own.unwrap_or_else(|| FontArc::try_from_slice(crate::ui::FONT).expect("our own font"))
+    }
+
+    /// The `front_rects` side by side, as high as the spine is thick or as they fit in its length.
+    fn copy(&self, spine: &mut RgbaImage, front: &RgbaImage) {
+        let (width, height) = (front.width() as f32, front.height() as f32);
+        let shape = |[_, _, w, h]: &[f32; 4]| w * width / (h * height);
+        let long: f32 = self.front_rects.iter().map(shape).sum();
+        let high = (spine.height() as f32).min(spine.width() as f32 / long);
+        let mut left = (spine.width() as f32 - high * long) / 2.0;
+        let top = ((spine.height() as f32 - high) / 2.0).round() as i64;
+        for rect in &self.front_rects {
+            let [x, y, w, h] = *rect;
+            let pixels = |v: f32| (v.round() as u32).max(1);
+            let (x, y) = ((x * width).round() as u32, (y * height).round() as u32);
+            let part = imageops::crop_imm(front, x, y, pixels(w * width), pixels(h * height)).to_image();
+            let right = left + high * shape(rect);
+            let wide = pixels(right.round() - left.round());
+            let part = imageops::resize(&part, wide, pixels(high), FilterType::CatmullRom);
+            imageops::replace(spine, &part, left.round() as i64, top);
+            left = right;
+        }
+    }
+}
+
+/// The colour of the front at the spine.
+fn edge(front: &RgbaImage) -> Rgba<u8> {
+    let x = front.width() / 100;
+    let sum = (0..front.height()).fold([0; 3], |sum: [u32; 3], y| {
+        let own = front.get_pixel(x, y).0;
+        [0, 1, 2].map(|i| sum[i] + own[i] as u32)
+    });
+    let [r, g, b] = sum.map(|v| (v / front.height()) as u8);
+    Rgba([r, g, b, 255])
+}
+
+/// `text` in the middle, as large as it fits.
+fn write(spine: &mut RgbaImage, text: &str, font: &FontArc, ink: Rgba<u8>) {
+    let (width, height) = (spine.width() as f32, spine.height() as f32);
+    let long = |scale: f32| {
+        let font = font.as_scaled(scale);
+        text.chars().map(|c| font.h_advance(font.glyph_id(c))).sum::<f32>()
+    };
+    let scale = LINE * height;
+    let scale = scale * (LONGEST * width / long(scale).max(1.0)).min(1.0);
+    let scaled = font.as_scaled(scale);
+    let base = (height + scaled.ascent() + scaled.descent()) / 2.0;
+    let mut x = (width - long(scale)) / 2.0;
+    for c in text.chars() {
+        let id = scaled.glyph_id(c);
+        let glyph = id.with_scale_and_position(scale, ab_glyph::point(x, base));
+        x += scaled.h_advance(id);
+        let Some(outline) = font.outline_glyph(glyph) else { continue };
+        let from = outline.px_bounds().min;
+        outline.draw(|gx, gy, cover| {
+            let (x, y) = (from.x as i32 + gx as i32, from.y as i32 + gy as i32);
+            if let (Ok(x), Ok(y)) = (x.try_into(), y.try_into())
+                && let Some(pixel) = spine.get_pixel_mut_checked(x, y)
+            {
+                let cover = cover.min(1.0);
+                for (own, ink) in pixel.0.iter_mut().zip(ink.0) {
+                    *own = (*own as f32 + (ink as f32 - *own as f32) * cover).round() as u8;
+                }
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/spine_tests.rs"]
+mod tests;

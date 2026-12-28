@@ -254,6 +254,7 @@ struct Pages {
     parts: Vec<Range<u32>>,
     pages: [Option<usize>; Part::ALL.len()],
     cover: wgpu::BindGroup,
+    spine: Option<wgpu::BindGroup>,
     rear: wgpu::BindGroup,
     edges: wgpu::BindGroup,
     blank: wgpu::BindGroup,
@@ -269,6 +270,7 @@ impl Pages {
     fn picture(&self, part: usize) -> &wgpu::BindGroup {
         match Part::ALL[part] {
             Part::Cover => &self.cover,
+            Part::Spine => self.spine.as_ref().unwrap_or(&self.cover),
             Part::Rear => &self.rear,
             Part::Edges => &self.edges,
             _ => {
@@ -1394,6 +1396,7 @@ impl Renderer {
             parts: shape.parts.clone(),
             pages: [None; Part::ALL.len()],
             cover: picture(&document.cover),
+            spine: document.spine.as_ref().map(picture),
             rear: picture(&document.back),
             edges: picture(&sheets()),
             blank: self.picture(xr, (1, 1), &[255; 4]),
