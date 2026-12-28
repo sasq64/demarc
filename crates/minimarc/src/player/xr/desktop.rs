@@ -387,6 +387,8 @@ impl<'a> World<'a> {
         app.gfx = Some(gfx);
         app.visible = true;
         app.ui.one_page = true;
+        let seat = room.seat();
+        let flight = Flight { position: Pose::IDENTITY.within(&seat).position, ..Default::default() };
         Ok(Self {
             app,
             layers: Layers::new(&device.device, format),
@@ -395,8 +397,8 @@ impl<'a> World<'a> {
             crt,
             controls: Controls::default(),
             input: Input::new(),
-            flight: Flight::default(),
-            seat: Pose::IDENTITY,
+            flight,
+            seat,
             pace: Pace::default(),
             sound: Default::default(),
             modifiers: Default::default(),

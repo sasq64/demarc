@@ -76,9 +76,10 @@ const PUSH_SPEED: f32 = 1.2;
 const DEAD_ZONE: f32 = 0.2;
 /// How far a hand may turn, in radians, for the grip to still take the floppy that its stick got to.
 const CYCLE_TURN: f32 = 0.05;
-/// How bright the stick makes the lamp, as it looks, and how much that changes in a second.
-const LAMP_LEVEL: (f32, f32) = (0.2, 1.2);
-const LAMP_SPEED: f32 = 0.6;
+/// The eyes of someone at the desk of the drawn room, whose edge is at -0.48: the chin is just over it.
+const DESK_EYES: Vec3 = Vec3::new(0.0, 0.0, -0.2);
+/// How bright the desk lamp looks, 1 being as it was baked.
+const LAMP_LEVEL: f32 = 0.4;
 /// How far the stick is pushed for the joystick to go that way.
 const STICK_PUSH: f32 = 0.5;
 /// How far a push of the stick turns the view, in radians.
@@ -1002,8 +1003,6 @@ struct Room {
     lights: [bool; 3],
     /// One sits where one reads, not at the desk.
     seated: bool,
-    /// How bright it looks then, 1 being the usual.
-    lamp_level: f32,
     /// Where the scene is, once the head has been found. In the real room it
     /// goes with the monitor.
     place: Option<Pose>,
@@ -1095,7 +1094,6 @@ impl Room {
             lamp: true,
             lights: [true, false, true],
             seated: false,
-            lamp_level: 1.0,
             place: None,
             things: things.collect(),
             place_file: None,
@@ -1982,7 +1980,7 @@ impl Room {
     }
 
     /// Sit down in the other seat, with the wall lamp on where one reads. Where the space is then, as it sees the
-    /// one that has the desk's seat at its origin.
+    /// one that has the scene's origin at its own.
     fn change_seat(&mut self) -> Pose {
         self.seated ^= true;
         self.lights[1] |= self.seated;
@@ -2000,6 +1998,10 @@ impl Room {
                     scale: 1.0,
                 })
             }
+            _ if !self.mixed && self.location == Location::Room => Pose::IDENTITY.within(&Pose {
+                position: DESK_EYES,
+                ..Pose::IDENTITY
+            }),
             _ => Pose::IDENTITY,
         }
     }
@@ -2439,7 +2441,7 @@ impl App {
             } else if super::room::shapes().is_hall() {
                 1.0
             } else {
-                room.lamp as u32 as f32 * room.lamp_level.powi(2)
+                room.lamp as u32 as f32 * LAMP_LEVEL.powi(2)
             };
             room.renderer.set_light(&patches, level);
             room.renderer.lights = room.lights;
@@ -2814,11 +2816,6 @@ impl App {
             room.lamp ^= true;
             self.redraw();
             pulled = false;
-        }
-        let dim = push(now.stick.y, actions) * LAMP_SPEED;
-        if dim != 0.0 && room.lamp && lamp.is_some() && !busy {
-            room.lamp_level = (room.lamp_level + dim).clamp(LAMP_LEVEL.0, LAMP_LEVEL.1);
-            self.redraw();
         }
         let switch = room
             .hit_switch(&place, from, dir)
@@ -3283,10 +3280,12 @@ impl App {
             self.ui.error(&error);
         }
         self.update_window(xr, room)?;
+        let seat = room.seat();
         if room.update_scene(xr)? {
             room.summon_window();
-            if std::mem::take(&mut room.seated) {
-                controls.seat = Some(Pose::IDENTITY);
+            room.seated = false;
+            if room.seat() != seat {
+                controls.seat = Some(room.seat());
             }
             controls.put_back(room);
             room.tidy();

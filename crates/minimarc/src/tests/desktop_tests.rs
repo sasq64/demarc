@@ -563,21 +563,9 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     assert!(!world.room.lamp && world.room.renderer.is_lit());
     let off = save(&world, "lamp_off");
     let sum = |image: &image::RgbaImage| image.pixels().map(|p| p[0] as u64).sum::<u64>();
-    assert!(sum(&off) * 2 < sum(&on));
+    assert!(sum(&off) * 11 < sum(&on) * 10, "{} {}", sum(&off), sum(&on));
     click(&mut world);
     assert!(world.room.lamp);
-    // The stick dims it, and has it brighter than it was.
-    let mut push = |by: f32, name: &str| {
-        world.flight.stick.y = by;
-        run(&mut world, 2);
-        (world.room.lamp_level, sum(&save(&world, name)))
-    };
-    let (_, half) = push(-0.6, "lamp_half");
-    let (least, low) = push(-9.0, "lamp_low");
-    let (most, high) = push(9.0, "lamp_high");
-    assert_eq!((least, most), LAMP_LEVEL);
-    assert!(sum(&off) < low && low < half && half < sum(&on) && sum(&on) < high, "{low} {half} {high}");
-    world.room.lamp_level = 1.0;
     // A click on the night light in the bookcase turns it off, and one more on.
     look_at(&mut world.flight, Vec3::new(-2.095, 0.36, -0.49));
     run(&mut world, 2);
@@ -587,6 +575,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     click(&mut world);
     assert!(world.room.lights[2]);
     // A click on the bed seats one there with the wall lamp on, and one on the desk takes one back.
+    world.flight.position += DESK_EYES;
     let before = world.flight.position;
     look_at(&mut world.flight, Vec3::new(-1.6, -0.64, 1.2));
     run(&mut world, 2);

@@ -332,8 +332,9 @@ impl Spaces {
         } else {
             xr::ReferenceSpaceType::LOCAL
         };
-        self.set_turned(xr, Pose::IDENTITY)?;
         room.seated = false;
+        let seat = if self.headlock.is_some() { Pose::IDENTITY } else { room.seat() };
+        self.set_turned(xr, seat)?;
         room.forget_places();
         room.place = self
             .headlock
