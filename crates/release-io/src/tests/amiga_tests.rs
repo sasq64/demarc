@@ -257,3 +257,33 @@ fn strips_chip_mem_hacks_from_a_startup_sequence() {
     let text = b"c:add21k\nC:Add36K >NIL:\n  Add21k\nsushiboyz\nadd21kx\n";
     assert_eq!(strip_chip_mem_hacks(text), b"sushiboyz\nadd21kx\n");
 }
+
+#[test]
+fn a_hard_file_boots_in_place_on_an_a1200() {
+    let dir = tempfile::Builder::new().tempdir().unwrap();
+    let path = dir.path().join("Work.HDF");
+    fs::write(&path, b"DOS\x01").unwrap();
+    assert!(can_load(&path));
+
+    let mut file = WorkFile::new(&path);
+    assert!(prepare(&mut file, &AmigaOpts::default()).unwrap());
+    assert_eq!(file.path, path);
+    assert_eq!(file.get_meta_or("amiberry_model", ""), "A1200OG");
+
+    let mut file = WorkFile::new(&path);
+    file.set_meta("amiga_model", "A4000");
+    assert!(prepare(&mut file, &AmigaOpts::default()).unwrap());
+    assert_eq!(file.get_meta_or("amiberry_model", ""), "A4040");
+}
+
+#[test]
+fn a_program_beside_a_hard_file_is_still_preferred() {
+    let dir = tempfile::Builder::new().tempdir().unwrap();
+    let exe: Vec<u8> = MINIMAL.iter().flat_map(|l| l.to_be_bytes()).collect();
+    fs::write(dir.path().join("demo"), &exe).unwrap();
+    fs::write(dir.path().join("demo.hdf"), b"DOS\x01").unwrap();
+
+    let mut file = WorkFile::new(dir.path());
+    assert!(prepare(&mut file, &AmigaOpts::default()).unwrap());
+    assert!(file.path.join("s/startup-sequence").is_file());
+}

@@ -10,7 +10,7 @@ use tracing::{debug, info, trace};
 use crate::m3u::M3u;
 use crate::release_override::RELEASE_DIR;
 use crate::utils::{
-    has_archive_filename, has_extension, is_archive, read_at, sort_disks, unpack_into, unpack_sfx,
+    disk_sides, get_ext, has_archive_filename, has_extension, is_archive, is_disk_image, read_at, sort_disks, unpack_into, unpack_sfx,
 };
 use crate::workfile::WorkFile;
 
@@ -113,7 +113,17 @@ pub fn collect_disk_images(file: &mut WorkFile, images: &mut [PathBuf]) -> Resul
 pub fn unpack_release(path: &Path, meta: &HashMap<String, String>) -> Result<WorkFile> {
     debug!("Trying to load: {path:?}");
     let mut wf = WorkFile::new_with_meta(path, meta.clone());
-    if path.is_dir() && meta.get(DISK_SET).is_some_and(|v| is_yes(v)) {
+    let disks = match meta.get(DISKS) {
+        Some(all) => all.lines().map(PathBuf::from).collect(),
+        None => disk_sides(path),
+    };
+    if disks.len() > 1 {
+        wf = WorkFile::new_dir_with_meta(meta.clone())?;
+        for (i, disk) in disks.iter().enumerate() {
+            let name = format!("disk{}.{}", i + 1, get_ext(disk));
+            std::fs::copy(disk, wf.join(name)).with_context(|| format!("Could not read {disk:?}"))?;
+        }
+    } else if path.is_dir() && meta.get(DISK_SET).is_some_and(|v| is_yes(v)) {
         wf = WorkFile::new_dir_with_meta(meta.clone())?;
         for entry in std::fs::read_dir(path)? {
             let file = entry?.path();
@@ -124,7 +134,7 @@ pub fn unpack_release(path: &Path, meta: &HashMap<String, String>) -> Result<Wor
             }
         }
     } else if path.is_file() {
-        if meta.get(SFX).is_some_and(|v| is_yes(v)) {
+        if meta.get(SFX).is_some_and(|v| is_yes(v)) && !is_disk_image(path) {
             wf = WorkFile::new_dir_with_meta(meta.clone())?;
             debug!("Unpacking self-extracting {path:?} to {wf:?}");
             unpack_sfx(path, &wf)?;
@@ -200,6 +210,9 @@ pub const SFX: &str = "sfx";
 /// Meta key set by an override's `disk_set`: the downloads are the disks of a
 /// set, each one possibly in an archive of its own.
 pub const DISK_SET: &str = "disk_set";
+
+/// Meta key with the disk images to load together, in order, each on a line.
+pub const DISKS: &str = "disks";
 
 /// Meta key holding the name of the archive a release was unpacked from, which
 /// the temp dir it now sits in no longer carries.

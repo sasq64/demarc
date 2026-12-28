@@ -12,7 +12,7 @@ use retro_core::system_dir;
 
 use crate::utils::{copy_dir_all, has_any_extension, has_extension, read_header};
 use crate::workfile::WorkFile;
-use crate::{adf, dms};
+use crate::{adf, dms, fetch};
 use crate::{amiga_config::set_amiga_config, release_override::RELEASE_DIR};
 use crate::{
     amiga_config::{AmigaMeta, Machine},
@@ -508,7 +508,7 @@ fn handle_exe(wf: &mut WorkFile, copy_all: bool) -> Result<()> {
     Ok(())
 }
 
-pub const EXTENSIONS: &[&str] = &["adf", "dms", "slave", "ips"];
+pub const EXTENSIONS: &[&str] = &["adf", "dms", "slave", "ips", "hdf"];
 
 pub fn default_meta() -> HashMap<&'static str, &'static str> {
     [
@@ -550,7 +550,7 @@ pub fn default_meta() -> HashMap<&'static str, &'static str> {
 }
 
 pub fn can_load(path: &Path) -> bool {
-    if has_any_extension(path, &["dms", "adf", "ips"]) {
+    if has_any_extension(path, &["dms", "adf", "ips"]) || has_extension(path, "hdf") {
         return true;
     }
     if has_extension(path, "cus") {
@@ -564,6 +564,7 @@ pub fn can_load(path: &Path) -> bool {
 /// there is nothing for an Amiga in it.
 pub fn prepare(file: &mut WorkFile, opts: &AmigaOpts) -> Result<bool> {
     let mut images = vec![];
+    let mut hard_files = vec![];
     let mut exes = vec![];
     // Files that claim to be executables but don't parse. Kept as a last
     // resort so a release that only ships a mangled exe behaves as before.
@@ -586,6 +587,8 @@ pub fn prepare(file: &mut WorkFile, opts: &AmigaOpts) -> Result<bool> {
         }
         if ["adf", "dms"].contains(&ext) {
             images.push(path.to_owned());
+        } else if ext == "hdf" {
+            hard_files.push(path.to_owned());
         } else if ext == "slave" {
             file.set_machine(Machine::A1200);
             is_dir = true;
@@ -621,6 +624,16 @@ pub fn prepare(file: &mut WorkFile, opts: &AmigaOpts) -> Result<bool> {
             .then_with(|| a.components().count().cmp(&b.components().count()))
             .then_with(|| a.cmp(b))
     });
+
+    hard_files.sort();
+    let hard_file = hard_files
+        .into_iter()
+        .next()
+        .filter(|_| !is_dir && images.is_empty() && exes.is_empty());
+    // Kickstart 1.3 has no FFS in ROM to boot a hard file with.
+    if hard_file.is_some() && !file.has_meta("aga") {
+        file.set_meta("aga", "true");
+    }
 
     let unadf = opts.unadf || file.is_enabled("unadf");
     if !file.is_aga() && unadf {
@@ -661,6 +674,12 @@ pub fn prepare(file: &mut WorkFile, opts: &AmigaOpts) -> Result<bool> {
     if !is_dir {
         if !images.is_empty() {
             collect_disk_images(file, &mut images)?;
+        } else if let Some(hard_file) = hard_file {
+            file.path = hard_file;
+            // The core writes to it, which must not end up in the cache.
+            if fetch::is_download(&file.path) {
+                file.make_temp()?;
+            }
         } else if let Some(exe) = exes.first().or_else(|| broken.first()) {
             file.path = exe.clone();
             handle_exe(file, copy_all)?;
