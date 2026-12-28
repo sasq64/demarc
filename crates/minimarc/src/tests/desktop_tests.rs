@@ -1394,14 +1394,15 @@ fn the_spectrum_comes_without_the_drive_and_the_mouse() {
     assert_eq!(there(&world), [true; 3]);
 }
 
-/// Needs a GPU. Each computer from its sides, in `MINIMARC_SHOTS`.
+/// Needs a GPU. Each computer and monitor from its sides, in `MINIMARC_SHOTS`.
 #[test]
 #[ignore]
-fn the_platform_picker_shows_a_computer_and_takes_it() {
+fn the_setup_picker_shows_a_thing_and_takes_it() {
     let (device, shot) = device().expect("no GPU");
     let mut settings = crate::settings::get();
     settings.mixed_reality = true;
     settings.keyboard = Keyboard::C64;
+    settings.monitor = Monitor::Commodore;
     crate::settings::set(settings);
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
     let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
@@ -1423,18 +1424,18 @@ fn the_platform_picker_shows_a_computer_and_takes_it() {
     };
     let (next, ok) = ((0.915, 0.25), (0.5, 0.7));
     run(&mut world, 5);
-    world.app.ui.platform = Some(Keyboard::C64);
+    world.app.ui.setup = Some(Setup::Keyboard(Keyboard::C64));
     run(&mut world, 4);
     for keyboard in Keyboard::ALL {
         let void = world.room.void.as_ref().unwrap();
-        assert!(void.shown == keyboard && crate::settings::get().keyboard == Keyboard::C64);
+        assert!(void.shown == Setup::Keyboard(keyboard) && crate::settings::get().keyboard == Keyboard::C64);
         assert_eq!(world.room.screens(&Pose::IDENTITY).len(), 1);
         for turn in [0.0, 0.125, 0.5, 0.75] {
             world.room.void.as_mut().unwrap().turn = turn;
             look_at(&mut world.flight, Vec3::new(0.0, -0.38, -0.5));
             run(&mut world, 1);
             if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
-                let name = format!("platform_{}_{}.png", keyboard.id(), (turn * 360.0) as u32);
+                let name = format!("setup_{}_{}.png", keyboard.id(), (turn * 360.0) as u32);
                 shot.read(&world.device).save(Path::new(&dir).join(name)).unwrap();
             }
         }
@@ -1444,7 +1445,7 @@ fn the_platform_picker_shows_a_computer_and_takes_it() {
         look_at(&mut world.flight, Vec3::new(-0.08, -0.33, -0.5));
         run(&mut world, 1);
         if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
-            let name = format!("platform_{}_near.png", keyboard.id());
+            let name = format!("setup_{}_near.png", keyboard.id());
             shot.read(&world.device).save(Path::new(&dir).join(name)).unwrap();
         }
         world.flight.position = Vec3::ZERO;
@@ -1453,11 +1454,35 @@ fn the_platform_picker_shows_a_computer_and_takes_it() {
         }
     }
     click(&mut world, ok.0, ok.1);
-    assert!(world.room.void.is_none() && world.app.ui.platform.is_none());
+    assert!(world.room.void.is_none() && world.app.ui.setup.is_none());
+    assert_eq!(world.room.keyboard_model, Keyboard::AtariXl);
+
+    world.app.ui.setup = Some(Setup::Monitor(Monitor::Commodore));
+    run(&mut world, 4);
+    for monitor in Monitor::ALL {
+        let void = world.room.void.as_ref().unwrap();
+        assert!(void.shown == Setup::Monitor(monitor));
+        assert!(crate::settings::get().monitor == Monitor::Commodore);
+        for turn in [0.0, 0.125, 0.5, 0.75] {
+            world.room.void.as_mut().unwrap().turn = turn;
+            look_at(&mut world.flight, Vec3::new(0.0, -0.35, -0.9));
+            run(&mut world, 1);
+            if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+                let name = format!("setup_{}_{}.png", monitor.id(), (turn * 360.0) as u32);
+                shot.read(&world.device).save(Path::new(&dir).join(name)).unwrap();
+            }
+        }
+        if monitor != Monitor::Sc1224 {
+            click(&mut world, next.0, next.1);
+        }
+    }
+    click(&mut world, ok.0, ok.1);
+    assert!(world.room.void.is_none() && world.app.ui.setup.is_none());
+    assert_eq!(world.room.monitor_model, Monitor::Sc1224);
     assert_eq!(world.room.keyboard_model, Keyboard::AtariXl);
 
     // Back changes nothing.
-    world.app.ui.platform = Some(Keyboard::C64);
+    world.app.ui.setup = Some(Setup::Keyboard(Keyboard::C64));
     run(&mut world, 2);
     world.flight.back = true;
     run(&mut world, 3);

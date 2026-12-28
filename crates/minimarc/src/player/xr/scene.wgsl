@@ -89,7 +89,7 @@ fn object_vertex(
     return Object(at, glow.rgb, light, normal.xyz, uv, tangent, normal.w, position, own, glow.a);
 }
 
-// The platform picker's lamp, which is at `Uniforms::bulb`.
+// The setup picker's lamp, which is at `Uniforms::bulb`.
 const VOID_LAMP: vec3<f32> = vec3<f32>(1.45, 1.4, 1.3);
 
 // Lit by that and by one at `screen_at`, as `picture` has it, wherever it is turned.
@@ -114,7 +114,7 @@ fn void_vertex(
 
 const STAND: vec3<f32> = vec3<f32>(0.16, 0.16, 0.17);
 
-// The box that the computer stands on.
+// The box that the computer or monitor stands on.
 @vertex
 fn stand_vertex(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>) -> Object {
     let light = void_light(position, normal);

@@ -600,10 +600,10 @@ fn a_long_press_offers_to_create_in_vr_only() {
 }
 
 #[test]
-fn the_platform_picker_is_all_there_is() {
+fn the_setup_picker_is_all_there_is() {
     let mut ui = browse();
     ui.one_page = true;
-    ui.platform = Some(crate::settings::Keyboard::Spectrum);
+    ui.setup = Some(Setup::Keyboard(crate::settings::Keyboard::Spectrum));
     settle(&mut ui);
     let texts: Vec<_> = frame(&mut ui, vec![]).into_iter().map(|(text, _)| text).collect();
     assert_eq!(texts, ["ZX Spectrum", "<", ">", "OK"]);
@@ -612,7 +612,14 @@ fn the_platform_picker_is_all_there_is() {
 
 #[test]
 #[cfg(feature = "quest")]
-fn change_setup_opens_the_platform_picker() {
+fn the_settings_open_the_setup_picker() {
+    let settings = crate::settings::get();
+    opens("Change setup", Setup::Keyboard(settings.keyboard));
+    opens("Change monitor", Setup::Monitor(settings.monitor));
+}
+
+#[cfg(feature = "quest")]
+fn opens(label: &str, setup: Setup) {
     let mut ui = browse();
     ui.one_page = true;
     ui.settings.go(SETTINGS, Instant::now());
@@ -628,12 +635,12 @@ fn change_setup_opens_the_platform_picker() {
         });
         out.textures_delta.clear();
         let at = out.shapes.iter().find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == "Change setup" => {
+            egui::Shape::Text(t) if t.galley.text() == label => {
                 Some(t.visual_bounding_rect().center())
             }
             _ => None,
         });
-        (at, ui.platform)
+        (at, ui.setup)
     };
     draw(vec![]);
     let pos = draw(vec![]).0.expect("no button");
@@ -644,5 +651,5 @@ fn change_setup_opens_the_platform_picker() {
         modifiers: Default::default(),
     };
     draw(vec![egui::Event::PointerMoved(pos), press(true)]);
-    assert_eq!(draw(vec![press(false)]).1, Some(crate::settings::get().keyboard));
+    assert_eq!(draw(vec![press(false)]).1, Some(setup));
 }

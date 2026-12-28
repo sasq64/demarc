@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::pager::{Page, Pager};
 use crate::roms::RomKind;
-use crate::settings::Keyboard;
+use crate::settings::Setup;
 use database::emu_file::{EmuFile, FileSource, bytes_in_progress};
 use database::playlists::Playlists;
 use indexmap::IndexMap;
@@ -286,8 +286,8 @@ pub struct Ui {
     pub db_updated: Option<Option<String>>,
     pub db_updating: bool,
     pub db_update_requested: bool,
-    /// The computer the platform picker shows, while that is open. In VR it has the room.
-    pub platform: Option<Keyboard>,
+    /// What the setup picker shows, while that is open. In VR it has the room.
+    pub setup: Option<Setup>,
 }
 
 /// The pages of [`Ui::lists`].
@@ -296,8 +296,8 @@ const RIGHT: Page = Page::Emulator;
 /// The page of [`Ui::settings`] with the settings in view.
 const SETTINGS: Page = Page::Emulator;
 
-/// How much of the UI the platform picker takes, from the top, in points.
-pub const PLATFORM_HEIGHT: f32 = 160.0;
+/// How much of the UI the setup picker takes, from the top, in points.
+pub const SETUP_HEIGHT: f32 = 160.0;
 
 const BRIGHTNESS_STEP: i32 = 10;
 const MAX_BRIGHTNESS: i32 = 150;
@@ -456,7 +456,7 @@ impl Ui {
             db_updated: None,
             db_updating: false,
             db_update_requested: false,
-            platform: None,
+            setup: None,
             launch: None,
             import_kind: RomKind::Kickstart,
             load_failed: false,
@@ -677,17 +677,11 @@ impl Ui {
                                     theme.picker.text,
                                     theme.picker.info,
                                 );
-                                let by = step_row(
-                                    ui,
-                                    ["<", ">"],
-                                    new.monitor.name().into(),
-                                    "The monitor in VR",
-                                    theme.picker.text,
-                                    theme.picker.info,
-                                );
-                                new.monitor = new.monitor.step(by);
+                                if button_row(ui, "Change monitor", new.monitor.name(), true) {
+                                    self.setup = Some(Setup::Monitor(new.monitor));
+                                }
                                 if button_row(ui, "Change setup", new.keyboard.name(), true) {
-                                    self.platform = Some(new.keyboard);
+                                    self.setup = Some(Setup::Keyboard(new.keyboard));
                                 }
                                 let by = step_row(
                                     ui,
@@ -720,12 +714,12 @@ impl Ui {
         }
     }
 
-    /// The name of the computer that is shown, the arrows to the others, and OK to have that one.
-    fn draw_platform(&mut self, ctx: &egui::Context, shown: Keyboard) {
+    /// The name of what is shown, the arrows to the others, and OK to have that one.
+    fn draw_setup(&mut self, ctx: &egui::Context, shown: Setup) {
         self.key_rects.clear();
         let area = egui::Rect::from_min_size(
             ctx.content_rect().min,
-            egui::vec2(ctx.content_rect().width(), PLATFORM_HEIGHT),
+            egui::vec2(ctx.content_rect().width(), SETUP_HEIGHT),
         );
         let text = |text: &str| {
             egui::RichText::new(text)
@@ -738,24 +732,33 @@ impl Ui {
         let right = egui::Rect::from_min_size(row.right_top() - egui::vec2(side.x, 0.0), side);
         let ok = egui::vec2(140.0, side.y);
         let ok = egui::Rect::from_min_size(egui::pos2(row.center().x - ok.x / 2.0, row.max.y + 8.0), ok);
-        egui::Area::new(egui::Id::new("platform"))
+        egui::Area::new(egui::Id::new("setup"))
             .order(egui::Order::Foreground)
             .fixed_pos(area.min)
             .fade_in(false)
             .show(ctx, |ui| {
                 ui.allocate_rect(area, egui::Sense::hover());
-                let name = egui::Label::new(text(shown.name())).selectable(false);
-                ui.put(row.shrink2(egui::vec2(side.x, 0.0)), name);
+                let place = row.shrink2(egui::vec2(side.x + 8.0, 0.0));
+                let name = |size| {
+                    let font = retro_ui::picker_font(ctx, size);
+                    ui.painter().layout_no_wrap(shown.name().into(), font, egui::Color32::WHITE)
+                };
+                let width = name(SETTINGS_TEXT_SIZE).size().x;
+                let name = name(SETTINGS_TEXT_SIZE * (place.width() / width).min(1.0));
+                ui.put(place, egui::Label::new(name).selectable(false));
                 for (rect, sign, by) in [(left, "<", -1), (right, ">", 1)] {
                     if ui.put(rect, boxed(text(sign), side)).clicked() {
-                        self.platform = Some(shown.step(by));
+                        self.setup = Some(shown.step(by));
                     }
                 }
                 if ui.put(ok, boxed(text("OK"), ok.size())).clicked() {
                     let mut settings = crate::settings::get();
-                    settings.keyboard = shown;
+                    match shown {
+                        Setup::Monitor(monitor) => settings.monitor = monitor,
+                        Setup::Keyboard(keyboard) => settings.keyboard = keyboard,
+                    }
                     crate::settings::set(settings);
-                    self.platform = None;
+                    self.setup = None;
                 }
             });
     }
@@ -890,7 +893,7 @@ impl Ui {
     /// A drag began towards `dx`; `running`: there is an emulator page.
     /// Whether there is anything that way.
     pub fn pan_start(&mut self, dx: f64, running: bool) -> bool {
-        if self.platform.is_some() {
+        if self.setup.is_some() {
             return false;
         }
         let now = Instant::now();
@@ -1136,7 +1139,7 @@ impl Ui {
 
     /// The key bar button at a physical position.
     pub fn key_at(&self, x: f64, y: f64) -> Option<Button> {
-        if !self.bar_visible() || self.platform.is_some() {
+        if !self.bar_visible() || self.setup.is_some() {
             return None;
         }
         let scale = self.ctx.pixels_per_point();
@@ -1293,8 +1296,8 @@ impl Ui {
                 self.refresh();
             }
         }
-        if let Some(shown) = self.platform {
-            self.draw_platform(ctx, shown);
+        if let Some(shown) = self.setup {
+            self.draw_setup(ctx, shown);
             return None;
         }
         let margin = INFO_MARGIN / ctx.pixels_per_point();

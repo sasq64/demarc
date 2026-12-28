@@ -37,7 +37,7 @@ const HOLE_INSET: f32 = 0.001;
 const ANISOTROPY: u16 = 4;
 /// How much more light comes from above, the left and the front, for the normals' relief.
 const FROM: Vec3 = Vec3::new(-0.15, 0.4, 0.15);
-/// The platform picker's lights, from the head: one above on the left, off the mirror of the keys, and a weaker one from the right.
+/// The setup picker's lights, from the head: one above on the left, off the mirror of the keys, and a weaker one from the right.
 const VOID_KEY: Vec3 = Vec3::new(-0.6, 0.5, 0.4);
 const VOID_FILL: Vec3 = Vec3::new(1.0, 0.1, 0.1);
 const VOID_FILL_COLOR: Vec3 = Vec3::new(0.35, 0.42, 0.55);
@@ -513,7 +513,7 @@ fn note(text: &str) -> Picture {
     Picture { size: NOTE_PIXELS, pixels: made::with_levels(pixels, width, height) }
 }
 
-/// The corners of a hole for the UI: the phone's screen, or the platform picker's buttons.
+/// The corners of a hole for the UI: the phone's screen, or the setup picker's buttons.
 fn hole(size: Vec2) -> Vec<u8> {
     let corners = [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)].map(|(x, y)| {
         let at = Vec2::new(x, y) * (size - HOLE_INSET);
@@ -522,7 +522,7 @@ fn hole(size: Vec2) -> Vec<u8> {
     floats(corners.into_iter().flatten())
 }
 
-/// The corners of the platform picker's box and their normals, from the middle of its top.
+/// The corners of the setup picker's box and their normals, from the middle of its top.
 fn stand() -> Vec<u8> {
     let sides = [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z];
     let corners = sides.into_iter().flat_map(|normal| {
@@ -583,7 +583,7 @@ pub(super) struct Renderer {
     hands: [Option<Hand>; 2],
     /// How far away they are, then how they look: only the nearest of a hand shows.
     hand_pipelines: [wgpu::RenderPipeline; 2],
-    /// The computers that the platform picker has shown, with their textures, the current one last.
+    /// What the setup picker has shown, with their textures, the current one last.
     shown: Vec<(Shown, wgpu::BindGroup)>,
     void_pipeline: wgpu::RenderPipeline,
     /// The box under them.
@@ -1789,15 +1789,17 @@ impl Renderer {
         self.shown.clear();
     }
 
-    /// Draw what `views` see of the platform picker: the last computer that `show` got, its box, and
+    /// Draw what `views` see of the setup picker: the last object that `show` got, its box, and
     /// a hole for the buttons.
     pub(super) fn draw_void(&mut self, xr: &Device, views: &[View], void: &Void) -> Result<()> {
-        let Some((computer, textures)) = self.shown.last() else { return Ok(()) };
-        let (at, buttons) = (void.computer(), void.buttons());
+        let Some((thing, textures)) = self.shown.last() else { return Ok(()) };
+        let (at, buttons) = (void.thing(), void.buttons());
         let panel = Pose { position: buttons.center, rotation: buttons.rotation, scale: 1.0 };
         let hole = buffer(&xr.device, &hole(buttons.size - VOID_INSET), wgpu::BufferUsages::VERTEX);
         for (eye, view) in self.eyes.iter_mut().zip(views) {
             let matrix = scene::view_projection(view.position, view.rotation, view.tan, NEAR);
+            let size = scene::SCREEN_SIZE;
+            let off = [size.x, size.y, 0.0, 1.0];
             let mut uniforms = Vec::with_capacity(STRIDE as usize * 4);
             for pose in [&void.place, &at, &panel, &void.stand()] {
                 let own = Mat4::from_scale_rotation_translation(
@@ -1807,7 +1809,7 @@ impl Renderer {
                 );
                 let [key, fill] = [VOID_KEY, VOID_FILL].map(|light| pose.find(void.place.at(light)));
                 let towards = (key - pose.find(at.position)).normalize() * VOID_RELIEF;
-                let vectors = [Vec3::ZERO, pose.find(view.position), Vec3::ZERO]
+                let vectors = [pose.find(view.position), Vec3::ZERO]
                     .into_iter()
                     // The screen's patches and the desk.
                     .chain([Vec3::ZERO; 14])
@@ -1816,6 +1818,7 @@ impl Renderer {
                     (matrix * own)
                         .to_cols_array()
                         .into_iter()
+                        .chain(off)
                         .chain(vectors.flat_map(|v| v.extend(0.0).to_array())),
                 ));
                 uniforms.resize(uniforms.len().next_multiple_of(STRIDE as usize), 0);
@@ -1831,7 +1834,14 @@ impl Renderer {
                     pass.set_pipeline(&self.void_pipeline);
                     pass.set_bind_group(0, &eye.bind_group, &own(1));
                     pass.set_bind_group(1, textures, &[]);
-                    computer.draw(&mut pass);
+                    thing.draw(&mut pass);
+                    if thing.object.role == Role::Screen {
+                        pass.set_pipeline(&self.glass_pipeline);
+                        pass.set_vertex_buffer(0, self.glass.slice(..));
+                        pass.draw(0..4, 0..1);
+                        pass.set_pipeline(&self.panel_pipeline);
+                        pass.draw(4..8, 0..1);
+                    }
                     pass.set_pipeline(&self.stand_pipeline);
                     pass.set_bind_group(0, &eye.bind_group, &own(3));
                     pass.set_vertex_buffer(0, self.stand.slice(..));

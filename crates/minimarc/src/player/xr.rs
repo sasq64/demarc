@@ -15,7 +15,7 @@ use super::zone::Slot;
 use super::*;
 use crate::disks::{self, DiskSet};
 use crate::documents::{self, Document, Reader};
-use crate::settings::{Keyboard, Location, Monitor};
+use crate::settings::{Keyboard, Location, Monitor, Setup};
 use crt::Crt;
 use database::emu_file::FileSource;
 #[cfg(not(target_os = "android"))]
@@ -601,7 +601,7 @@ struct Room {
     /// The part of the screen with the picture on it.
     emulator: Panel,
     ui: Panel,
-    /// The platform picker is open.
+    /// The setup picker is open.
     void: Option<Void>,
     /// Where it was last.
     head: Option<Pose>,
@@ -1255,7 +1255,7 @@ impl Room {
         (x as f64, y as f64)
     }
 
-    /// Draw what `eyes` see from the scene at `place`, or of the platform picker, with the hands
+    /// Draw what `eyes` see from the scene at `place`, or of the setup picker, with the hands
     /// at `joints`. The picture is `lit`, see `Settings::black_frames`.
     fn draw(
         &mut self,
@@ -2262,7 +2262,7 @@ impl App {
         room.things[index].pose = Some(Pose { position, ..mouse });
     }
 
-    /// Go to the platform picker's place or back, or have it show another computer.
+    /// Go to the setup picker's place or back, or have it show another thing.
     fn update_void(
         &mut self,
         xr: &Device,
@@ -2270,12 +2270,12 @@ impl App {
         controls: &mut Controls,
     ) -> Result<()> {
         let last = room.void.as_ref().map(|void| (void.place, void.shown));
-        if self.ui.platform == last.map(|(_, shown)| shown) {
+        if self.ui.setup == last.map(|(_, shown)| shown) {
             return Ok(());
         }
         room.void = None;
         self.redraw();
-        let Some(platform) = self.ui.platform else {
+        let Some(setup) = self.ui.setup else {
             room.renderer.clear_shown();
             return Ok(());
         };
@@ -2287,7 +2287,7 @@ impl App {
             controls.plays = false;
         }
         let place = last.map(|(place, _)| place).or(room.head).or(room.place);
-        let void = Void::new(place.unwrap_or(Pose::IDENTITY), platform);
+        let void = Void::new(place.unwrap_or(Pose::IDENTITY), setup);
         room.renderer.show(xr, void.object())?;
         room.void = Some(void);
         Ok(())

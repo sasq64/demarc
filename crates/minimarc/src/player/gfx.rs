@@ -308,7 +308,7 @@ impl Gfx {
             .is_some_and(|v| v.repaint_delay.is_zero());
         let frame = UiFrame {
             repaint: repaint || ui.scrolling(),
-            stars: if ui.has_list() && ui.platform.is_none() {
+            stars: if ui.has_list() && ui.setup.is_none() {
                 1.0 - ui.scroll_pos()
             } else {
                 0.0

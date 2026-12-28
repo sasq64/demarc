@@ -85,6 +85,30 @@ impl Keyboard {
     }
 }
 
+/// What the setup picker shows, one of its kind.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Setup {
+    Monitor(Monitor),
+    Keyboard(Keyboard),
+}
+
+impl Setup {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Monitor(monitor) => monitor.name(),
+            Self::Keyboard(keyboard) => keyboard.name(),
+        }
+    }
+
+    /// The one `by` places further on, around the end.
+    pub fn step(self, by: i32) -> Self {
+        match self {
+            Self::Monitor(monitor) => Self::Monitor(monitor.step(by)),
+            Self::Keyboard(keyboard) => Self::Keyboard(keyboard.step(by)),
+        }
+    }
+}
+
 /// Where one sits in VR, when not in one's own room.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Location {
