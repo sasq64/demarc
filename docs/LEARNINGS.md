@@ -404,6 +404,9 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
   on Bing gave eBay side photos at once. Take a side photo's scale from table to top: the sleeve's own lower edge was 6 mm off (a plinth).
 - Parts on a sloped face: build them upright and shift y by the slope's depth at each z, and a painter that goes by (x, z) needs no change.
 - TurboSquid answers a captcha to curl, and Bing serves decoys after about ten image queries in a few minutes.
+- A side photo shows a recess only at its near end. Proud or pocket: a side wall seen at the part's near end is proud, at its far
+  end a pocket, and a triangular wall means a face tilted against its surround (the 1702's upright logo plate, first called a pocket).
+- A wordmark set by cap height in a stock bold face was 1.7 times too tall: measure x-height and word length on a straight close-up.
 
 **Lightmaps** (`models/room`, `models/party`)
 

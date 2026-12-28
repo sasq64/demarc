@@ -1709,7 +1709,7 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
         world.flight.grip = false;
         run(world, 1);
         world.flight.grip = true;
-        run(world, 10);
+        run(world, 5);
         assert!(world.room.renderer.ghosts.is_empty());
         world.flight.position = to + hand;
         look_at(&mut world.flight, to);
