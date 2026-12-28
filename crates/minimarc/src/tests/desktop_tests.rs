@@ -1912,7 +1912,7 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     }
     two(&mut world, left(disk), Vec2::ZERO, false, 2);
     assert_eq!(both(&world), [Some(stick), Some(a)]);
-    two(&mut world, pushed(0.0), Vec2::ZERO, false, 20);
+    two(&mut world, pushed(0.0), Vec2::ZERO, false, 12);
     assert_eq!(turn(&world), None);
     two(&mut world, pushed(0.0), Vec2::ZERO, false, 10);
     assert_eq!(turn(&world), Some(0.0));

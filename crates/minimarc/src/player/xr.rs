@@ -81,7 +81,7 @@ const VIEW_TURN: f32 = std::f32::consts::FRAC_PI_6;
 /// a part of all.
 const LEAF_SPEED: (f32, f32) = (10.0, 0.35);
 /// How long the grip is held for what is in the hand to be aimed, not dropped.
-const AIM_DELAY: f32 = 0.5;
+const AIM_DELAY: f32 = 0.3;
 /// How far the desk may be from who puts something on it.
 const PLACE_REACH: f32 = 4.0;
 /// How far under the desk's top a floppy is let go to be thrown away.

@@ -48,7 +48,7 @@ place of OpenXR (`xr/headset.rs`). Mixed Reality shows grey for the real room.
 | Click in the window, Esc | catch the mouse, let it go |
 | Mouse, WASD, E and Q | look, fly, up and down; Shift is faster |
 | Left button | the trigger: click, turn the desk lamp, the wall lamp or the night light off and on, sit down to read on the bed or back at the desk, press a key of the keyboard, or hold and look to drag, to slide the mouse, or to play the joystick |
-| Right button | the grip: a click takes a thing, the next one drops it, held for half a second it aims what is in the hand; the wheel pushes what is at a distance, Shift and the wheel turn it |
+| Right button | the grip: a click takes a thing, the next one drops it, held for 0.3 seconds it aims what is in the hand; the wheel pushes what is at a distance, Shift and the wheel turn it |
 | Shift and the wheel | turn the view, when nothing is held |
 | The wheel | the desk lamp's light, when it is pointed at |
 | Z and X | A and B of the controller: the left and the right button of the mouse, while it is held; Z is the joystick's fire |
@@ -181,7 +181,7 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
     window's tests): where the grip pose is, turned as the aim pose (`Grab::in_hand`). The rest stays at a distance.
     - Let go over the desk a floppy falls, beside it or before it has arrived it goes back to where it was taken, and 30 cm
       under the desk's top (`THROWN`) it is destroyed.
-    - **The grip held for half a second aims it** (`Room::target`): a ghost (`Renderer::ghosts`) shows where it lands, anywhere on an open drive in that,
+    - **The grip held for 0.3 seconds aims it** (`Room::target`): a ghost (`Renderer::ghosts`) shows where it lands, anywhere on an open drive in that,
       and either stick turns it (the other hand's while that has nothing). Letting go of the grip puts it there; aimed at nothing it stays in the hand.
       The joystick does not play meanwhile.
     - The other hand does all it does otherwise (`Controls::carried` has one for each hand), also take a second
