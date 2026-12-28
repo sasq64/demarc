@@ -39,16 +39,13 @@ fn at(picture: &Picture, x: f32, y: f32) -> [u8; 4] {
 }
 
 #[test]
-fn the_pdfs_of_the_local_folder_come_and_bad_ones_do_not() {
+fn the_pdfs_of_a_directory_come_and_bad_ones_do_not() {
     let dir = tempfile::tempdir().unwrap();
-    let documents = dir.path().join(DOCUMENTS);
-    std::fs::create_dir(&documents).unwrap();
-    std::fs::write(documents.join("a.pdf"), "nothing").unwrap();
-    std::fs::write(documents.join("b.PDF"), pdf(3, (595, 842), "")).unwrap();
-    std::fs::write(documents.join("c.txt"), "text").unwrap();
-    std::fs::write(documents.join(".d.pdf"), pdf(1, (595, 842), "")).unwrap();
-    std::fs::write(dir.path().join("e.pdf"), pdf(1, (595, 842), "")).unwrap();
-    let all: Vec<_> = load(dir.path()).into_iter().collect();
+    std::fs::write(dir.path().join("a.pdf"), "nothing").unwrap();
+    std::fs::write(dir.path().join("b.PDF"), pdf(3, (595, 842), "")).unwrap();
+    std::fs::write(dir.path().join("c.txt"), "text").unwrap();
+    std::fs::write(dir.path().join(".d.pdf"), pdf(1, (595, 842), "")).unwrap();
+    let all: Vec<_> = load(files(dir.path()), false).into_iter().collect();
     assert_eq!(all.len(), 1);
     let document = &all[0];
     assert_eq!(document.pages, 3);
@@ -64,7 +61,7 @@ fn the_pdfs_of_the_local_folder_come_and_bad_ones_do_not() {
 #[test]
 fn a_page_of_another_shape_is_in_the_middle() {
     let pdf = Pdf::new(pdf(1, (400, 200), "")).unwrap();
-    let picture = render(&pdf.pages()[0], &RenderCache::new(), (0.2, 0.3), None);
+    let picture = render(&Sheet::Pdf(&pdf.pages()[0]), &RenderCache::new(), (0.2, 0.3), None).unwrap();
     assert_eq!(at(&picture, 0.5, 0.1), [255; 4]);
     assert_eq!(at(&picture, 0.5, 0.45), [255, 0, 0, 255]);
     assert_eq!(at(&picture, 0.02, 0.55), [0, 0, 0, 255]);
@@ -89,7 +86,7 @@ fn the_metadata_is_read() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a.pdf");
     std::fs::write(&path, pdf(2, (595, 842), "/Keywords (a book)")).unwrap();
-    assert!(!open(&path).unwrap().is_magazine);
+    assert!(!open(&path, false).unwrap().is_magazine);
 }
 
 #[test]
@@ -109,7 +106,8 @@ fn a_reader_gives_the_pages_that_are_wanted() {
 
 #[test]
 fn a_file_says_how_it_looks() {
-    let look = Look::parse(
+    let parse = |text: &str| Look::parse(text.parse()?);
+    let look = parse(
         "layout = \"Datormagazin\"\n[cover]\nthickness = 0.5\nglossy = 7\n[pages]\nthickness = 0.2\nglossy = 0.1",
     );
     let look = look.unwrap();
@@ -117,17 +115,18 @@ fn a_file_says_how_it_looks() {
     assert!((look.cover.thickness().unwrap() - 0.0005).abs() < 1e-7);
     assert!((look.pages.thickness().unwrap() - 0.0002).abs() < 1e-7);
     assert_eq!((look.cover.gloss(), look.pages.gloss()), (Some(1.0), Some(0.1)));
-    assert_eq!(Look::parse("[cover]\nglossy = 0.5").unwrap().pages.gloss(), None);
+    assert_eq!(parse("[cover]\nglossy = 0.5").unwrap().pages.gloss(), None);
     for bad in [
         "thick = 1",
         "layout = \"x\"",
         "[pages]\nglossy = \"x\"",
         "[pages]\nglossy = nan",
+        "[container]\ncolor = \"x\"",
         "[spine]\nbg_color = \"x\"",
         "[spine]\nfront_rects = [[0.5, 0, 0.6, 1]]",
         "[spine]\ntext = \"x\"\nfront_rects = [[0, 0, 1, 1]]",
     ] {
-        assert!(Look::parse(bad).is_err(), "{bad}");
+        assert!(parse(bad).is_err(), "{bad}");
     }
 }
 
@@ -138,7 +137,7 @@ fn only_a_book_has_a_spine() {
     std::fs::write(dir.path().join("a.toml"), "[spine]\ntext = \"A\"").unwrap();
     for (info, has_spine) in [("/Keywords (book)", true), ("", false)] {
         std::fs::write(&path, pdf(4, (595, 842), info)).unwrap();
-        assert_eq!(open(&path).unwrap().spine.is_some(), has_spine);
+        assert_eq!(open(&path, false).unwrap().spine.is_some(), has_spine);
     }
 }
 
@@ -148,7 +147,7 @@ fn a_folded_one_has_its_wide_pages_turned_to_the_left() {
     let path = dir.path().join("a.pdf");
     std::fs::write(&path, pdf(8, (1176, 797), "")).unwrap();
     std::fs::write(dir.path().join("a.toml"), "layout = \"Datormagazin\"").unwrap();
-    let document = open(&path).unwrap();
+    let document = open(&path, false).unwrap();
     assert!(document.is_magazine);
     assert!((document.size.0 - 0.281).abs() < 0.001 && (document.size.1 - 0.415).abs() < 0.001);
     // What was at the top is to the left.
@@ -158,4 +157,24 @@ fn a_folded_one_has_its_wide_pages_turned_to_the_left() {
     let turned = turned(&[1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6], 3);
     let turned: Vec<_> = turned.iter().step_by(4).copied().collect();
     assert_eq!(turned, [3, 6, 2, 5, 1, 4]);
+}
+
+#[test]
+fn what_is_in_a_holder_is_a_magazine_with_small_covers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.pdf");
+    std::fs::write(&path, pdf(120, (595, 842), "")).unwrap();
+    assert!(!open(&path, false).unwrap().is_magazine);
+    let document = open(&path, true).unwrap();
+    assert!(document.is_magazine && document.has_small_covers);
+    assert_eq!(document.cover.size.1, SMALL_PIXELS as u32);
+    std::fs::write(dir.path().join("a.toml"), "magazine = true").unwrap();
+    assert!(open(&path, false).unwrap().is_magazine);
+}
+
+#[test]
+fn numbers_in_names_go_by_their_value() {
+    let mut names = ["#10 (of 12)", "#1 (of 12)", "#2 (of 12)", "a", "#02", "B2b10", "b2b9"];
+    names.sort_by_cached_key(|name| by_number(name));
+    assert_eq!(names, ["#1 (of 12)", "#02", "#2 (of 12)", "#10 (of 12)", "a", "b2b9", "B2b10"]);
 }

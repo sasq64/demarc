@@ -11,7 +11,7 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 # The VR app for Meta Quest, or in a window on the desktop, see docs/QUEST.md.
-quest = ["dep:openxr", "dep:ash", "dep:glam", "dep:bytemuck", "dep:libc", "dep:hrtf", "dep:texture2ddecoder", "dep:ab_glyph", "dep:hayro", "dep:russh", "dep:tokio", "dep:getrandom", "dep:alacritty_terminal"]
+quest = ["dep:openxr", "dep:ash", "dep:glam", "dep:bytemuck", "dep:libc", "dep:hrtf", "dep:texture2ddecoder", "dep:ab_glyph", "dep:hayro", "dep:unrar", "dep:fast_image_resize", "image/webp", "dep:russh", "dep:tokio", "dep:getrandom", "dep:alacritty_terminal"]
 
 [dependencies]
 database = { path = "../database", default-features = false }
@@ -50,6 +50,10 @@ hrtf = { version = "0.10", optional = true }
 ab_glyph = { version = "0.2", optional = true }
 # The PDFs in it.
 hayro = { version = "0.10", optional = true }
+# The comics in it that are a `.cbr`.
+unrar = { version = "0.5.8", optional = true }
+# `image` takes 120 ms for a page of a comic, this 15.
+fast_image_resize = { version = "6.2", optional = true }
 # The terminal in VR. `ring` is what ureq has already.
 russh = { version = "0.67", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa"], optional = true }
 tokio = { version = "1", features = ["rt", "net", "sync", "time", "macros"], optional = true }

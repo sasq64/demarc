@@ -41,6 +41,10 @@ Windows demo's findings go in the `wine-demo-debug` skill.
   `rustfmt --edition 2024 <file>` also formats every module that file declares. Format your own lines by hand.
 - List merge conflicts with `git diff --name-only --diff-filter=U`, not from the output of `git merge`.
 
+- "Highlighted" about things in VR means the glow of what is pointed at until told otherwise. I took it for too much
+  light on the magazine holders and dimmed the bookcase, which did not help. Ask when it happens (always, or when
+  pointed at) and reproduce it before changing anything.
+
 ## Building and testing
 
 - Test the whole workspace. With `-p demarc` or `--bin demarc`, crates whose tests fail or do not compile go unseen.
@@ -261,10 +265,14 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 
 ## Quest and the VR room
 
+- The ignored `desktop::` tests need `--features quest` and the GPU. All at once they run out of its 12 GB (`wgpu error: Out of Memory`):
+  `cargo nextest run -p minimarc --features quest --cargo-profile release-fast --run-ignored only -j 4 -E 'test(desktop::)'`.
 - The document tests (`opens_in_the_hand`) with real PDFs (`MINIMARC_LOCAL`) take minutes and miss their waits in a debug build, as `hayro` is slow
   there: use `--cargo-profile release-fast`, about a minute each.
+- `image::imageops::resize` takes 120 ms for one page even in release: use `fast_image_resize` for large pictures (15 ms).
 - Black captures: the compositor's fade-in just after launch (check `LCnt` and `FPS` in `logcat -s VrApi`, shoot later), or
   `secure layer detected`, a system panel. A `screencap` can hold parts of two frames, so judge tearing by `Tear` in VrApi's log.
+- A gamepad over adb: `input gamepad keyevent BUTTON_A` and `input joystick motionevent MOVE 1 0` reach the VR app; `sendevent` is refused.
 - An `am start` during a Guardian dialog is lost. Start again once it is answered.
 - An app that exits at `XR session: READY`: look for an `ERROR` line first. A layer whose swapchain never had an image released
   ends it.
@@ -281,6 +289,16 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - To compare GPU times, hold the clock: `setprop debug.oculus.gpuLevel 4` and `cpuLevel 4` give 545 MHz (clear them afterwards).
   `ovrgpuprofiler -r"<ids>"` has counters for stalls, bandwidth and shading without a relaunch. A switch polled while running
   beats a relaunch per setting.
+- `App` in VrApi's log wanders by 0.5 ms from run to run at times: take turns between versions. `ovrgpuprofiler`'s instructions a pixel
+  repeat to 0.1%, and show whether a change is in the build at all.
+- A desktop GPU does not tell shaders apart: a 4070 takes as long for one of half the instructions (triangles and multisampling). Mesa's
+  freedreno driver runs on a PC without the GPU (`-Dtools=drm-shim`, `FD_GPU_ID=740`, 660 for the Quest 2) and prints what it compiles
+  (`IR3_SHADER_DEBUG=fs`).
+- Adreno has 16 bit floats in shaders but not in uniforms, so wgpu hides `SHADER_F16`: `device.rs` turns it on.
+- Black specks that flicker are NaN: a divisor that goes to 0 (`2 + 2 dot(a, b)` with a and b opposite) is infinite in 16 bits. Bound it with `max`.
+  Desktop tests may not show it; the same sums in numpy's `float16` do.
+- The headsets the app is for are in two manifests, `main` and `quest`, which must agree or gradle fails. Remove the old APK before
+  a build, and do not `grep` its output: an old one got installed and measured.
 - The PC's USB port does not keep the headset charged: a series takes about 1% in 2 minutes. Start above 50%, or on a charger.
 - `cfg(feature = "quest")` is also the desktop's VR window. What depends on the headset needs `target_os = "android"` too.
 - `Passthrough::start` in `openxr` 0.23 pauses it: pause and resume the layer. The camera cannot give the room's light, as
@@ -288,6 +306,9 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - Check light without the headset: dump the lit vertices from a temporary test in `scene_tests.rs` and draw them in Blender as emission.
 - A field added to `Uniforms` in `scene.wgsl` needs `UNIFORMS` in `render.rs` raised.
 - The lamp's direct light is not what a surface mirrors: a Fresnel term on all of a vertex's light greys everything (`shine`).
+- A highlight in `lit_object` needs the shadow and the distance of its light, as the light of the vertices has: without them the screen's
+  turned the holders in the bookcase white whenever the picture was bright. Check light with a white screen too, not only a dark one.
+- A tinted thing that looks grey may have its colour under a highlight: set `LAMP_SHINE` to 0 before looking at the tint or the pack.
 - wgpu wants an ASTC block size that divides the texture's: 4x4 or 8x8. The desktop decodes any, so only the headset shows it.
 - A hole for a layer has to be more than a pixel smaller than that, as far away as it is (`HOLE_INSET`, `VOID_INSET`), or
   specks of the real room show along its edge.
@@ -297,6 +318,8 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
   Run them with `--cargo-profile release-fast` too: a debug build is so slow per frame that the same one always fails, and takes twice as long.
 - A keyboard's `hits` in `objects.py` must not stand more than about a centimetre over any key, seen from the seat: the 800XL's
   console keys are lower than the keys beside them and needed stepped boxes of their own (`each_key_is_hit_from_the_eyes`).
+- Every thing that moves is lit again on the CPU each frame, about 0.15 ms each on the desktop: what is carried with 40 others in it needs them to take turns.
+- A test that aims at the desk near (0.25, -0.52) with the A1200 there hits its drive, and starts a release.
 - Shoot every kind of a thing that is made, from close up: a bug in the 3.5" floppy passed a test that shot only the 5.25".
 
 ## Blender models
@@ -313,6 +336,12 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
   (`i.ebayimg.com`, `i.etsystatic.com`), while the listings themselves answer 403. Take a Commons author and licence from its file page.
 - Ask for the silhouette first (where it hinges, the profile from the side): both disk boxes came back with matching modes and
   passing checks, but a plain diagonal split and the wrong hinge, and needed a second round.
+- An image search wants a maker and model ("HAN Stehsammler KLASSIK 1601"): a description of the thing returned only decoys.
+- A wall of slots (`magholder`) as columns, a piece a bar and a piece a gap between slots, is 14 triangles a slot with both sheets
+  and the linings, against 20 for a mesh without T-junctions. Paint the far model's slots from the data that cuts the near one's.
+- `build.sh` of `diskbox*` needs pillow: `uv run --no-project --with pillow --with numpy ./build.sh`. A new bake can change textures where `verify.py`
+  does not notice: compare the `.glb`'s images with the old ones when only the mesh was to change.
+- `render.py` tinting several copies: take the base material before the loop, or each copy is tinted with the one before.
 
 **Building**
 
@@ -360,6 +389,11 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - A background chain of renders goes on after its first part reports: stop it by PID before the next build.
 - The system `python3` has no PIL or numpy: `uv run --no-project --with pillow --with numpy python`. archive.org gives a manual's
   text at `/download/<id>/<name>_djvu.txt` and its pages at `/download/<id>/page/n<N>.jpg`; the owner's guide showed the latch shut.
+- The desk's painter (`desk/make_textures.py`, also the bookcase's and the shelf's) scuffs every pine side face below 90 mm in
+  layout z, as knocks from feet: a model that hangs offsets its layout heights (`TOP` in `shelf/layout.py`). A slanted board for
+  it: lay it out straight, shear the ends for the mitre, take the UVs, then turn it with a real rotation (a swap of axes mirrors).
+- A size "for" another model: take that model's largest number from its README (the 5.25" box is 345 deep, 352 with its grip)
+  and add what the placing code leaves free (`INSET`), before an agent builds to it. The shelf was 0.36 first and built twice.
 - Cloth: simulate one sheet and add thickness afterwards, put a solid box under pillows, and leave 5-6 cm for what hangs.
 - Lights from a 40 cm model's scene overexpose furniture about threefold. A spot's watts are per angle: a narrower cone is not brighter.
 - PIL cannot `GaussianBlur` a float image; blur in numpy.
@@ -408,6 +442,23 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - A side photo shows a recess only at its near end. Proud or pocket: a side wall seen at the part's near end is proud, at its far
   end a pocket, and a triangular wall means a face tilted against its surround (the 1702's upright logo plate, first called a pocket).
 - A wordmark set by cap height in a stock bold face was 1.7 times too tall: measure x-height and word length on a straight close-up.
+- A published size can be another case of the family: 240 mm deep is the 520ST without the drive box, the 1040STF is 292. The key
+  pitch on a top photo settles it.
+- A first build that passes `verify.py` with a quarter of the triangle budget used has sharp edges everywhere: name the rounded edges,
+  and a least number of triangles as well as a most, in the first brief.
+- A back-face ray test on a regular grid reports rays that run along an edge or a coplanar face: cast a failed ray again, 0.03 mm aside.
+- Occlusion in the base colour makes fine louvres far too dark from the side they face: a low exponent there, the dark only at the foot.
+- When Bing returns only decoys, DuckDuckGo's `i.js` with a `vqd` token gives direct image URLs. atari-computermuseum.de has every side
+  of a machine but takes 30 s a file, and its photos are not free: overlays of them stay out of what is published.
+- `models/` is ignored by the outer repository and is one of its own: `git status` there, not at the root, shows a new model.
+- Blender's `EXACT` boolean fails without a word on bevelled operands at some sizes (a 1.5 or 2 mm end bevel gave four faces, or
+  nothing after a later cut; 0 and 1.0 work): print the face count after every boolean and assert on it.
+- `recalc_face_normals` may flip a lone quad: build such a part as triangles and assert its normal.
+- A square side photo has a scale for each depth: 2.58 px/mm at the near end against 2.656 on the far face moved a slot 1.6 mm.
+- A keyboard deeper than 272 mm does not fit between the desk's edge and the monitors (`everything_starts_clear_of_the_rest`,
+  `keyboards_are_on_the_table_in_front_of_the_monitor`): check a new one's depth against that before choosing its place.
+- A medium's origin is its underside (`floppy35`: y from 0 to 3.3 mm), so a zone's `at` is the slot's middle less half of that.
+- A new last entry of `Keyboard::ALL` or `Monitor::ALL`: `the_setup_picker_shows_a_thing_and_takes_it` (ignored) names the last one.
 
 **Lightmaps** (`models/room`, `models/party`)
 

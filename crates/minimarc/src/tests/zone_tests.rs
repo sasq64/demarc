@@ -112,6 +112,28 @@ fn the_a1200_takes_a_floppy_at_its_right_side() {
 }
 
 #[test]
+fn the_st_takes_a_floppy_at_its_right_side() {
+    let objects = chosen(Monitor::Commodore, Keyboard::AtariSt);
+    let st = objects.iter().find(|object| object.id == "atarist").unwrap();
+    let zone = st.zone.as_ref().unwrap();
+    assert_eq!(zone.takes, "floppy35");
+    let lock = zone.lock.as_ref().unwrap();
+    let mesh = Mesh::new(st).unwrap();
+    assert!(mesh.parts.iter().any(|part| Some(&part.name) == lock.node.as_ref()));
+    let (out, inside) = (zone.pose(&Pose::IDENTITY, 0.0, false), zone.pose(&Pose::IDENTITY, 1.0, false));
+    // In from the right, the shutter first and flat, and all of it outside before that.
+    assert!((out.position - inside.position).abs_diff_eq(Vec3::X * 0.104, 1e-5));
+    assert!((out.rotation * Vec3::NEG_Z).abs_diff_eq(Vec3::NEG_X, 1e-5));
+    assert!((out.rotation * Vec3::Y).abs_diff_eq(Vec3::Y, 1e-5));
+    let side = mesh.positions.iter().map(|p| p.x).fold(f32::MIN, f32::max);
+    assert!(out.at(Vec3::NEG_Z * 0.047).x > side && inside.at(Vec3::Z * 0.047).x < side - 0.002);
+    // A ray from the right gets to the button before the case.
+    let button = (lock.hit.min + lock.hit.max) / 2.0;
+    let box_at = hit_box(lock.hit.min, lock.hit.max, 0.0, button + Vec3::X, Vec3::NEG_X).unwrap();
+    assert!(st.hit(0.0, button + Vec3::X, Vec3::NEG_X).is_some_and(|case| box_at < case));
+}
+
+#[test]
 fn the_recorder_shuts_its_door_on_a_cassette() {
     let objects = chosen(Monitor::Commodore, Keyboard::Spectrum);
     let recorder = objects.iter().find(|object| object.id == "rq2102").unwrap();

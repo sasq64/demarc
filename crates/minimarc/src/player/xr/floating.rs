@@ -26,7 +26,7 @@ pub(super) struct Floating {
 
 /// What the active hand does with it.
 pub(super) enum Hold {
-    Carry(Grab),
+    Carry(Grab, Press),
     /// The trigger was pulled that far down it.
     Press(f32),
 }
@@ -199,7 +199,7 @@ impl App {
         };
         let busy = controls.is_busy();
         let hit = match &mut controls.window {
-            Some(Hold::Carry(grab)) => {
+            Some(Hold::Carry(grab, _)) => {
                 grab.adjust(0.0, (stick * PUSH_SPEED).exp());
                 let to = grab.follow(aim).position;
                 let head = room.head.unwrap_or(Pose::IDENTITY);
@@ -223,7 +223,7 @@ impl App {
             None => room.hit_window(&place, from, dir)?,
         };
         if gripped && let Some(window) = &room.floating {
-            controls.window = Some(Hold::Carry(Grab::new(aim, &window.pose, Vec3::ZERO)));
+            controls.window = Some(Hold::Carry(Grab::new(aim, &window.pose, Vec3::ZERO), Press::TAKES));
         } else if pulled {
             self.ui.emulator_keys = true;
             controls.window = Some(Hold::Press(hit.1.y));

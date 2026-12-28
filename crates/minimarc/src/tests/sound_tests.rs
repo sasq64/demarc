@@ -7,7 +7,7 @@ const HEAD_POSE: Pose = Pose::IDENTITY;
 /// How loud each ear gets a tone from `at`, with the head at the origin.
 fn ears(head: &Pose, at: Vec3) -> (f32, f32) {
     let heard = Heard::new(head, at, 1.0);
-    let mut spatial = Spatial::new(44100, Arc::new(Mutex::new([heard; 2]))).unwrap();
+    let mut spatial = Spatial::new(44100, Arc::new(Mutex::new(Scene::new([heard; 2], false)))).unwrap();
     let mut energy = (0.0, 0.0);
     let mut phase = 0.0f32;
     for _ in 0..8 {
@@ -57,7 +57,7 @@ fn further_off_is_fainter() {
 #[test]
 fn any_size_of_buffer_loses_nothing() {
     let heard = Heard::new(&HEAD_POSE, Vec3::new(0.0, 0.0, -FULL), 1.0);
-    let mut spatial = Spatial::new(48000, Arc::new(Mutex::new([heard; 2]))).unwrap();
+    let mut spatial = Spatial::new(48000, Arc::new(Mutex::new(Scene::new([heard; 2], false)))).unwrap();
     let mut sizes = [100, 700, 512, 3, 1024].into_iter().cycle();
     let mut heard = 0.0;
     for _ in 0..40 {
@@ -69,4 +69,36 @@ fn any_size_of_buffer_loses_nothing() {
     assert!(heard > 0.0);
     assert!(spatial.ready.len() <= BLOCK * 2);
     assert!(spatial.input[0].len() < BLOCK);
+}
+
+/// How loud the hall and the direct sound are, and the loudest sample of both.
+#[test]
+fn the_hall_is_behind_the_music() {
+    let heard = Heard { towards: Vec3::NEG_Z, gain: 1.8 };
+    let run = |scene: Scene| {
+        let mut spatial = Spatial::new(44100, Arc::new(Mutex::new(scene))).unwrap();
+        let mut seed = 1u32;
+        let mut output = vec![0.0; 44100 * 2 * 2];
+        // Noise with less of the high notes, as music is.
+        let mut last = [0.0; 2];
+        for frame in output.as_chunks_mut::<2>().0 {
+            for (sample, last) in frame.iter_mut().zip(&mut last) {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                *last += (seed as f32 / u32::MAX as f32 * 2.0 - 1.0 - *last) * 0.2;
+                *sample = *last;
+            }
+        }
+        output.chunks_mut(BLOCK * 2).for_each(|part| spatial.run(part));
+        output.split_off(44100 * 2)
+    };
+    let hall = Scene::new([heard; 2], true);
+    let both = run(hall);
+    let direct = run(Scene { hall: false, ..hall });
+    let energy = |samples: &mut dyn Iterator<Item = f32>| samples.map(|s| s * s).sum::<f32>();
+    let wet = energy(&mut both.iter().zip(&direct).map(|(b, d)| b - d));
+    let level = 10.0 * (wet / energy(&mut direct.iter().copied())).log10();
+    let peak = both.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
+    println!("{level} dB, peak {peak}");
+    assert!((-8.0..-4.0).contains(&level), "{level}");
+    assert!(peak < 1.0, "{peak}");
 }

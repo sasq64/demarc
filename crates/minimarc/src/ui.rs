@@ -241,6 +241,8 @@ pub struct Ui {
     /// Set by a tap on the search box, until a tap elsewhere, or a swipe up
     /// on the emulator.
     pub soft_keyboard: bool,
+    /// How long the GPU takes in VR, for the settings.
+    pub render_stats: String,
     /// Fingers on the emulator are cursor keys, or the mouse on an Amiga or ST.
     pub touch_input: bool,
     pub keys_open: bool,
@@ -394,6 +396,39 @@ fn brightness_row(
     *value = (*value + by * BRIGHTNESS_STEP).clamp(0, MAX_BRIGHTNESS);
 }
 
+/// How VR is drawn, and what that costs.
+#[cfg_attr(not(feature = "quest"), allow(dead_code))]
+fn render_rows(
+    ui: &mut egui::Ui,
+    stats: &str,
+    resolution: &mut i32,
+    msaa: &mut i32,
+    shader: &mut crate::settings::Shader,
+    refresh_rate: &mut i32,
+) {
+    use crate::settings::{MSAA, REFRESH_RATES, RESOLUTIONS, Shader, step};
+    let theme = retro_ui::theme::theme(ui.ctx());
+    let (text, info) = (theme.picker.text, theme.picker.info);
+    let mut row = |title: String, sub: &str| step_row(ui, ["<", ">"], title, sub, text, info);
+    let title = format!("Resolution {resolution}%");
+    let by = row(title, if stats.is_empty() { "Of what the headset recommends" } else { stats });
+    *resolution = step(&RESOLUTIONS, *resolution, by);
+    let title = match *msaa {
+        1 => "MSAA Off".to_owned(),
+        samples => format!("MSAA {samples}x"),
+    };
+    let by = row(title, "Smooth edges");
+    *msaa = step(&MSAA, *msaa, by);
+    let by = row(format!("Shader {}", shader.name()), "Cheap has no highlights and no relief");
+    *shader = step(&Shader::ALL, *shader, by);
+    let title = match *refresh_rate {
+        0 => "Refresh Rate Auto".to_owned(),
+        rate => format!("Refresh Rate {rate} Hz"),
+    };
+    let by = row(title, "Auto fits what is running");
+    *refresh_rate = step(&REFRESH_RATES, *refresh_rate, by);
+}
+
 fn open_list(picker: &mut Picker<EmuFile>, list: navigator::ShowList) {
     picker.open(
         list.id,
@@ -444,6 +479,7 @@ impl Ui {
             navigator: Navigator::new(),
             start: Instant::now(),
             soft_keyboard: false,
+            render_stats: String::new(),
             touch_input: false,
             keys_open: false,
             bar_top: None,
@@ -711,6 +747,14 @@ impl Ui {
                                     theme.picker.info,
                                 );
                                 new.location = new.location.step(by);
+                                render_rows(
+                                    ui,
+                                    &self.render_stats,
+                                    &mut new.resolution,
+                                    &mut new.msaa,
+                                    &mut new.shader,
+                                    &mut new.refresh_rate,
+                                );
                             }
                             #[cfg(feature = "quest")]
                             if self.ssh_open {

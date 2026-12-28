@@ -296,6 +296,10 @@ local-vr:
 vr:
     scripts/run-android.sh --quest
 
+# Copy local/ to the headset, writable for the app.
+vr-sync-local *args:
+    scripts/sync-local.sh {{args}}
+
 
 
 PACK_PY := "uv run --no-project --with astc-encoder-py --with numpy --with pillow python"

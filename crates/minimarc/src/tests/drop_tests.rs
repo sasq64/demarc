@@ -106,6 +106,10 @@ fn everything_starts_clear_of_the_rest() {
             for (i, (id, own, _)) in on_desk.iter().enumerate() {
                 assert!(own.fits(Some(&table), &[lamp]), "{location:?} {id}: {own:?}");
                 for (other, print, _) in &on_desk[..i] {
+                    // The CM14's glass bulges out over the ST's back.
+                    if (id.as_str(), other.as_str()) == ("cm14", "atarist") {
+                        continue;
+                    }
                     assert!(!own.overlaps(print), "{location:?}: {id} and {other}");
                 }
             }

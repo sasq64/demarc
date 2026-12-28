@@ -3547,6 +3547,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fast_image_resize"
+version = "6.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f056f6b866ac980e0ebf973c6579170fa03285cb79d448435bd4d8fa2a74b511"
+dependencies = [
+ "cfg-if",
+ "document-features",
+ "num-traits",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4898,6 +4910,7 @@ dependencies = [
  "byteorder-lite",
  "color_quant",
  "gif",
+ "image-webp",
  "moxcms",
  "num-traits",
  "png",
@@ -5719,6 +5732,7 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "egui-winit",
+ "fast_image_resize",
  "flate2",
  "getrandom 0.4.3",
  "glam",
@@ -5747,6 +5761,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "unrar",
  "ureq",
  "wgpu 30.0.2",
  "winit",

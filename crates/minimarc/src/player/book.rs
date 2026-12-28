@@ -18,7 +18,7 @@ use crate::documents::Look;
 
 /// How thick a sheet of two pages is, and one of a book's covers.
 const SHEET: f32 = 0.0001;
-const MAGAZINE_SHEET: f32 = 0.00016;
+const MAGAZINE_SHEET: f32 = 0.00008;
 const COVER: f32 = 0.0012;
 const THINNEST: f32 = 0.003;
 /// Seconds to open it, and to turn a leaf.
@@ -239,6 +239,10 @@ impl Book {
             *gloss = paper.gloss().unwrap_or(*gloss);
         }
         self
+    }
+
+    pub(super) fn pages(&self) -> usize {
+        self.pages
     }
 
     pub(super) fn leaves(&self) -> usize {

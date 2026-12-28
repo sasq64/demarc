@@ -527,6 +527,17 @@ fn an_a1200_key_is_what_amiberry_takes() {
 }
 
 #[test]
+fn an_st_key_is_what_hatari_takes() {
+    use libretro::*;
+    assert_eq!(st_key("A"), Some(RETROK_a));
+    assert_eq!(st_key("F10"), Some(RETROK_F10));
+    assert_eq!(st_key("MINUS"), Some(RETROK_UNDERSCORE));
+    assert_eq!(st_key("UNDO"), Some(RETROK_UNDO));
+    assert_eq!(st_key("KP_LPAREN"), Some(RETROK_PAGEUP));
+    assert_eq!(st_key("LED_Power"), None);
+}
+
+#[test]
 fn an_atari_key_is_what_atari800_takes() {
     use libretro::*;
     assert_eq!(atari_key("Q"), Some(RETROK_q));

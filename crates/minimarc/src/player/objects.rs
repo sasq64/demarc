@@ -117,6 +117,8 @@ impl Object {
     /// The model of a PDF, which has no file: see `book`.
     pub(super) const DOCUMENT: &str = "document";
 
+    pub(super) const HOLDER: &str = "magholder";
+
     /// One that is carried every way, of all of `model`, with one box.
     #[cfg(feature = "quest")]
     pub(super) fn made(id: String, model: &str, at: Vec3, turn: Quat, min: Vec3, max: Vec3) -> Self {
@@ -139,6 +141,34 @@ impl Object {
             party: true,
             computers: None,
             zone: None,
+        }
+    }
+
+    /// A magazine holder, whose magazines can be pointed at over its low end.
+    #[cfg(feature = "quest")]
+    pub(super) fn holder(id: String) -> Self {
+        let half = super::shelf::HOLDER.with_y(0.0) / 2.0;
+        let high = super::shelf::HOLDER.y;
+        let end = Bounds { min: Vec3::new(-half.x, 0.0, half.z - 0.022), max: half.with_y(high) };
+        let low = Bounds { min: -half, max: half.with_y(0.126) };
+        let at = Vec3::new(-0.3, super::scene::DESK, -0.5);
+        Self {
+            hits: vec![end, low],
+            mixed: false,
+            party: false,
+            ..Self::made(id, Self::HOLDER, at, Quat::IDENTITY, -half, half)
+        }
+    }
+
+    /// A box for floppies. See `BoxModel::hits` for what is hit.
+    #[cfg(feature = "quest")]
+    pub(super) fn disk_box(id: String, own: &super::shelf::BoxModel) -> Self {
+        let at = Vec3::new(-0.3, super::scene::DESK, -0.5);
+        let Bounds { min, max } = own.shut;
+        Self {
+            mixed: false,
+            party: false,
+            ..Self::made(id, own.model, at, Quat::IDENTITY, min, max)
         }
     }
 
@@ -201,6 +231,14 @@ impl Object {
     /// A PDF.
     pub(super) fn is_document(&self) -> bool {
         self.model == Self::DOCUMENT
+    }
+
+    pub(super) fn is_holder(&self) -> bool {
+        self.model == Self::HOLDER
+    }
+
+    pub(super) fn is_disk_box(&self) -> bool {
+        super::shelf::disk_box(&self.model).is_some()
     }
 
     /// Whether it lies on a stack with others.

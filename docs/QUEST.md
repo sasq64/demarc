@@ -48,10 +48,10 @@ place of OpenXR (`xr/headset.rs`). Mixed Reality shows grey for the real room.
 | Click in the window, Esc | catch the mouse, let it go |
 | Mouse, WASD, E and Q | look, fly, up and down; Shift is faster |
 | Left button | the trigger: click, turn the desk lamp, the wall lamp or the night light off and on, sit down to read on the bed or back at the desk, press a key of the keyboard, or hold and look to drag, to slide the mouse, or to play the joystick |
-| Right button | the grip: a click takes a thing, the next one drops it, held for 0.3 seconds it aims what is in the hand; the wheel pushes what is at a distance, Shift and the wheel turn it |
+| Right button | the grip: held, it takes a thing until it is let go; a click takes it until the next one; the wheel forward sends it to where one looks, back returns it, Shift and the wheel turn it |
 | Shift and the wheel | turn the view, when nothing is held |
 | The wheel | the desk lamp's light, when it is pointed at |
-| Z and X | A and B of the controller: the left and the right button of the mouse, while it is held; Z is the joystick's fire |
+| Z and X | A and B of the controller: the left and the right button of the mouse, while it is held; Z is the joystick's fire, and X is Space while that is in the hand |
 | Z and the wheel | fire and the stick of the joystick, while it is held or played; the left button fires too while it is in the hand |
 | Left button, or Shift and the wheel | turn a page of the document in the hand; the wheel alone looks for a page |
 | B | Back, in the navigator |
@@ -103,8 +103,16 @@ cargo feature.
   the UI, the pointer's beam and dot. `player/panel.rs` has the
   geometry, `player/xr/input.rs` touches and keys without winit.
 - The trigger is a finger, on the UI and on the emulator. B or Y is Back.
-- **The grip takes a thing with a click, and it stays held** (2026-12-27, only tried in the desktop window's tests). The next click
-  drops it. A controller that goes idle leaves what it has where it is, until it is back. What is in the hand (`Hold::Hand`) drops when that click ends: held for longer than `AIM_DELAY` it aims instead.
+- **The grip takes a thing, and letting go of it lets go of that** (`Press`, 2026-12-28, only tried in the desktop window's tests). A click, shorter than
+  `AIM_DELAY`, takes it for good: then the end of the next press lets it go. The joystick and documents (`Room::uses_stick`) always stay in the hand: a later
+  click drops them. A controller that goes idle leaves what it has where it is, until it is back.
+- **The stick forward sends what is held to where the hand points** (`Reach`), on the desk, in an open drive or in the bookcase; back returns it,
+  to the side turns it. Pointing nowhere useful it is back in the hand meanwhile. The phone, the terminal's window, the big screens
+  and the monitor in Mixed Reality slide closer or away instead (`Room::slides`).
+  On a stack, in a drive, a holder or the bookcase it stays until one points 4 cm beside that (`STICKY`, `Room::target`), or 1 cm for another of them.
+- **Beside the desk a ghost shows where it goes when it is let go** (`Renderer::ghosts`): where the hand points, else where it was taken
+  (`Room::home_goal`). The hand's stick turns it. Not for the joystick and documents, and there is none for a floppy that would be destroyed.
+  **To check in the headset:** that 0.3 s tells a click from a hold, that the stick is not pushed by accident, and that the ghost does not disturb.
 - **The stick of a hand that holds nothing turns the view**, 30 degrees for each push (`Controls::turn_view`, `VIEW_TURN`), but not in Mixed
   Reality. The headset gets a new reference space, turned around the head (`Spaces::turn`); resetting the view undoes that.
   **To check in the headset:** that it turns on the spot, and that no frame is seen from the old place.
@@ -142,7 +150,7 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
 - **`models/room/room.pack`** is what the app has (an asset of the APK, mapped by `startup::pack`; embedded on the desktop), written from `room.glb` by `pack_room.py`: one mesh, already in the
   scene's coordinates, and ASTC textures. `player/room.rs` reads it; a GPU without ASTC gets them decoded.
 - **What keeps it light:**
-  - Textures: 36 MB with their smaller copies, where `room.glb`'s are about 300 uncompressed. Nothing to decode at launch.
+  - Textures: 36 MB with their smaller copies, where `room.glb`'s are about 300 uncompressed. Deflated in the pack, 20 MB, and inflated when the room is loaded.
   - Two texture lookups a pixel. The normal maps are left out, as the lightmap has the shape's light in it, and the
     lightmap has one light in each channel, without its colour: the desk lamp, the street, the wall lamp and the night
     light (`LIGHTS` in `pack_room.py`, `Shapes::lights`, `Uniforms::lamps`). A light that is off is a 0 there. The alpha is the root of its light.
@@ -156,7 +164,7 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   and two bounces, is baked at launch. The things that can be moved are lit by the same lamp (`lamp` in `scene.rs`, as
   `build_room.py` has it), and their shadow takes from the lightmap (`Scene::lamp_left`): in a texture on the desk's top, by the vertex elsewhere.
 - What can be moved also mirrors a little (`shine` in `scene.wgsl`): 4% of the light around it, up to 20% at a
-  slant, and a highlight of the lamp and of the screen. Without it black plastic is a hole. One roughness for all:
+  slant, and a highlight of the lamp (as far as its light gets there, `Shade::highlight`) and of the screen. Without it black plastic is a hole. One roughness for all:
   the packs have none. The lamp's own light is capped there (`LAMP_CAP`), or what lies under it turns grey.
   Metal has no colour of its own and mirrors in its texture's, brightest towards the light (`METAL_ROOM`). Which
   vertices are metal comes from the model's metallic texture (`pack_objects.py`, the fourth number of the glow).
@@ -166,8 +174,8 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   boxes, where each starts and how it is carried. `Room::things` in `xr.rs` has them in that order, and code that wants a
   particular one asks for its `Role`.
   - Its model is `models/packs/<model>.pack`, which `models/pack_objects.py` writes from the `.glb` and `player/pack.rs` reads:
-    ASTC 4x4 textures with all their levels, deflated. The eight take about as much of the APK as the `.glb`s did, but a
-    4096 set is 28 MB on the GPU, not 107.
+    ASTC 4x4 textures with all their levels, deflated. They have half the size of the `.glb`'s:
+    on the headset there was no difference to see, and the APK is 134 MB smaller. A set of 2048 is 7 MB on the GPU.
   - Each is drawn by the matrix of its pose (`Shown` in `render.rs`; one uniform buffer an eye, a slot of `STRIDE` for each).
   - One with `blocks` is a body of the `Scene`: it throws shadows, and its light is baked again once it lies still. One
     without is lit when it or the monitor moves (`scene::light_alone`), without bounces, and all of it as
@@ -175,19 +183,22 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   - **Let go over the desk it falls** (`Room::let_go`, `player/drop.rs`), flat and with its box's underside on the desk.
     Only boxes count, and none may stand in another: it goes to the nearest free spot. Floppies stack, centred
     (`Room::restack`), and one that does not fit as it is turned lies along the stack. Things may stick out 5 cm over the
-    edge (`OVERHANG`), not into a wall. Anywhere else a thing goes back to where it starts. The phone
+    edge (`OVERHANG`), not into a wall. Anywhere else a thing goes back to where it was taken. The phone
     (`rests` is false) stays in the air. In mixed reality the desk has no end, and the monitor stays where it is let go.
   - **Floppies and the joystick come into the hand** (`Hold::Hand`, `Controls::carried`, 2026-12-26, only tried in the desktop
     window's tests): where the grip pose is, turned as the aim pose (`Grab::in_hand`). The rest stays at a distance.
-    - Let go over the desk a floppy falls, beside it or before it has arrived it goes back to where it was taken, and 30 cm
-      under the desk's top (`THROWN`) it is destroyed.
-    - **The grip held for 0.3 seconds aims it** (`Room::target`): a ghost (`Renderer::ghosts`) shows where it lands, anywhere on an open drive in that,
-      and either stick turns it (the other hand's while that has nothing). Letting go of the grip puts it there; aimed at nothing it stays in the hand.
-      The joystick does not play meanwhile.
-    - The other hand does all it does otherwise (`Controls::carried` has one for each hand), also take a second
+    - Let go over the desk a floppy falls. Before it has arrived in the hand it goes back to where it was taken, and 30 cm
+      under the desk's top (`THROWN`), pointing nowhere useful, it is destroyed.
+    - **The grip pressed again for 0.3 seconds aims the joystick or a document** (`Room::target`), as their stick is in use: a ghost shows where it lands,
+      and letting go of the grip puts it there; aimed at nothing it stays in the hand. The joystick does not play meanwhile.
+    - Either stick turns what is aimed or sent out, the other hand's while that has nothing.
+    - The other hand does all it does otherwise, but not with the joystick (`Controls::carried` has one for each hand), also take a second
       thing. Its grip takes the thing out of the first hand, pointed at or
       within 8 cm (`Room::takes`, `Controls::pass_to`). Only bringing the monitor back with a click of the stick waits until both are empty.
     - **To check in the headset:** how it lies in the hand (`DISK`, `JOYSTICK` in `hands.rs`), and that a floppy is not destroyed by a hand in the lap.
+  - **The grip takes the first thing that the ray hits**, and only when there is none the one it passes by less than 3 cm (`GRIP_MARGIN`,
+    `Room::nearest`): with that around everything, things covered those behind them.
+  - In the bookcase things get a quarter of the room's own light (`SHELVED` in `scene.rs`), or they shine against the dark shelves.
   - **What the grip would take glows** (`Renderer::pointed`, `w` of `Uniforms::tint`), or the latch alone when the
     trigger would work that (`Renderer::latch`).
 - `player/xr/render.rs` and `scene.wgsl`: draws it for each eye, 4x MSAA, and
@@ -208,14 +219,13 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   Its `Thing::pose` is where the scene would be for it to start where it is. The picture's layer, the sound and the screen's light go
   with it; the light and the shadows once it lies still (`Scene::bake` with `scene::Placed`). Clicking the stick puts it back, and
   so does a restart or switching Mixed Reality.
-- **The posters** are the pictures (jpg, png, gif, bmp, tga, tiff) of a directory, read when the room is loaded (`player/posters.rs`):
-  `models/posters` on the desktop, `posters/` of the app's external files dir on the headset. The APK's (those of
-  `models/posters`) are put there when there is no such directory, so later changes to it are the user's.
+- **The posters** are the pictures (jpg, png, gif, bmp, tga, tiff) in the Local folder's `Wall`, read when the room is loaded
+  (`player/posters.rs`). The APK has none; `just vr-sync-local` copies those of `local/Wall`.
   - Each goes to the free slot of `models/room/posters.json` nearest its shape, then nearest the desk, and is cropped to it.
-    There are ten; one without a picture is blank paper.
+    Wide pictures get the wide slots first, then the rest choose by file name.
+    There are ten; one without a picture is blank paper, and a picture without one is left out with a warning in the log.
   - They are converted to ASTC 4x4, 1024 squared (1.4 MB each), by an encoder of our own (`posters::block`), and kept in the
     release cache under `posters`, by what is in the file. Each picture is one more draw an eye.
-  - **To check in the headset:** that the APK's are unpacked, and how long the first start takes.
 - **A bookcase and a cassette player** (2026-12-24, only seen in pictures from the test): `models/bookcase` between
   the window and the bed, where a poster was, is part of `room.pack`. `models/boombox` on the desk beside the monitor is an
   object since 2026-12-25, but left out for now (`LEFT_OUT` in `models/objects.py`), as it does not fit on the desk.
@@ -223,10 +233,17 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   hand with the grip. Not in Mixed Reality.
   - **Held, the controller's stick is its stick, and A (X) or the trigger its fire button** (`Controls::joystick`, `App::set_pad`):
     eight ways, past half a push (`STICK_PUSH`), to the core's first joypad (`JOYSTICK_PORT`). The stick does not turn or push it then.
+    B (Y) is Space, and not Back.
+  - **The other hand goes to its stick** if it has nothing (`Controls::on_stick`, `hands::Grip::Stick`), and leans with that. Its controller
+    plays the same way, and does not point meanwhile; its grip takes the joystick over when it is near. It is free while the joystick is aimed.
   - **The trigger held on it plays it where it lies** (`Controls::plays`): the stick is its stick, and A its fire button. The hand goes to
     it meanwhile, with a finger on the button (`hands::Grip::Buttons`).
+  - **A gamepad** (`player/gamepad.rs`), paired with the headset, is the core's first joypad too, all of its buttons by their place on a RetroPad:
+    the bottom one is fire. What the others do is up to the core. Its left stick is the d-pad. It does nothing in the UI.
+    Used, it puts the joystick in the hands (`Controls::hold_gamepad`), where the headset sees them (`Hand::bare`) as they hold no controller. A controller's grip lets go of it.
+  - **In a hand it has the picture not held back** (`App::gaming`), so that is ahead of the sound. The core still works on the next frame while one shows.
   - The stick leans and both buttons go down (`Renderer::move_joystick`). Tracked hands have neither.
-  - **To check in the headset:** that the first joypad is the port demos read (2 on a C64, the joystick's on an Amiga).
+  - **To check in the headset:** how the hand on the stick looks (`ON_STICK` in `hands.rs`), that the first joypad is the port demos read (2 on a C64, the joystick's on an Amiga).
 - **Four books can be carried** (left out for now, `LEFT_OUT` in `objects.py`) with the grip: three in the bookcase and one on the desk (`models/books/books.glb`, one node
   a book, each where it starts). They turn every way with the hand and
   stay where they are let go; near something to rest on a book does so on its lowest corner (`Object::foot`). Where they were left is kept in `book<n>.json`. Not in Mixed Reality.
@@ -256,7 +273,7 @@ The settings page chooses between the Commodore 1084, a "Color Display CM-14" an
   the scale that makes their picture 275 mm wide (1, 1.03 and 1.22). Their picture is then higher over the foot than
   the scene's 174.5 mm, so `monitor` in `objects.py` starts them that much higher (28, 43 and 8 mm) and the picture
   goes with them. Not seen in the app or on the headset yet.
-- Colour with the occlusion as alpha is 4096 squared, the normals half that. They are loaded when the
+- Colour with the occlusion as alpha is 2048 squared, the normals half that. They are loaded when the
   monitor is chosen, and only those of what is in the scene are kept.
 - The light is per vertex, as for the rest; the normal map only shades it (`FROM` in `scene.wgsl`).
   Emission works (the LED), roughness and metalness are not used.
@@ -297,8 +314,8 @@ root is what its pack is made of.
 - The legends blurred at a slant: the models' textures have 4x anisotropic filtering (`ANISOTROPY`) and a mip bias
   (`SHARPEN` in `scene.wgsl`). A stronger bias would shimmer as the head moves.
 - They were still blurred from where one sits, though sharp up close: the eyes were drawn at the size the runtime
-  recommends, 1680x1760, which is coarser than the display. Now 1.3 times that, 2184x2288 (`EYE_SCALE` in
-  `xr/device.rs`); `adb shell setprop debug.minimarc.eye 1.5` tries another. In the picker at 72 Hz the app's GPU time
+  recommends, 1680x1760, which is coarser than the display. Now 1.3 times that, 2184x2288 (Resolution
+  in the settings); `adb shell setprop debug.minimarc.eye 1.5` goes before the setting. In the picker at 72 Hz the app's GPU time
   went from 2.05 to 2.8 ms, and the GPU from 31% to 36%. Not yet seen in the headset.
 - On the headset the bake took 0.63 s with it in the dark room (36k vertices), and its textures 0.50 s,
   uncompressed. Mixed reality has them as well.
@@ -308,7 +325,7 @@ root is what its pack is made of.
 ### The Amiga 1200, and moving the keyboard (built 2026-12-23, only seen in the desktop window)
 
 The setup picker chooses between the C64, an Amiga 1200, `models/a1200/a1200.glb` in the repo's root, a ZX Spectrum,
-`models/spectrum/spectrum.glb`, and an Atari XL (`settings::Keyboard`). It does not follow the machine that runs.
+`models/spectrum/spectrum.glb`, an Atari XL and an Atari ST, `models/atarist/atarist.glb` (`settings::Keyboard`). It does not follow the machine that runs.
 
 - **The setup picker** (2026-12-27, only seen in a test's screenshots) opens with Change setup in the settings, or with Change
   monitor for the monitors, further away, their screens off. It takes
@@ -437,39 +454,115 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
 on its `Shell`, and the label's indices with the picture.
 
 **Create** in the picker's long-press menu (in VR only) downloads the release at once (`Loader::create`) and puts its
-floppies on the desk, each size in a stack of its own (`Made::of`, `Kind::stack`). `made::home` has what a system's come on: 3.5" for the
-Amiga, Atari ST and MS-DOS, one per disk image, a cassette for the Spectrum, else 5.25", one per two images. They are only there with
-their own computer: those of the ST and MS-DOS with the A1200, of the CPC and TIC-80 with the C64. Nothing takes a cassette yet, nor
-a floppy of the Atari XL's. A set
-shares its colours, label and handwriting (one of `models/media/fonts` that has all of its letters, `hand`), and
-those of more than one disk image are numbered by them: `#1`, or `#1+2` when both sides of a 5.25" are used. Create on a release that has floppies puts those back where they started, with the destroyed ones.
+floppies on the desk, each size in a stack of its own (`Kind::stack`): a file for each in `Local/Disks` (`disks::save`), with a `.toml` that has the
+release, `id` and which `disk` of how many `disks` it is. `made::comes_on` has what a system's come on: 3.5" for the Amiga, Atari ST and MS-DOS, a
+cassette for the Spectrum, else 5.25", with two images each. A release without disk images, or with files that its override changes or picks, is one
+floppy with the whole download. They are there with every computer. Nothing takes a cassette yet, nor a floppy of the Atari XL's.
+Those of a release share colours and handwriting (one of `models/media/fonts` that has all of its letters, `hand`), and have their number on the
+label. Create once more puts them back where they started, and makes those that were destroyed. Destroying one that Create made deletes its files; the
+user's own are there again at the next start. At most 320 things are made, floppies, holders, boxes and documents together (`SPARE`). Not done: a clear
+cassette, its window. The `disks/` directory of before 2026-12-28, with a directory for each release, is no longer read.
 
-`disks.rs` keeps each set in a directory of its own: `download/`, and `disks.json` with the release and its look. That is
-`disks/` in the external files dir on the headset and beside the Local folder on the desktop. They are all there at the next
-start, in the headset also where they were left (`Room::thing_file`). A destroyed floppy is in `gone` of `disks.json`, and the last
-one takes the directory with it. At most 64 floppies (`SPARE`). Not done: a clear cassette, its window.
+**`Local/Disks`** has the floppies (`disks.rs`), read at each start. The files right in it are those on the desk, its directories are the disk boxes. A
+floppy is all files with one basename, and nothing groups floppies:
 
-**The Local folder** gives floppies too (`disks::local`), at each start: every directory in its `Amiga` directory, and every
-loose `.adf` or `.dms` there, is a set of 3.5" ones. `label<N>.jpg` or `.png` in the directory (`label2`, `Label B`) is the
-label of disk N, a plain `label` that of all without their own; a white margin is cut off and the rest fills the label.
-Without a picture the directory's name is written on it. The files stay where they are, so a destroyed one is back at the
-next start. To add some, with the package's `files/local` in `/sdcard/Android/data`: `adb push Amiga <it>/`, twice if a
-file is missing (compare with `md5sum`).
+    game.adf                            also .dms, .d64, .g64, .st, .msa, .stx, .atr and .dsk: the type says which system it is for
+    eod.s1.d64, eod.s2.d64              both sides of one 5.25" floppy
+    game.jpg                            its label, also .png; a white margin is cut off and the rest fills the label
+    game.toml                           `[release]` with `title`, `group`, `platforms`..., all optional
+
+- **The label counts each side of a 5.25" floppy as a disk** (`Disk::numbers`), as demos do when they ask for one: "#1+2", "#3+4", and "#5" for a
+  last one with one side. The files are numbered by floppy.
+- **All files with the basename move together** (`disks::move_to`), whatever they are. Not when one of that basename is there already.
+- **The disks of a game find each other by name** when one is put in a drive (`disks::game_images`), wherever they are: `game1` and `game2`, or
+  `(Disk 1 of 2)`, alike but for the number. The emulator gets copies of them all (the `disks` meta), so that putting in another one of them changes the
+  disk; any other floppy starts its own release. So "Turrican1" and "Turrican2" are taken for one game, but "Turrican" and "Turrican 2" are not.
+
+### The bookcase and the Books folder (built 2026-12-28, only seen in pictures from the test)
+
+The Local folder's `Books` directory fills the bookcase (`documents/library.rs` for the files, `player/shelf.rs` for the places,
+`player/xr/library.rs` for the things):
+
+    Books/*.pdf          stand on the shelves, spine out, after the holders
+    Books/<dir>/*.pdf    magazines in a holder (`models/magholder`), which is there without any too
+    Books/Desk/*.pdf     lie on the desk
+
+A comic, `.cbz` or `.cbr`, goes wherever a `.pdf` does.
+
+- **A `layout.toml` in a directory** says how all of its files look, as the `.toml` of one file does (below), which goes over it key by key. It
+  also has the holder:
+
+  ```toml
+  [container]
+  label = "Zzap! 1986"      # the directory's name without. Each word gets a line
+  color = "#a02020"         # one of `made::PLASTICS` without
+  ```
+- **Holders** are placed by name from the left, on the fourth shelf and then on the fifth, right of the night light: 13 of them. The other
+  shelves are 3 to 6 mm too low, but take books. What gets no place is left out, with a warning in the log.
+- **The grip takes a holder** into the hand. It can stand on the desk, where it is at the next start too; let go elsewhere, or aimed at the
+  bookcase, it goes to its own place there, which is kept free.
+- **In the bookcase it is `Shell_Far` with stand-ins** for its magazines. Its PDFs are opened when it is first taken, with covers of 512 pixels,
+  each in place of a stand-in when it is ready. Taken out, a magazine gets sharp covers from its `Reader`.
+- **The grip takes a magazine out** of a holder on the desk or in the other hand, pointed at over the holder's low side. It goes in when it is let go over a
+  holder, or aimed at one, also in the bookcase. They stand by file name, 2 before 10, and close up. A holder takes any
+  number: when they are thicker than its 71 mm together, all get thinner by the same part, and one that is taken out has its own thickness again.
+- **What is let go shuts and folds first**, where it was let go, and then goes into the holder, to its shelf or onto the desk (`Paper::is_closing`).
+- **The file moves when its thing is let go**: to the holder's directory, to `Desk` or to `Books` itself. Let go anywhere else the thing goes back and
+  nothing moves. The `.toml` goes along, and what the old directory's `layout.toml` said is written into it, so that it looks the same; `magazine = true`
+  is there for one from a holder. No file is written over: the second `x.pdf` is `x (2).pdf`.
+- Not in Mixed Reality and not at the party, where the bookcase is not. What is on the desk is there.
+- The ignored test `a_magazine_goes_from_its_holder...` saves pictures in `$MINIMARC_SHOTS`. It moves files in `$MINIMARC_LOCAL`: give it a copy.
+- **To check in the headset:** how the holder lies in the hand (`HOLDER_*` in `hands.rs`), whether a magazine of 5 mm is easy to point at, how
+  long a holder of 400 MB takes to open, and the frame time while one is carried.
+
+### Disk boxes (built 2026-12-28, only seen in pictures from the test)
+
+Boxes for 3.5" floppies (`models/diskbox35`) and 5.25" ones (`models/diskbox525`) stand on the shelf over the desk (`models/shelf`, `BOX_SHELF` in `plan.py`, `shelf::on_wall`), ten from
+the left with their fronts to the room, and the rest in the bookcase after the magazine holders. They work as the holders do, and a box is aimed
+at the shelf it stands on to go back (`shelf::target`). The shelf is 0.38 deep, for a box of 5.25" floppies; books and holders do not go there. `disks.rs` has the files,
+`player/shelf.rs` the slots and what a ray hits, `DiskBox` in `player/xr/library.rs` the rest:
+
+    Local/Disks/<box>/                  a box, also without anything in it
+    Local/Disks/<box>/game.adf          its floppies, with their other files, as in `Local/Disks` itself
+
+- `layout.toml` in a box's directory gives the label (`[container] label`). The colour is the model's own.
+- They are there with every computer. A box is for 40 3.5" floppies or 100 5.25" ones (`shelf::BoxModel`): the size that most in its directory
+  have, 3.5" when it is empty. Those of the other size are left out, with a warning in the log.
+- **The trigger opens a box** that is on the desk or in the other hand, and on the open lid shuts it. It shuts by itself on its way to its shelf. Nothing
+  in a shut box can be pointed at.
+- **The trigger on a floppy goes to that one**: all before it lean forward. While it is held the stick goes on from there, up to the back
+  (`BROWSE_SPEED`), and the grip takes the floppy that is shown. Let go, the box stays open at that place.
+- **The stick does that without the trigger too** on an open box that is pointed at (`Controls::cycles`). The grip then takes the
+  floppy that is shown until the hand turns away (`CYCLE_TURN`).
+- **A floppy that is added goes in the gap**, before the one that is shown (`Room::move_to_gap`), and one that goes back by itself to its own
+  place. At the next start they are by name again.
+- Let go on the desk a floppy's files go to `Local/Disks`, and over an open box to that. Let go in the air, or out of a drive, it goes back to its box.
+- **A floppy's files do not move while it runs**, as one of its game's disks, or is in a drive, as the emulator has its files by their paths (`Room::moves`). It is done
+  after that. If the app is killed first, they are where they were at the next start.
+- The floppies are made when the box is first taken; until all are there the model's stand-ins are drawn. Of those that move only `MEDIA_LIT` are lit
+  again in a frame: all 37 cost 6 ms on the desktop.
+- The lid is `Lid_Clear` in the pack, drawn last with `smoke_fragment`.
+- The ignored test `a_box_of_c64_disks...` does so for the 5.25" one, and `a_disk_box_is_opened...` saves pictures in `$MINIMARC_SHOTS` and prints the time of a frame with a box in the hand.
+- **To check in the headset:** how the box lies in the hand, the stick's speed, whether the label can be read on the shelf, the frame time with a full
+  box in the hand, and that its floppies take a few frames to be lit anew does not show.
 
 ### Documents (built 2026-12-27, only seen in pictures from the test)
 
-Every `.pdf` in the Local folder's `Documents` directory is a thing on the desk (`documents.rs`, `player/book.rs`): a box with
-the first page on it, 0.1 mm thick for each sheet, 0.16 for a magazine's. The files are not changed, and nothing destroys them: let go beside the desk
+Every `.pdf` in `Books/Desk` is a thing on the desk (`documents.rs`, `player/book.rs`), and those in the bookcase are the same once taken: a box with
+the first page on it, 0.1 mm thick for each sheet, 0.08 for a magazine's. The pages are not changed, and nothing destroys the files: let go beside the desk
 a document goes back to where it was taken.
 
-- **The grip takes it, and the next grip lets it go**, as the joystick, and closes it. It shows its cover until a page is turned, or opens where
+- **The grip takes it, and the next click lets it go**, as the joystick, and closes it. It shows its cover until a page is turned, or opens where
   it was left since the app started. The other hand's trigger on the right or the left page turns to the next
   or the one before. The hand that has it does that too: its trigger is the next one, its stick to the side either.
   **That stick up or down looks for a page**, up for a later one: a plate over the document has its number, which goes faster the further the stick is
   pushed (`LEAF_SPEED`). Let go, the document opens there at once when the pages are rendered (`Book::jump`).
-  Aiming works as with a floppy.
+  Aiming works as with the joystick.
+- **A comic** (`documents/comic.rs`) is a zip or a rar, whatever its extension says, with a picture for each page, by name. Its page is 26 cm high, as
+  the pictures do not say, and has the shape of the first one; a picture of another shape is in the middle of a white page. A page of a solid rar is slow, as all before it is unpacked.
 - **A magazine** has an edge in place of a spine, and no covers: one with fewer than 100 pages (`MAGAZINE_PAGES`), or with the word
   "magazine" in the PDF's keywords, subject or title. "book" in the keywords makes it a book.
+  What is in a holder is one whatever the PDF says, and `magazine = true` or `false` in the `.toml` goes before all of that.
 - **A `.toml` beside a PDF, with the same name, says how it looks** (`documents::Look`); all of it is optional, and one with an error is
   left out with a warning in the log:
 
@@ -501,7 +594,7 @@ a document goes back to where it was taken.
   8 MB each and not compressed. One is uploaded in a frame. They go when it is closed. A turn begins when the pages it shows are there (`Book::next`).
 - One in the hand gets some light of its own (`READING` in `render.rs`), or it is too dim to read away from the lamp. With the lamp off it is dark. Where one sits to read it is lit by the wall lamp
   instead, in that one's colour (`READING_BY_WALL`, `Renderer::seated`).
-- Documents stack on each other. They count among the 64 of `SPARE`.
+- Documents stack on each other. They count among the 192 of `SPARE`.
 - The ignored tests `a_book_opens...`, `a_magazine_...` and `a_leaflet_...` in `desktop_tests.rs` save pictures in `$MINIMARC_SHOTS`, of the PDFs in `$MINIMARC_LOCAL` if that is set.
 - **To check in the headset:** how it lies in the hand (`BOOK_TILT` in `hands.rs`), whether the text is sharp enough, and whether a page's upload
   drops a frame. `posters::block` could make them ASTC then.
@@ -512,7 +605,7 @@ Connect, in the settings on the phone, opens an ssh shell in a window or on the 
 On the monitor it takes the demo's place: starting a demo or stop closes it. Disconnect and the end of the shell close either.
 
 - **The window** (`player/xr/floating.rs`) is 80 cm wide, with 100x30 characters, and a demo plays on beside it. It is a layer of its own, seen through a
-  hole in the scene as the phone's is. It starts over the monitor. The grip takes it and the next grip lets it go; it turns to the head, and the stick
+  hole in the scene as the phone's is. It starts over the monitor. The grip takes it as the rest; it turns to the head, and the stick
   moves it closer or away. Clicking the stick brings it back. Its place is in `<data>/window.json`.
   The stick scrolls it while it is pointed at; the trigger pulled up it opens the system's keyboard, and down it closes that.
 - **With the window open no typed key gets to the emulator**: they are the window's, or the phone's after a click on that. The keyboard in the room
@@ -542,7 +635,10 @@ A setting, on.
   the output is. `Sound::update` hands it the speakers once a display frame.
 - A block is 512 frames, what AAudio's callback asks for, so nothing is added to the latency there. On the desktop
   one takes 0.18 ms.
-- Nothing is in the way of the sound, and no room answers.
+- Nothing is in the way of the sound, and one's own room does not answer.
+- The party's hall does (`xr/reverb.rs`, built 2026-12-28, not yet heard): four echoes and a tail of 2.2 s, added to
+  the block after the HRTF. The direct sound is turned down there (`IN_HALL`), so that both fit. `TAIL`, `ECHOES`
+  and `FADE` are what to tune by ear.
 - **To check in the headset:** that left and right are not swapped, that it stays put when the head turns, the
   level against the picker's silence, and what a block costs (it is in the audio thread, not in `perf:`).
 
@@ -550,6 +646,8 @@ A setting, on.
 
 - A setting, off: the system switches to the hands by itself when the controllers lie still.
   `HandPath::bare` is such a hand, ignored when the setting is off. The log says `hand 0 tracked: true` (0 is right).
+- The headset also takes a controller held still for a few seconds for one put down, and has no setting for the time. With the setting
+  off `follow_detached` keeps it going, as `/user/detached_controller_meta` (2026-12-28). With it on the hands still take over.
 - **A hand only touches**, with the tip of its index finger (`poke_ext` of `XR_EXT_hand_interaction`): it taps and
   swipes the phone, and presses the keyboard's keys, one for each hand (`App::touch_things`). There is no ray, pinch or fist,
   so it cannot move anything, nor turn the lamp off or slide the mouse.
@@ -666,8 +764,23 @@ Measured 2026-12-27 by leaving things out, head locked, the dark room, the picke
 - It goes by the pixels a thing covers. With the 1084 and the C64 at 30 cm, of 6.6 ms: things 3.3, of which 2.4 is what
   `object_fragment` costs over `plain_fragment`, the room 1.8, all vertices (about 100k triangles) 0.4.
 - Textures at half size saved 0.2 ms at 30 cm, about the noise, and 42% of the memory bandwidth. Anisotropy 1 saved nothing.
-  A 4096 colour and a 2048 normal map are 28 MB on the GPU, whatever the pack's size; the app had 513 MB of GL memory.
+  A 4096 colour and a 2048 normal map were 28 MB on the GPU, whatever the pack's size; the app had 513 MB of GL memory. Since then the packs have half that size.
 - `Renderer::load_textures` also loads things that are not `there`, such as the 1050 beside a C64.
+- Two versions of the shader for things (2026-12-28, 1702 and C64, else as above). `App` of VrApi, and what `ovrgpuprofiler` has for a pixel, the compositor's too:
+
+| | 30 cm | instructions a pixel | 80 cm |
+|---|---|---|---|
+| Before | 7.3 ms | 129 | 5.6-5.8 ms |
+| `object_fragment`, looks the same | 6.1 ms | 87 | 5.7 ms |
+| `cheap_fragment` | 4.8 ms | 43 | 5.2 ms |
+
+  - The light's directions are turned to the normal map's axes per vertex, metal and paper have pipelines of their own, and the
+    tone curve and the dither share a root. Half precision (`half` in `scene.wgsl`) is 0.24 ms of it.
+  - The cheap one has no normal map and no highlights. It is on for a Quest 2 (`is_cheap`, by the GPU's name), or with
+    the Shader setting; `debug.minimarc.cheap 1` (0 for off) and `MINIMARC_CHEAP=1` on the desktop go before that. Not tried on a Quest 2.
+- The settings have the eyes' resolution, MSAA, the shader and the refresh rate, all changed while running (`Renderer::update_quality`).
+  The resolution's row shows the GPU's time and clock (`XR_META_performance_metrics`). The clock follows the load, so only
+  times at the same clock compare: `setprop debug.oculus.gpuLevel 4` before launch holds it.
 - Not measured: textures at 80 cm, mixed reality, a running demo, the eyes' size.
 
 **To check in the headset:** that a scroller is smooth and the raster does not shimmer, how

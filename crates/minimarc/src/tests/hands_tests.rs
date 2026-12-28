@@ -37,7 +37,7 @@ fn floppy() -> Grip {
 fn a_grip_bends_but_does_not_stretch() {
     let shape = Mesh::plain(0).rest;
     let stick = Grip::Joystick { size: Vec3::new(0.109, 0.116, 0.109) };
-    let grips = [floppy(), stick, Grip::Mouse].map(|grip| grip.joints(&shape, 0));
+    let grips = [floppy(), stick, Grip::Mouse, Grip::Stick].map(|grip| grip.joints(&shape, 0));
     for joints in grips.into_iter().chain([idle(&shape, 0, true, false)]) {
         for i in (THUMB..JOINTS - 1).filter(|i| ![5, 10, 15, 20].contains(i)) {
             let length = |of: &Joints| of[i].position.distance(of[i + 1].position);

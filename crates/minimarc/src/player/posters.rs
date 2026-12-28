@@ -1,7 +1,6 @@
-//! The pictures of a directory, as the posters of the drawn room.
+//! The pictures in the Local folder's `Wall`, as the posters of the drawn room.
 
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use glam::Vec3;
@@ -22,16 +21,8 @@ const CACHE_LIMIT: u64 = 64 << 20;
 /// a picture first.
 const FRONT: Vec3 = Vec3::new(0.75, 1.8, 1.18);
 
-static DIR: OnceLock<PathBuf> = OnceLock::new();
-
-#[cfg(target_os = "android")]
-pub(super) fn set_dir(dir: PathBuf) {
-    let _ = DIR.set(dir);
-}
-
-fn dir() -> &'static Path {
-    DIR.get_or_init(|| Path::new(env!("DEMARC_ROOT")).join("models/posters"))
-}
+/// In the Local folder.
+const DIR: &str = "Wall";
 
 /// Where a poster hangs, from `models/room/posters.py`.
 #[derive(Deserialize)]
@@ -68,7 +59,7 @@ impl Poster {
 }
 
 pub(super) fn load(slots: &[Slot]) -> Vec<Poster> {
-    load_from(dir(), &FileCache::new("posters", CACHE_LIMIT), slots)
+    load_from(&crate::ui::local_dir().join(DIR), &FileCache::new("posters", CACHE_LIMIT), slots)
 }
 
 fn load_from(dir: &Path, cache: &FileCache, slots: &[Slot]) -> Vec<Poster> {
@@ -96,7 +87,13 @@ fn load_from(dir: &Path, cache: &FileCache, slots: &[Slot]) -> Vec<Poster> {
         let threads: Vec<_> = assign(&shapes, slots)
             .into_iter()
             .zip(&files)
-            .map(|(slot, file)| (file, slot, scope.spawn(move || read(file, &slots[slot], cache))))
+            .filter_map(|(slot, file)| {
+                if slot.is_none() {
+                    warn!("No room on the wall for {}", file.display());
+                }
+                let slot = slot?;
+                Some((file, slot, scope.spawn(move || read(file, &slots[slot], cache))))
+            })
             .collect();
         let posters = threads.into_iter().filter_map(|(file, slot, thread)| {
             match thread.join().expect("converting a poster failed") {
@@ -111,24 +108,32 @@ fn load_from(dir: &Path, cache: &FileCache, slots: &[Slot]) -> Vec<Poster> {
     })
 }
 
-/// The slot of each picture, until there are no more: the free one nearest its shape, and
-/// of equals the one nearest `FRONT`.
-fn assign(shapes: &[f32], slots: &[Slot]) -> Vec<usize> {
+/// The slot of each picture, if there is one left: the free one nearest its shape, and of
+/// equals the one nearest `FRONT`. Wide pictures get the wide slots before the others choose.
+fn assign(shapes: &[f32], slots: &[Slot]) -> Vec<Option<usize>> {
     let mut free: Vec<_> = (0..slots.len()).collect();
-    let pick = |shape: &f32| {
-        let rank = |&slot: &usize| {
-            let Slot { size, centre, .. } = &slots[slot];
-            let off = (shape * size[1] / size[0]).ln().abs();
-            let away = Vec3::from_array(*centre).distance(FRONT);
-            ((off * 1000.0).round(), away)
-        };
-        let best = (0..free.len()).min_by(|&a, &b| {
-            let (a, b) = (rank(&free[a]), rank(&free[b]));
-            a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
-        })?;
-        Some(free.remove(best))
-    };
-    shapes.iter().map_while(pick).collect()
+    let mut found = vec![None; shapes.len()];
+    let is_wide = |slot: usize| slots[slot].size[0] > slots[slot].size[1];
+    for wide_only in [true, false] {
+        for (shape, found) in shapes.iter().zip(&mut found) {
+            if found.is_some() || (wide_only && *shape <= 1.0) {
+                continue;
+            }
+            let rank = |slot: usize| {
+                let Slot { size, centre, .. } = &slots[slot];
+                let off = (shape * size[1] / size[0]).ln().abs();
+                let away = Vec3::from_array(*centre).distance(FRONT);
+                ((off * 1000.0).round(), away)
+            };
+            let fits = (0..free.len()).filter(|&i| !wide_only || is_wide(free[i]));
+            let best = fits.min_by(|&a, &b| {
+                let (a, b) = (rank(free[a]), rank(free[b]));
+                a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
+            });
+            *found = best.map(|i| free.remove(i));
+        }
+    }
+    found
 }
 
 fn read(file: &Path, slot: &Slot, cache: &FileCache) -> Result<Vec<u8>> {

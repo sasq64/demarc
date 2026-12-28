@@ -51,6 +51,28 @@ pub(super) struct Image {
     pub(super) data: Span,
 }
 
+impl Image {
+    pub(super) fn inflate(&self, data: &'static [u8]) -> Result<Inflated> {
+        let mut out = Vec::new();
+        let mut from = flate2::read::ZlibDecoder::new(part(data, self.data)?);
+        std::io::Read::read_to_end(&mut from, &mut out)?;
+        Ok(Inflated { size: self.size, block: self.block, data: out })
+    }
+}
+
+/// An `Image` out of its file.
+pub(super) struct Inflated {
+    pub(super) size: u32,
+    pub(super) block: u32,
+    pub(super) data: Vec<u8>,
+}
+
+impl Inflated {
+    pub(super) fn texture(&self) -> Texture<'_> {
+        Texture { size: self.size, block: self.block, data: &self.data }
+    }
+}
+
 #[derive(Deserialize)]
 struct Textures {
     color: Image,
@@ -90,6 +112,8 @@ pub(super) const SURFACE_SIZE: usize = 32;
 
 /// Where in it that is.
 pub(super) const GLOW: Range<usize> = 24..30;
+#[cfg(feature = "quest")]
+const METAL: Range<usize> = 30..32;
 
 /// An object as it is drawn, where its pose is.
 pub(super) struct Mesh {
@@ -119,10 +143,11 @@ macro_rules! files {
     };
 }
 
-static FILES: LazyLock<[(&str, &[u8]); 21]> = LazyLock::new(|| {
+static FILES: LazyLock<[(&str, &[u8]); 25]> = LazyLock::new(|| {
     files!(
         "phone", "mouse", "tac2", "c64", "a1200", "1084", "cm14", "tv", "cassette", "floppy525", "floppy35",
-        "cartridge", "1541", "bigscreen", "spectrum", "atari800xl", "atari1050", "1702", "1950", "sc1224", "rq2102"
+        "cartridge", "1541", "bigscreen", "spectrum", "atari800xl", "atari1050", "1702", "1950", "sc1224", "rq2102",
+        "magholder", "diskbox35", "diskbox525", "atarist"
     )
 });
 
@@ -189,6 +214,13 @@ impl Mesh {
         at(vertices.start)..at(vertices.end)
     }
 
+    /// Whether any of these vertices is metal.
+    #[cfg(feature = "quest")]
+    pub(super) fn is_metal(&self, vertices: &[u16]) -> bool {
+        let surface = self.surface.as_chunks::<SURFACE_SIZE>().0;
+        vertices.iter().any(|vertex| surface[*vertex as usize][METAL] != [0; 2])
+    }
+
     /// The indices of its labels, which are its last parts: their picture is not the model's.
     #[cfg(feature = "quest")]
     pub(super) fn label(&self) -> Option<Range<u32>> {
@@ -200,7 +232,7 @@ impl Mesh {
 
 /// The colour of a model, sRGB with how open it is to the light as alpha, and its normals'
 /// x and y as red and alpha.
-pub(super) struct Images([(Image, Vec<u8>); 2]);
+pub(super) struct Images([Inflated; 2]);
 
 impl Images {
     /// None for a model without.
@@ -210,25 +242,15 @@ impl Images {
             return Ok(None);
         }
         let Textures { color, normal } = serde_json::from_value(head.textures)?;
-        let inflate = |image: Image| -> Result<_> {
-            let mut out = Vec::new();
-            let mut from = flate2::read::ZlibDecoder::new(part(data, image.data)?);
-            std::io::Read::read_to_end(&mut from, &mut out)?;
-            Ok((image, out))
-        };
         let (color, normal) = std::thread::scope(|scope| {
-            let normal = scope.spawn(|| inflate(normal));
-            (inflate(color), normal.join().unwrap())
+            let normal = scope.spawn(|| normal.inflate(data));
+            (color.inflate(data), normal.join().unwrap())
         });
         Ok(Some(Self([color?, normal?])))
     }
 
     pub(super) fn textures(&self) -> [Texture<'_>; 2] {
-        self.0.each_ref().map(|(image, data)| Texture {
-            size: image.size,
-            block: image.block,
-            data,
-        })
+        self.0.each_ref().map(Inflated::texture)
     }
 }
 

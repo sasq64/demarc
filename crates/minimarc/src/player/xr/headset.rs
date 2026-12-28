@@ -30,11 +30,16 @@ const BEAM_WIDTH: f32 = 0.006;
 /// How often to look for the session's return.
 const HIDDEN_POLL: Duration = Duration::from_millis(50);
 
-struct HandPath {
+struct Controller {
     path: xr::Path,
     aim: xr::Space,
-    /// The middle of the palm, around a controller.
+    /// The middle of the palm, around it.
     palm: xr::Space,
+}
+
+struct HandPath {
+    /// In the hand, and as the headset has it when it thinks that it was put down.
+    controllers: Vec<Controller>,
     /// The tip of the index finger, of a tracked hand.
     tip: xr::Space,
     /// It is a tracked hand, not a controller.
@@ -54,6 +59,8 @@ struct Bindings {
     hands: [HandPath; 2],
     /// The interaction profile of tracked hands.
     bare_profile: xr::Path,
+    /// Controllers are followed out of the hand too.
+    detached: bool,
 }
 
 impl Bindings {
@@ -61,42 +68,55 @@ impl Bindings {
         let instance = &xr.instance;
         let left = instance.string_to_path("/user/hand/left")?;
         let right = instance.string_to_path("/user/hand/right")?;
+        let can_detach = instance.exts().meta_detached_controllers.is_some();
+        info!("detached controllers: {can_detach}");
+        let mut sides = vec![left, right];
+        if can_detach {
+            sides.push(instance.string_to_path("/user/detached_controller_meta/left")?);
+            sides.push(instance.string_to_path("/user/detached_controller_meta/right")?);
+        }
         let set = instance.create_action_set("main", "Main", 0)?;
-        let aim = set.create_action::<xr::Posef>("aim", "Point", &[left, right])?;
-        let palm = set.create_action::<xr::Posef>("palm", "Hold", &[left, right])?;
+        let aim = set.create_action::<xr::Posef>("aim", "Point", &sides)?;
+        let palm = set.create_action::<xr::Posef>("palm", "Hold", &sides)?;
         let tip = set.create_action::<xr::Posef>("tip", "Touch", &[left, right])?;
-        let select = set.create_action::<bool>("select", "Select", &[left, right])?;
+        let select = set.create_action::<bool>("select", "Select", &sides)?;
         let back = set.create_action::<bool>("back", "Back", &[])?;
-        let grip = set.create_action::<bool>("grip", "Pick up", &[left, right])?;
+        let grip = set.create_action::<bool>("grip", "Pick up", &sides)?;
         let clicks = [
-            set.create_action::<bool>("left_click", "Left mouse button", &[left, right])?,
-            set.create_action::<bool>("right_click", "Right mouse button", &[left, right])?,
+            set.create_action::<bool>("left_click", "Left mouse button", &sides)?,
+            set.create_action::<bool>("right_click", "Right mouse button", &sides)?,
         ];
-        let stick = set.create_action::<xr::Vector2f>("stick", "Turn and push", &[left, right])?;
+        let stick = set.create_action::<xr::Vector2f>("stick", "Turn and push", &sides)?;
         let summon = set.create_action::<bool>("summon", "Bring here", &[])?;
         let path = |path| instance.string_to_path(path);
+        let mut touch = Vec::new();
+        for user in ["/user/hand", "/user/detached_controller_meta"].iter().take(sides.len() / 2) {
+            let left = |input| instance.string_to_path(&format!("{user}/left/input/{input}"));
+            let right = |input| instance.string_to_path(&format!("{user}/right/input/{input}"));
+            touch.extend([
+                xr::Binding::new(&aim, left("aim/pose")?),
+                xr::Binding::new(&aim, right("aim/pose")?),
+                xr::Binding::new(&palm, left("grip/pose")?),
+                xr::Binding::new(&palm, right("grip/pose")?),
+                xr::Binding::new(&select, left("trigger/value")?),
+                xr::Binding::new(&select, right("trigger/value")?),
+                xr::Binding::new(&back, left("y/click")?),
+                xr::Binding::new(&back, right("b/click")?),
+                xr::Binding::new(&clicks[0], left("x/click")?),
+                xr::Binding::new(&clicks[0], right("a/click")?),
+                xr::Binding::new(&clicks[1], left("y/click")?),
+                xr::Binding::new(&clicks[1], right("b/click")?),
+                xr::Binding::new(&grip, left("squeeze/value")?),
+                xr::Binding::new(&grip, right("squeeze/value")?),
+                xr::Binding::new(&stick, left("thumbstick")?),
+                xr::Binding::new(&stick, right("thumbstick")?),
+                xr::Binding::new(&summon, left("thumbstick/click")?),
+                xr::Binding::new(&summon, right("thumbstick/click")?),
+            ]);
+        }
         instance.suggest_interaction_profile_bindings(
             path("/interaction_profiles/oculus/touch_controller")?,
-            &[
-                xr::Binding::new(&aim, path("/user/hand/left/input/aim/pose")?),
-                xr::Binding::new(&aim, path("/user/hand/right/input/aim/pose")?),
-                xr::Binding::new(&palm, path("/user/hand/left/input/grip/pose")?),
-                xr::Binding::new(&palm, path("/user/hand/right/input/grip/pose")?),
-                xr::Binding::new(&select, path("/user/hand/left/input/trigger/value")?),
-                xr::Binding::new(&select, path("/user/hand/right/input/trigger/value")?),
-                xr::Binding::new(&back, path("/user/hand/left/input/y/click")?),
-                xr::Binding::new(&back, path("/user/hand/right/input/b/click")?),
-                xr::Binding::new(&clicks[0], path("/user/hand/left/input/x/click")?),
-                xr::Binding::new(&clicks[0], path("/user/hand/right/input/a/click")?),
-                xr::Binding::new(&clicks[1], path("/user/hand/left/input/y/click")?),
-                xr::Binding::new(&clicks[1], path("/user/hand/right/input/b/click")?),
-                xr::Binding::new(&grip, path("/user/hand/left/input/squeeze/value")?),
-                xr::Binding::new(&grip, path("/user/hand/right/input/squeeze/value")?),
-                xr::Binding::new(&stick, path("/user/hand/left/input/thumbstick")?),
-                xr::Binding::new(&stick, path("/user/hand/right/input/thumbstick")?),
-                xr::Binding::new(&summon, path("/user/hand/left/input/thumbstick/click")?),
-                xr::Binding::new(&summon, path("/user/hand/right/input/thumbstick/click")?),
-            ],
+            &touch,
         )?;
         let bare_profile = path("/interaction_profiles/ext/hand_interaction_ext")?;
         let hands = instance.exts().ext_hand_interaction.is_some();
@@ -111,7 +131,7 @@ impl Bindings {
             )?;
         }
         xr.session.attach_action_sets(&[&set])?;
-        let hand = |path, side| -> Result<HandPath> {
+        let hand = |i: usize, side| -> Result<HandPath> {
             let tracker = xr.instance.exts().ext_hand_tracking.and_then(|_| {
                 // Around a controller too.
                 let sources =
@@ -123,18 +143,24 @@ impl Bindings {
                 };
                 tracker.map_err(|e| tracing::warn!("hand: {e}")).ok()
             });
+            let controller = |&path: &xr::Path| -> Result<Controller> {
+                Ok(Controller {
+                    path,
+                    aim: aim.create_space(&xr.session, path, xr::Posef::IDENTITY)?,
+                    palm: palm.create_space(&xr.session, path, xr::Posef::IDENTITY)?,
+                })
+            };
             Ok(HandPath {
-                path,
-                aim: aim.create_space(&xr.session, path, xr::Posef::IDENTITY)?,
-                palm: palm.create_space(&xr.session, path, xr::Posef::IDENTITY)?,
-                tip: tip.create_space(&xr.session, path, xr::Posef::IDENTITY)?,
+                controllers: sides[i..].iter().step_by(2).map(controller).collect::<Result<_>>()?,
+                tip: tip.create_space(&xr.session, sides[i], xr::Posef::IDENTITY)?,
                 bare: false,
                 tracker,
             })
         };
         Ok(Self {
-            hands: [hand(right, xr::Hand::RIGHT)?, hand(left, xr::Hand::LEFT)?],
+            hands: [hand(1, xr::Hand::RIGHT)?, hand(0, xr::Hand::LEFT)?],
             bare_profile,
+            detached: false,
             set,
             select,
             back,
@@ -153,39 +179,51 @@ impl Bindings {
             Ok(state.changed_since_last_sync && state.current_state)
         };
         let allow_bare = crate::settings::get().hand_tracking;
+        if self.detached == allow_bare {
+            self.detached = !allow_bare;
+            follow_detached(xr, self.detached);
+        }
         let mut hands = [Hand::default(); 2];
         for (i, (hand, now)) in self.hands.iter_mut().zip(&mut hands).enumerate() {
-            let bare = xr.session.current_interaction_profile(hand.path)? == self.bare_profile;
+            let bare = xr.session.current_interaction_profile(hand.controllers[0].path)? == self.bare_profile;
             if bare != hand.bare {
                 info!("hand {i} tracked: {bare}");
                 hand.bare = bare;
             }
-            if bare {
-                if allow_bare {
-                    if let Some(tracker) = &hand.tracker {
-                        now.joints = spaces.joints(xr, tracker, time)?;
-                    }
-                    now.tip = spaces.locate(&hand.tip, time)?.map(|tip| tip.position);
+            if bare && allow_bare {
+                if let Some(tracker) = &hand.tracker {
+                    now.joints = spaces.joints(xr, tracker, time)?;
                 }
+                now.tip = spaces.locate(&hand.tip, time)?.map(|tip| tip.position);
+                now.away = true;
+                now.bare = now.joints.map(|joints| joints[hands::PALM].position);
                 continue;
             }
-            let grip = self.grip.state(&xr.session, hand.path)?;
-            let stick = self.stick.state(&xr.session, hand.path)?.current_state;
+            let mut controller = &hand.controllers[0];
+            let mut grip = self.grip.state(&xr.session, controller.path)?;
+            let away = !grip.is_active;
+            if !grip.is_active && let Some(detached) = hand.controllers.get(1) {
+                controller = detached;
+                grip = self.grip.state(&xr.session, controller.path)?;
+            }
+            let stick = self.stick.state(&xr.session, controller.path)?.current_state;
             let click = |i: usize| -> Result<bool> {
-                Ok(self.clicks[i].state(&xr.session, hand.path)?.current_state)
+                Ok(self.clicks[i].state(&xr.session, controller.path)?.current_state)
             };
-            let tracker = hand.tracker.as_ref().filter(|_| grip.is_active);
-            let joints = tracker.map(|tracker| spaces.joints(xr, tracker, time)).transpose()?;
+            let tracker = hand.tracker.as_ref();
+            let joints = tracker.map(|tracker| spaces.joints(xr, tracker, time)).transpose()?.flatten();
             *now = Hand {
-                joints: joints.flatten(),
-                aim: spaces.locate(&hand.aim, time)?,
-                palm: spaces.locate(&hand.palm, time)?.map(|palm| palm.position),
-                select: self.select.state(&xr.session, hand.path)?.current_state,
+                joints: joints.filter(|_| grip.is_active),
+                aim: spaces.locate(&controller.aim, time)?,
+                palm: spaces.locate(&controller.palm, time)?.map(|palm| palm.position),
+                select: self.select.state(&xr.session, controller.path)?.current_state,
                 grip: grip.current_state,
                 tracked: grip.is_active,
                 clicks: [click(0)?, click(1)?],
                 stick: Vec2::new(stick.x, stick.y),
                 tip: None,
+                away,
+                bare: joints.filter(|_| away).map(|joints| joints[hands::PALM].position),
             };
         }
         Ok(Actions {
@@ -197,6 +235,33 @@ impl Bindings {
         })
     }
 }
+
+/// The headset takes a controller that is held still for one that was put down. With this it
+/// still says where that is, instead of changing to the hands.
+fn follow_detached(xr: &Device, on: bool) {
+    let Some(ext) = xr.instance.exts().meta_simultaneous_hands_and_controllers.as_ref() else { return };
+    let session = xr.session.as_raw();
+    // SAFETY: the session is alive.
+    let result = unsafe {
+        if on {
+            let info = xr::sys::SimultaneousHandsAndControllersTrackingResumeInfoMETA {
+                ty: xr::sys::SimultaneousHandsAndControllersTrackingResumeInfoMETA::TYPE,
+                next: std::ptr::null(),
+            };
+            (ext.resume_simultaneous_hands_and_controllers_tracking)(session, &info)
+        } else {
+            let info = xr::sys::SimultaneousHandsAndControllersTrackingPauseInfoMETA {
+                ty: xr::sys::SimultaneousHandsAndControllersTrackingPauseInfoMETA::TYPE,
+                next: std::ptr::null(),
+            };
+            (ext.pause_simultaneous_hands_and_controllers_tracking)(session, &info)
+        }
+    };
+    info!("follow detached controllers: {on}, {result}");
+}
+
+/// How often the settings show the GPU's time.
+const STATS_TIME: Duration = Duration::from_secs(1);
 
 struct Spaces {
     /// What everything is located in.
@@ -577,6 +642,7 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
     let mut keyboard = false;
 
     let mut sound = sound::Sound::default();
+    let mut stats_shown = Instant::now();
 
     let mut events = xr::EventDataBuffer::new();
     // Between the session's begin and end, when there are frames to wait for.
@@ -632,6 +698,8 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
                     app.ui.soft_keyboard = false;
                     keyboard = false;
                 }
+                // Another app or panel gets what is let go of now.
+                xr::SessionState::VISIBLE => app.gamepad = Default::default(),
                 xr::SessionState::STOPPING => {
                     xr.session.end()?;
                     running = false;
@@ -668,6 +736,9 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
         let wanted = pick_rate(&rates, 1.0 / app.frame_time.as_secs_f64())
             .filter(|_| playing)
             .unwrap_or(0.0);
+        let chosen = crate::settings::get().refresh_rate as f32;
+        let has_chosen = rates.iter().any(|rate| (rate - chosen).abs() < 0.5);
+        let wanted = if has_chosen { chosen } else { wanted };
         if wanted != rate && !rates.is_empty() {
             rate = wanted;
             if let Err(e) = xr.session.request_display_refresh_rate(rate) {
@@ -797,6 +868,18 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
         if room.mixed != mixed {
             spaces.settle(&xr, &mut room)?;
             xr.run_passthrough(room.mixed);
+        }
+        if app.ui.has_settings() && stats_shown.elapsed() > STATS_TIME {
+            stats_shown = Instant::now();
+            if let (Some(gpu), Some(eye)) = (xr.gpu_time(), room.renderer.targets().next()) {
+                let (width, height) = eye.size;
+                let all = period as f32 / 1e6;
+                // It is lowered when there is little to do, and the time is then longer.
+                let clock = std::fs::read_to_string("/sys/class/kgsl/kgsl-3d0/clock_mhz");
+                let clock = clock.map_or(String::new(), |mhz| format!(" at {} MHz", mhz.trim()));
+                app.ui.render_stats = format!("{width}x{height}, GPU {gpu:.1} ms of {all:.1}{clock}");
+                app.redraw();
+            }
         }
         if app.ui.soft_keyboard != keyboard {
             keyboard = app.ui.soft_keyboard;

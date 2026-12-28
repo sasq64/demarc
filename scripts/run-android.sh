@@ -96,10 +96,6 @@ rm -f "$ASSETS/amiga.zip"
 (cd system && zip -qr "../$ASSETS/amiga.zip" ami13 amihdd amiga/WHDBoot amiga/floppy_sounds)
 
 if [[ "$FLAVOR" == quest ]]; then
-    POSTERS=android/app/src/quest/assets/posters
-    rm -rf "$POSTERS"
-    mkdir -p "$POSTERS"
-    cp models/posters/*.* "$POSTERS/"
     PACKS=android/app/src/quest/assets/packs
     rm -rf "$PACKS"
     mkdir -p "$PACKS"

@@ -1,5 +1,7 @@
-//! The PDFs of the Local folder, for the VR room.
+//! The PDFs and comics of the Local folder, for the VR room.
 
+mod comic;
+pub mod library;
 mod spine;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -7,20 +9,21 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
 use anyhow::{Context, Result, anyhow, ensure};
+use comic::Comic;
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::page::Page;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
+use image::RgbaImage;
 use serde::Deserialize;
 use spine::Spine;
 
 use crate::player::book::Book;
 
-/// The directory in the Local folder.
-const DOCUMENTS: &str = "Documents";
-/// The longer side of a page's picture.
+/// The longer side of a page's picture, and of the covers of what is in a holder.
 const PIXELS: f32 = 1448.0;
+const SMALL_PIXELS: f32 = 512.0;
 /// From one point to the next, in metres.
 const POINT: f32 = 0.0254 / 72.0;
 /// How high a page is at least and at most.
@@ -31,6 +34,8 @@ const FOLDED_HEIGHT: f32 = 0.45;
 const SHAPE: (f32, f32) = (0.3, 2.0);
 /// With fewer pages it is a magazine, unless the file says something else.
 const MAGAZINE_PAGES: usize = 100;
+/// The extensions of what is a document.
+const KINDS: [&str; 3] = ["pdf", "cbz", "cbr"];
 /// Fonts and forms can be in each other many times.
 const STACK: usize = 16 << 20;
 
@@ -49,15 +54,28 @@ pub enum Layout {
     Datormagazin,
 }
 
-/// What the `.toml` beside a PDF of the same name says about it.
+/// What the `.toml` beside a document of the same name says about it, and the `layout.toml` of its directory.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Look {
     pub layout: Option<Layout>,
+    /// It is one, whatever the document says.
+    magazine: Option<bool>,
     /// The outside of the first page and of the last one.
     pub cover: Paper,
     pub pages: Paper,
     spine: Spine,
+    /// Of a directory.
+    container: Container,
+}
+
+/// The magazine holder that a directory is.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct Container {
+    label: Option<String>,
+    /// As "#rrggbb".
+    color: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -81,18 +99,20 @@ impl Paper {
 }
 
 impl Look {
-    fn parse(text: &str) -> Result<Self> {
-        let look: Self = toml::from_str(text)?;
+    fn parse(table: toml::Table) -> Result<Self> {
+        let look: Self = table.try_into()?;
         let numbers = [&look.cover, &look.pages].map(|paper| [paper.thickness, paper.glossy]);
         ensure!(numbers.iter().flatten().flatten().all(|v| v.is_finite()), "not a number");
         look.spine.check()?;
+        if let Some(color) = &look.container.color {
+            spine::color(color)?;
+        }
         Ok(look)
     }
 
-    fn beside(pdf: &Path) -> Self {
-        let path = pdf.with_extension("toml");
-        let Ok(text) = std::fs::read_to_string(&path) else { return Self::default() };
-        Self::parse(&text).unwrap_or_else(|e| {
+    /// What `table`, from the file `path`, says.
+    fn of(table: toml::Table, path: &Path) -> Self {
+        Self::parse(table).unwrap_or_else(|e| {
             tracing::warn!("{}: {e:#}", path.display());
             Self::default()
         })
@@ -110,6 +130,7 @@ pub struct Document {
     pub look: Look,
     pub cover: Picture,
     pub back: Picture,
+    pub has_small_covers: bool,
     /// None if it is as the edge of the cover.
     pub spine: Option<Picture>,
 }
@@ -121,13 +142,12 @@ fn thread(name: &str, run: impl FnOnce() + Send + 'static) {
     }
 }
 
-/// Those in the Local folder `dir`, as they get ready.
-pub fn load(dir: &Path) -> Receiver<Document> {
+/// Those of `paths`, as they get ready, with small covers and as magazines when they are `in_holder`.
+pub fn load(paths: Vec<PathBuf>, in_holder: bool) -> Receiver<Document> {
     let (sender, receiver) = channel();
-    let dir = dir.join(DOCUMENTS);
     thread("documents", move || {
-        for path in files(&dir) {
-            match open(&path) {
+        for path in paths {
+            match open(&path, in_holder) {
                 Ok(document) => {
                     if sender.send(document).is_err() {
                         return;
@@ -142,11 +162,27 @@ pub fn load(dir: &Path) -> Receiver<Document> {
 
 fn files(dir: &Path) -> Vec<PathBuf> {
     let files = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|file| file.path());
-    let is_hidden = |path: &Path| path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'));
-    let is_pdf = |path: &PathBuf| release_io::utils::get_ext(path) == "pdf" && !is_hidden(path);
-    let mut files: Vec<_> = files.filter(is_pdf).collect();
-    files.sort();
+    let is_document = |path: &PathBuf| KINDS.contains(&release_io::utils::get_ext(path).as_str()) && !is_hidden(path);
+    let mut files: Vec<_> = files.filter(is_document).collect();
+    files.sort_by_cached_key(|path| by_number(&path.to_string_lossy()));
     files
+}
+
+fn is_hidden(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.'))
+}
+
+/// What to sort names by for 2 to come before 10.
+pub fn by_number(name: &str) -> (String, String) {
+    let mut key = String::new();
+    for part in name.to_lowercase().split_inclusive(|c: char| !c.is_ascii_digit()) {
+        let digits = part.trim_end_matches(|c: char| !c.is_ascii_digit());
+        if !digits.is_empty() {
+            key += &format!("{digits:0>12}");
+        }
+        key += &part[digits.len()..];
+    }
+    (key, name.to_owned())
 }
 
 /// Some files make the renderer panic.
@@ -154,17 +190,65 @@ fn guarded<T>(run: impl FnOnce() -> Result<T>) -> Result<T> {
     catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| Err(anyhow!("the renderer failed")))
 }
 
-fn parse(path: &Path) -> Result<Pdf> {
-    Pdf::new(std::fs::read(path)?).map_err(|e| anyhow!("not a PDF that can be read: {e:?}"))
+enum Source {
+    Pdf(Pdf),
+    Comic(Comic),
 }
 
-fn open(path: &Path) -> Result<Document> {
+enum Sheet<'a> {
+    Pdf(&'a Page<'a>),
+    Picture(RgbaImage),
+}
+
+impl Source {
+    fn open(path: &Path) -> Result<Self> {
+        if release_io::utils::get_ext(path) != "pdf" {
+            return Ok(Self::Comic(Comic::open(path)?));
+        }
+        let pdf = Pdf::new(std::fs::read(path)?);
+        Ok(Self::Pdf(pdf.map_err(|e| anyhow!("not a PDF that can be read: {e:?}"))?))
+    }
+
+    fn pages(&self) -> usize {
+        match self {
+            Self::Pdf(pdf) => pdf.pages().len(),
+            Self::Comic(comic) => comic.pages(),
+        }
+    }
+
+    fn page(&self, index: usize) -> Result<Sheet<'_>> {
+        Ok(match self {
+            Self::Pdf(pdf) => Sheet::Pdf(pdf.pages().get(index).context("no such page")?),
+            Self::Comic(comic) => Sheet::Picture(comic.page(index)?),
+        })
+    }
+
+    /// The keywords, the subject and the title.
+    fn texts(&self) -> [String; 3] {
+        let Self::Pdf(pdf) = self else { return Default::default() };
+        let meta = pdf.metadata();
+        [&meta.keywords, &meta.subject, &meta.title].map(|t| t.as_deref().map(text).unwrap_or_default())
+    }
+}
+
+impl Sheet<'_> {
+    /// In points.
+    fn dimensions(&self) -> (f32, f32) {
+        match self {
+            Self::Pdf(page) => page.render_dimensions(),
+            Self::Picture(picture) => comic::dimensions(picture),
+        }
+    }
+}
+
+fn open(path: &Path, in_holder: bool) -> Result<Document> {
     guarded(|| {
-        let pdf = parse(path)?;
-        let pages = pdf.pages();
-        let (first, last) = (pages.first().context("no pages")?, pages.last().context("no pages")?);
-        let look = Look::beside(path);
-        let (mut width, mut height) = first.render_dimensions();
+        let source = Source::open(path)?;
+        let pages = source.pages();
+        ensure!(pages > 0, "no pages");
+        let (first, last) = (source.page(0)?, source.page(pages - 1)?);
+        let look = library::look(path);
+        let (mut width, mut height) = first.dimensions();
         ensure!(width > 0.0 && height > 0.0, "a page without a size");
         let mut highest = HEIGHT.1;
         if look.layout.is_some() {
@@ -174,23 +258,24 @@ fn open(path: &Path) -> Result<Document> {
         let high = (height * POINT).clamp(HEIGHT.0, highest);
         let size = (high * (width / height).clamp(SHAPE.0, SHAPE.1), high);
         let cache = RenderCache::new();
-        let meta = pdf.metadata();
-        let texts = [&meta.keywords, &meta.subject, &meta.title];
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let is_magazine = look.layout.is_some()
-            || is_magazine(texts.map(|t| t.as_deref().map(text).unwrap_or_default()), pages.len());
-        let cover = render(first, &cache, size, look.layout);
-        let thick = Book::new(size, pages.len(), is_magazine).with(&look).bounds().y;
+        let is_magazine = look.magazine.unwrap_or_else(|| {
+            in_holder || look.layout.is_some() || is_magazine(source.texts(), pages)
+        });
+        let longest = if in_holder { SMALL_PIXELS } else { PIXELS };
+        let cover = render_at(&first, &cache, size, look.layout, longest)?;
+        let thick = Book::new(size, pages, is_magazine).with(&look).bounds().y;
         let dir = path.parent().unwrap_or(Path::new(""));
         let spine = if is_magazine { None } else { look.spine.picture(dir, &cover, thick / size.1) };
         Ok(Document {
             id: format!("{:08x}", crc32fast::hash(name.as_bytes())),
-            pages: pages.len(),
+            pages,
             size,
             is_magazine,
             cover,
             spine,
-            back: render(last, &cache, size, look.layout),
+            back: render_at(&last, &cache, size, look.layout, longest)?,
+            has_small_covers: in_holder,
             look,
             path: path.to_owned(),
         })
@@ -220,37 +305,51 @@ fn is_magazine([keywords, subject, title]: [String; 3], pages: usize) -> bool {
     [keywords, subject, title].iter().any(|text| has(text, "magazine")) || pages < MAGAZINE_PAGES
 }
 
-/// How many pixels a page has.
-fn pixels(size: (f32, f32)) -> (u32, u32) {
+/// How many pixels a page has, with `longest` on the longer side.
+fn pixels(size: (f32, f32), longest: f32) -> (u32, u32) {
     // As sharp when it is larger.
-    let scale = PIXELS / size.0.max(size.1) * (size.1 / HEIGHT.1).max(1.0);
+    let scale = longest / size.0.max(size.1) * (size.1 / HEIGHT.1).max(1.0);
     ((size.0 * scale).round() as u32, (size.1 * scale).round() as u32)
 }
 
 fn blank(size: (f32, f32)) -> Picture {
-    let (width, height) = pixels(size);
+    let (width, height) = pixels(size, PIXELS);
     let white = vec![255; (width * height * 4) as usize];
     Picture { size: (width, height), pixels: crate::player::made::with_levels(white, width, height) }
 }
 
 /// `page` in the middle of a white one of `size`.
 fn render<'a>(
-    page: &'a Page<'a>,
+    page: &Sheet<'a>,
     cache: &RenderCache<'a>,
     size: (f32, f32),
     layout: Option<Layout>,
-) -> Picture {
-    let (width, height) = pixels(size);
-    let (w, h) = page.render_dimensions();
-    let pixels = if layout == Some(Layout::Datormagazin) && w > h {
-        turned(&draw(page, cache, (height, width)), height as usize)
-    } else {
-        draw(page, cache, (width, height))
+) -> Result<Picture> {
+    render_at(page, cache, size, layout, PIXELS)
+}
+
+fn render_at<'a>(
+    page: &Sheet<'a>,
+    cache: &RenderCache<'a>,
+    size: (f32, f32),
+    layout: Option<Layout>,
+    longest: f32,
+) -> Result<Picture> {
+    let (width, height) = pixels(size, longest);
+    let (w, h) = page.dimensions();
+    let draw = |size| match page {
+        Sheet::Pdf(page) => Ok(draw(page, cache, size)),
+        Sheet::Picture(picture) => comic::draw(picture, size),
     };
-    Picture {
+    let pixels = if layout == Some(Layout::Datormagazin) && w > h {
+        turned(&draw((height, width))?, height as usize)
+    } else {
+        draw((width, height))?
+    };
+    Ok(Picture {
         size: (width, height),
         pixels: crate::player::made::with_levels(pixels, width, height),
-    }
+    })
 }
 
 /// A picture that is `width` wide, a quarter to the left.
@@ -299,7 +398,7 @@ impl Reader {
         let (wanted, requests) = channel();
         let (sender, pages) = channel();
         thread("reader", move || {
-            let read = guarded(|| read(&parse(&path)?, size, layout, &requests, &sender));
+            let read = guarded(|| read(&Source::open(&path)?, size, layout, &requests, &sender));
             if let Err(e) = read {
                 tracing::warn!("{}: {e:#}", path.display());
             }
@@ -321,7 +420,7 @@ impl Reader {
 }
 
 fn read(
-    pdf: &Pdf,
+    source: &Source,
     size: (f32, f32),
     layout: Option<Layout>,
     requests: &Receiver<Vec<usize>>,
@@ -336,8 +435,10 @@ fn read(
             continue;
         }
         let index = wanted.remove(0);
-        let Some(page) = pdf.pages().get(index) else { continue };
-        let picture = guarded(|| Ok(render(page, &cache, size, layout))).unwrap_or_else(|e| {
+        if index >= source.pages() {
+            continue;
+        }
+        let picture = guarded(|| render(&source.page(index)?, &cache, size, layout)).unwrap_or_else(|e| {
             tracing::warn!("page {}: {e:#}", index + 1);
             blank(size)
         });

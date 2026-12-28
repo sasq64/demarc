@@ -341,6 +341,61 @@ pub(super) fn a1200_key(name: &str) -> Option<libretro::retro_key> {
     })
 }
 
+/// What hatari has for the key `name` of the Atari ST's model.
+#[cfg(any(test, feature = "quest"))]
+pub(super) fn st_key(name: &str) -> Option<libretro::retro_key> {
+    use libretro::*;
+    Some(match name {
+        "ESC" => RETROK_ESCAPE,
+        // The core has the slash for RETROK_MINUS.
+        "MINUS" => RETROK_UNDERSCORE,
+        "EQUALS" => RETROK_EQUALS,
+        "BACKQUOTE" => RETROK_BACKQUOTE,
+        "BACKSPACE" => RETROK_BACKSPACE,
+        "TAB" => RETROK_TAB,
+        "LBRACKET" => RETROK_LEFTBRACKET,
+        "RBRACKET" => RETROK_RIGHTBRACKET,
+        "RETURN" => RETROK_RETURN,
+        "DELETE" => RETROK_DELETE,
+        "CTRL" => RETROK_LCTRL,
+        "SEMICOLON" => RETROK_SEMICOLON,
+        "QUOTE" => RETROK_QUOTE,
+        "BACKSLASH" => RETROK_BACKSLASH,
+        "INTL_LEFT" => RETROK_LESS,
+        "LSHIFT" => RETROK_LSHIFT,
+        "RSHIFT" => RETROK_RSHIFT,
+        "COMMA" => RETROK_COMMA,
+        "PERIOD" => RETROK_PERIOD,
+        "SLASH" => RETROK_SLASH,
+        "ALT" => RETROK_LALT,
+        "SPACE" => RETROK_SPACE,
+        "CAPS_LOCK" => RETROK_CAPSLOCK,
+        "HELP" => RETROK_HELP,
+        "UNDO" => RETROK_UNDO,
+        "INSERT" => RETROK_INSERT,
+        "CLR_HOME" => RETROK_HOME,
+        "UP" => RETROK_UP,
+        "DOWN" => RETROK_DOWN,
+        "LEFT" => RETROK_LEFT,
+        "RIGHT" => RETROK_RIGHT,
+        "KP_LPAREN" => RETROK_PAGEUP,
+        "KP_RPAREN" => RETROK_PAGEDOWN,
+        "KP_DIVIDE" => RETROK_KP_DIVIDE,
+        "KP_MULTIPLY" => RETROK_KP_MULTIPLY,
+        "KP_MINUS" => RETROK_KP_MINUS,
+        "KP_PLUS" => RETROK_KP_PLUS,
+        "KP_ENTER" => RETROK_KP_ENTER,
+        "KP_PERIOD" => RETROK_KP_PERIOD,
+        name => match name.as_bytes() {
+            [c @ (b'A'..=b'Z' | b'0'..=b'9')] => c.to_ascii_lowercase() as retro_key,
+            [b'K', b'P', b'_', c @ b'0'..=b'9'] => RETROK_KP0 + (c - b'0') as retro_key,
+            [b'F', c @ b'1'..=b'9'] => RETROK_F1 + (c - b'1') as retro_key,
+            b"F10" => RETROK_F10,
+            _ => return None,
+        },
+    })
+}
+
 /// What fuse has for the key `name` of the Spectrum's model.
 #[cfg(any(test, feature = "quest"))]
 pub(super) fn spectrum_key(name: &str) -> Option<libretro::retro_key> {

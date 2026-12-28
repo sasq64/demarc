@@ -27,7 +27,7 @@ pub enum Loaded {
     Fetched(Result<()>),
     /// What [`Loader::create`] made.
     #[cfg(feature = "quest")]
-    Created(Result<crate::disks::DiskSet>),
+    Created(Result<Vec<crate::disks::Disk>>),
     /// Whether [`Loader::sync_db`] downloaded anything.
     DbSynced(Result<bool>),
 }
@@ -398,20 +398,24 @@ fn prepare(file: EmuFile) -> Result<Demo> {
 }
 
 #[cfg(feature = "quest")]
-fn create(file: EmuFile) -> Result<crate::disks::DiskSet> {
+fn create(file: EmuFile) -> Result<Vec<crate::disks::Disk>> {
     let over = file.demo_id().and_then(|id| db_overrides().get(&id));
     let meta = release_meta(&file, over);
     let (work, _, path) = download(file.path.clone(), Platform::of(&file), &meta, over)?;
-    crate::disks::save(&file, &path, disk_images(&work)?)
+    // What is done to the files in it is done again when it is loaded.
+    let changed = over.is_some_and(|o| o.boot_file.is_some() || !o.patches.is_empty());
+    let images = if changed { Vec::new() } else { disk_images(&work)? };
+    crate::disks::save(&file, &path, &images)
 }
 
-/// How many disks an emulator gets with `work`.
+/// The disk images an emulator gets with `work`.
 #[cfg(feature = "quest")]
-fn disk_images(work: &WorkFile) -> Result<u32> {
+fn disk_images(work: &WorkFile) -> Result<Vec<PathBuf>> {
     if work.path.extension().is_some_and(|e| e == "m3u") {
-        return Ok(release_io::m3u::M3u::from_file(&work.path)?.files.len() as u32);
+        let files = release_io::m3u::M3u::from_file(&work.path)?.files;
+        return Ok(files.iter().map(|file| work.path.with_file_name(file)).collect());
     }
-    Ok(1)
+    Ok(Some(work.path.clone()).filter(|path| crate::disks::is_image(path)).into_iter().collect())
 }
 
 fn release_meta(file: &EmuFile, over: Option<&Override>) -> HashMap<String, String> {

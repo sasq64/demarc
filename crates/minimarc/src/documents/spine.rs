@@ -29,8 +29,8 @@ pub struct Spine {
     front_rects: Vec<[f32; 4]>,
 }
 
-fn color(text: &str) -> Result<Rgba<u8>> {
-    let color = Color32::from_hex(text).ok().with_context(|| format!("spine: no color: {text}"))?;
+pub(super) fn color(text: &str) -> Result<Rgba<u8>> {
+    let color = Color32::from_hex(text).ok().with_context(|| format!("no color: {text}"))?;
     Ok(Rgba([color.r(), color.g(), color.b(), 255]))
 }
 

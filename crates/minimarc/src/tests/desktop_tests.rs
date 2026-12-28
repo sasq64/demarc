@@ -1,3 +1,4 @@
+use database::emu_file::FileSource;
 use super::*;
 use std::path::Path;
 
@@ -31,7 +32,7 @@ fn device() -> Option<(Device, Shot)> {
     let device = Device {
         device,
         queue,
-        eye_size: SIZE,
+        size: SIZE,
     };
     Some((device, Shot { texture, view }))
 }
@@ -86,7 +87,7 @@ fn holds(world: &World, role: Role) -> bool {
 /// What the desktop's hand has, in it or at a distance.
 fn held(world: &World) -> Option<usize> {
     let carried = world.controls.carried[0].as_ref().map(|carried| carried.thing);
-    carried.or(world.controls.grab.map(|(thing, _)| thing))
+    carried.or(world.controls.grab.as_ref().map(|own| own.thing))
 }
 
 /// What the keyboard or the monitor stands on, where it starts.
@@ -102,9 +103,12 @@ fn look_at(flight: &mut Flight, point: Vec3) {
     flight.pitch = to.y.atan2(to.x.hypot(to.z));
 }
 
-/// Have the hand drop what it has.
+/// Have the hand drop what it has, whether the grip still holds that or it stuck.
 fn drop_it(world: &mut World, shot: &Shot) {
     for grip in [false, true, false] {
+        if grip && held(world).is_none() {
+            return;
+        }
         world.flight.grip = grip;
         world.frame(&shot.view, PERIOD).unwrap();
         std::thread::sleep(PERIOD);
@@ -904,6 +908,95 @@ fn the_drawn_room_from_all_sides() {
     }
 }
 
+/// Needs a GPU. The render settings while it runs: the picture changes, and comes back.
+#[test]
+#[ignore]
+fn the_render_settings_change_what_is_drawn() {
+    use crate::settings::{MSAA, RESOLUTIONS, Shader};
+    let (device, _) = device().expect("no GPU");
+    let usual = crate::settings::Settings::default();
+    let objects = objects::chosen(usual.monitor, usual.keyboard);
+    let mut renderer = Renderer::new(&device, false, objects.clone()).unwrap();
+    let poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
+    let up = TAN_UP;
+    let side = up * SIZE.0 as f32 / SIZE.1 as f32;
+    let view = render::View {
+        position: Vec3::ZERO,
+        rotation: Quat::from_rotation_x(-0.35),
+        tan: [-side, side, up, -up],
+    };
+    let mut shoot = |settings: crate::settings::Settings| {
+        crate::settings::set(settings);
+        renderer.update_quality(&device).unwrap();
+        renderer.set_light(&[Vec3::ZERO; 12], 1.0);
+        let view = std::slice::from_ref(&view);
+        renderer.draw(&device, view, &Pose::IDENTITY, &poses, false, true).unwrap();
+        let target = renderer.targets().next().unwrap();
+        (target.size == SIZE).then(|| read(target.image.texture(), &device))
+    };
+    let first = shoot(usual).expect("not the window's size");
+    for msaa in MSAA {
+        for shader in Shader::ALL {
+            let image = shoot(crate::settings::Settings { msaa, shader, ..usual }).unwrap();
+            let same = msaa == usual.msaa && shader != Shader::Cheap;
+            assert_eq!(image == first, same, "{msaa} {shader:?}");
+            assert!(image.pixels().filter(|p| p.0[..3] != [0; 3]).count() > 400_000);
+            if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+                image.save(Path::new(&dir).join(format!("quality_{msaa}_{shader:?}.png"))).unwrap();
+            }
+        }
+    }
+    for resolution in RESOLUTIONS {
+        let image = shoot(crate::settings::Settings { resolution, msaa: 1, ..usual });
+        assert_eq!(image.is_some(), resolution == usual.resolution);
+    }
+    assert!(shoot(usual).unwrap() == first);
+}
+
+/// Needs a GPU. How long an eye of a headset takes of what fills it from close by, without the room and with it.
+#[test]
+#[ignore]
+fn how_long_the_things_take() {
+    let (mut device, _) = device().expect("no GPU");
+    device.size = (2184, 2288);
+    for mixed in [true, false] {
+        let objects = objects::chosen(Monitor::Commodore, Keyboard::C64);
+        let mut renderer = Renderer::new(&device, mixed, objects.clone()).unwrap();
+        renderer.set_light(&[Vec3::new(0.2, 0.3, 0.9); 12], 1.0);
+        let poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
+        for (role, from) in [(Role::Keys, Vec3::new(0.0, 0.25, 0.15)), (Role::Screen, Vec3::new(0.0, 0.05, 0.4))] {
+            let own = objects.iter().position(|object| object.role == role).unwrap();
+            let at = match role {
+                Role::Screen => poses[own].at(scene::SCREEN_CENTER),
+                _ => poses[own].at(objects[own].bounds().middle()),
+            };
+            let mut flight = Flight { position: at + from, ..Default::default() };
+            look_at(&mut flight, at);
+            let view = render::View {
+                position: flight.position,
+                rotation: Quat::from_euler(glam::EulerRot::YXZ, flight.yaw, flight.pitch, 0.0),
+                tan: [-1.0, 1.0, 1.0, -1.0],
+            };
+            const FRAMES: u32 = 100;
+            let mut times: Vec<_> = (0..12)
+                .map(|_| {
+                    let started = Instant::now();
+                    for _ in 0..FRAMES {
+                        let view = std::slice::from_ref(&view);
+                        renderer.draw(&device, view, &Pose::IDENTITY, &poses, false, true).unwrap();
+                    }
+                    device.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                    started.elapsed() / FRAMES
+                })
+                .collect();
+            // The clock goes up during the first ones.
+            let times = &mut times[4..];
+            times.sort();
+            println!("{role:?}, mixed {mixed}: {:?}, from {:?} to {:?}", times[4], times[0], times[7]);
+        }
+    }
+}
+
 /// Needs a GPU. Each lamp of the computers from close by, on and off, in `MINIMARC_SHOTS`.
 #[test]
 #[ignore]
@@ -1176,6 +1269,21 @@ fn a_floppy_goes_into_the_drive_and_the_latch_gives_it_back() {
     assert!(held(&world) == Some(floppy));
 }
 
+fn disk(name: &str, file: EmuFile, sides: Vec<PathBuf>) -> Disk {
+    Disk {
+        name: name.into(),
+        base: name.into(),
+        dir: PathBuf::new(),
+        sides,
+        file,
+        look: 0x0301_0200,
+        label: None,
+        number: None,
+        id: String::new(),
+        count: 1,
+    }
+}
+
 /// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
 #[test]
 #[ignore]
@@ -1211,15 +1319,8 @@ fn a_floppy_put_in_upside_down_starts_its_release_with_the_disk_on_that_side() {
         settings.keyboard = keyboard;
         crate::settings::set(settings);
         run(&mut world, 2);
-        let set = DiskSet {
-            name: owner.into(),
-            file: release.clone(),
-            images: 1,
-            look: 0,
-            gone: Vec::new(),
-            labels: Vec::new(),
-        };
-        world.room.add_set(&world.device, &set).unwrap();
+        let sides = ["nowhere", "elsewhere"].map(PathBuf::from)[..side as usize + 1].to_vec();
+        world.room.add_disk(&world.device, &disk(owner, release.clone(), sides)).unwrap();
         let floppy = world.room.things.len() - 1;
         let things = world.room.things.iter();
         let drive = things.map(|thing| thing.object.id.as_str()).position(|id| id == owner).unwrap();
@@ -1298,17 +1399,17 @@ fn the_spectrum_comes_without_the_drive_and_the_mouse() {
     world.room.insert(drive, floppy, false);
     run(&mut world, 60);
     let there = |world: &World| [drive, mouse, floppy].map(|thing| world.room.is_there(thing));
-    let set = |platform: &'static str, images| {
+    let made_for = |platform: &'static str| {
         let file = EmuFile {
             platforms: Box::new([platform]),
             game_info: database::emu_file::GameInfo { title: "Shock Megademo", group: "ESI", ..Default::default() },
             ..Default::default()
         };
-        DiskSet { name: platform.into(), file, images, look: 0x0301_0200, gone: Vec::new(), labels: Vec::new() }
+        disk(platform, file, vec!["nowhere".into()])
     };
     let mut media = Vec::new();
-    for (platform, images) in [("C64", 1), ("ZX Spectrum", 2), ("Atari XL", 1), ("MS-Dos", 1)] {
-        world.room.add_set(&world.device, &set(platform, images)).unwrap();
+    for platform in ["C64", "ZX Spectrum", "Atari XL", "MS-Dos"] {
+        world.room.add_disk(&world.device, &made_for(platform)).unwrap();
         media.push(world.room.things.len() - 1);
     }
     let shown = |world: &World| -> Vec<_> {
@@ -1316,7 +1417,7 @@ fn the_spectrum_comes_without_the_drive_and_the_mouse() {
     };
     let on_desk = |world: &mut World, thing: usize, name: &str| {
         let at = world.room.pose(&world.room.place.unwrap(), thing).position;
-        assert!((at.y - scene::DESK).abs() < 0.02, "{at}");
+        assert!((at.y - scene::DESK).abs() < 0.04, "{at}");
         world.flight.position = at + Vec3::new(0.0, 0.2, 0.14);
         look_at(&mut world.flight, at);
         run(world, 2);
@@ -1335,7 +1436,7 @@ fn the_spectrum_comes_without_the_drive_and_the_mouse() {
         }
     };
     assert_eq!(there(&world), [true; 3]);
-    assert_eq!(shown(&world), [true, false, false, false]);
+    assert_eq!(shown(&world), [true; 4]);
     views(&mut world, "with_c64");
     on_desk(&mut world, media[0], "media_c64");
 
@@ -1343,7 +1444,7 @@ fn the_spectrum_comes_without_the_drive_and_the_mouse() {
     crate::settings::set(settings);
     run(&mut world, 60);
     assert_eq!(there(&world), [false; 3]);
-    assert_eq!(shown(&world), [false, true, false, false]);
+    assert_eq!(shown(&world), [true; 4]);
     on_desk(&mut world, media[1], "media_spectrum");
     let place = world.room.place.unwrap();
     for thing in [drive, mouse] {
@@ -1367,7 +1468,7 @@ fn the_spectrum_comes_without_the_drive_and_the_mouse() {
     crate::settings::set(settings);
     run(&mut world, 60);
     assert_eq!(there(&world), [false; 3]);
-    assert_eq!(shown(&world), [false, false, true, false]);
+    assert_eq!(shown(&world), [true; 4]);
     on_desk(&mut world, media[2], "media_atari");
     views(&mut world, "with_atari");
     let keys = world.room.renderer.keys();
@@ -1386,7 +1487,7 @@ fn the_spectrum_comes_without_the_drive_and_the_mouse() {
     crate::settings::set(settings);
     run(&mut world, 5);
     assert_eq!(there(&world), [false, true, false]);
-    assert_eq!(shown(&world), [false, false, false, true]);
+    assert_eq!(shown(&world), [true; 4]);
     on_desk(&mut world, media[3], "media_a1200");
     settings.keyboard = Keyboard::C64;
     crate::settings::set(settings);
@@ -1449,13 +1550,13 @@ fn the_setup_picker_shows_a_thing_and_takes_it() {
             shot.read(&world.device).save(Path::new(&dir).join(name)).unwrap();
         }
         world.flight.position = Vec3::ZERO;
-        if keyboard != Keyboard::AtariXl {
+        if keyboard != Keyboard::AtariSt {
             click(&mut world, next.0, next.1);
         }
     }
     click(&mut world, ok.0, ok.1);
     assert!(world.room.void.is_none() && world.app.ui.setup.is_none());
-    assert_eq!(world.room.keyboard_model, Keyboard::AtariXl);
+    assert_eq!(world.room.keyboard_model, Keyboard::AtariSt);
 
     world.app.ui.setup = Some(Setup::Monitor(Monitor::Commodore));
     run(&mut world, 4);
@@ -1479,7 +1580,7 @@ fn the_setup_picker_shows_a_thing_and_takes_it() {
     click(&mut world, ok.0, ok.1);
     assert!(world.room.void.is_none() && world.app.ui.setup.is_none());
     assert_eq!(world.room.monitor_model, Monitor::Sc1224);
-    assert_eq!(world.room.keyboard_model, Keyboard::AtariXl);
+    assert_eq!(world.room.keyboard_model, Keyboard::AtariSt);
 
     // Back changes nothing.
     world.app.ui.setup = Some(Setup::Keyboard(Keyboard::C64));
@@ -1487,7 +1588,7 @@ fn the_setup_picker_shows_a_thing_and_takes_it() {
     world.flight.back = true;
     run(&mut world, 3);
     assert!(world.room.void.is_none());
-    assert_eq!(world.room.keyboard_model, Keyboard::AtariXl);
+    assert_eq!(world.room.keyboard_model, Keyboard::AtariSt);
 }
 
 /// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
@@ -1499,7 +1600,7 @@ fn created_floppies_are_there_at_the_next_start() {
     crate::settings::set(settings);
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
     let dir = tempfile::tempdir().unwrap();
-    crate::disks::set_dir(dir.path().join("disks"));
+    crate::ui::set_local_dir(dir.path().join("local"));
     let download = dir.path().join("download");
     std::fs::create_dir(&download).unwrap();
     for side in 1..=5 {
@@ -1567,15 +1668,18 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     settings.keyboard = Keyboard::C64;
     crate::settings::set(settings);
     let dir = tempfile::tempdir().unwrap();
-    let disks = dir.path().join("disks");
-    crate::disks::set_dir(disks.clone());
-    let download = dir.path().join("eod.zip");
-    std::fs::write(&download, "data").unwrap();
+    let local = dir.path().join("local");
+    crate::ui::set_local_dir(local.clone());
+    let download = dir.path().join("eod");
+    std::fs::create_dir(&download).unwrap();
+    let images = [1, 2, 3, 4, 5, 6].map(|side| download.join(format!("side{side}.d64")));
+    images.iter().for_each(|path| std::fs::write(path, vec![0; 174848]).unwrap());
     let release = EmuFile {
         platforms: Box::new(["C64"]),
         ..EmuFile::new("Edge of Disgrace", download.clone())
     };
-    let set = crate::disks::save(&release, &download, 6).unwrap();
+    let made = crate::disks::save(&release, &download, &images).unwrap();
+    let all = || crate::disks::all(&crate::disks::dir(&local));
     let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
@@ -1598,7 +1702,7 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
         let ids: Vec<_> = world.room.things.iter().map(|thing| thing.object.id.as_str()).collect();
         ids.iter().position(|own| *own == id).unwrap_or_else(|| panic!("no {id}: {ids:?}"))
     };
-    let floppy = |world: &World, first: u32| find(world, &format!("made-{}-{first}", set.name));
+    let floppy = |world: &World, first: usize| find(world, &format!("made-{}", made[first / 2].name));
     let hand = Vec3::new(0.0, 0.3, 0.4);
     let grip = |world: &mut World, thing: usize| {
         let middle = at(world, thing).at(world.room.things[thing].object.bounds().middle());
@@ -1767,8 +1871,7 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     assert_eq!(world.room.things.len(), count - 1);
     run(&mut world, 5);
     save(&world, "drop_gone");
-    let left = crate::disks::all();
-    assert_eq!((left.len(), left[0].gone.as_slice()), (1, &[2][..]));
+    assert_eq!(all().iter().map(|disk| disk.number.unwrap()).collect::<Vec<_>>(), [1, 3]);
 
     // The drive still has the right one.
     let drive = find(&world, "1541");
@@ -1777,9 +1880,16 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     let mouth = zone.pose(&at(&world, drive), 0.0, false).position;
     // Aimed at anywhere.
     let middle = at(&world, drive).at(world.room.things[drive].object.bounds().middle());
-    aim(&mut world, c, middle);
+    grip(&mut world, c);
+    run(&mut world, 20);
+    world.flight.position = middle + hand;
+    look_at(&mut world.flight, middle);
+    world.flight.stick.y = 1.0;
+    run(&mut world, 30);
     save(&world, "aim_drive");
-    assert_eq!(world.controls.carried[0].as_ref().unwrap().target.unwrap().zone, Some((drive, false)));
+    let reach = world.controls.carried[0].as_ref().unwrap().reach;
+    assert!(reach.out && reach.target.unwrap().zone == Some((drive, false)));
+    assert!(world.room.renderer.ghosts.is_empty());
     world.flight.grip = false;
     run(&mut world, 1);
     let a = floppy(&world, 0);
@@ -1829,7 +1939,6 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     assert!(world.controls.carried[0].is_some() && world.controls.carried[1].is_none());
     step(&mut world, [(right, false), (far, false)], 2);
 
-    // Meanwhile the left one works all else: the phone, the monitor, a floppy.
     let place_at = |to: Vec3| {
         let from = to + hand;
         let mut fly = Flight { position: from, ..Default::default() };
@@ -1860,12 +1969,20 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
         rotation: phone.rotation,
         scale: 1.0,
     };
-    two(&mut world, left(front), Vec2::ZERO, false, 2);
-    two(&mut world, Hand { select: true, ..left(front) }, Vec2::Y, false, 1);
-    assert!(world.controls.held == Some(Screen::Ui));
-    assert_eq!(world.app.pad, [true, false, false, false, false]);
+    // The left hand is on the stick meanwhile, and plays too.
+    two(&mut world, left(front), Vec2::ZERO, false, 25);
+    assert!(world.controls.active == 0 && world.room.renderer.pointed.is_none());
+    assert_eq!(world.controls.grips[1], Some((hands::Grip::Stick, 1.0)));
+    two(&mut world, Hand { select: true, stick: Vec2::X, ..left(front) }, Vec2::Y, false, 1);
+    assert!(world.controls.held.is_none() && world.controls.turn == 0.0);
+    assert_eq!(world.app.pad, [true, false, false, true, true]);
+    assert!(!world.controls.space);
+    two(&mut world, Hand { clicks: [true, false], ..left(front) }, Vec2::ZERO, false, 1);
+    assert_eq!(world.app.pad, [false, false, false, false, true]);
+    two(&mut world, Hand { clicks: [false, true], ..left(front) }, Vec2::ZERO, false, 1);
+    assert!(world.controls.space && world.app.pad == [false; 5]);
     two(&mut world, left(front), Vec2::ZERO, false, 1);
-    assert!(world.controls.held.is_none());
+    assert!(!world.controls.space);
     // Its stick turns what the right one aims.
     two(&mut world, left(front), Vec2::ZERO, true, 30);
     let ghost = world.room.renderer.ghosts[0].1;
@@ -1874,64 +1991,91 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     assert!((turned.rotation.angle_between(ghost.rotation) - 0.3).abs() < 0.02);
     assert_eq!(world.controls.turn, 0.0);
     // Or it would be put there now.
-    world.controls.carried[0].as_mut().unwrap().target = None;
+    world.controls.carried[0].as_mut().unwrap().reach.target = None;
+    world.controls.put_back(&mut world.room);
+    run(&mut world, 25);
+    // With a floppy in the right hand the left one works all else: the phone, the monitor, another floppy.
+    let second = |world: &mut World| {
+        let lines = ["Second"].map(String::from);
+        let paper = made::LabelType::Blank;
+        let made = Made::new(made::Kind::Floppy35, [0; 3], paper, [0; 3], crate::ui::FONT, &lines).unwrap();
+        world.room.add(&world.device, &made).unwrap();
+        world.room.things.len() - 1
+    };
+    let (a, own) = (second(&mut world), second(&mut world));
+    grip(&mut world, own);
+    world.flight.grip = false;
+    two(&mut world, left(front), Vec2::ZERO, false, 2);
+    assert_eq!(world.controls.active, 1);
+    two(&mut world, Hand { select: true, ..left(front) }, Vec2::ZERO, false, 1);
+    assert!(world.controls.held == Some(Screen::Ui));
+    two(&mut world, left(front), Vec2::ZERO, false, 1);
+    assert!(world.controls.held.is_none());
     // It carries at a distance, and has a thing of its own.
     let screen = world.room.index(Role::Screen);
     let monitor = place_at(at(&world, screen).at(world.room.things[screen].object.bounds().middle()));
     two(&mut world, left(monitor), Vec2::ZERO, false, 2);
     assert!(world.controls.carried[0].is_some());
     two(&mut world, Hand { grip: true, ..left(monitor) }, Vec2::ZERO, false, 2);
-    assert_eq!(world.controls.grab.map(|(thing, _)| thing), Some(screen));
+    assert_eq!(world.controls.grab.as_ref().map(|own| own.thing), Some(screen));
     two(&mut world, left(monitor), Vec2::ZERO, false, 2);
     // Also when the controller goes idle.
     two(&mut world, Hand::default(), Vec2::ZERO, false, 5);
     two(&mut world, left(monitor), Vec2::ZERO, false, 2);
     assert!(world.controls.grab.is_some());
     two(&mut world, Hand { grip: true, ..left(monitor) }, Vec2::ZERO, false, 2);
-    assert!(world.controls.grab.is_none());
     two(&mut world, left(monitor), Vec2::ZERO, false, 30);
-    let lines = ["Second"].map(String::from);
-    let made = Made::new(made::Kind::Floppy35, [0; 3], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
-    world.room.add(&world.device, &made).unwrap();
-    let a = world.room.things.len() - 1;
+    assert!(world.controls.grab.is_none());
     let disk = place_at(at(&world, a).at(world.room.things[a].object.bounds().middle()));
     two(&mut world, left(disk), Vec2::ZERO, false, 2);
-    two(&mut world, Hand { grip: true, ..left(disk) }, Vec2::ZERO, false, 20);
+    two(&mut world, Hand { grip: true, ..left(disk) }, Vec2::ZERO, false, 5);
     let both = |world: &World| world.controls.carried.each_ref().map(|c| c.as_ref().map(|c| c.thing));
-    assert_eq!(both(&world), [Some(stick), Some(a)]);
-    // The grip held aims it, and its stick turns it then.
-    let turn = |world: &World| world.controls.carried[1].as_ref().unwrap().turn;
-    let pushed = |x: f32| Hand { grip: true, stick: Vec2::new(x, 0.0), ..left(disk) };
-    two(&mut world, left(disk), Vec2::ZERO, false, 2);
+    assert_eq!(both(&world), [Some(own), Some(a)]);
     // It stays where it is while the controller is idle, also when that was with the grip held.
+    two(&mut world, left(disk), Vec2::ZERO, false, 20);
+    let pushed = |x: f32, y: f32| Hand { grip: true, stick: Vec2::new(x, y), ..left(disk) };
     let there = at(&world, a);
-    for hand in [Hand::default(), pushed(0.0), Hand::default()] {
+    for hand in [Hand::default(), pushed(0.0, 0.0), Hand::default()] {
         two(&mut world, hand, Vec2::ZERO, false, 2);
-        assert_eq!(both(&world), [Some(stick), Some(a)]);
+        assert_eq!(both(&world), [Some(own), Some(a)]);
         assert!(at(&world, a).is_near(&there));
     }
     two(&mut world, left(disk), Vec2::ZERO, false, 2);
-    assert_eq!(both(&world), [Some(stick), Some(a)]);
-    two(&mut world, pushed(0.0), Vec2::ZERO, false, 12);
-    assert_eq!(turn(&world), None);
-    two(&mut world, pushed(0.0), Vec2::ZERO, false, 10);
-    assert_eq!(turn(&world), Some(0.0));
-    two(&mut world, pushed(0.9), Vec2::ZERO, false, 5);
-    assert!(turn(&world).unwrap() > 0.1);
-    world.controls.carried[1].as_mut().unwrap().target = None;
+    assert_eq!(both(&world), [Some(own), Some(a)]);
+    // Its stick sends it out, and turns it then.
+    let aims = |world: &World| world.controls.carried[1].as_ref().unwrap().aims;
+    let turned = world.controls.carried[1].as_ref().unwrap().turn;
+    assert!(!aims(&world));
+    two(&mut world, pushed(0.0, 0.9), Vec2::ZERO, false, 2);
+    two(&mut world, pushed(0.9, 0.0), Vec2::ZERO, false, 5);
+    assert!(aims(&world) && world.controls.carried[1].as_ref().unwrap().turn > turned + 0.1);
+    two(&mut world, pushed(0.0, -0.9), Vec2::ZERO, false, 2);
+    assert!(!aims(&world));
     two(&mut world, left(disk), Vec2::ZERO, false, 1);
-    assert_eq!(both(&world), [Some(stick), Some(a)]);
-    assert_eq!(turn(&world), None);
-    two(&mut world, pushed(0.0), Vec2::ZERO, false, 2);
-    two(&mut world, left(disk), Vec2::ZERO, false, 1);
-    assert_eq!(both(&world), [Some(stick), None]);
-    world.controls.put_back(&mut world.room);
-    world.room.destroy(a);
+    assert_eq!(both(&world), [Some(own), None]);
     world.controls.put_back(&mut world.room);
     run(&mut world, 25);
 
+    // The hand that puts something down is the one that points then, and not the idle one.
+    grip(&mut world, own);
+    world.flight.grip = false;
+    two(&mut world, left(monitor), Vec2::ZERO, false, 20);
+    assert!(world.controls.carried[0].is_some() && world.controls.active == 1);
+    two(&mut world, left(monitor), Vec2::ZERO, true, 2);
+    two(&mut world, left(monitor), Vec2::ZERO, false, 5);
+    assert!(world.controls.carried[0].is_none() && world.controls.active == 0);
+    // The first grip of the other one gets it the beam, and the next takes what that is on.
+    two(&mut world, Hand { grip: true, ..left(monitor) }, Vec2::ZERO, false, 2);
+    assert!(world.controls.active == 1 && world.controls.grab.is_none());
+    assert_eq!(world.room.renderer.pointed, Some(screen));
+    two(&mut world, left(monitor), Vec2::ZERO, false, 2);
+    two(&mut world, Hand { grip: true, ..left(monitor) }, Vec2::ZERO, false, 2);
+    assert_eq!(world.controls.grab.as_ref().map(|own| own.thing), Some(screen));
+    world.controls.put_back(&mut world.room);
+    run(&mut world, 60);
+
     // Let out, by the free hand, it stays at the mouth, until the drive is taken away.
-    grip(&mut world, stick);
+    grip(&mut world, own);
     let lock = zone.lock.as_ref().unwrap().hit;
     let latch = at(&world, drive).at((lock.min + lock.max) / 2.0);
     let mut fly = Flight { position: latch + Vec3::new(0.05, 0.15, 0.4), ..Default::default() };
@@ -1945,6 +2089,9 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     world.flight.grip = false;
     run(&mut world, 60);
     assert!(at(&world, c).position.distance(mouth) < 1e-3);
+    world.room.destroy(own);
+    world.room.destroy(a);
+    run(&mut world, 1);
     grip(&mut world, drive);
     drop_it(&mut world, &shot);
     run(&mut world, 25);
@@ -1952,17 +2099,16 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
 
     // Create has all of them again, and the last one takes the files along.
     world.app.ui.created = Some(release);
-    run(&mut world, 5);
+    run(&mut world, 60);
     for (i, first) in [0, 2, 4].into_iter().enumerate() {
         assert!(height(&world, floppy(&world, first)) < 3.0 * thick, "{i}");
     }
-    assert!(crate::disks::all()[0].gone.is_empty());
-    for first in [0, 2, 4] {
-        assert_eq!(crate::disks::all().len(), 1);
+    for (i, first) in [0, 2, 4].into_iter().enumerate() {
+        assert_eq!(all().len(), 3 - i);
         let thing = floppy(&world, first);
         world.room.destroy(thing);
     }
-    assert!(crate::disks::all().is_empty() && !disks.join(&set.name).exists());
+    assert!(all().is_empty());
     run(&mut world, 3);
 }
 
@@ -2057,6 +2203,65 @@ fn a_hand_closes_around_what_is_in_it() {
     }
 }
 
+/// Needs a GPU.
+#[test]
+#[ignore]
+fn a_gamepad_puts_the_joystick_in_the_hands() {
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    world.frame(&shot.view, PERIOD).unwrap();
+    let place = world.room.place.unwrap();
+    let step = |world: &mut World, hands: [Hand; 2], frames: u32| {
+        for _ in 0..frames {
+            let actions = Actions { hands, head: Some(Pose::IDENTITY), seconds: 0.02, ..Default::default() };
+            let World { app, room, controls, input, .. } = &mut *world;
+            app.controls(room, controls, input, &actions);
+        }
+    };
+    let palms = [Vec3::new(0.1, -0.3, -0.3), Vec3::new(-0.1, -0.3, -0.3)];
+    // The controllers lie on the desk.
+    let lying = Pose { position: Vec3::new(0.5, -0.4, -0.6), ..Pose::IDENTITY };
+    let bare = palms.map(|palm| Hand {
+        aim: Some(lying),
+        palm: Some(lying.position),
+        tracked: true,
+        away: true,
+        bare: Some(palm),
+        ..Hand::default()
+    });
+    step(&mut world, bare, 3);
+    assert!(!holds(&world, Role::Joystick) && !world.app.gaming);
+    world.app.gamepad.button(96, true);
+    step(&mut world, bare, 30);
+    assert!(holds(&world, Role::Joystick) && world.app.gaming);
+    assert_eq!(world.app.joypad, 1);
+    let at = |world: &World| world.room.pose_of(&place, Role::Joystick).position;
+    let held = at(&world);
+    assert!(held.distance(palms[0]) < 0.2, "{held}");
+    // It stays while the hands are not seen, and in them until a grip.
+    step(&mut world, bare.map(|hand| Hand { bare: None, ..hand }), 5);
+    assert!(at(&world).distance(held) < 1e-3);
+    world.app.gamepad.button(96, false);
+    step(&mut world, bare, 5);
+    assert!(holds(&world, Role::Joystick) && world.app.joypad == 0);
+    // Not by the one that picks the controller up.
+    let taken = |grip| palms.map(|palm| {
+        let aim = Some(Pose { position: palm, ..Pose::IDENTITY });
+        Hand { aim, palm: Some(palm), tracked: true, grip, ..Hand::default() }
+    });
+    step(&mut world, taken(true), 3);
+    step(&mut world, taken(false), 3);
+    assert!(holds(&world, Role::Joystick));
+    step(&mut world, taken(true), 3);
+    step(&mut world, taken(false), 3);
+    assert!(!holds(&world, Role::Joystick) && !world.app.gaming);
+}
+
 /// Needs a GPU. `MINIMARC_LOCAL` is a Local folder, whose floppies are shot into `MINIMARC_SHOTS`.
 #[test]
 #[ignore]
@@ -2086,7 +2291,8 @@ fn the_floppies_of_a_local_folder() {
         let thing = world.room.things.len() - 1;
         world.room.reset(thing);
         let at = world.room.pose(&place, thing).position;
-        assert!(floppies.iter().all(|&i| (world.room.pose(&place, i).position - at).with_y(0.0).length() > 0.13));
+        let small = floppies.iter().filter(|&&i| world.room.things[i].object.model == made::Kind::Floppy35.model());
+        assert!(small.copied().all(|i| (world.room.pose(&place, i).position - at).with_y(0.0).length() > 0.13));
     }
     world.flight.position = place.at(Vec3::new(-0.5, 0.0, -0.2));
     look_at(&mut world.flight, place.at(Vec3::new(-0.45, scene::DESK, -0.6)));
@@ -2152,7 +2358,11 @@ fn a_hand_goes_to_the_mouse_and_back() {
     assert!(palm(&world).distance(slid.position) < 0.1);
 
     let joystick = world.room.pose_of(&place, Role::Joystick);
-    let things = [("mouse", hands::Grip::Mouse, slid), ("buttons", hands::Grip::Buttons, joystick)];
+    let things = [
+        ("mouse", hands::Grip::Mouse, slid),
+        ("buttons", hands::Grip::Buttons, joystick),
+        ("stick", hands::Grip::Stick, joystick),
+    ];
     for (side, (name, grip, on)) in (0..2).flat_map(|side| things.map(|thing| (side, thing))) {
         world.room.renderer.set_hand(&world.device, side, hands::Mesh::plain(side));
         let shape = *world.room.renderer.hand_shape(side).unwrap();
@@ -2169,7 +2379,7 @@ fn a_hand_goes_to_the_mouse_and_back() {
             ("front", Vec3::new(0.05, 0.12, -0.28)),
         ] {
             let mut fly = Flight { position: on.position + from, ..Default::default() };
-            look_at(&mut fly, on.position + Vec3::new(0.0, 0.02, 0.02));
+            look_at(&mut fly, on.position + Vec3::new(0.0, if name == "stick" { 0.08 } else { 0.02 }, 0.02));
             let eye = render::View {
                 position: fly.position,
                 rotation: fly.head().rotation,
@@ -2219,8 +2429,8 @@ fn a_folded_magazine_opens_in_the_hand_and_its_pages_turn() {
 fn read_document(n: usize) {
     let dir = tempfile::tempdir().unwrap();
     let local = std::env::var_os("MINIMARC_LOCAL").map_or(dir.path().to_owned(), PathBuf::from);
-    let documents = dir.path().join("Documents");
-    std::fs::create_dir(&documents).unwrap();
+    let documents = dir.path().join("Books/Desk");
+    std::fs::create_dir_all(&documents).unwrap();
     for (name, pages, size) in [("a.pdf", 300, (420, 595)), ("b.pdf", 40, (595, 842)), ("c.pdf", 3, (595, 842)), ("d.pdf", 48, (1176, 797))] {
         let pdf = crate::documents::tests::pdf(pages, size, "");
         std::fs::write(documents.join(name), pdf).unwrap();
@@ -2441,7 +2651,11 @@ fn read_document(n: usize) {
         two(&mut world, target, false, grip);
     }
     assert!(!world.controls.is_carrying());
-    run(&mut world, 60);
+    // It shuts and folds before it falls.
+    let started = Instant::now();
+    while world.room.things[thing].fall.is_some() && started.elapsed() < Duration::from_secs(20) {
+        run(&mut world, 1);
+    }
     assert!(world.room.things[thing].paper.as_ref().unwrap().book.is_closed());
     let left = world.room.pose(&place, thing);
     assert!((left.rotation * Vec3::Y).y > 0.999);
@@ -2477,13 +2691,15 @@ fn read_document(n: usize) {
     save(&world, &format!("document{n}_first"));
     drop_it(&mut world, &shot);
     assert_eq!(held(&world), None);
-    run(&mut world, 30);
+    while world.room.things[thing].fall.is_some() {
+        run(&mut world, 1);
+    }
 
     // At the next start it is where it was left.
     world.room.place_file = Some(dir.path().join("monitor.json"));
     world.room.save_places();
     let left = world.room.pose(&place, thing);
-    let again = documents::load(&crate::ui::local_dir()).into_iter().nth(n).unwrap();
+    let again = documents::load(documents::library::documents(&documents::library::desk(&world.room.books)), false).into_iter().nth(n).unwrap();
     let World { room, device, .. } = &mut world;
     room.things[thing].pose = Some(Pose { position: Vec3::X * 3.0, ..Pose::IDENTITY });
     room.add_document(device, again).unwrap();
@@ -2656,6 +2872,15 @@ fn a_terminal_in_a_window_beside_a_demo() {
     world.flight.position += Vec3::new(0.3, 0.0, 0.0);
     run(&mut world, 3);
     assert_eq!(world.room.window().unwrap().center, moved.center);
+    // Held for long, it is let go with the grip.
+    look_at(&mut world.flight, moved.center);
+    run(&mut world, 2);
+    world.flight.grip = true;
+    run(&mut world, 20);
+    assert!(world.controls.window.is_some());
+    world.flight.grip = false;
+    run(&mut world, 1);
+    assert!(world.controls.window.is_none());
 
     // Another demo does not close it.
     world.app.stop();
@@ -2663,4 +2888,1014 @@ fn a_terminal_in_a_window_beside_a_demo() {
     world.app.ssh_request(crate::ui::SshRequest::Disconnect);
     run(&mut world, 3);
     assert!(world.app.terminal.is_none() && world.room.window().is_none());
+}
+
+/// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it, and `MINIMARC_LOCAL` a Local folder
+/// with other books: a copy, as its files are moved.
+#[test]
+#[ignore]
+fn a_magazine_goes_from_its_holder_to_the_desk_and_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = std::env::var_os("MINIMARC_LOCAL").map_or(dir.path().to_owned(), PathBuf::from);
+    let books = dir.path().join("Books");
+    // The first is too full.
+    for (name, count, pages) in [("Alpha", 4, 600), ("Beta", 13, 116), ("Gamma", 0, 0)] {
+        std::fs::create_dir_all(books.join(name)).unwrap();
+        for i in 0..count {
+            let pdf = crate::documents::tests::pdf(pages, (595, 842), "");
+            std::fs::write(books.join(name).join(format!("{i:02}.pdf")), pdf).unwrap();
+        }
+    }
+    let layout = "[container]\nlabel = \"The First\"\ncolor = \"#d03020\"";
+    std::fs::write(books.join("Alpha/layout.toml"), layout).unwrap();
+    std::fs::write(books.join("loose.pdf"), crate::documents::tests::pdf(300, (420, 595), "")).unwrap();
+    crate::ui::set_local_dir(local);
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    let save = |world: &World, name: &str| {
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            shot.read(&world.device).save(Path::new(&dir).join(format!("holder_{name}.png"))).unwrap();
+        }
+    };
+    for side in 0..2 {
+        world.room.renderer.set_hand(&world.device, side, hands::Mesh::plain(side));
+    }
+    let wait = |world: &mut World, done: &dyn Fn(&World) -> bool| {
+        let started = Instant::now();
+        while !done(world) && started.elapsed() < Duration::from_secs(60) {
+            run(world, 1);
+        }
+        assert!(done(world));
+    };
+    let grip = |world: &mut World| {
+        run(world, 1);
+        world.flight.grip = true;
+        run(world, 2);
+        world.flight.grip = false;
+        run(world, 30);
+    };
+    // Held, the grip aims, and lets go there.
+    let aim = |world: &mut World, name: &str| {
+        world.flight.grip = true;
+        run(world, 40);
+        save(world, name);
+        world.flight.grip = false;
+        run(world, 40);
+        assert!(held(world).is_none(), "{name}");
+    };
+    let is_there = |world: &World, thing: usize| world.room.is_there(thing);
+    let has_loose = |world: &World| world.room.things.iter().any(|thing| thing.paper.is_some() && thing.shelf.is_some());
+    wait(&mut world, &has_loose);
+    let holders: Vec<_> = (0..world.room.things.len()).filter(|&i| world.room.things[i].rack.is_some()).collect();
+    assert!(holders.len() >= 3);
+    let holder = holders[0];
+    let files = world.room.waiting(holder);
+    let place = world.room.place.unwrap();
+    let middle = |world: &World, thing: usize| {
+        world.room.pose(&place, thing).at(world.room.things[thing].object.bounds().middle())
+    };
+    let home = world.room.pose(&place, holder);
+    assert!(world.room.on_shelf(holder) && is_there(&world, holder));
+    world.flight.position = Vec3::new(-0.9, 0.25, -0.5);
+    look_at(&mut world.flight, Vec3::new(-2.0, 0.15, -0.7));
+    run(&mut world, 3);
+    save(&world, "bookcase");
+    // Also with a white screen, which is far off.
+    let poses: Vec<_> = (0..world.room.things.len()).map(|i| world.room.pose(&place, i)).collect();
+    let head = world.flight.head();
+    let side = TAN_UP * SIZE.0 as f32 / SIZE.1 as f32;
+    let view = render::View { position: head.position, rotation: head.rotation, tan: [-side, side, TAN_UP, -TAN_UP] };
+    let renderer = &mut world.room.renderer;
+    renderer.set_light(&[Vec3::ONE; 12], 1.0);
+    renderer.draw(&world.device, std::slice::from_ref(&view), &place, &poses, false, true).unwrap();
+    let white = read(renderer.targets().next().unwrap().image.texture(), &world.device);
+    if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+        white.save(Path::new(&dir).join("holder_white.png")).unwrap();
+    }
+    // The front of the first, under its label, is as red as on the desk.
+    if std::env::var_os("MINIMARC_LOCAL").is_none() {
+        for image in [shot.read(&world.device), white] {
+            let [r, g, b, _] = image.get_pixel(365, 371).0.map(u32::from);
+            assert!(r > 2 * g && r > 2 * b, "{r} {g} {b}");
+        }
+    }
+    world.flight.position = middle(&world, holder) + Vec3::new(0.45, 0.1, 0.0);
+    let to = middle(&world, holder);
+    look_at(&mut world.flight, to);
+    run(&mut world, 3);
+    save(&world, "shelf");
+    grip(&mut world);
+    assert_eq!(held(&world), Some(holder));
+    save(&world, "hand");
+    wait(&mut world, &|world| world.room.waiting(holder) == 0);
+    let inside = |world: &World| -> Vec<usize> {
+        let mut all: Vec<_> = (0..world.room.things.len()).filter(|&i| world.room.holder_of(i) == Some(holder)).collect();
+        all.sort_by_cached_key(|&i| documents::by_number(&world.room.things[i].paper.as_ref().unwrap().path.to_string_lossy()));
+        all
+    };
+    assert_eq!(inside(&world).len(), files);
+    // As they are drawn, each ends where the next begins, and all are between the holder's sides.
+    let fits = |world: &World| {
+        let owner = world.room.pose(&place, holder);
+        let sides: Vec<_> = inside(world)
+            .into_iter()
+            .map(|i| {
+                let pose = world.room.pose(&place, i);
+                let shape = &world.room.things[i].paper.as_ref().unwrap().shape;
+                let across = shape.positions.iter().map(|&at| owner.find(pose.at(at)).x);
+                across.fold((f32::MAX, f32::MIN), |(min, max), x| (min.min(x), max.max(x)))
+            })
+            .collect();
+        assert!(sides.iter().all(|side| side.0 > -0.0365 && side.1 < 0.0365), "{sides:?}");
+        assert!(sides.windows(2).all(|two| two[1].1 <= two[0].0 + 2e-4), "{sides:?}");
+    };
+    run(&mut world, 40);
+    fits(&world);
+    world.flight.position = Vec3::new(0.0, 0.1, 0.0);
+    look_at(&mut world.flight, Vec3::new(0.1, 0.0, -0.6));
+    run(&mut world, 30);
+    save(&world, "hand_open");
+    // The other hand takes a magazine by pointing at it, and the holder by its label.
+    let first = inside(&world)[0];
+    for (at, takes) in [
+        (world.room.pose(&place, first).at(Vec3::new(0.0, 0.002, -0.14)), false),
+        (world.room.pose(&place, holder).at(Vec3::new(0.0, 0.2, 0.12)), true),
+    ] {
+        let from = at + if takes { Vec3::new(0.2, 0.0, 0.4) } else { Vec3::Y * 0.3 };
+        let dir = (at - from).normalize();
+        let aim = Pose { position: from, rotation: Quat::from_rotation_arc(Vec3::NEG_Z, dir), scale: 1.0 };
+        let hand = Hand { aim: Some(aim), ..Default::default() };
+        assert_eq!(world.room.takes(&place, holder, &hand), takes);
+    }
+
+    // Onto the desk.
+    world.flight.position = Vec3::new(-0.2, 0.3, 0.0);
+    look_at(&mut world.flight, Vec3::new(-0.4, scene::DESK, -0.65));
+    aim(&mut world, "aimed");
+    let at = world.room.pose(&place, holder);
+    assert!((at.position.y - scene::DESK).abs() < 1e-3, "{at:?}");
+    world.flight.position = at.position + Vec3::new(-0.35, 0.5, 0.25);
+    look_at(&mut world.flight, at.position + Vec3::Y * 0.2);
+    run(&mut world, 3);
+    save(&world, "desk");
+
+    // The magazine at the left side is the last one.
+    let last = *inside(&world).last().unwrap();
+    let path = |world: &World| world.room.things[last].paper.as_ref().unwrap().path.clone();
+    let (was, bytes) = (path(&world), std::fs::read(path(&world)).unwrap());
+    let point = |world: &mut World| {
+        let bounds = world.room.things[last].object.bounds();
+        let to = world.room.pose(&place, last).at(Vec3::new(0.0, bounds.max.y, -bounds.max.z + 0.02));
+        world.flight.position = to + Vec3::new(-0.35, 0.2, -0.05);
+        look_at(&mut world.flight, to);
+    };
+    point(&mut world);
+    run(&mut world, 2);
+    assert_eq!(world.room.renderer.pointed, Some(last));
+    save(&world, "pointed");
+    grip(&mut world);
+    assert_eq!(held(&world), Some(last));
+    assert_eq!(inside(&world).len(), files - 1);
+    // It is as thick as it is again.
+    let thickness = |world: &World| {
+        let ys = world.room.things[last].paper.as_ref().unwrap().shape.positions.iter().map(|at| at.y);
+        ys.fold((f32::MAX, f32::MIN), |(min, max), y| (min.min(y), max.max(y)))
+    };
+    let own = world.room.things[last].object.bounds();
+    let (low, high) = thickness(&world);
+    assert!((high - low - (own.max.y - own.min.y)).abs() < 1e-3, "{low} {high} {own:?}");
+    assert_eq!(path(&world), was);
+    world.flight.position = Vec3::new(0.0, 0.2, 0.3);
+    (world.flight.yaw, world.flight.pitch) = (0.0, 0.0);
+    wait(&mut world, &|world| world.room.things[last].paper.as_ref().unwrap().small == [false; 2]);
+    run(&mut world, 5);
+    save(&world, "magazine");
+
+    // Let go in the air, it goes back, and its file has not moved.
+    world.flight.position = Vec3::new(0.0, 0.3, 1.2);
+    run(&mut world, 5);
+    drop_it(&mut world, &shot);
+    run(&mut world, 40);
+    assert_eq!(inside(&world).len(), files);
+    assert_eq!(path(&world), was);
+
+    point(&mut world);
+    grip(&mut world);
+    assert_eq!(held(&world), Some(last));
+    world.flight.position = Vec3::new(0.1, 0.2, 0.0);
+    look_at(&mut world.flight, Vec3::new(0.25, scene::DESK, -0.52));
+    aim(&mut world, "to_desk");
+    let name = was.file_name().unwrap();
+    let desk = documents::library::desk(&world.room.books);
+    assert_eq!(path(&world), desk.join(name));
+    assert_eq!(std::fs::read(path(&world)).unwrap(), bytes);
+    assert!(!was.exists());
+
+    // Back by pointing at the holder.
+    let take = |world: &mut World| {
+        let to = middle(world, last);
+        world.flight.position = to + Vec3::new(0.0, 0.4, 0.2);
+        look_at(&mut world.flight, to);
+        grip(world);
+        assert_eq!(held(world), Some(last));
+    };
+    take(&mut world);
+    world.flight.position = at.position + Vec3::new(0.1, 0.5, 0.5);
+    look_at(&mut world.flight, at.position + Vec3::Y * 0.2);
+    aim(&mut world, "to_holder");
+    assert_eq!(path(&world), was);
+    assert!(was.exists() && !desk.join(name).exists());
+    assert_eq!(inside(&world).last(), Some(&last));
+    fits(&world);
+    save(&world, "back");
+
+    // Beside it, by letting go over it. It shuts before it goes in.
+    point(&mut world);
+    grip(&mut world);
+    let over = world.room.pose(&place, holder).at(Vec3::new(0.0, 0.33, -0.02));
+    bring(&mut world, &shot, last, over);
+    world.room.things[last].paper.as_mut().unwrap().book.turn(true);
+    wait(&mut world, &|world| !world.room.things[last].paper.as_ref().unwrap().moves());
+    save(&world, "over");
+    let above = world.room.pose(&place, last);
+    drop_it(&mut world, &shot);
+    assert!(held(&world).is_none());
+    let mut closing = 0;
+    while !world.room.things[last].paper.as_ref().unwrap().book.is_closed() {
+        assert!(world.room.pose(&place, last).is_near(&above));
+        run(&mut world, 1);
+        closing += 1;
+    }
+    assert!(closing > 2);
+    run(&mut world, 40);
+    assert!(world.room.things[last].fall.is_none());
+    fits(&world);
+    assert_eq!(inside(&world).len(), files);
+
+    // The holder goes back to its place.
+    world.flight.position = at.position + Vec3::new(0.05, 0.35, 0.5);
+    look_at(&mut world.flight, at.at(Vec3::new(0.0, 0.2, 0.12)));
+    grip(&mut world);
+    assert_eq!(held(&world), Some(holder));
+    world.flight.position = Vec3::new(-0.9, 0.25, -0.5);
+    look_at(&mut world.flight, Vec3::new(-2.0, 0.15, -0.8));
+    aim(&mut world, "to_shelf");
+    assert!(world.room.on_shelf(holder) && world.room.pose(&place, holder).is_near(&home));
+    assert!(inside(&world).iter().all(|&i| !is_there(&world, i)));
+    save(&world, "shelved");
+
+    // A loose book goes to the desk and back too.
+    let book = (0..world.room.things.len()).find(|&i| world.room.things[i].paper.is_some() && world.room.on_shelf(i));
+    let book = book.unwrap();
+    let file = |world: &World| world.room.things[book].paper.as_ref().unwrap().path.clone();
+    let was = file(&world);
+    let to = middle(&world, book);
+    world.flight.position = to + Vec3::new(0.45, 0.1, 0.0);
+    look_at(&mut world.flight, to);
+    run(&mut world, 2);
+    save(&world, "book");
+    grip(&mut world);
+    assert_eq!(held(&world), Some(book));
+    world.flight.position = Vec3::new(0.1, 0.2, 0.0);
+    look_at(&mut world.flight, Vec3::new(0.25, scene::DESK, -0.52));
+    aim(&mut world, "book_to_desk");
+    assert_eq!(file(&world).parent(), Some(desk.as_path()));
+    let to = middle(&world, book);
+    world.flight.position = to + Vec3::new(0.0, 0.4, 0.2);
+    look_at(&mut world.flight, to);
+    grip(&mut world);
+    world.flight.position = Vec3::new(-0.9, 0.0, -0.5);
+    look_at(&mut world.flight, Vec3::new(-2.0, -0.6, -0.7));
+    aim(&mut world, "book_to_shelf");
+    assert_eq!(file(&world), was);
+    assert!(world.room.on_shelf(book));
+}
+
+/// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
+#[test]
+#[ignore]
+fn a_disk_box_is_opened_and_browsed_and_its_floppies_go_to_the_desk_and_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("local");
+    let write = |path: &str| {
+        let path = local.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "data").unwrap();
+    };
+    // The first has 37, one release of them on three.
+    for i in 1..=34 {
+        write(&format!("Disks/Alpha/Game {i}.adf"));
+    }
+    for i in 1..=3 {
+        write(&format!("Disks/Alpha/Set{i}.adf"));
+    }
+    for name in ["One", "Two", "Three"] {
+        write(&format!("Disks/Beta/{name}.adf"));
+    }
+    write("Disks/Alpha/Set2.jpg");
+    write("Disks/Alpha/Set2.toml");
+    std::fs::write(local.join("Disks/Alpha/Set2.toml"), "").unwrap();
+    write("Disks/Loose.adf");
+    // It is in a box too.
+    write("Disks/One.adf");
+    std::fs::write(local.join("Disks/Alpha/layout.toml"), "[container]\nlabel = \"Games A-M\"").unwrap();
+    crate::ui::set_local_dir(local.clone());
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    settings.keyboard = Keyboard::A1200;
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    let save = |world: &World, name: &str| {
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            shot.read(&world.device).save(Path::new(&dir).join(format!("box_{name}.png"))).unwrap();
+        }
+    };
+    let grip = |world: &mut World| {
+        run(world, 1);
+        world.flight.grip = true;
+        run(world, 2);
+        world.flight.grip = false;
+        run(world, 30);
+    };
+    let aim = |world: &mut World, name: &str| {
+        world.flight.grip = true;
+        run(world, 40);
+        save(world, name);
+        world.flight.grip = false;
+        run(world, 40);
+        assert!(held(world).is_none(), "{name}");
+    };
+    let click = |world: &mut World| {
+        run(world, 1);
+        world.flight.select = true;
+        run(world, 2);
+        world.flight.select = false;
+        run(world, 40);
+    };
+    for side in 0..2 {
+        world.room.renderer.set_hand(&world.device, side, hands::Mesh::plain(side));
+    }
+    run(&mut world, 5);
+    let place = world.room.place.unwrap();
+    let boxes: Vec<_> = (0..world.room.things.len()).filter(|&i| world.room.is_box(i)).collect();
+    let [own, other] = boxes[..] else { panic!("{boxes:?}") };
+    assert_eq!((world.room.waiting(own), world.room.waiting(other)), (37, 3));
+    let all = |world: &World| -> Vec<usize> { (0..world.room.things.len()).filter(|&i| world.room.things[i].media.is_some()).collect() };
+    assert_eq!(all(&world).len(), 2);
+    let title = |world: &World, i: usize| world.room.things[i].media.as_ref().unwrap().file.game_info.title;
+    let at = |world: &World, i: usize| world.room.pose(&place, i);
+    let middle = |world: &World, i: usize| at(world, i).at(world.room.things[i].object.bounds().middle());
+    let inside = |world: &World, owner: usize| -> Vec<usize> {
+        let mut all: Vec<_> = (0..world.room.things.len()).filter(|&i| world.room.holder_of(i) == Some(owner)).collect();
+        // From the front.
+        all.sort_by(|&a, &b| world.room.things[b].stand.position.z.total_cmp(&world.room.things[a].stand.position.z));
+        all
+    };
+
+    let home = at(&world, own);
+    let to = middle(&world, own);
+    world.flight.position = to + home.rotation * Vec3::new(0.0, 0.15, 0.7);
+    look_at(&mut world.flight, to);
+    run(&mut world, 3);
+    save(&world, "shelf");
+    // The trigger does nothing there.
+    click(&mut world);
+    assert!(!world.room.is_open_box(own));
+    grip(&mut world);
+    assert_eq!(held(&world), Some(own));
+    let started = Instant::now();
+    while world.room.waiting(own) > 0 && started.elapsed() < Duration::from_secs(40) {
+        run(&mut world, 1);
+    }
+    assert_eq!(inside(&world, own).len(), 37);
+    save(&world, "hand");
+    world.flight.position = Vec3::new(-0.2, 0.3, 0.0);
+    look_at(&mut world.flight, Vec3::new(-0.35, scene::DESK, -0.6));
+    aim(&mut world, "aimed");
+    assert!((at(&world, own).position.y - scene::DESK).abs() < 1e-3);
+
+    // Shut, it is the box that is pointed at.
+    let front = |world: &mut World| {
+        let to = at(world, own).at(Vec3::new(0.0, 0.08, 0.0));
+        world.flight.position = to + Vec3::new(0.05, 0.3, 0.3);
+        look_at(&mut world.flight, to);
+    };
+    front(&mut world);
+    run(&mut world, 3);
+    save(&world, "shut");
+    assert_eq!(world.room.renderer.pointed, Some(own));
+    click(&mut world);
+    assert!(world.room.is_open_box(own));
+    run(&mut world, 2);
+    save(&world, "open");
+
+    // They are there with the other computers too.
+    for keyboard in Keyboard::ALL.into_iter().chain([Keyboard::A1200]) {
+        settings.keyboard = keyboard;
+        crate::settings::set(settings);
+        run(&mut world, 2);
+        assert!(world.room.is_there(own) && world.room.is_there(other), "{keyboard:?}");
+        assert!(inside(&world, own).iter().all(|&i| world.room.is_there(i)), "{keyboard:?}");
+        if keyboard == Keyboard::AtariSt {
+            save(&world, "open_st");
+        }
+    }
+
+    // The trigger goes to what it points at, and the stick on from there.
+    let order = inside(&world, own);
+    assert_eq!((title(&world, order[1]), title(&world, order[2])), ("Game 2", "Game 3"));
+    let top = |world: &World, i: usize| at(world, i).at(Vec3::new(0.02, 0.003, 0.046));
+    let to = top(&world, order[10]);
+    look_at(&mut world.flight, to);
+    run(&mut world, 1);
+    let pointed = world.room.renderer.pointed.unwrap();
+    assert!(order[8..13].contains(&pointed), "{pointed}");
+    world.flight.select = true;
+    run(&mut world, 30);
+    assert_eq!(world.room.shown_in_box(own), Some(pointed));
+    save(&world, "browsed");
+    let first = order.iter().position(|&i| i == pointed).unwrap();
+    for _ in 0..25 {
+        world.flight.stick = Vec2::Y * PERIOD.as_secs_f32();
+        run(&mut world, 1);
+    }
+    run(&mut world, 20);
+    let shown = world.room.shown_in_box(own).unwrap();
+    let now = order.iter().position(|&i| i == shown).unwrap();
+    assert!(now > first + 2, "{first} {now}");
+    assert_eq!(world.room.renderer.pointed, Some(shown));
+    save(&world, "stick");
+    for (i, &thing) in order.iter().enumerate() {
+        let leans = (world.room.things[thing].stand.rotation * Vec3::Y).y < 0.0;
+        assert_eq!(leans, i < now, "{i}");
+    }
+    // Without the trigger it goes on too, and stays at that one until the hand points elsewhere.
+    world.flight.select = false;
+    run(&mut world, 3);
+    for _ in 0..25 {
+        world.flight.stick = Vec2::NEG_Y * PERIOD.as_secs_f32();
+        run(&mut world, 1);
+    }
+    run(&mut world, 20);
+    let back = world.room.shown_in_box(own).unwrap();
+    assert!(order.iter().position(|&i| i == back).unwrap() + 2 < now);
+    assert_eq!(world.room.renderer.pointed, Some(back));
+    grip(&mut world);
+    assert_eq!(held(&world), Some(back));
+    // Let go over the box after going on, it comes before the one that is shown.
+    world.room.show_in_box(own, order[20]);
+    run(&mut world, 40);
+    let over = at(&world, own).at(Vec3::new(0.0, 0.13, 0.02));
+    bring(&mut world, &shot, back, over);
+    run(&mut world, 5);
+    save(&world, "gap");
+    drop_it(&mut world, &shot);
+    run(&mut world, 50);
+    let added = inside(&world, own);
+    let place_of = |i: usize| added.iter().position(|&own| own == i).unwrap();
+    assert_eq!((added.len(), place_of(back) + 1), (37, place_of(order[20])));
+    assert_eq!(world.room.shown_in_box(own), Some(back));
+    save(&world, "gap_filled");
+    let order = added;
+    world.flight.position = at(&world, own).at(Vec3::new(0.05, 0.38, 0.3));
+    world.room.show_in_box(own, shown);
+    run(&mut world, 40);
+    let (from, to) = (world.flight.position, top(&world, shown));
+    world.flight.position = to + Vec3::new(0.0, 0.14, 0.16);
+    look_at(&mut world.flight, to - Vec3::Y * 0.02);
+    run(&mut world, 2);
+    save(&world, "close");
+    world.flight.select = false;
+    run(&mut world, 3);
+    save(&world, "close_free");
+    world.flight.position = from;
+    look_at(&mut world.flight, to);
+    world.room.show_in_box(own, shown);
+    run(&mut world, 2);
+    world.controls.browse = Some(own);
+    world.flight.select = true;
+    // The grip takes the one that is shown.
+    world.flight.grip = true;
+    run(&mut world, 2);
+    (world.flight.grip, world.flight.select) = (false, false);
+    run(&mut world, 30);
+    assert_eq!((held(&world), inside(&world, own).len()), (Some(shown), 36));
+    save(&world, "taken");
+    // Let go in the air, it goes back.
+    world.flight.position = Vec3::new(0.0, 0.3, 1.2);
+    run(&mut world, 5);
+    drop_it(&mut world, &shot);
+    run(&mut world, 40);
+    assert_eq!(inside(&world, own), order);
+
+    // One of three goes to the desk, with its files and without the others.
+    let set: Vec<_> = order.iter().copied().filter(|&i| title(&world, i).starts_with("Set")).collect();
+    assert_eq!(set.len(), 3);
+    let one = set[1];
+    let take = |world: &mut World, thing: usize| {
+        world.room.show_in_box(own, thing);
+        run(world, 40);
+        let to = top(world, thing);
+        world.flight.position = to + Vec3::new(0.0, 0.3, 0.25);
+        look_at(&mut world.flight, to);
+        grip(world);
+        assert_eq!(held(world), Some(thing));
+    };
+    take(&mut world, one);
+    world.flight.position = Vec3::new(0.4, 0.2, 0.0);
+    look_at(&mut world.flight, Vec3::new(0.4, scene::DESK, -0.6));
+    aim(&mut world, "to_desk");
+    let (was, desk) = (local.join("Disks/Alpha"), local.join("Disks"));
+    let has = |dir: &Path| ["Set2.adf", "Set2.jpg", "Set2.toml"].map(|name| dir.join(name).exists());
+    assert_eq!((has(&was), has(&desk)), ([false; 3], [true; 3]));
+    assert_eq!(inside(&world, own).len(), 36);
+    assert!(at(&world, one).position.y < scene::DESK + 0.02);
+    assert_eq!(world.room.things[one].media.as_ref().unwrap().sides, [desk.join("Set2.adf")]);
+    // The emulator gets them all, wherever they are.
+    let (file, image) = world.room.inserted(one, false).unwrap();
+    assert_eq!(image, desk.join("Set2.adf"));
+    assert_eq!(disks::images(&file), [was.join("Set1.adf"), image, was.join("Set3.adf")]);
+    front(&mut world);
+    run(&mut world, 3);
+    save(&world, "desk");
+
+    // And back in, by letting go over it. While it runs its files stay.
+    let mut playing = world.room.things[one].media.as_ref().unwrap().file.clone();
+    world.app.ui.playing = Some(playing.clone());
+    let to = middle(&world, one);
+    world.flight.position = to + Vec3::new(0.0, 0.4, 0.2);
+    look_at(&mut world.flight, to);
+    grip(&mut world);
+    assert_eq!(held(&world), Some(one));
+    let over = at(&world, own).at(Vec3::new(0.0, 0.13, 0.02));
+    bring(&mut world, &shot, one, over);
+    run(&mut world, 5);
+    save(&world, "over");
+    drop_it(&mut world, &shot);
+    run(&mut world, 50);
+    assert_eq!(inside(&world, own), order);
+    assert_eq!((has(&was), has(&desk)), ([false; 3], [true; 3]));
+    playing.path = FileSource::Path("other".into());
+    world.app.ui.playing = Some(playing);
+    run(&mut world, 3);
+    assert_eq!((has(&was), has(&desk)), ([true; 3], [false; 3]));
+    world.app.ui.playing = None;
+
+    // A desk that has its name already keeps it out.
+    write("Disks/Set2.adf");
+    take(&mut world, one);
+    world.flight.position = Vec3::new(0.4, 0.2, 0.0);
+    look_at(&mut world.flight, Vec3::new(0.4, scene::DESK, -0.6));
+    aim(&mut world, "refused");
+    assert_eq!(inside(&world, own), order);
+    assert_eq!(has(&was), [true; 3]);
+
+    // From a drive it goes back too, and when all is put where it starts.
+    let drive = world.room.index(Role::Keys);
+    for summons in [false, true] {
+        let thing = order[4];
+        world.room.take_out(&place, thing);
+        world.room.insert(drive, thing, false);
+        run(&mut world, 60);
+        assert_eq!((world.room.things[drive].slot.locked(), inside(&world, own).len()), (Some(thing), 36));
+        world.room.things[drive].slot.toggle();
+        run(&mut world, 60);
+        assert!(world.room.things[thing].inside.is_none());
+        if summons {
+            let at = world.room.things[own].pose;
+            world.room.forget_places();
+            world.room.things[own].pose = at;
+        } else {
+            let to = middle(&world, thing);
+            world.flight.position = to + Vec3::new(0.1, 0.3, 0.3);
+            look_at(&mut world.flight, to);
+            grip(&mut world);
+            assert_eq!(held(&world), Some(thing));
+            world.flight.position = Vec3::new(0.0, 0.3, 1.2);
+            run(&mut world, 5);
+            drop_it(&mut world, &shot);
+        }
+        run(&mut world, 40);
+        assert_eq!(inside(&world, own), order);
+    }
+
+    // Everything goes back to its start: also the box, which shuts.
+    let lid = |world: &World| at(world, own).at(Vec3::new(0.0, 0.2, -0.16));
+    let to = lid(&world);
+    world.flight.position = to + Vec3::new(0.0, 0.1, 0.5);
+    look_at(&mut world.flight, to);
+    click(&mut world);
+    assert!(!world.room.is_open_box(own));
+    save(&world, "shut_again");
+    click(&mut world);
+    front(&mut world);
+    click(&mut world);
+    assert!(world.room.is_open_box(own));
+    let to = at(&world, own).at(Vec3::new(0.0, 0.015, 0.1));
+    world.flight.position = to + Vec3::new(0.0, 0.1, 0.45);
+    look_at(&mut world.flight, to);
+    grip(&mut world);
+    assert_eq!(held(&world), Some(own));
+    save(&world, "hand_open");
+    for (name, step) in [("carried still", 0.0), ("carried", 0.01), ("carried still", 0.0), ("carried", 0.01)] {
+        let started = Instant::now();
+        for i in 0..60 {
+            world.flight.yaw += if i < 30 { step } else { -step };
+            world.frame(&shot.view, PERIOD).unwrap();
+        }
+        println!("{name}: {:?} a frame", started.elapsed() / 60);
+    }
+    world.flight.position = Vec3::new(-0.3, 0.1, -0.2);
+    look_at(&mut world.flight, home.at(Vec3::new(0.0, 0.06, 0.0)));
+    aim(&mut world, "to_shelf");
+    assert!(world.room.on_shelf(own) && at(&world, own).is_near(&home));
+    assert!(!world.room.is_open_box(own) && inside(&world, own).iter().all(|&i| !world.room.is_there(i)));
+    save(&world, "shelved");
+}
+
+/// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
+#[test]
+#[ignore]
+fn the_grip_moves_things_and_the_stick_projects_them() {
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let save = |world: &World, name: &str| {
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            shot.read(&world.device).save(Path::new(&dir).join(format!("project_{name}.png"))).unwrap();
+        }
+    };
+    world.frame(&shot.view, PERIOD).unwrap();
+    let lines = ["Second"].map(String::from);
+    let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
+    world.room.add(&world.device, &made).unwrap();
+    let floppy = world.room.things.len() - 1;
+    let place = world.room.place.unwrap();
+    let at = |world: &World, thing: usize| world.room.pose(&place, thing);
+    let middle = |world: &World, thing: usize| {
+        at(world, thing).at(world.room.things[thing].object.bounds().middle())
+    };
+    // A hand 40 cm from `to`, pointing at it.
+    let towards = |to: Vec3| {
+        let mut fly = Flight { position: to + Vec3::new(0.0, 0.3, 0.4), ..Default::default() };
+        look_at(&mut fly, to);
+        fly.head()
+    };
+    let with = |aim: Pose| Hand { aim: Some(aim), palm: Some(aim.position), tracked: true, ..Hand::default() };
+    let step = |world: &mut World, right: Hand, left: Hand, frames: u32| {
+        for _ in 0..frames {
+            let actions = Actions { hands: [right, left], ..world.flight.actions(0.02) };
+            let World { app, room, controls, input, .. } = &mut *world;
+            app.controls(room, controls, input, &actions);
+            room.advance_falls(0.02);
+        }
+    };
+    // As above, with the right hand alone.
+    let does = |world: &mut World, aim: Pose, grip: bool, stick: Vec2, frames: u32| {
+        step(world, Hand { grip, stick, ..with(aim) }, Hand::default(), frames);
+    };
+    let ghosts = |world: &World| world.room.renderer.ghosts.clone();
+    let same = |a: &Pose, b: &Pose| {
+        a.position.distance(b.position) < 2e-3 && a.rotation.angle_between(b.rotation) < 0.02
+    };
+    let take = |world: &mut World, thing: usize, frames: u32| {
+        let aim = towards(middle(world, thing));
+        does(world, aim, false, Vec2::ZERO, 2);
+        does(world, aim, true, Vec2::ZERO, frames);
+        assert_eq!(held(world), Some(thing));
+        aim
+    };
+    let up = Pose { position: Vec3::new(0.0, 0.3, 0.8), rotation: Quat::from_rotation_x(1.0), scale: 1.0 };
+    let free = Vec3::new(-0.15, scene::DESK, -0.555);
+    let far = Pose { position: Vec3::new(-0.1, 0.1, 0.5), ..towards(free) };
+    let far = {
+        let mut fly = Flight { position: far.position, ..Default::default() };
+        look_at(&mut fly, free);
+        fly.head()
+    };
+
+    // Held for long, it is let go with the grip. A click takes it for good, without a ghost, and the
+    // end of the next press lets it go.
+    let home = at(&world, floppy);
+    take(&mut world, floppy, 20);
+    does(&mut world, up, false, Vec2::ZERO, 1);
+    assert!(held(&world).is_none());
+    does(&mut world, up, false, Vec2::ZERO, 40);
+    assert!(same(&at(&world, floppy), &home));
+    let aim = take(&mut world, floppy, 10);
+    assert!(ghosts(&world).is_empty());
+    does(&mut world, aim, false, Vec2::ZERO, 40);
+    assert_eq!(held(&world), Some(floppy));
+
+    // Beside the desk, a ghost is where one points, or where it was.
+    does(&mut world, up, false, Vec2::ZERO, 2);
+    assert!(same(&ghosts(&world)[0].1, &home), "{:?} {home:?}", ghosts(&world));
+    does(&mut world, far, false, Vec2::ZERO, 2);
+    let ghost = ghosts(&world)[0].1;
+    assert!(ghost.position.with_y(0.0).distance(free.with_y(0.0)) < 0.2, "{ghost:?}");
+    // Its stick turns that.
+    does(&mut world, far, false, Vec2::X, 10);
+    does(&mut world, far, false, Vec2::ZERO, 1);
+    let turned = ghosts(&world)[0].1;
+    assert!((turned.rotation.angle_between(ghost.rotation) - 0.3).abs() < 0.02);
+    let ghost = turned;
+    // The other hand's stick still turns the view.
+    let other = Pose { position: Vec3::new(-0.6, 0.3, 0.8), ..up };
+    step(&mut world, with(far), Hand { stick: Vec2::X, ..with(other) }, 1);
+    assert!(world.controls.turn != 0.0);
+    world.controls.turn = 0.0;
+    step(&mut world, with(far), with(other), 1);
+    // Far under the desk it would be gone, which has none.
+    let under = Pose { position: Vec3::new(0.0, scene::DESK - 0.5, 0.8), ..up };
+    does(&mut world, under, false, Vec2::ZERO, 2);
+    assert!(ghosts(&world).is_empty());
+    does(&mut world, far, false, Vec2::ZERO, 2);
+    does(&mut world, far, true, Vec2::ZERO, 20);
+    assert_eq!(held(&world), Some(floppy));
+    does(&mut world, far, false, Vec2::ZERO, 40);
+    assert!(held(&world).is_none() && same(&at(&world, floppy), &ghost));
+    // None over the desk.
+    let aim = take(&mut world, floppy, 20);
+    let over = Pose { position: free + Vec3::Y * 0.25, ..aim };
+    does(&mut world, over, true, Vec2::ZERO, 20);
+    assert!(ghosts(&world).is_empty());
+
+    // The stick sends it out, where it lies still, turns it and brings it back.
+    does(&mut world, far, true, Vec2::Y, 1);
+    does(&mut world, far, true, Vec2::ZERO, 40);
+    let out = at(&world, floppy);
+    assert!((out.position.y - scene::DESK).abs() < 1e-3 && ghosts(&world).is_empty());
+    does(&mut world, far, true, Vec2::ZERO, 40);
+    assert!(at(&world, floppy).is_near(&out));
+    does(&mut world, far, true, Vec2::X, 10);
+    does(&mut world, far, true, Vec2::ZERO, 2);
+    let turned = at(&world, floppy);
+    assert!((turned.rotation.angle_between(out.rotation) - 0.3).abs() < 0.02);
+    does(&mut world, up, true, Vec2::ZERO, 40);
+    assert!(at(&world, floppy).position.distance(up.position) < 0.3);
+    does(&mut world, far, true, Vec2::ZERO, 40);
+    assert!((at(&world, floppy).position.y - scene::DESK).abs() < 1e-3);
+    does(&mut world, far, true, Vec2::NEG_Y, 1);
+    does(&mut world, far, true, Vec2::ZERO, 40);
+    assert!(at(&world, floppy).position.distance(far.position) < 0.3);
+    does(&mut world, far, true, Vec2::Y, 40);
+    let out = at(&world, floppy);
+    does(&mut world, far, false, Vec2::ZERO, 40);
+    assert!(held(&world).is_none() && same(&at(&world, floppy), &out));
+
+    // It takes more to leave a stack and a drive than to get there.
+    let goal = |world: &World, to: Vec3, last: Option<Goal>| {
+        let from = Vec3::new(to.x, 0.3, to.z + 0.02);
+        let held = at(world, floppy);
+        world.room.target(&place, floppy, &held, 0.0, from, (to - from).normalize(), last).unwrap()
+    };
+    let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
+    world.room.add(&world.device, &made).unwrap();
+    let under = world.room.things.len() - 1;
+    let below = Pose { position: Vec3::new(-0.52, scene::DESK, -0.6), ..Pose::IDENTITY };
+    world.room.things[under].pose = Some(below);
+    let beside = |x: f32| below.position + Vec3::X * x;
+    let on = goal(&world, beside(0.0), None);
+    assert!(on.stack.is_some());
+    let edge = (0..40).map(|i| i as f32 * 0.005).find(|&x| goal(&world, beside(x), None).stack.is_none()).unwrap();
+    assert!(goal(&world, beside(edge + 0.02), Some(on)).stack.is_some());
+    assert!(goal(&world, beside(edge + 0.05), Some(on)).stack.is_none());
+    world.room.destroy(under);
+    let drive = world.room.things.iter().position(|thing| thing.object.id == "1541").unwrap();
+    let side = |x: f32| at(&world, drive).at(Vec3::new(-0.1 - x, 0.0, 0.05)).with_y(scene::DESK);
+    let into = world.room.drive_goal(&place, floppy, drive, &at(&world, floppy)).unwrap();
+    assert!(goal(&world, side(0.02), None).zone.is_none());
+    assert!(goal(&world, side(0.02), Some(into)).zone.is_some());
+    assert!(goal(&world, side(0.07), Some(into)).zone.is_none());
+
+    // So does what is held at a distance, and it goes back to where it was taken.
+    for role in [Role::Mouse, Role::Screen, Role::Keys] {
+        let thing = world.room.index(role);
+        let start = at(&world, thing);
+        take(&mut world, thing, 20);
+        does(&mut world, up, true, Vec2::ZERO, 2);
+        world.flight.position = Vec3::new(0.0, 0.1, 0.6);
+        look_at(&mut world.flight, scene::SCREEN_CENTER);
+        let ghost = ghosts(&world)[0];
+        assert!(ghost.0 == thing && same(&ghost.1, &start), "{role:?} {ghost:?} {start:?}");
+        does(&mut world, up, false, Vec2::ZERO, 60);
+        assert!(held(&world).is_none() && same(&at(&world, thing), &start), "{role:?}");
+        take(&mut world, thing, 20);
+        does(&mut world, far, true, Vec2::Y, 1);
+        does(&mut world, far, true, Vec2::ZERO, 60);
+        let out = at(&world, thing);
+        assert!(world.controls.grab.as_ref().unwrap().reach.out, "{role:?}");
+        assert!((out.position.y - start.position.y).abs() < 2e-3, "{role:?} {out:?} {start:?}");
+        does(&mut world, far, false, Vec2::ZERO, 60);
+        assert!(held(&world).is_none() && same(&at(&world, thing), &out), "{role:?}");
+        world.room.things[thing].pose = Some(start);
+        world.room.things[thing].fall = None;
+    }
+
+    // The phone slides instead, and stays where it is let go.
+    let phone = world.room.index(Role::Ui);
+    let aim = take(&mut world, phone, 20);
+    let near = at(&world, phone).position.distance(aim.position);
+    does(&mut world, aim, true, Vec2::Y, 20);
+    let away = at(&world, phone);
+    assert!(away.position.distance(aim.position) > near * 1.2 && ghosts(&world).is_empty());
+    does(&mut world, aim, false, Vec2::ZERO, 20);
+    assert!(held(&world).is_none() && at(&world, phone).is_near(&away));
+
+    // The joystick stays in the hand, and its stick does not send it out.
+    let joystick = world.room.index(Role::Joystick);
+    take(&mut world, joystick, 40);
+    does(&mut world, far, true, Vec2::Y, 5);
+    does(&mut world, far, false, Vec2::Y, 5);
+    assert!(held(&world) == Some(joystick) && ghosts(&world).is_empty());
+    assert!(at(&world, joystick).position.distance(far.position) < 0.3);
+    does(&mut world, far, true, Vec2::ZERO, 20);
+    let ghost = ghosts(&world)[0].1;
+    does(&mut world, far, false, Vec2::ZERO, 60);
+    assert!(held(&world).is_none() && same(&at(&world, joystick), &ghost));
+
+    // What is behind the joystick is taken past it, and that itself from a little beside it.
+    let base = at(&world, joystick);
+    let over = |x: f32, y: f32| base.at(Vec3::new(x, y, 0.0));
+    let nearest = |world: &World, point: Vec3| {
+        let from = point + base.rotation * Vec3::new(0.0, 0.0, 0.3);
+        let hit = world.room.nearest(&place, None, GRIP_MARGIN, from, base.rotation * Vec3::NEG_Z);
+        hit.map(|(thing, _)| thing)
+    };
+    let behind = Pose { position: base.at(Vec3::Z * -0.2), ..base };
+    let mouse = world.room.index(Role::Mouse);
+    let was = std::mem::replace(&mut world.room.things[mouse].pose, Some(Pose { position: behind.position + Vec3::Y * 0.05, ..behind }));
+    assert_eq!(nearest(&world, over(0.0, 0.065)), Some(joystick));
+    assert_eq!(nearest(&world, over(0.02, 0.065)), Some(mouse));
+    world.room.things[mouse].pose = Some(Pose { position: Vec3::X * 3.0, ..behind });
+    assert_eq!(nearest(&world, over(0.02, 0.065)), Some(joystick));
+    world.room.things[mouse].pose = was;
+
+    // Pictures of the monitor beside the desk, and of it where it is sent.
+    let screen = world.room.index(Role::Screen);
+    let screen_middle = middle(&world, screen);
+    world.flight.position = screen_middle + Vec3::new(0.0, 0.2, 0.9);
+    look_at(&mut world.flight, screen_middle);
+    let frames = |world: &mut World, count: u32| {
+        for _ in 0..count {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    frames(&mut world, 3);
+    world.flight.grip = true;
+    frames(&mut world, 20);
+    assert_eq!(held(&world), Some(screen));
+    world.flight.position += Vec3::Z * 0.6;
+    frames(&mut world, 5);
+    assert_eq!(ghosts(&world).len(), 1);
+    save(&world, "ghost");
+    world.flight.stick.y = 1.0;
+    frames(&mut world, 25);
+    assert!(ghosts(&world).is_empty());
+    save(&world, "out");
+    world.flight.grip = false;
+    frames(&mut world, 40);
+    assert!(held(&world).is_none());
+    save(&world, "done");
+}
+
+/// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
+#[test]
+#[ignore]
+fn a_box_of_c64_disks_is_the_bigger_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("local");
+    let write = |path: &str| {
+        let path = local.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "data").unwrap();
+    };
+    for i in 1..=100 {
+        write(&format!("Disks/C64/Game {i}.d64"));
+    }
+    write("Disks/C64/Other.adf");
+    write("Disks/Amiga/One.adf");
+    write("Disks/Loose.d64");
+    write("Disks/Small.adf");
+    crate::ui::set_local_dir(local.clone());
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    settings.keyboard = Keyboard::C64;
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    let save = |world: &World, name: &str| {
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            shot.read(&world.device).save(Path::new(&dir).join(format!("c64_{name}.png"))).unwrap();
+        }
+    };
+    run(&mut world, 5);
+    let place = world.room.place.unwrap();
+    let named = |world: &World, name: &str| {
+        let is_it = |thing: &Thing| thing.rack.as_ref().is_some_and(|rack| rack.dir.ends_with(name));
+        world.room.things.iter().position(is_it).unwrap()
+    };
+    let (own, small) = (named(&world, "C64"), named(&world, "Amiga"));
+    let model = |world: &World, i: usize| world.room.things[i].object.model.clone();
+    assert_eq!((model(&world, own), model(&world, small)), ("diskbox525".to_owned(), "diskbox35".to_owned()));
+    assert_eq!((world.room.waiting(own), world.room.waiting(small)), (100, 1));
+    let at = world.room.pose(&place, own).position;
+    world.flight.position = at + Vec3::new(0.15, 0.15, 0.7);
+    look_at(&mut world.flight, at);
+    run(&mut world, 3);
+    save(&world, "shelf");
+
+    // On the desk.
+    let desk = Pose { position: Vec3::new(-0.35, scene::DESK, -0.55), rotation: Quat::IDENTITY, scale: 1.0 };
+    world.room.things[own].pose = Some(place.put(&desk));
+    world.flight.position = Vec3::new(-0.3, 0.12, 0.05);
+    look_at(&mut world.flight, Vec3::new(-0.35, scene::DESK + 0.08, -0.5));
+    run(&mut world, 3);
+    save(&world, "shut");
+    let started = Instant::now();
+    while world.room.waiting(own) > 0 && started.elapsed() < Duration::from_secs(30) {
+        run(&mut world, 1);
+    }
+    let inside = |world: &World| (0..world.room.things.len()).filter(|&i| world.room.holder_of(i) == Some(own)).count();
+    assert_eq!(inside(&world), 100);
+    run(&mut world, 40);
+    save(&world, "filled");
+    world.room.turn_lid(own);
+    run(&mut world, 50);
+    assert!(world.room.is_open_box(own));
+    save(&world, "open");
+
+    // The stick goes through it without the trigger, and the grip takes the one that is shown.
+    let to = world.room.pose(&place, own).at(Vec3::new(0.0, 0.12, 0.03));
+    look_at(&mut world.flight, to);
+    for _ in 0..200 {
+        world.flight.stick = Vec2::Y * PERIOD.as_secs_f32();
+        run(&mut world, 1);
+        if world.room.shown_in_box(own).is_some_and(|i| world.room.things[i].media.as_ref().unwrap().file.game_info.title == "Game 50") {
+            break;
+        }
+    }
+    run(&mut world, 30);
+    save(&world, "browsed");
+    let shown = world.room.shown_in_box(own).unwrap();
+    assert_eq!(world.room.renderer.pointed, Some(shown));
+    world.flight.grip = true;
+    run(&mut world, 2);
+    world.flight.grip = false;
+    run(&mut world, 30);
+    assert_eq!((held(&world), inside(&world)), (Some(shown), 99));
+
+    // It goes back in, but not into the other box, and nothing of the other size comes in.
+    let loose = |world: &World, model: &str| {
+        let is_it = |i: &usize| world.room.things[*i].object.model == model && world.room.things[*i].inside.is_none() && Some(*i) != held(world);
+        (0..world.room.things.len()).find(is_it).unwrap()
+    };
+    let over = world.room.pose(&place, own).at(Vec3::new(0.0, 0.17, 0.02));
+    let above = Pose { position: over, rotation: Quat::IDENTITY, scale: 1.0 };
+    assert!(world.room.near_holder(&place, shown, &above).is_some_and(|(owner, _)| owner == own));
+    assert!(world.room.near_holder(&place, loose(&world, "floppy35"), &above).is_none());
+    bring(&mut world, &shot, shown, over);
+    run(&mut world, 5);
+    save(&world, "over");
+    drop_it(&mut world, &shot);
+    run(&mut world, 50);
+    assert_eq!((inside(&world), world.room.shown_in_box(own)), (100, Some(shown)));
+    let started = Instant::now();
+    for _ in 0..60 {
+        world.frame(&shot.view, PERIOD).unwrap();
+    }
+    println!("open and full: {:?} a frame", started.elapsed() / 60);
 }

@@ -9,6 +9,7 @@ use hrtf::{HrirSphere, HrtfContext, HrtfProcessor};
 use retro_core::audio::AudioSink;
 
 use super::Pose;
+use super::reverb::Reverb;
 
 /// Listener 1002 of IRCAM's Listen database, as `hrtf` wants it.
 static HEAD: &[u8] = include_bytes!("../../../models/IRC_1002_C.bin");
@@ -19,6 +20,8 @@ const SPEAKER: Vec3 = Vec3::new(-0.16, -0.02, 0.0);
 const FULL: f32 = 0.8;
 /// How many times louder it gets up close.
 const LOUDEST: f32 = 2.0;
+/// How much of that is left in the hall, for its reverb to have room.
+const IN_HALL: f32 = 0.4;
 /// Frames worked on at a time: what Android's callback asks for.
 const BLOCK: usize = 512;
 
@@ -51,10 +54,27 @@ pub(super) fn speakers(head: &Pose, monitor: &Pose, screen: Vec3) -> [Heard; 2] 
     [SPEAKER, mirrored].map(|at| Heard::new(head, monitor.at(screen + at), monitor.scale))
 }
 
+/// What the filter is told.
+#[derive(Clone, Copy)]
+pub(super) struct Scene {
+    speakers: [Heard; 2],
+    hall: bool,
+}
+
+impl Scene {
+    fn new(mut speakers: [Heard; 2], hall: bool) -> Self {
+        if hall {
+            speakers.iter_mut().for_each(|s| s.gain *= IN_HALL);
+        }
+        Self { speakers, hall }
+    }
+}
+
 pub(super) struct Spatial {
     processor: HrtfProcessor,
-    heard: Arc<Mutex<[Heard; 2]>>,
-    last: [Heard; 2],
+    reverb: Reverb,
+    scene: Arc<Mutex<Scene>>,
+    last: Scene,
     history: [Vec<f32>; 2],
     /// What is still short of a block, for each speaker.
     input: [Vec<f32>; 2],
@@ -64,14 +84,15 @@ pub(super) struct Spatial {
 }
 
 impl Spatial {
-    pub(super) fn new(rate: u32, heard: Arc<Mutex<[Heard; 2]>>) -> Option<Self> {
+    pub(super) fn new(rate: u32, scene: Arc<Mutex<Scene>>) -> Option<Self> {
         let sphere = HrirSphere::new(HEAD, rate)
             .inspect_err(|e| tracing::warn!("HRTF: {e:?}"))
             .ok()?;
-        let last = *heard.lock().unwrap();
+        let last = *scene.lock().unwrap();
         Some(Self {
             processor: HrtfProcessor::new(sphere, BLOCK),
-            heard,
+            reverb: Reverb::new(rate),
+            scene,
             last,
             history: Default::default(),
             input: Default::default(),
@@ -86,22 +107,24 @@ impl Spatial {
             self.input[0].push(frame[0]);
             self.input[1].push(frame[1]);
         }
-        let heard = self.heard.try_lock().map_or(self.last, |heard| *heard);
+        let scene = self.scene.try_lock().map_or(self.last, |scene| *scene);
         while self.input[0].len() >= BLOCK {
             self.block.fill((0.0, 0.0));
+            let input = [&self.input[0][..BLOCK], &self.input[1][..BLOCK]];
+            self.reverb.run(scene.hall, input, &mut self.block);
             for i in 0..2 {
                 self.processor.process_samples(HrtfContext {
                     source: &self.input[i][..BLOCK],
                     output: &mut self.block,
-                    new_sample_vector: heard[i].vector(),
-                    prev_sample_vector: self.last[i].vector(),
-                    new_gain: heard[i].gain,
-                    prev_gain: self.last[i].gain,
+                    new_sample_vector: scene.speakers[i].vector(),
+                    prev_sample_vector: self.last.speakers[i].vector(),
+                    new_gain: scene.speakers[i].gain,
+                    prev_gain: self.last.speakers[i].gain,
                     history: &mut self.history[i],
                 });
                 self.input[i].drain(..BLOCK);
             }
-            self.last = heard;
+            self.last = scene;
             for (left, right) in &self.block {
                 self.ready
                     .extend([left.clamp(-1.0, 1.0), right.clamp(-1.0, 1.0)]);
@@ -118,7 +141,7 @@ impl Spatial {
 /// Keeps the sink's filter as the setting and the stream have it.
 #[derive(Default)]
 pub(super) struct Sound {
-    heard: Option<Arc<Mutex<[Heard; 2]>>>,
+    scene: Option<Arc<Mutex<Scene>>>,
     /// What the filter was made for.
     rate: u32,
 }
@@ -128,18 +151,19 @@ impl Sound {
         let rate = audio.sample_rate() as u32;
         let heard = heard.filter(|_| crate::settings::get().spatial_audio && rate > 0);
         let Some(heard) = heard else {
-            if self.heard.take().is_some() {
+            if self.scene.take().is_some() {
                 audio.set_filter(None);
             }
             return;
         };
-        if let Some(shared) = self.heard.as_ref().filter(|_| rate == self.rate) {
-            *shared.lock().unwrap() = heard;
+        let scene = Scene::new(heard, crate::player::room::shapes().is_hall());
+        if let Some(shared) = self.scene.as_ref().filter(|_| rate == self.rate) {
+            *shared.lock().unwrap() = scene;
             return;
         }
-        let shared = Arc::new(Mutex::new(heard));
+        let shared = Arc::new(Mutex::new(scene));
         let spatial = Spatial::new(rate, Arc::clone(&shared));
-        self.heard = spatial.is_some().then_some(shared);
+        self.scene = spatial.is_some().then_some(shared);
         self.rate = rate;
         audio.set_filter(spatial.map(|mut spatial| {
             Box::new(move |output: &mut [f32]| spatial.run(output)) as retro_core::audio::Filter

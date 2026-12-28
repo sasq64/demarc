@@ -54,10 +54,11 @@ pub enum Keyboard {
     A1200,
     Spectrum,
     AtariXl,
+    AtariSt,
 }
 
 impl Keyboard {
-    pub const ALL: [Self; 4] = [Self::C64, Self::A1200, Self::Spectrum, Self::AtariXl];
+    pub const ALL: [Self; 5] = [Self::C64, Self::A1200, Self::Spectrum, Self::AtariXl, Self::AtariSt];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -65,6 +66,7 @@ impl Keyboard {
             Self::A1200 => "Amiga 1200",
             Self::Spectrum => "ZX Spectrum",
             Self::AtariXl => "Atari XL",
+            Self::AtariSt => "Atari ST",
         }
     }
 
@@ -76,6 +78,7 @@ impl Keyboard {
             Self::A1200 => "a1200",
             Self::Spectrum => "spectrum",
             Self::AtariXl => "atari800xl",
+            Self::AtariSt => "atarist",
         }
     }
 
@@ -146,6 +149,40 @@ impl Location {
     }
 }
 
+/// What draws the things in VR.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Shader {
+    /// By the GPU.
+    Auto,
+    Full,
+    Cheap,
+}
+
+impl Shader {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Full, Self::Cheap];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Full => "Full",
+            Self::Cheap => "Cheap",
+        }
+    }
+}
+
+/// How many samples a pixel can have.
+pub const MSAA: [i32; 3] = [1, 2, 4];
+/// The eyes' sizes, in percent of what the headset recommends.
+pub const RESOLUTIONS: [i32; 11] = [50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150];
+/// In Hz, 0 being the one that fits what is shown.
+pub const REFRESH_RATES: [i32; 5] = [0, 72, 80, 90, 120];
+
+/// The one `by` places further on, if there is one.
+pub fn step<T: Copy + PartialEq>(all: &[T], value: T, by: i32) -> T {
+    let at = all.iter().position(|own| *own == value).unwrap_or(0) as i32;
+    all[(at + by).clamp(0, all.len() as i32 - 1) as usize]
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Settings {
     pub hide_ai: bool,
@@ -169,6 +206,14 @@ pub struct Settings {
     pub hand_tracking: bool,
     /// In VR: the sound comes from the monitor.
     pub spatial_audio: bool,
+    /// The rest are how VR is drawn.
+    pub shader: Shader,
+    /// One of `MSAA`.
+    pub msaa: i32,
+    /// One of `RESOLUTIONS`.
+    pub resolution: i32,
+    /// One of `REFRESH_RATES`.
+    pub refresh_rate: i32,
 }
 
 impl Settings {
@@ -187,6 +232,10 @@ impl Settings {
         location: Location::Room,
         hand_tracking: false,
         spatial_audio: true,
+        shader: Shader::Auto,
+        msaa: 4,
+        resolution: 130,
+        refresh_rate: 0,
     };
 }
 
@@ -223,12 +272,13 @@ mod android {
     use jni::JavaVM;
     use jni::objects::{JObject, JValue};
 
-    use super::{Keyboard, Location, Monitor, Settings};
+    use super::{Keyboard, Location, MSAA, Monitor, REFRESH_RATES, RESOLUTIONS, Settings, Shader};
 
     const ROOM_BRIGHTNESS: &str = "room_brightness";
     const MONITOR: &str = "monitor";
     const KEYBOARD: &str = "keyboard";
     const LOCATION: &str = "location";
+    const SHADER: &str = "shader";
 
     fn with_activity(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<()>) {
         let Some(app) = crate::web::app() else {
@@ -262,6 +312,14 @@ mod android {
             ("mixed_reality", &mut s.mixed_reality),
             ("hand_tracking", &mut s.hand_tracking),
             ("spatial_audio", &mut s.spatial_audio),
+        ]
+    }
+
+    fn numbers(s: &mut Settings) -> [(&'static str, &mut i32, &'static [i32]); 3] {
+        [
+            ("msaa", &mut s.msaa, &MSAA),
+            ("resolution", &mut s.resolution, &RESOLUTIONS),
+            ("refresh_rate", &mut s.refresh_rate, &REFRESH_RATES),
         ]
     }
 
@@ -302,6 +360,16 @@ mod android {
             if let Some(location) = Location::ALL.get(location as usize) {
                 settings.location = *location;
             }
+            let shader = get(SHADER, settings.shader as i32)?;
+            if let Some(shader) = Shader::ALL.get(shader as usize) {
+                settings.shader = *shader;
+            }
+            for (key, value, all) in numbers(&mut settings) {
+                let stored = get(key, *value)?;
+                if all.contains(&stored) {
+                    *value = stored;
+                }
+            }
             Ok(())
         });
         settings
@@ -318,12 +386,14 @@ mod android {
                     &[(&name).into(), JValue::Bool((*value).into())],
                 )?;
             }
-            for (key, value) in [
+            let own = numbers(&mut settings).map(|(key, value, _)| (key, *value));
+            for (key, value) in own.into_iter().chain([
+                (SHADER, settings.shader as i32),
                 (ROOM_BRIGHTNESS, settings.room_brightness),
                 (MONITOR, settings.monitor as i32),
                 (KEYBOARD, settings.keyboard as i32),
                 (LOCATION, settings.location as i32),
-            ] {
+            ]) {
                 let name = env.new_string(key)?;
                 env.call_method(
                     activity,

@@ -30,6 +30,9 @@ use crate::ui::{Button, Ui};
 use database::emu_file::EmuFile;
 use release_io::workfile::WorkFile;
 
+#[cfg(any(test, feature = "quest"))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod gamepad;
 mod gfx;
 mod keys;
 #[cfg(any(test, feature = "quest"))]
@@ -55,6 +58,9 @@ pub(crate) mod book;
 pub(crate) mod made;
 #[cfg(feature = "quest")]
 mod posters;
+#[cfg(any(test, feature = "quest"))]
+#[cfg_attr(not(feature = "quest"), allow(dead_code))]
+mod shelf;
 #[cfg(any(test, feature = "quest"))]
 #[cfg_attr(not(feature = "quest"), allow(dead_code))]
 mod scene;
@@ -174,6 +180,14 @@ pub struct App {
     /// What the joystick in the VR room has: up, down, left, right and fire.
     #[cfg_attr(not(feature = "quest"), allow(dead_code))]
     pad: [bool; 5],
+    /// The joystick is in a hand: the picture is not held back.
+    #[cfg_attr(not(feature = "quest"), allow(dead_code))]
+    gaming: bool,
+    #[cfg(feature = "quest")]
+    gamepad: gamepad::Gamepad,
+    /// What the core's joypad has, as bits.
+    #[cfg(feature = "quest")]
+    joypad: u16,
     /// The core frame a tap's left click ends on.
     click: Option<u64>,
     /// Mouse movement not yet a whole mouse unit.
@@ -195,7 +209,7 @@ pub struct App {
     db_paths: Vec<PathBuf>,
     /// Floppies to put in the room.
     #[cfg(feature = "quest")]
-    created: Vec<crate::disks::DiskSet>,
+    created: Vec<crate::disks::Disk>,
 }
 
 impl App {
@@ -260,6 +274,11 @@ impl App {
             mouse: None,
             clicks: [false; 2],
             pad: [false; 5],
+            gaming: false,
+            #[cfg(feature = "quest")]
+            gamepad: Default::default(),
+            #[cfg(feature = "quest")]
+            joypad: 0,
             click: None,
             pinch: None,
             gesture: Gesture::None,
@@ -320,7 +339,7 @@ impl App {
                 #[cfg(feature = "quest")]
                 Loaded::Created(result) => {
                     match result {
-                        Ok(set) => self.created.push(set),
+                        Ok(disks) => self.created.extend(disks),
                         Err(e) => {
                             tracing::error!("{e:#}");
                             self.ui.error(&format!("{e:#}"));
@@ -621,7 +640,7 @@ impl App {
         let adjust = rate_adjust(self.audio_fill, AUDIO_BUF.0, AUDIO_BUF.1);
         self.audio.set_adjust(adjust);
 
-        self.idle_frames = if self.ui.touch_input || self.ui.soft_keyboard {
+        self.idle_frames = if self.ui.touch_input || self.ui.soft_keyboard || self.gaming {
             0
         } else {
             self.idle_frames

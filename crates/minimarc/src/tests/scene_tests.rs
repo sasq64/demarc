@@ -4,7 +4,7 @@ use crate::settings::{Keyboard, Monitor};
 
 /// Baking takes seconds in a debug build.
 static BAKED: LazyLock<Baked> = LazyLock::new(|| SCENE.bake(home(), cores()));
-const OPEN: Shade = Shade { lamp: 1.0, screen: 1.0 };
+const OPEN: Shade = Shade { lamp: 1.0, screen: 1.0, room: 1.0, highlight: 1.0 };
 static SCENE: LazyLock<Scene> = LazyLock::new(|| scene(Keyboard::C64));
 
 fn scene(keyboard: Keyboard) -> Scene {
@@ -176,13 +176,13 @@ fn keyboards_are_on_the_table_in_front_of_the_monitor() {
         let mesh = Mesh::new(object(Role::Keys, Monitor::Tv, keyboard)).unwrap();
         let low = mesh.positions.iter().map(|p| p.y).fold(f32::MAX, f32::min);
         assert!((low - DESK).abs() < 1e-3);
-        assert!(mesh.positions.iter().all(|p| p.z < -0.42 && p.z > -0.752));
+        assert!(mesh.positions.iter().all(|p| p.z < -0.42 && p.z > -0.775));
     }
 }
 
 #[test]
 fn each_key_is_hit_from_the_eyes() {
-    for (keyboard, count) in [(Keyboard::C64, 66), (Keyboard::A1200, 96), (Keyboard::Spectrum, 40), (Keyboard::AtariXl, 62)] {
+    for (keyboard, count) in [(Keyboard::C64, 66), (Keyboard::A1200, 96), (Keyboard::Spectrum, 40), (Keyboard::AtariXl, 62), (Keyboard::AtariSt, 95)] {
         let object = object(Role::Keys, Monitor::Tv, keyboard);
         let mesh = Mesh::new(object).unwrap();
         let keys = keys(object, &mesh);
@@ -345,7 +345,7 @@ fn what_stands_in_a_shadow_is_dark() {
         let light = light_alone(&mesh(Role::Mouse), &pose, &Pose::IDENTITY, shade, false, 1);
         light.iter().map(|l| l[PATCH_COUNT] as u64).sum::<u64>()
     };
-    let dark = sum(Shade { lamp: 0.0, screen: 0.0 });
+    let dark = sum(Shade { lamp: 0.0, screen: 0.0, room: 1.0, highlight: 0.0 });
     assert!(dark > 0 && dark * 3 < sum(OPEN));
 }
 

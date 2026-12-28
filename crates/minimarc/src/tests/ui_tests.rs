@@ -505,12 +505,25 @@ fn the_settings_scroll_by_a_drag_that_changes_none() {
 }
 
 #[test]
+fn the_render_settings_stop_at_the_ends() {
+    use crate::settings::{MSAA, REFRESH_RATES, RESOLUTIONS, Settings, step};
+    let usual = Settings::default();
+    assert_eq!(step(&MSAA, 1, -1), 1);
+    assert_eq!(step(&MSAA, 2, 1), 4);
+    assert_eq!(step(&RESOLUTIONS, 150, 1), 150);
+    assert!(MSAA.contains(&usual.msaa));
+    assert!(RESOLUTIONS.contains(&usual.resolution));
+    assert!(REFRESH_RATES.contains(&usual.refresh_rate));
+}
+
+#[test]
 fn the_monitors_and_keyboards_go_around() {
     use crate::settings::{Keyboard, Monitor};
     assert_eq!(Keyboard::C64.step(1), Keyboard::A1200);
     assert_eq!(Keyboard::A1200.step(1), Keyboard::Spectrum);
     assert_eq!(Keyboard::Spectrum.step(1), Keyboard::AtariXl);
-    assert_eq!(Keyboard::AtariXl.step(1), Keyboard::C64);
+    assert_eq!(Keyboard::AtariXl.step(1), Keyboard::AtariSt);
+    assert_eq!(Keyboard::AtariSt.step(1), Keyboard::C64);
     assert_eq!(Monitor::Commodore.step(1), Monitor::Cm14);
     assert_eq!(Monitor::Sc1224.step(1), Monitor::Commodore);
     assert_eq!(Monitor::Commodore.step(-1), Monitor::Sc1224);

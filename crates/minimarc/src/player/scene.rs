@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use serde::Deserialize;
 
-use super::keys::{a1200_key, atari_key, c64_key, spectrum_key};
+use super::keys::{a1200_key, atari_key, c64_key, spectrum_key, st_key};
 use super::objects::{Bounds, Object, Role};
 use super::pack::Mesh;
 use super::panel::Pose;
@@ -89,6 +89,10 @@ pub(super) const STICK_TIME: f32 = 0.1;
 
 /// How deep in the drawn desk something can be and still be over it.
 const DEEP: f32 = 0.15;
+
+/// How much of that gets into the bookcase, by eye beside its shelves, and from how far out all of it does.
+const SHELVED: f32 = 0.25;
+const SHELF_NEAR: f32 = 0.25;
 
 /// What is left of the house's light for what moves about, on something that faces `normal`.
 fn around(normal: Vec3) -> Vec3 {
@@ -209,6 +213,7 @@ pub(super) fn keys(object: &Object, mesh: &Mesh) -> Vec<Key> {
         "a1200" => (a1200_key, 0.004),
         "spectrum" => (spectrum_key, 0.0025),
         "atari800xl" => (atari_key, 0.0035),
+        "atarist" => (st_key, 0.004),
         _ => (c64_key, 0.004),
     };
     for part in &mesh.parts {
@@ -230,9 +235,17 @@ pub(super) fn keys(object: &Object, mesh: &Mesh) -> Vec<Key> {
         let (min, max) = own.fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p)));
         // The 800XL's console keys are in a row of their own.
         let console = object.id == "atari800xl" && (libretro::RETROK_F2..=libretro::RETROK_F6).contains(&code);
+        // The ST's function keys are flat, in the ledge behind.
+        let function = object.id == "atarist" && (libretro::RETROK_F1..=libretro::RETROK_F10).contains(&code);
         keys.push(Key {
             code,
-            travel: if console { 0.0015 } else { travel },
+            travel: if console {
+                0.0015
+            } else if function {
+                0.002
+            } else {
+                travel
+            },
             vertices: part.range(),
             pose,
             min,
@@ -348,7 +361,18 @@ pub(super) fn shine(patches: &Patches, mixed: bool) -> (Patches, Vec3) {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Shade {
     lamp: f32,
-    screen: f32,
+    pub(super) screen: f32,
+    /// How much of the room's own light gets to it.
+    room: f32,
+    /// How bright the lamp's highlight is on it: none where only the room's own light gets.
+    pub(super) highlight: f32,
+}
+
+/// How much of the room's own light gets to something with its middle at `at`: less in the bookcase.
+fn in_bookcase(at: Vec3) -> f32 {
+    let Some(case) = super::shelf::bookcase(shapes()).filter(|_| !shapes().is_hall()) else { return 1.0 };
+    let away = (at - at.clamp(case.min, case.max)).length();
+    SHELVED + (1.0 - SHELVED) * (away / SHELF_NEAR).min(1.0)
 }
 
 /// The light on something small at `pose`, with the monitor at `monitor`: all of it as much in
@@ -368,7 +392,7 @@ pub(super) fn light_alone(
             // `real_light` over the half sphere.
             real_light(normal * (2.0 / 3.0))
         } else {
-            around(normal) + lamp(|_, _| false, at, normal) * shade.lamp
+            around(normal) * shade.room + lamp(|_, _| false, at, normal) * shade.lamp
         };
         let screen = share(|_, _| false, monitor, at, normal, points);
         packed(&screen.map(|t| t * shade.screen), ambient)
@@ -647,11 +671,13 @@ impl Scene {
     pub(super) fn shade(&self, placed: &Placed, bounds: Bounds, pose: &Pose) -> Shade {
         // Of the way from the middle to a corner.
         const REACH: f32 = 0.7;
+        // The middle and the corners.
+        const POINTS: usize = 9;
         let monitor = self.monitor(placed);
         let screen = monitor.at(SCREEN_CENTER);
         let half = (bounds.max - bounds.min) * 0.5 * REACH;
-        let corners = (0..8).map(|i| {
-            let side = |bit: i32| if i & bit > 0 { 1.0 } else { -1.0 };
+        let corners = (0..POINTS - 1).map(|i| {
+            let side = |bit: usize| if i & bit > 0 { 1.0 } else { -1.0 };
             half * Vec3::new(side(1), side(2), side(4))
         });
         let (mut bare, mut left) = (Vec2::ZERO, Vec2::ZERO);
@@ -670,9 +696,12 @@ impl Scene {
             left += light(&|from, to| self.blocked(placed, from, to));
         }
         let part = |left: f32, bare: f32| if bare > 0.0 { left / bare } else { 1.0 };
+        let direct = left.x / POINTS as f32;
         Shade {
             lamp: part(left.x, bare.x),
             screen: part(left.y, bare.y),
+            room: in_bookcase(pose.at(bounds.middle())),
+            highlight: direct / (direct + brightness(around(Vec3::Y))),
         }
     }
 

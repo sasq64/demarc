@@ -85,29 +85,6 @@ pub(super) fn pack(name: &str) -> &'static [u8] {
     open().unwrap_or_else(|| panic!("no {name}.pack in the APK"))
 }
 
-/// The posters the room starts with, unless there is a directory for them already: what is
-/// in it is the user's to change.
-#[cfg(all(target_os = "android", feature = "quest"))]
-fn install_posters(
-    app: &winit::platform::android::activity::AndroidApp,
-    dir: &std::path::Path,
-) -> Result<()> {
-    if dir.exists() {
-        return Ok(());
-    }
-    let assets = app.asset_manager().open_dir(c"posters");
-    let names = assets.into_iter().flatten();
-    let names: Vec<_> = names.filter_map(|name| name.into_string().ok()).collect();
-    // Renamed when it is whole.
-    let new = dir.with_extension("new");
-    std::fs::create_dir_all(&new)?;
-    install_assets(&new, names.iter().map(|name| (&**name, &**name)), |name| {
-        read_asset(app, &format!("posters/{name}"))
-    })?;
-    std::fs::rename(new, dir)?;
-    Ok(())
-}
-
 /// The drive skeletons out of the APK, and the Kickstarts out of
 /// Amiga Forever when it is installed.
 #[cfg(target_os = "android")]
@@ -188,16 +165,6 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
             let dir = dir.join("local");
             let _ = std::fs::create_dir_all(&dir);
             crate::ui::set_local_dir(dir);
-        }
-        #[cfg(feature = "quest")]
-        {
-            let dir = app.external_data_path().unwrap_or(data.clone()).join("posters");
-            if let Err(e) = install_posters(&app, &dir) {
-                tracing::warn!("No posters: {e:#}");
-            }
-            posters::set_dir(dir);
-            let dir = app.external_data_path().unwrap_or(data.clone());
-            crate::disks::set_dir(dir.join("disks"));
         }
 
         let dbs = crate::dbsync::DBS.map(|(_, name)| data.join(name)).to_vec();

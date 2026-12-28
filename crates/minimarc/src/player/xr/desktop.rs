@@ -54,10 +54,17 @@ pub(super) struct Device {
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
     /// Pixels of the window.
-    pub(super) eye_size: (u32, u32),
+    pub(super) size: (u32, u32),
 }
 
 impl Device {
+    /// The window's is as the default is on the headset.
+    pub(super) fn eye_size(&self, percent: i32) -> (u32, u32) {
+        let usual = crate::settings::Settings::default().resolution as u32;
+        let side = |pixels: u32| (pixels * percent as u32 / usual).max(1);
+        (side(self.size.0), side(self.size.1))
+    }
+
     pub(super) fn has_passthrough(&self) -> bool {
         true
     }
@@ -325,6 +332,7 @@ impl Flight {
             clicks: CLICK_KEYS.map(|key| self.held.contains(&key)),
             stick: std::mem::take(&mut self.stick) / seconds.max(1e-3),
             tip: None,
+            ..Hand::default()
         };
         Actions {
             hands: [hand, Hand::default()],
@@ -399,7 +407,7 @@ impl<'a> World<'a> {
     }
 
     fn resize(&mut self, size: (u32, u32)) -> Result<()> {
-        self.device.eye_size = size;
+        self.device.size = size;
         self.room.renderer.resize(&self.device)
     }
 
@@ -489,7 +497,7 @@ impl<'a> World<'a> {
         let place = room.place.unwrap_or(Pose::IDENTITY);
         app.redraw |= room.pick_level(&head);
 
-        let aspect = device.eye_size.0 as f32 / device.eye_size.1 as f32;
+        let aspect = device.size.0 as f32 / device.size.1 as f32;
         let tan = [-TAN_UP * aspect, TAN_UP * aspect, TAN_UP, -TAN_UP];
         let eye = render::View {
             position: head.position,
@@ -522,7 +530,7 @@ impl<'a> World<'a> {
                 layers.draw(gpu, &mut pass, full, target, target.size);
             }
             pass.set_pipeline(&layers.cross);
-            let (w, h) = device.eye_size;
+            let (w, h) = device.size;
             let size = Vec3::new(CROSS_PIXELS / w as f32, CROSS_PIXELS / h as f32, 0.5) * 2.0;
             let target = &room.ui_target;
             layers.draw(gpu, &mut pass, Mat4::from_scale(size), target, target.size);
@@ -578,7 +586,7 @@ impl<'a> Open<'a> {
         let device = Device {
             device,
             queue,
-            eye_size: (config.width, config.height),
+            size: (config.width, config.height),
         };
         let world = World::new(app, device, config.format)?;
         world.app.audio.activate();
@@ -703,7 +711,10 @@ fn open_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue)> {
     Ok(pollster::block_on(adapter.request_device(
         &wgpu::DeviceDescriptor {
             label: Some("vr"),
-            required_features: adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_ASTC,
+            required_features: adapter.features()
+                & (wgpu::Features::TEXTURE_COMPRESSION_ASTC
+                    | wgpu::Features::SHADER_F16
+                    | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES),
             required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
             ..Default::default()
         },
@@ -756,7 +767,6 @@ impl ApplicationHandler for Desktop<'_> {
 
 /// Run `app` in a window until it is closed.
 pub fn run(app: &mut App) -> Result<()> {
-    crate::disks::set_dir(crate::ui::local_dir().with_file_name("disks"));
     let mut desktop = Desktop {
         app: Some(app),
         open: None,

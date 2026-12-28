@@ -12,14 +12,16 @@ use super::*;
 use crate::documents::{Document, Picture};
 use crate::player::book::{Part, Shape};
 use crate::player::{pack, posters, room};
+use crate::settings::Shader;
 use objects::{Object, Role};
 
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-const SAMPLES: u32 = 4;
 /// Bytes of the shader's `Uniforms`.
 const UNIFORMS: u64 = 512;
 /// How many things can be made after the start.
-const SPARE: u64 = 64;
+const SPARE: u64 = 320;
+/// How many of the floppies that move are lit again in a frame: a full box has too many.
+const MEDIA_LIT: usize = 4;
 /// What is added to the light on a document in the hand, which is too dim to read away from the lamp.
 const READING: Vec3 = Vec3::new(0.5, 0.45, 0.37);
 /// The same where one sits to read, from the wall lamp, and which of `Shapes::lights` that is.
@@ -35,6 +37,8 @@ pub(super) const NEAR: f32 = 0.02;
 const HOLE_INSET: f32 = 0.001;
 /// The keyboard's keys are seen at a slant.
 const ANISOTROPY: u16 = 4;
+/// From how far away the screen's highlight gets weaker.
+const SHINE_NEAR: f32 = 0.5;
 /// How much more light comes from above, the left and the front, for the normals' relief.
 const FROM: Vec3 = Vec3::new(-0.15, 0.4, 0.15);
 /// The setup picker's lights, from the head: one above on the left, off the mirror of the keys, and a weaker one from the right.
@@ -146,7 +150,7 @@ struct Interior {
 impl Interior {
     fn new(xr: &Device, layout: &wgpu::BindGroupLayout, room: &room::Room) -> Result<Self> {
         let started = Instant::now();
-        let load = |name: &str| astc_texture(xr, room.texture(name)?, true);
+        let load = |name: &str| astc_texture(xr, room.texture(name)?.texture(), true);
         let light = load("light")?;
         // A hall has no lamp to turn off.
         let night = load("night").unwrap_or_else(|_| light.clone());
@@ -300,6 +304,14 @@ fn sheets() -> Picture {
     Picture { size: SIZE, pixels: made::with_levels(pixels, SIZE.0, SIZE.1) }
 }
 
+/// For what a thing is made of, `plain` being what has no textures.
+struct ObjectPipelines {
+    plastic: wgpu::RenderPipeline,
+    metal: wgpu::RenderPipeline,
+    paper: wgpu::RenderPipeline,
+    plain: wgpu::RenderPipeline,
+}
+
 /// One of `Room::things`, on the GPU.
 struct Shown {
     object: &'static Object,
@@ -314,17 +326,25 @@ struct Shown {
     /// Which of `LEDS` are on, once that is known.
     leds: Option<u16>,
     surface: wgpu::Buffer,
+    /// Those of `mesh`, then the same but its label's again, what has metal in it last.
     indices: wgpu::Buffer,
+    /// Where the second ones start, the metal among them, and their end.
+    sorted: [u32; 3],
     light: wgpu::Buffer,
     /// What `light` is for, if it is not a body.
     lit: Option<Lit>,
     /// The colour of its plastic.
     tint: Vec3,
-    /// Its own picture, and the indices that are drawn with it.
-    label: Option<(wgpu::BindGroup, Range<u32>)>,
+    /// The picture of its label.
+    label: Option<wgpu::BindGroup>,
     /// Of a document.
     pages: Option<Pages>,
+    /// Of a magazine holder or a disk box: it is near, and which of its stand-ins are drawn.
+    rack: Option<(bool, Range<usize>)>,
 }
+
+/// How many indices a holder's model has for each thing in it.
+const STANDIN: u32 = 30;
 
 impl Shown {
     fn new(device: &wgpu::Device, object: &'static Object) -> Result<Self> {
@@ -338,8 +358,15 @@ impl Shown {
             Vec::new()
         };
         let vertex = wgpu::BufferUsages::VERTEX;
-        // Buffers are written in fours.
         let mut indices = mesh.indices.clone();
+        let label = mesh.label().map_or(indices.len(), |label| label.start as usize);
+        let triangles = mesh.indices[..label].as_chunks::<3>().0.iter();
+        let (metal, plain): (Vec<&[u16; 3]>, Vec<_>) = triangles.partition(|corners| mesh.is_metal(*corners));
+        indices.extend(plain.into_iter().flatten());
+        let metals = indices.len();
+        indices.extend(metal.into_iter().flatten());
+        let sorted = [mesh.indices.len(), metals, indices.len()].map(|i| i as u32);
+        // Buffers are written in fours.
         indices.resize(indices.len().next_multiple_of(2), 0);
         let light = (mesh.positions.len() * size_of::<scene::Light>()) as u64;
         let mut open = mesh.positions.clone();
@@ -367,13 +394,26 @@ impl Shown {
                 bytemuck::cast_slice(&indices),
                 wgpu::BufferUsages::INDEX,
             ),
+            sorted,
             light: changing(device, light),
             lit: None,
             tint: Vec3::ONE,
             label: None,
             pages: None,
+            rack: (object.is_holder() || object.is_disk_box()).then_some((false, 0..0)),
             mesh,
         }
+    }
+
+    fn highlight(&self, mixed: bool) -> f32 {
+        self.lit.as_ref().filter(|_| !mixed).map_or(1.0, |lit| lit.shade.highlight)
+    }
+
+    /// How bright the highlight of a screen at `screen` is on it, at `pose`.
+    fn screen_highlight(&self, pose: &Pose, screen: Vec3) -> f32 {
+        let away = pose.at(self.object.bounds().middle()).distance(screen);
+        let shade = self.lit.as_ref().map_or(1.0, |lit| lit.shade.screen);
+        shade * (SHINE_NEAR / away.max(SHINE_NEAR)).powi(2)
     }
 
     /// It throws shadows, and its light is baked.
@@ -435,25 +475,62 @@ impl Shown {
     }
 
     /// All but its label, then that with its own picture.
-    fn draw(&self, pass: &mut wgpu::RenderPass) {
+    fn draw(&self, pass: &mut wgpu::RenderPass, pipelines: &ObjectPipelines, textures: Option<&wgpu::BindGroup>) {
         self.set_buffers(pass);
         if let Some(pages) = &self.pages {
+            pass.set_pipeline(&pipelines.paper);
             return pages.draw(pass);
         }
-        let all = self.mesh.indices.len() as u32;
-        let rest = self.label.as_ref().map_or(all, |(_, label)| label.start);
-        pass.draw_indexed(0..rest, 0, 0..1);
-        if let Some((picture, label)) = &self.label {
-            pass.set_bind_group(1, picture, &[]);
-            pass.draw_indexed(label.clone(), 0, 0..1);
+        if textures.is_none() {
+            pass.set_pipeline(&pipelines.plain);
+            return pass.draw_indexed(0..self.mesh.indices.len() as u32, 0, 0..1);
+        }
+        pass.set_bind_group(1, textures, &[]);
+        let [plastic, metal, end] = self.sorted;
+        pass.set_pipeline(&pipelines.plastic);
+        if let Some((near, magazines)) = &self.rack {
+            let shell: &[&str] = match near {
+                _ if self.object.is_disk_box() => &["Base", "Lid"],
+                true => &["Shell"],
+                false => &["Shell_Far"],
+            };
+            let shell = shell.iter().filter_map(|node| self.mesh.part(node));
+            let each = shelf::disk_box(&self.object.model).map_or(STANDIN, |own| own.standin);
+            let magazines = self.mesh.part("Standin").map(|all| {
+                let at = |i: usize| (all.start + i as u32 * each).min(all.end);
+                at(magazines.start)..at(magazines.end)
+            });
+            for indices in shell.chain(magazines) {
+                pass.draw_indexed(indices, 0, 0..1);
+            }
+        } else {
+            pass.draw_indexed(plastic..metal, 0, 0..1);
+        }
+        if metal < end && self.rack.is_none() {
+            pass.set_pipeline(&pipelines.metal);
+            pass.draw_indexed(metal..end, 0, 0..1);
+        }
+        if let Some(label) = self.mesh.label() {
+            if let Some(picture) = &self.label {
+                pass.set_bind_group(1, picture, &[]);
+            }
+            pass.set_pipeline(&pipelines.plastic);
+            pass.draw_indexed(label, 0, 0..1);
         }
     }
 }
 
 impl Shown {
     /// Where it would go, a document closed.
-    fn draw_ghost(&self, pass: &mut wgpu::RenderPass) {
-        let Some(pages) = &self.pages else { return self.draw(pass) };
+    fn draw_ghost(&self, pass: &mut wgpu::RenderPass, pipelines: &ObjectPipelines, textures: Option<&wgpu::BindGroup>) {
+        if self.object.is_disk_box() {
+            // Its lid may be open, and shuts on the way.
+            pass.set_bind_group(1, textures, &[]);
+            pass.set_pipeline(&pipelines.plastic);
+            return self.draw_part(pass, PointedPart::Node("Base"));
+        }
+        let Some(pages) = &self.pages else { return self.draw(pass, pipelines, textures) };
+        pass.set_pipeline(&pipelines.paper);
         self.set_buffers(pass);
         for (slot, buffer) in pages.closed.iter().enumerate() {
             pass.set_vertex_buffer(slot as u32, buffer.slice(..));
@@ -543,12 +620,48 @@ pub(super) enum PointedPart {
     Key(usize),
 }
 
+/// What of the settings has to be made anew.
+#[derive(Clone, Copy, PartialEq)]
+struct Quality {
+    shader: Shader,
+    samples: u32,
+    resolution: i32,
+}
+
+impl Quality {
+    fn wanted(xr: &Device) -> Self {
+        let settings = crate::settings::get();
+        let any = wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
+        let has_two = xr.device.features().contains(any);
+        Self {
+            shader: settings.shader,
+            samples: if settings.msaa == 2 && !has_two { 4 } else { settings.msaa as u32 },
+            resolution: settings.resolution,
+        }
+    }
+}
+
+struct Pipelines {
+    /// For what is lit, the same seen from both sides, what shines, the desk, and the pictures on the walls.
+    room: [wgpu::RenderPipeline; 6],
+    note: wgpu::RenderPipeline,
+    object: ObjectPipelines,
+    ghost: ObjectPipelines,
+    void: ObjectPipelines,
+    stand: wgpu::RenderPipeline,
+    /// How far away they are, then how they look: only the nearest of a hand shows.
+    hand: [wgpu::RenderPipeline; 2],
+    glass: wgpu::RenderPipeline,
+    /// For the lid of a disk box.
+    smoke: wgpu::RenderPipeline,
+    hole: wgpu::RenderPipeline,
+    panel: wgpu::RenderPipeline,
+}
+
 pub(super) struct Renderer {
     model: Model,
     /// Unless `mixed`.
     room: Option<Interior>,
-    /// For what is lit, the same seen from both sides, what shines, the desk, and the pictures on the walls.
-    room_pipelines: [wgpu::RenderPipeline; 6],
     /// `Baked::desk`.
     desk_shade: wgpu::Texture,
     /// As `Room::things`.
@@ -564,7 +677,6 @@ pub(super) struct Renderer {
     /// Those last drawn.
     note_pictures: Vec<(String, wgpu::BindGroup)>,
     note_corners: wgpu::Buffer,
-    note_pipeline: wgpu::RenderPipeline,
     /// The phone's screen.
     hole: wgpu::Buffer,
     /// The window in the air, and its corners.
@@ -578,26 +690,21 @@ pub(super) struct Renderer {
     patches: scene::Patches,
     /// The hole for the picture, and the panel in front of it.
     glass: wgpu::Buffer,
-    /// For what has textures, and for the phone.
-    object_pipelines: [wgpu::RenderPipeline; 2],
-    ghost_pipeline: wgpu::RenderPipeline,
+    pipelines: Pipelines,
+    quality: Quality,
+    layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
     room_layout: wgpu::BindGroupLayout,
     /// Those of each file in use.
     textures: Vec<(&'static str, wgpu::BindGroup)>,
     hands: [Option<Hand>; 2],
-    /// How far away they are, then how they look: only the nearest of a hand shows.
-    hand_pipelines: [wgpu::RenderPipeline; 2],
     /// What the setup picker has shown, with their textures, the current one last.
     shown: Vec<(Shown, wgpu::BindGroup)>,
-    void_pipeline: wgpu::RenderPipeline,
     /// The box under them.
     stand: wgpu::Buffer,
-    stand_pipeline: wgpu::RenderPipeline,
-    glass_pipeline: wgpu::RenderPipeline,
-    hole_pipeline: wgpu::RenderPipeline,
-    panel_pipeline: wgpu::RenderPipeline,
     dirt_light: Vec3,
+    /// The first thing to be lit again of those that take turns.
+    turn: usize,
     /// How strong the room's own light is, 1 being the usual.
     level: f32,
     /// Which of `Shapes::lights` after the lamp's are on.
@@ -606,7 +713,8 @@ pub(super) struct Renderer {
     pub(super) seated: bool,
     mixed: bool,
     eyes: [Eye; 2],
-    color: wgpu::TextureView,
+    /// None without MSAA.
+    color: Option<wgpu::TextureView>,
     depth: wgpu::TextureView,
 }
 
@@ -688,19 +796,20 @@ fn texture(
 /// Begin to draw what an eye sees on `target`.
 fn begin_eye<'a>(
     encoder: &'a mut wgpu::CommandEncoder,
-    [color, depth]: [&wgpu::TextureView; 2],
+    color: Option<&wgpu::TextureView>,
+    depth: &wgpu::TextureView,
     target: &wgpu::TextureView,
     background: wgpu::Color,
 ) -> wgpu::RenderPass<'a> {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("scene"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: color,
+            view: color.unwrap_or(target),
             depth_slice: None,
-            resolve_target: Some(target),
+            resolve_target: color.map(|_| target),
             ops: wgpu::Operations {
                 load: wgpu::LoadOp::Clear(background),
-                store: wgpu::StoreOp::Discard,
+                store: if color.is_some() { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store },
             },
         })],
         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
@@ -732,17 +841,31 @@ fn draw_hands(
     }
 }
 
+/// Whether things are drawn with `cheap_fragment`. `property` or the environment go before the settings.
+fn is_cheap(xr: &Device, shader: Shader) -> bool {
+    #[cfg(target_os = "android")]
+    let asked = device::property("cheap");
+    #[cfg(not(target_os = "android"))]
+    let asked = std::env::var("MINIMARC_CHEAP").ok().and_then(|on| on.parse::<f32>().ok());
+    match (asked, shader) {
+        (Some(on), _) => on != 0.0,
+        // The Quest 2's.
+        (_, Shader::Auto) => xr.device.adapter_info().name.contains("Adreno (TM) 650"),
+        (_, shader) => shader == Shader::Cheap,
+    }
+}
+
 /// What an eye is drawn on before it is resolved.
-fn attachment(xr: &Device, format: wgpu::TextureFormat) -> wgpu::TextureView {
+fn attachment(xr: &Device, format: wgpu::TextureFormat, (width, height): (u32, u32), samples: u32) -> wgpu::TextureView {
     let texture = xr.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("eye"),
         size: wgpu::Extent3d {
-            width: xr.eye_size.0,
-            height: xr.eye_size.1,
+            width,
+            height,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
-        sample_count: SAMPLES,
+        sample_count: samples,
         dimension: wgpu::TextureDimension::D2,
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TRANSIENT_ATTACHMENT,
@@ -751,9 +874,244 @@ fn attachment(xr: &Device, format: wgpu::TextureFormat) -> wgpu::TextureView {
     texture.create_view(&Default::default())
 }
 
+fn color_attachment(xr: &Device, size: (u32, u32), samples: u32) -> Option<wgpu::TextureView> {
+    (samples > 1).then(|| attachment(xr, FORMAT, size, samples))
+}
+
+impl Pipelines {
+    /// The layouts are of the scene, of a thing's textures and of the room's.
+    fn new(xr: &Device, quality: &Quality, [layout, texture_layout, room_layout]: [&wgpu::BindGroupLayout; 3]) -> Self {
+        let device = &xr.device;
+        let mut source = include_str!("scene.wgsl").to_string();
+        if device.features().contains(wgpu::Features::SHADER_F16) {
+            source = format!("enable f16;\n{}", source.replace("alias half = f32;", "alias half = f16;"));
+        }
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("scene"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("scene"),
+            bind_group_layouts: &[Some(layout)],
+            immediate_size: 0,
+        });
+        let with = |textures| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("textured"),
+                bind_group_layouts: &[Some(layout), Some(textures)],
+                immediate_size: 0,
+            })
+        };
+        let (object_layout, interior_layout) = (with(texture_layout), with(room_layout));
+        let pipeline =
+            |vertex, fragment, buffers: &[Option<wgpu::VertexBufferLayout>], primitive, blend| {
+                let layout = match fragment {
+                    "object_fragment" | "metal_fragment" | "paper_fragment" | "cheap_fragment" | "note_fragment" => {
+                        &object_layout
+                    }
+                    "room_fragment" | "desk_fragment" | "poster_fragment" | "unlit_fragment" | "bulb_fragment" => {
+                        &interior_layout
+                    }
+                    _ => &pipeline_layout,
+                };
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(fragment),
+                    layout: Some(layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some(vertex),
+                        buffers,
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some(fragment),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: FORMAT,
+                            blend,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: Default::default(),
+                    }),
+                    primitive,
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: DEPTH,
+                        depth_write_enabled: Some(fragment != "smoke_fragment"),
+                        depth_compare: Some(if fragment == "hand_fragment" {
+                            wgpu::CompareFunction::GreaterEqual
+                        } else {
+                            wgpu::CompareFunction::Greater
+                        }),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: wgpu::MultisampleState {
+                        count: quality.samples,
+                        ..Default::default()
+                    },
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
+        const POSITION: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x3];
+        const SURFACE: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+            1 => Snorm16x4, 2 => Snorm16x4, 3 => Float32x2, 4 => Unorm16x4
+        ];
+        const LIGHT: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+            5 => Unorm16x4, 6 => Unorm16x4, 7 => Unorm16x4, 8 => Unorm16x4, 9 => Unorm8x4
+        ];
+        const SCREEN: [wgpu::VertexAttribute; 2] =
+            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2];
+        const HAND: [wgpu::VertexAttribute; 2] =
+            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+        const ROOM: [wgpu::VertexAttribute; 3] =
+            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Unorm16x2];
+        const ROOM_LIGHT: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![3 => Unorm16x4, 4 => Unorm16x4, 5 => Unorm16x4, 6 => Unorm16x2];
+        let each = |array_stride, attributes| {
+            Some(wgpu::VertexBufferLayout {
+                array_stride,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes,
+            })
+        };
+
+        let strip = wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        };
+
+        let culled = wgpu::PrimitiveState {
+            cull_mode: Some(wgpu::Face::Back),
+            ..Default::default()
+        };
+
+        let room_pipeline = |fragment, primitive| {
+            let buffers = [
+                each(room::VERTEX_SIZE as u64, &ROOM[..]),
+                each(size_of::<scene::RoomLight>() as u64, &ROOM_LIGHT[..]),
+            ];
+            pipeline("room_vertex", fragment, &buffers, primitive, None)
+        };
+
+        let object_pipeline_of = |vertex, fragment, blend, primitive| {
+            let buffers = [
+                each(12, &POSITION[..]),
+                each(pack::SURFACE_SIZE as u64, &SURFACE[..]),
+                each(size_of::<scene::Light>() as u64, &LIGHT[..]),
+            ];
+            pipeline(vertex, fragment, &buffers, primitive, blend)
+        };
+        let object_pipeline = |vertex, fragment, blend| object_pipeline_of(vertex, fragment, blend, culled);
+
+        let object_pipelines = |vertex, blend| ObjectPipelines {
+            plastic: object_pipeline(vertex, "object_fragment", blend),
+            metal: object_pipeline(vertex, "metal_fragment", blend),
+            paper: object_pipeline(vertex, "paper_fragment", blend),
+            plain: object_pipeline(vertex, "plain_fragment", blend),
+        };
+
+        let cheap = is_cheap(xr, quality.shader);
+        let thing_pipelines = |blend| {
+            if !cheap {
+                return object_pipelines("object_vertex", blend);
+            }
+            let textured = object_pipeline("cheap_vertex", "cheap_fragment", blend);
+            ObjectPipelines {
+                plastic: textured.clone(),
+                metal: textured.clone(),
+                paper: textured,
+                plain: object_pipeline("object_vertex", "plain_fragment", blend),
+            }
+        };
+
+        let hand_pipeline = |blend| {
+            let buffers = [each(24, &HAND[..])];
+            let blend = Some(blend);
+            pipeline(
+                "hand_vertex",
+                "hand_fragment",
+                &buffers,
+                Default::default(),
+                blend,
+            )
+        };
+        let nothing = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        };
+
+        let ghost = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Constant,
+                dst_factor: wgpu::BlendFactor::OneMinusConstant,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent::OVER,
+        };
+
+        Self {
+            room: [
+                room_pipeline("room_fragment", culled),
+                room_pipeline("room_fragment", Default::default()),
+                room_pipeline("unlit_fragment", culled),
+                room_pipeline("desk_fragment", culled),
+                room_pipeline("poster_fragment", culled),
+                room_pipeline("bulb_fragment", culled),
+            ],
+            note: pipeline(
+                "glass_vertex",
+                "note_fragment",
+                &[each(20, &SCREEN)],
+                strip,
+                Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            ),
+            object: thing_pipelines(None),
+            ghost: thing_pipelines(Some(ghost)),
+            void: object_pipelines("void_vertex", None),
+            stand: pipeline("stand_vertex", "plain_fragment", &[each(24, &HAND)], culled, None),
+            hand: [
+                hand_pipeline(wgpu::BlendState {
+                    color: nothing,
+                    alpha: nothing,
+                }),
+                hand_pipeline(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            ],
+            glass: pipeline(
+                "glass_vertex",
+                "glass_fragment",
+                &[each(20, &SCREEN)],
+                strip,
+                None,
+            ),
+            smoke: object_pipeline_of(
+                "object_vertex",
+                "smoke_fragment",
+                Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                Default::default(),
+            ),
+            hole: pipeline(
+                "glass_vertex",
+                "hole_fragment",
+                &[each(20, &SCREEN)],
+                strip,
+                None,
+            ),
+            panel: pipeline(
+                "panel_vertex",
+                "panel_fragment",
+                &[each(20, &SCREEN)],
+                strip,
+                Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            ),
+        }
+    }
+}
+
 impl Renderer {
     pub(super) fn new(xr: &Device, mixed: bool, objects: Vec<&'static Object>) -> Result<Self> {
         let device = &xr.device;
+        let quality = Quality::wanted(xr);
         let quad = |z: f32, margin: f32| {
             let half = scene::SCREEN_SIZE * 0.5 + margin;
             [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].map(|(x, y)| {
@@ -841,6 +1199,7 @@ impl Renderer {
                 texture_entry(4),
             ],
         });
+        let eye_size = xr.eye_size(quality.resolution);
         let eye = || -> Result<Eye> {
             let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("eye"),
@@ -879,150 +1238,10 @@ impl Renderer {
                 ],
             });
             Ok(Eye {
-                target: Target::new(xr, xr.eye_size)?,
+                target: Target::new(xr, eye_size)?,
                 uniforms,
                 bind_group,
             })
-        };
-
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("scene"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("scene.wgsl").into()),
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("scene"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let with = |textures| {
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("textured"),
-                bind_group_layouts: &[Some(&layout), Some(textures)],
-                immediate_size: 0,
-            })
-        };
-        let (object_layout, interior_layout) = (with(&texture_layout), with(&room_layout));
-        let pipeline =
-            |vertex, fragment, buffers: &[Option<wgpu::VertexBufferLayout>], primitive, blend| {
-                let layout = match fragment {
-                    "object_fragment" | "note_fragment" => &object_layout,
-                    "room_fragment" | "desk_fragment" | "poster_fragment" | "unlit_fragment" | "bulb_fragment" => {
-                        &interior_layout
-                    }
-                    _ => &pipeline_layout,
-                };
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some(fragment),
-                    layout: Some(layout),
-                    vertex: wgpu::VertexState {
-                        module: &shader,
-                        entry_point: Some(vertex),
-                        buffers,
-                        compilation_options: Default::default(),
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &shader,
-                        entry_point: Some(fragment),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format: FORMAT,
-                            blend,
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                        compilation_options: Default::default(),
-                    }),
-                    primitive,
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        format: DEPTH,
-                        depth_write_enabled: Some(true),
-                        depth_compare: Some(if fragment == "hand_fragment" {
-                            wgpu::CompareFunction::GreaterEqual
-                        } else {
-                            wgpu::CompareFunction::Greater
-                        }),
-                        stencil: Default::default(),
-                        bias: Default::default(),
-                    }),
-                    multisample: wgpu::MultisampleState {
-                        count: SAMPLES,
-                        ..Default::default()
-                    },
-                    multiview_mask: None,
-                    cache: None,
-                })
-            };
-        const POSITION: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x3];
-        const SURFACE: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
-            1 => Snorm16x4, 2 => Snorm16x4, 3 => Float32x2, 4 => Unorm16x4
-        ];
-        const LIGHT: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
-            5 => Unorm16x4, 6 => Unorm16x4, 7 => Unorm16x4, 8 => Unorm16x4, 9 => Unorm8x4
-        ];
-        const SCREEN: [wgpu::VertexAttribute; 2] =
-            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2];
-        const HAND: [wgpu::VertexAttribute; 2] =
-            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
-        const ROOM: [wgpu::VertexAttribute; 3] =
-            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Unorm16x2];
-        const ROOM_LIGHT: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![3 => Unorm16x4, 4 => Unorm16x4, 5 => Unorm16x4, 6 => Unorm16x2];
-        let each = |array_stride, attributes| {
-            Some(wgpu::VertexBufferLayout {
-                array_stride,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes,
-            })
-        };
-
-        let strip = wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleStrip,
-            ..Default::default()
-        };
-
-        let culled = wgpu::PrimitiveState {
-            cull_mode: Some(wgpu::Face::Back),
-            ..Default::default()
-        };
-
-        let room_pipeline = |fragment, primitive| {
-            let buffers = [
-                each(room::VERTEX_SIZE as u64, &ROOM[..]),
-                each(size_of::<scene::RoomLight>() as u64, &ROOM_LIGHT[..]),
-            ];
-            pipeline("room_vertex", fragment, &buffers, primitive, None)
-        };
-
-        let object_pipeline = |vertex, fragment, blend| {
-            let buffers = [
-                each(12, &POSITION[..]),
-                each(pack::SURFACE_SIZE as u64, &SURFACE[..]),
-                each(size_of::<scene::Light>() as u64, &LIGHT[..]),
-            ];
-            pipeline(vertex, fragment, &buffers, culled, blend)
-        };
-
-        let hand_pipeline = |blend| {
-            let buffers = [each(24, &HAND[..])];
-            let blend = Some(blend);
-            pipeline(
-                "hand_vertex",
-                "hand_fragment",
-                &buffers,
-                Default::default(),
-                blend,
-            )
-        };
-        let nothing = wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::Zero,
-            dst_factor: wgpu::BlendFactor::One,
-            operation: wgpu::BlendOperation::Add,
-        };
-
-        let ghost = wgpu::BlendState {
-            color: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::Constant,
-                dst_factor: wgpu::BlendFactor::OneMinusConstant,
-                operation: wgpu::BlendOperation::Add,
-            },
-            alpha: wgpu::BlendComponent::OVER,
         };
 
         let things = objects.iter().map(|object| Shown::new(device, object));
@@ -1032,17 +1251,11 @@ impl Renderer {
         for thing in &mut things {
             thing.there = thing.object.is_there(mixed, computer);
         }
+        let eyes = [eye()?, eye()?];
+        let pipelines = Pipelines::new(xr, &quality, [&layout, &texture_layout, &room_layout]);
         let mut renderer = Self {
             model: Model::new(mixed, &things),
             room: None,
-            room_pipelines: [
-                room_pipeline("room_fragment", culled),
-                room_pipeline("room_fragment", Default::default()),
-                room_pipeline("unlit_fragment", culled),
-                room_pipeline("desk_fragment", culled),
-                room_pipeline("poster_fragment", culled),
-                room_pipeline("bulb_fragment", culled),
-            ],
             desk_shade,
             things,
             hole: buffer(device, &hole(scene::PHONE_SCREEN), wgpu::BufferUsages::VERTEX),
@@ -1054,13 +1267,6 @@ impl Renderer {
             notes: Vec::new(),
             note_pictures: Vec::new(),
             note_corners: changing(device, 2 * 4 * 20),
-            note_pipeline: pipeline(
-                "glass_vertex",
-                "note_fragment",
-                &[each(20, &SCREEN)],
-                strip,
-                Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-            ),
             pressed: [false; 2],
             stick: Vec3::ZERO,
             patches: Default::default(),
@@ -1069,53 +1275,24 @@ impl Renderer {
                 &floats(glass.into_iter().flatten().flatten()),
                 wgpu::BufferUsages::VERTEX,
             ),
-            object_pipelines: ["object_fragment", "plain_fragment"]
-                .map(|fragment| object_pipeline("object_vertex", fragment, None)),
-            ghost_pipeline: object_pipeline("object_vertex", "object_fragment", Some(ghost)),
             shown: Vec::new(),
-            void_pipeline: object_pipeline("void_vertex", "object_fragment", None),
             stand: buffer(device, &stand(), wgpu::BufferUsages::VERTEX),
-            stand_pipeline: pipeline("stand_vertex", "plain_fragment", &[each(24, &HAND)], culled, None),
+            pipelines,
+            quality,
+            layout,
             texture_layout,
             room_layout,
             textures: Vec::new(),
             hands: [None, None],
-            hand_pipelines: [
-                hand_pipeline(wgpu::BlendState {
-                    color: nothing,
-                    alpha: nothing,
-                }),
-                hand_pipeline(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-            ],
-            glass_pipeline: pipeline(
-                "glass_vertex",
-                "glass_fragment",
-                &[each(20, &SCREEN)],
-                strip,
-                None,
-            ),
-            hole_pipeline: pipeline(
-                "glass_vertex",
-                "hole_fragment",
-                &[each(20, &SCREEN)],
-                strip,
-                None,
-            ),
-            panel_pipeline: pipeline(
-                "panel_vertex",
-                "panel_fragment",
-                &[each(20, &SCREEN)],
-                strip,
-                Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-            ),
             dirt_light: Vec3::ZERO,
+            turn: 0,
             level: 1.0,
             lights: [true; 3],
             seated: false,
             mixed,
-            eyes: [eye()?, eye()?],
-            color: attachment(xr, FORMAT),
-            depth: attachment(xr, DEPTH),
+            eyes,
+            color: color_attachment(xr, eye_size, quality.samples),
+            depth: attachment(xr, DEPTH, eye_size, quality.samples),
         };
         renderer.load_textures(xr)?;
         renderer.load_room(xr)?;
@@ -1228,6 +1405,19 @@ impl Renderer {
         queue.write_buffer(&shown.positions, part.range().start as u64 * 12, vectors(&own));
     }
 
+    fn lean(&self) -> Quat {
+        Quat::from_scaled_axis(Vec3::new(-self.stick.y, 0.0, -self.stick.x) * scene::STICK_TILT)
+    }
+
+    /// Where what is on the joystick's stick gets as that leans.
+    pub(super) fn stick_lean(&self) -> Pose {
+        let joystick = self.things.iter().find(|thing| thing.object.role == Role::Joystick);
+        let stick = joystick.and_then(|own| own.mesh.parts.iter().find(|part| part.name == "Stick"));
+        let pivot = stick.map_or(Vec3::ZERO, |part| part.position);
+        let rotation = self.lean();
+        Pose { position: pivot - rotation * pivot, rotation, scale: 1.0 }
+    }
+
     /// Lean the joystick's stick and have its buttons down, as it has up, down, left, right and fire.
     pub(super) fn move_joystick(&mut self, queue: &wgpu::Queue, seconds: f32, pad: [bool; 5]) {
         let [up, down, left, right, fire] = pad.map(|on| on as i32 as f32);
@@ -1246,8 +1436,7 @@ impl Renderer {
         } else {
             self.stick + rest.normalize() * step
         };
-        let lean = Vec3::new(-self.stick.y, 0.0, -self.stick.x) * scene::STICK_TILT;
-        let lean = Quat::from_scaled_axis(lean);
+        let lean = self.lean();
         let press = Vec3::NEG_Y * scene::FIRE_PRESS * self.stick.z;
         for part in &joystick.mesh.parts {
             let own = joystick.mesh.positions[part.range()].iter();
@@ -1324,8 +1513,8 @@ impl Renderer {
         objects: Vec<&'static Object>,
         there: &[bool],
     ) -> Result<()> {
+        self.things.iter_mut().for_each(|thing| thing.lit = None);
         for (thing, object) in self.things.iter_mut().zip(objects) {
-            thing.lit = None;
             if !std::ptr::eq(thing.object, object) {
                 *thing = Shown::new(&xr.device, object)?;
             }
@@ -1360,8 +1549,8 @@ impl Renderer {
         let mut thing = Shown::new(&xr.device, object)?;
         thing.there = there;
         thing.tint = made.color;
-        let label = thing.mesh.label().context("no label")?;
-        thing.label = Some((self.picture(xr, made.label.size, &made.label.pixels), label));
+        thing.mesh.label().context("no label")?;
+        thing.label = Some(self.picture(xr, made.label.size, &made.label.pixels));
         self.things.push(thing);
         self.load_textures(xr)
     }
@@ -1422,6 +1611,24 @@ impl Renderer {
         let shown = Shown::with_mesh(&xr.device, object, mesh);
         self.things.push(Shown { there, pages: Some(pages), ..shown });
         Ok(())
+    }
+
+    /// Draw a thing, or do not.
+    pub(super) fn set_there(&mut self, thing: usize, there: bool) {
+        self.things[thing].there = there;
+    }
+
+    /// Draw a magazine holder as it is when it is `near`, or a disk box, with these of its stand-ins.
+    pub(super) fn set_rack(&mut self, thing: usize, near: bool, magazines: Range<usize>) {
+        self.things[thing].rack = Some((near, magazines));
+    }
+
+    /// Have another picture on the front of a document, or on its back.
+    pub(super) fn set_cover(&mut self, xr: &Device, thing: usize, is_back: bool, picture: &Picture) {
+        let picture = self.picture(xr, picture.size, &picture.pixels);
+        if let Some(own) = &mut self.things[thing].pages {
+            *(if is_back { &mut own.rear } else { &mut own.cover }) = picture;
+        }
     }
 
     /// Have a document in another shape, with these pages on its parts.
@@ -1580,7 +1787,16 @@ impl Renderer {
             roles.position(|own| own == role).expect("one of each")
         };
         let (screen, phone) = (index(Role::Screen), index(Role::Ui));
-        for (i, thing) in self.things.iter_mut().enumerate() {
+        let has_moved = |i: &usize| {
+            let thing = &self.things[*i];
+            let lit = thing.lit.as_ref().filter(|_| thing.there && thing.object.is_medium());
+            lit.is_some_and(|lit| lit.pose != of(i))
+        };
+        let count = self.things.len();
+        let moved: Vec<_> = (0..count).map(|i| (self.turn + i) % count).filter(has_moved).collect();
+        let (now, later) = moved.split_at(moved.len().min(MEDIA_LIT));
+        self.turn = now.last().map_or(0, |last| last + 1);
+        for (i, thing) in self.things.iter_mut().enumerate().filter(|(i, _)| !later.contains(i)) {
             thing.place(queue, of(&i), &self.model, self.mixed, self.seated);
         }
         self.write_notes(xr, place);
@@ -1630,9 +1846,20 @@ impl Renderer {
             let tints = tints.zip(self.things.iter().map(read));
             let tints = std::iter::once((Vec3::ONE.extend(0.0), 0.0)).chain(tints);
             let pointed = |i: usize| (self.things[i].tint.extend(1.0), read(&self.things[i]));
+            // Of the room, the things, the ghosts and the pointed part, as below.
+            let screen_middle = poses[screen].at(scene::SCREEN_CENTER);
+            let highlight = |i: usize| {
+                let thing = &self.things[i];
+                (thing.highlight(self.mixed), thing.screen_highlight(&poses[i], screen_middle))
+            };
+            let highlights = std::iter::once((1.0, 1.0))
+                .chain((0..self.things.len()).map(highlight))
+                .chain(self.ghosts.iter().map(|(i, _)| highlight(*i)))
+                .chain(self.pointed_part.map(|(i, _)| highlight(i)));
             let ghosts = self.ghosts.iter().map(|(i, pose)| (pose, pointed(*i)));
             let part = self.pointed_part.map(|(i, _)| (&poses[i], pointed(i)));
-            for (pose, (tint, read)) in std::iter::once(place).chain(poses).zip(tints).chain(ghosts).chain(part) {
+            let places = std::iter::once(place).chain(poses).zip(tints).chain(ghosts).chain(part);
+            for ((pose, (tint, read)), (highlight, screen_highlight)) in places.zip(highlights) {
                 let own = Mat4::from_scale_rotation_translation(
                     Vec3::splat(pose.scale),
                     pose.rotation,
@@ -1644,7 +1871,7 @@ impl Renderer {
                 let bulb = pose.find(place.at(bulb));
                 let level = self.level + (wall_level - self.level) * read;
                 let dirt_light = self.dirt_light.extend(level).to_array();
-                let screen_at = pose.find(poses[screen].at(scene::SCREEN_CENTER));
+                let screen_at = pose.find(screen_middle);
                 uniforms.extend(floats(
                     (matrix * own)
                         .to_cols_array()
@@ -1656,8 +1883,8 @@ impl Renderer {
                         .chain(night.extend(0.0).to_array())
                         .chain(from.extend(0.0).to_array())
                         .chain(tint.to_array())
-                        .chain(bulb.extend(0.0).to_array())
-                        .chain(screen_at.extend(0.0).to_array())
+                        .chain(bulb.extend(highlight + (1.0 - highlight) * read).to_array())
+                        .chain(screen_at.extend(screen_highlight).to_array())
                         .chain(mean.extend(0.0).to_array())
                         .chain(hall.to_array())
                         .chain(lamps.iter().flat_map(|l| l.to_array())),
@@ -1669,8 +1896,7 @@ impl Renderer {
             let mut encoder = xr.device.create_command_encoder(&Default::default());
             eye.target.draw(|target| {
                 {
-                    let attached = [&self.color, &self.depth];
-                    let mut pass = begin_eye(&mut encoder, attached, target, background);
+                    let mut pass = begin_eye(&mut encoder, self.color.as_ref(), &self.depth, target, background);
                     let own = |i: usize| [i as u32 * STRIDE as u32];
                     // What is large first, as it hides the rest.
                     let things = || self.things.iter().enumerate();
@@ -1679,19 +1905,18 @@ impl Renderer {
                     let there = |(_, thing): &(usize, &Shown)| thing.there;
                     for (i, thing) in large.chain(small).filter(there) {
                         let textures = textures_of(&self.textures, &thing.object.model);
-                        let [textured, plain] = &self.object_pipelines;
-                        let is_textured = textures.is_some() || thing.pages.is_some();
-                        pass.set_pipeline(if is_textured { textured } else { plain });
-                        if textures.is_some() {
-                            pass.set_bind_group(1, textures, &[]);
-                        }
+                        let pipelines = &self.pipelines.object;
                         // Before the whole, which then does not cover it: it is as far away.
                         if let Some((_, part)) = self.pointed_part.filter(|(owner, _)| *owner == i) {
                             pass.set_bind_group(0, &eye.bind_group, &own(poses.len() + 1 + self.ghosts.len()));
+                            pass.set_pipeline(if textures.is_some() { &pipelines.metal } else { &pipelines.plain });
+                            if textures.is_some() {
+                                pass.set_bind_group(1, textures, &[]);
+                            }
                             thing.draw_part(&mut pass, part);
                         }
                         pass.set_bind_group(0, &eye.bind_group, &own(i + 1));
-                        thing.draw(&mut pass);
+                        thing.draw(&mut pass, pipelines, textures);
                     }
                     pass.set_bind_group(0, &eye.bind_group, &own(0));
                     if let (Some(room), Some(shape)) = (&self.room, &self.model.scene.room) {
@@ -1706,13 +1931,13 @@ impl Renderer {
                                 surface if surface.texture == "Desk" => 3,
                                 room::Surface { both_sides, .. } => *both_sides as usize,
                             };
-                            pass.set_pipeline(&self.room_pipelines[kind]);
+                            pass.set_pipeline(&self.pipelines.room[kind]);
                             pass.set_bind_group(1, textures, &[]);
                             for indices in room.rest(surface.indices.map(|i| i as u32)) {
                                 pass.draw_indexed(indices, surface.base as i32, 0..1);
                             }
                         }
-                        pass.set_pipeline(&self.room_pipelines[4]);
+                        pass.set_pipeline(&self.pipelines.room[4]);
                         for (sheet, textures) in &room.posters {
                             pass.set_bind_group(1, textures, &[]);
                             pass.draw_indexed(sheet.clone(), 0, 0..1);
@@ -1722,16 +1947,14 @@ impl Renderer {
                         let thing = &self.things[*thing];
                         let textures = textures_of(&self.textures, &thing.object.model);
                         if textures.is_some() || thing.pages.is_some() {
-                            pass.set_pipeline(&self.ghost_pipeline);
                             let part = GHOST;
                             pass.set_blend_constant(wgpu::Color { r: part, g: part, b: part, a: part });
                             pass.set_bind_group(0, &eye.bind_group, &own(poses.len() + 1 + i));
-                            pass.set_bind_group(1, textures, &[]);
-                            thing.draw_ghost(&mut pass);
+                            thing.draw_ghost(&mut pass, &self.pipelines.ghost, textures);
                         }
                     }
                     pass.set_bind_group(0, &eye.bind_group, &own(phone + 1));
-                    pass.set_pipeline(&self.hole_pipeline);
+                    pass.set_pipeline(&self.pipelines.hole);
                     pass.set_vertex_buffer(0, self.hole.slice(..));
                     pass.draw(0..4, 0..1);
                     if self.window.is_some() {
@@ -1740,24 +1963,32 @@ impl Renderer {
                         pass.draw(0..4, 0..1);
                     }
                     pass.set_bind_group(0, &eye.bind_group, &own(screen + 1));
-                    pass.set_pipeline(&self.glass_pipeline);
+                    pass.set_pipeline(&self.pipelines.glass);
                     pass.set_vertex_buffer(0, self.glass.slice(..));
                     pass.draw(0..4, 0..1);
                     // A projection has no glass.
                     if !shapes.is_hall() {
-                        pass.set_pipeline(&self.panel_pipeline);
+                        pass.set_pipeline(&self.pipelines.panel);
                         pass.draw(4..8, 0..1);
+                    }
+                    for (i, thing) in things().filter(there) {
+                        if let Some(lid) = thing.mesh.part("Lid_Clear") {
+                            pass.set_bind_group(0, &eye.bind_group, &own(i + 1));
+                            pass.set_pipeline(&self.pipelines.smoke);
+                            thing.set_buffers(&mut pass);
+                            pass.draw_indexed(lid, 0, 0..1);
+                        }
                     }
                     pass.set_bind_group(0, &eye.bind_group, &own(0));
                     for (i, (text, _)) in (0..).zip(&self.notes) {
                         let mut pictures = self.note_pictures.iter();
                         let Some((_, picture)) = pictures.find(|(own, _)| own == text) else { continue };
-                        pass.set_pipeline(&self.note_pipeline);
+                        pass.set_pipeline(&self.pipelines.note);
                         pass.set_bind_group(1, picture, &[]);
                         pass.set_vertex_buffer(0, self.note_corners.slice(..));
                         pass.draw(4 * i..4 * i + 4, 0..1);
                     }
-                    draw_hands(&mut pass, &self.hand_pipelines, &self.hands);
+                    draw_hands(&mut pass, &self.pipelines.hand, &self.hands);
                 }
                 xr.queue.submit([encoder.finish()]);
             })?;
@@ -1834,13 +2065,15 @@ impl Renderer {
                     .into_iter()
                     // The screen's patches and the desk.
                     .chain([Vec3::ZERO; 14])
-                    .chain([VOID_NIGHT, towards, Vec3::ONE, key, fill, VOID_FILL_COLOR, Vec3::ZERO]);
+                    .chain([VOID_NIGHT, towards, Vec3::ONE, key])
+                    .map(|v| v.extend(0.0))
+                    .chain([fill.extend(1.0), VOID_FILL_COLOR.extend(0.0), glam::Vec4::ZERO]);
                 uniforms.extend(floats(
                     (matrix * own)
                         .to_cols_array()
                         .into_iter()
                         .chain(off)
-                        .chain(vectors.flat_map(|v| v.extend(0.0).to_array())),
+                        .chain(vectors.flat_map(|v| v.to_array())),
                 ));
                 uniforms.resize(uniforms.len().next_multiple_of(STRIDE as usize), 0);
             }
@@ -1849,30 +2082,27 @@ impl Renderer {
             let mut encoder = xr.device.create_command_encoder(&Default::default());
             eye.target.draw(|target| {
                 {
-                    let attached = [&self.color, &self.depth];
-                    let mut pass = begin_eye(&mut encoder, attached, target, wgpu::Color::BLACK);
+                    let mut pass = begin_eye(&mut encoder, self.color.as_ref(), &self.depth, target, wgpu::Color::BLACK);
                     let own = |i: u32| [i * STRIDE as u32];
-                    pass.set_pipeline(&self.void_pipeline);
                     pass.set_bind_group(0, &eye.bind_group, &own(1));
-                    pass.set_bind_group(1, textures, &[]);
-                    thing.draw(&mut pass);
+                    thing.draw(&mut pass, &self.pipelines.void, Some(textures));
                     if thing.object.role == Role::Screen {
-                        pass.set_pipeline(&self.glass_pipeline);
+                        pass.set_pipeline(&self.pipelines.glass);
                         pass.set_vertex_buffer(0, self.glass.slice(..));
                         pass.draw(0..4, 0..1);
-                        pass.set_pipeline(&self.panel_pipeline);
+                        pass.set_pipeline(&self.pipelines.panel);
                         pass.draw(4..8, 0..1);
                     }
-                    pass.set_pipeline(&self.stand_pipeline);
+                    pass.set_pipeline(&self.pipelines.stand);
                     pass.set_bind_group(0, &eye.bind_group, &own(3));
                     pass.set_vertex_buffer(0, self.stand.slice(..));
                     pass.draw(0..36, 0..1);
-                    pass.set_pipeline(&self.hole_pipeline);
+                    pass.set_pipeline(&self.pipelines.hole);
                     pass.set_bind_group(0, &eye.bind_group, &own(2));
                     pass.set_vertex_buffer(0, hole.slice(..));
                     pass.draw(0..4, 0..1);
                     pass.set_bind_group(0, &eye.bind_group, &own(0));
-                    draw_hands(&mut pass, &self.hand_pipelines, &self.hands);
+                    draw_hands(&mut pass, &self.pipelines.hand, &self.hands);
                 }
                 xr.queue.submit([encoder.finish()]);
             })?;
@@ -1885,14 +2115,30 @@ impl Renderer {
         self.eyes.iter().map(|eye| &eye.target)
     }
 
-    /// Follow `eye_size`.
-    #[cfg(not(target_os = "android"))]
-    pub(super) fn resize(&mut self, xr: &Device) -> Result<()> {
-        for eye in &mut self.eyes {
-            eye.target = Target::new(xr, xr.eye_size)?;
+    /// Follow the settings.
+    pub(super) fn update_quality(&mut self, xr: &Device) -> Result<()> {
+        let old = std::mem::replace(&mut self.quality, Quality::wanted(xr));
+        let new = self.quality;
+        if new.samples != old.samples || new.shader != old.shader {
+            let layouts = [&self.layout, &self.texture_layout, &self.room_layout];
+            self.pipelines = Pipelines::new(xr, &new, layouts);
         }
-        self.color = attachment(xr, FORMAT);
-        self.depth = attachment(xr, DEPTH);
+        if new.samples != old.samples || new.resolution != old.resolution {
+            self.resize(xr)?;
+        }
+        Ok(())
+    }
+
+    /// Follow `Device::eye_size`.
+    pub(super) fn resize(&mut self, xr: &Device) -> Result<()> {
+        // The old ones may still be drawn on.
+        xr.device.poll(wgpu::PollType::wait_indefinitely())?;
+        let size = xr.eye_size(self.quality.resolution);
+        for eye in &mut self.eyes {
+            eye.target = Target::new(xr, size)?;
+        }
+        self.color = color_attachment(xr, size, self.quality.samples);
+        self.depth = attachment(xr, DEPTH, size, self.quality.samples);
         Ok(())
     }
 }

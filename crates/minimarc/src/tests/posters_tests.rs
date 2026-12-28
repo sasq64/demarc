@@ -54,7 +54,15 @@ fn pictures_go_where_they_fit() {
         slot([0.9, 0.6], far),
         slot([0.6, 0.9], FRONT),
     ];
-    assert_eq!(assign(&[0.66, 1.5, 0.67, 0.66], &slots), [2, 1, 0]);
+    assert_eq!(assign(&[0.66, 1.5, 0.67, 0.66], &slots), [Some(2), Some(1), Some(0), None]);
+}
+
+#[test]
+fn wide_pictures_get_the_wide_slots_first() {
+    let slots = [slot([0.6, 0.9], FRONT), slot([0.9, 0.6], FRONT)];
+    assert_eq!(assign(&[0.66, 0.66, 2.0], &slots), [Some(0), None, Some(1)]);
+    // A wide one too many waits its turn by name.
+    assert_eq!(assign(&[1.5, 2.0, 0.66], &slots), [Some(1), Some(0), None]);
 }
 
 #[test]

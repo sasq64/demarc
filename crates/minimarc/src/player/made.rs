@@ -9,9 +9,8 @@ use database::emu_file::EmuFile;
 use glam::{Quat, Vec3};
 
 use super::objects::Object;
-use crate::disks::DiskSet;
+use crate::disks::Disk;
 use crate::load::Platform;
-use crate::settings::Keyboard;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(dead_code)]
@@ -20,6 +19,12 @@ pub(super) enum Kind {
     Floppy525,
     Floppy35,
     Cartridge,
+    /// Of magazines.
+    Holder,
+    /// Of 3.5" floppies.
+    DiskBox35,
+    /// Of 5.25" floppies.
+    DiskBox525,
 }
 
 impl Kind {
@@ -30,6 +35,9 @@ impl Kind {
             Self::Floppy525 => "floppy525",
             Self::Floppy35 => "floppy35",
             Self::Cartridge => "cartridge",
+            Self::Holder => Object::HOLDER,
+            Self::DiskBox35 => super::shelf::BOX_35.model,
+            Self::DiskBox525 => super::shelf::BOX_525.model,
         }
     }
 
@@ -40,6 +48,8 @@ impl Kind {
             Self::Floppy525 => (101.6, 38.1),
             Self::Floppy35 => (70.0, 54.0),
             Self::Cartridge => (54.3, 13.2),
+            Self::Holder => (50.0, 150.0),
+            Self::DiskBox35 | Self::DiskBox525 => (80.0, 40.0),
         }
     }
 
@@ -51,7 +61,7 @@ impl Kind {
 
     /// How much of its label is written on, from the top: a cassette's hubs are under that.
     fn written(self) -> f32 {
-        if self == Self::Cassette { 0.3 } else { 1.0 }
+        if matches!(self, Self::Cassette | Self::Holder) { 0.3 } else { 1.0 }
     }
 
     /// The top of its label is at the model's near end, away from the shutter.
@@ -71,6 +81,9 @@ impl Kind {
             Self::Floppy525 => Vec3::new(0.13335, 0.0016, 0.13335),
             Self::Floppy35 => Vec3::new(0.09, 0.0036, 0.094),
             Self::Cartridge => Vec3::new(0.0685, 0.02, 0.089),
+            Self::Holder => super::shelf::HOLDER,
+            Self::DiskBox35 => super::shelf::BOX_35.size,
+            Self::DiskBox525 => super::shelf::BOX_525.size,
         }
     }
 }
@@ -283,46 +296,16 @@ const PLASTICS: [[u8; 3]; 5] = [[40, 70, 150], [120, 120, 125], [25, 25, 28], [1
 /// What a label's bar and rules are printed in, sRGB.
 const PRINTS: [[u8; 3]; 5] = [[200, 45, 40], [45, 85, 180], [50, 140, 75], [130, 70, 150], [235, 140, 30]];
 
-/// The computer that `file` is there with, what it comes on, and how many disk images one of those has.
-/// A system without a computer of its own is with the one whose drive takes its floppies.
-fn home(file: &EmuFile) -> (Keyboard, Kind, u32) {
+/// What `file` comes on.
+fn comes_on(file: &EmuFile) -> Kind {
     match Platform::of(file) {
-        Platform::C64 | Platform::Cpc | Platform::Tic80 => (Keyboard::C64, Kind::Floppy525, 2),
-        Platform::AtariXl => (Keyboard::AtariXl, Kind::Floppy525, 2),
-        Platform::Spectrum => (Keyboard::Spectrum, Kind::Cassette, 1),
+        Platform::C64 | Platform::Cpc | Platform::Tic80 | Platform::AtariXl => Kind::Floppy525,
+        Platform::Spectrum => Kind::Cassette,
         Platform::Amiga
         | Platform::AtariSt
         | Platform::Dos
         | Platform::Picture
-        | Platform::Tracker(_) => (Keyboard::A1200, Kind::Floppy35, 1),
-    }
-}
-
-/// What is on a floppy or a tape.
-#[derive(Clone)]
-pub(super) struct Medium {
-    /// The `DiskSet` it is of.
-    pub(super) set: String,
-    pub(super) file: EmuFile,
-    /// The disk image on its front, and how many it has.
-    pub(super) first: u32,
-    sides: u32,
-}
-
-impl Medium {
-    /// The disk image that a drive reads, with the back up when it is `flipped`.
-    pub(super) fn image(&self, flipped: bool) -> u32 {
-        self.first + (flipped && self.sides > 1) as u32
-    }
-}
-
-/// Which of a set's disk images a floppy has, `first` and up to `sides` of them. None if there is just one.
-fn number(first: u32, sides: u32, images: u32) -> String {
-    let one = first + 1;
-    match images {
-        0 | 1 => String::new(),
-        _ if sides > 1 && one < images => format!("#{one}+{}", one + 1),
-        _ => format!("#{one}"),
+        | Platform::Tracker(_) => Kind::Floppy35,
     }
 }
 
@@ -332,7 +315,7 @@ pub(super) struct Made {
     /// Of its plastic, linear. The 5.25" floppy has none: it is always black.
     pub(super) color: Vec3,
     pub(super) label: Label,
-    pub(super) medium: Option<Medium>,
+    pub(super) medium: Option<Disk>,
 }
 
 impl Made {
@@ -355,13 +338,33 @@ impl Made {
         })
     }
 
-    /// The floppies of a set that are left, alike but for their numbers, of the kind that `home` has. On a
-    /// ruled label is the title and who made it, written by one of `HANDS`, unless the set has a
-    /// picture for it.
-    pub(super) fn of(set: &DiskSet) -> Result<Vec<Self>> {
-        let info = &set.file.game_info;
-        let look = set.look as usize;
-        let (_, kind, sides) = home(&set.file);
+    /// A magazine holder with a word of its label on each line.
+    pub(super) fn holder(holder: &crate::documents::library::Holder) -> Result<Self> {
+        let name = holder.dir.file_name().unwrap_or_default().as_encoded_bytes();
+        let color = holder.color.unwrap_or(PLASTICS[crc32fast::hash(name) as usize % PLASTICS.len()]);
+        let lines: Vec<_> = holder.label.split_whitespace().map(String::from).collect();
+        Self::new(Kind::Holder, color, LabelType::Blank, [0; 3], crate::ui::FONT, &lines)
+    }
+
+    /// A disk box with its label on one line.
+    pub(super) fn disk_box(holder: &crate::documents::library::Holder, own: &super::shelf::BoxModel) -> Result<Self> {
+        let is_big = own.model == super::shelf::BOX_525.model;
+        let kind = if is_big { Kind::DiskBox525 } else { Kind::DiskBox35 };
+        let lines = [holder.label.clone()];
+        Self::new(kind, [255; 3], LabelType::Blank, [0; 3], crate::ui::FONT, &lines)
+    }
+
+    /// Whether what `of` makes goes in such a disk box.
+    pub(super) fn fits_box(disk: &Disk, own: &super::shelf::BoxModel) -> bool {
+        comes_on(&disk.file).model() == own.takes
+    }
+
+    /// `disk`, of the kind that `comes_on` has. On a ruled label is the title and who made it, written by
+    /// one of `HANDS`, unless it has a picture for that.
+    pub(super) fn of(disk: &Disk) -> Result<Self> {
+        let info = &disk.file.game_info;
+        let look = disk.look as usize;
+        let kind = comes_on(&disk.file);
         let color = match kind {
             Kind::Floppy525 => [0; 3],
             _ => PLASTICS[(look >> 8) % PLASTICS.len()],
@@ -372,35 +375,22 @@ impl Made {
             _ => LabelType::LinesLeft,
         };
         let print = PRINTS[(look >> 24) % PRINTS.len()];
-        let count = set.images.div_ceil(sides);
-        let lines = |disk: u32| -> Vec<String> {
-            let number = number(disk * sides, sides, set.images);
-            // A tape has room for two.
-            let lines = if tape {
-                [format!("{} {number}", info.title).trim().to_owned(), info.group.to_owned(), String::new()]
-            } else {
-                [info.title.to_owned(), info.group.to_owned(), number]
-            };
-            lines.into_iter().filter(|line| !line.is_empty()).collect()
+        let number = disk.numbers();
+        // A tape has room for two.
+        let lines = if tape {
+            [format!("{} {number}", info.title).trim().to_owned(), info.group.to_owned(), String::new()]
+        } else {
+            [info.title.to_owned(), info.group.to_owned(), number]
         };
-        let font = hand(&(0..count).flat_map(lines).collect::<Vec<_>>(), look);
-        let floppy = |disk| {
-            let mut made = Self::new(kind, color, label, print, font, &lines(disk))?;
-            if let Some(Some(path)) = set.labels.get((disk * sides) as usize) {
-                match Label::picture(kind, path) {
-                    Ok(picture) => made.label = picture,
-                    Err(e) => tracing::warn!("{}: {e:#}", path.display()),
-                }
+        let lines: Vec<_> = lines.into_iter().filter(|line| !line.is_empty()).collect();
+        let mut made = Self::new(kind, color, label, print, hand(&lines, look), &lines)?;
+        if let Some(path) = &disk.label {
+            match Label::picture(kind, path) {
+                Ok(picture) => made.label = picture,
+                Err(e) => tracing::warn!("{}: {e:#}", path.display()),
             }
-            let medium = Medium {
-                set: set.name.clone(),
-                file: set.file.clone(),
-                first: disk * sides,
-                sides,
-            };
-            Ok(Self { medium: Some(medium), ..made })
-        };
-        (0..count).filter(|disk| !set.gone.contains(&(disk * sides))).map(floppy).collect()
+        }
+        Ok(Self { medium: Some(disk.clone()), ..made })
     }
 
     /// The thing itself, on top of `count` of its kind: it starts on the desk, its label to the seat.
@@ -411,13 +401,10 @@ impl Made {
         let half = Vec3::new(size.x, 0.0, size.z) / 2.0;
         // The same at the next start, as its place is kept by it.
         let id = match &self.medium {
-            Some(medium) => format!("{}-{}-{}", Object::MADE, medium.set, medium.first),
+            Some(disk) => format!("{}-{}", Object::MADE, disk.name),
             None => format!("{}{count}", Object::MADE),
         };
-        let mut object = Object::made(id, self.kind.model(), at, turn, -half, half.with_y(size.y));
-        let computer = |medium: &Medium| vec![home(&medium.file).0.id().to_owned()];
-        object.computers = self.medium.as_ref().map(computer);
-        Box::leak(Box::new(object))
+        Box::leak(Box::new(Object::made(id, self.kind.model(), at, turn, -half, half.with_y(size.y))))
     }
 }
 

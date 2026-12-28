@@ -1,13 +1,14 @@
-//! Android's keys, from a real keyboard or the system's own.
+//! Android's keys, from a real keyboard or the system's own, and its gamepads.
 
 use winit::keyboard::NativeKey;
 use winit::platform::android::activity::AndroidApp;
 use winit::platform::android::activity::InputStatus;
 use winit::platform::android::activity::input::{
-    InputEvent, KeyAction, KeyEvent as AndroidKey, KeyMapChar,
+    Axis, InputEvent, KeyAction, KeyEvent as AndroidKey, KeyMapChar, MotionEvent,
 };
 
 use super::*;
+use crate::player::gamepad::Axes;
 
 pub(super) fn event(
     input: &mut Input,
@@ -17,8 +18,22 @@ pub(super) fn event(
 ) -> InputStatus {
     match event {
         InputEvent::KeyEvent(key) => key_event(input, android, app, key),
+        InputEvent::MotionEvent(motion) if motion.source().is_joystick_class() => {
+            move_gamepad(app, motion);
+            InputStatus::Handled
+        }
         _ => InputStatus::Unhandled,
     }
+}
+
+fn move_gamepad(app: &mut App, motion: &MotionEvent) {
+    let pointer = motion.pointer_at_index(0);
+    let axis = |axis| pointer.axis_value(axis);
+    app.gamepad.set_axes(&Axes {
+        stick: (axis(Axis::X), axis(Axis::Y)),
+        hat: (axis(Axis::HatX), axis(Axis::HatY)),
+        triggers: (axis(Axis::Ltrigger), axis(Axis::Rtrigger)),
+    });
 }
 
 fn key_event(
@@ -33,6 +48,9 @@ fn key_event(
         KeyAction::Up => false,
         _ => return InputStatus::Unhandled,
     };
+    if app.gamepad.button(keycode, down) {
+        return InputStatus::Handled;
+    }
     let text = android
         .device_key_character_map(key.device_id())
         .and_then(|map| map.get(key.key_code(), key.meta_state()))

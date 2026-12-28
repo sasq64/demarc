@@ -55,6 +55,7 @@ fn the_computers_lamps_are_packed_lit() {
     for (keyboard, lamps) in [
         (Keyboard::C64, &["LED_Power"][..]),
         (Keyboard::A1200, &["LED_Power", "LED_Floppy", "LED_HardDisk"]),
+        (Keyboard::AtariSt, &["LED_Power", "LED_Floppy"]),
     ] {
         let objects = chosen(Monitor::Commodore, keyboard);
         let object = objects.iter().find(|o| o.role == Role::Keys).unwrap();

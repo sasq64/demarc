@@ -11,9 +11,6 @@ use super::FORMAT;
 /// Keeps the picture sharp from the side.
 const ANISOTROPY: f32 = 4.0;
 
-/// The eyes' size, of what the runtime recommends, which is coarser than the display.
-const EYE_SCALE: f32 = 1.3;
-
 /// `adb shell getprop debug.minimarc.<name>`
 pub(super) fn property(name: &str) -> Option<f32> {
     let out = std::process::Command::new("getprop")
@@ -30,8 +27,10 @@ pub(super) struct Device {
     pub(super) stream: xr::FrameStream<xr::Vulkan>,
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
-    /// Pixels the runtime wants drawn for each eye.
-    pub(super) eye_size: (u32, u32),
+    /// Pixels the runtime wants drawn for each eye, and the most it takes.
+    recommended: [(u32, u32); 2],
+    /// Of the time the GPU takes for the eyes.
+    gpu_time: Option<xr::Path>,
     /// The real room, when the headset can show it.
     pub(super) passthrough: Option<Passthrough>,
 }
@@ -51,6 +50,19 @@ impl Passthrough {
             _feature: feature,
         })
     }
+}
+
+fn start_metrics(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Result<xr::Path> {
+    let ext = instance.exts().meta_performance_metrics.context("not offered")?;
+    let state = xr::sys::PerformanceMetricsStateMETA {
+        ty: xr::sys::PerformanceMetricsStateMETA::TYPE,
+        next: std::ptr::null(),
+        enabled: true.into(),
+    };
+    // SAFETY: the session is alive.
+    let result = unsafe { (ext.set_performance_metrics_state)(session.as_raw(), &state) };
+    anyhow::ensure!(result.into_raw() >= 0, "{result}");
+    Ok(instance.string_to_path("/perfmetrics_meta/app/gpu_frametime")?)
 }
 
 pub(super) fn open(app: &AndroidApp) -> Result<Device> {
@@ -73,7 +85,12 @@ pub(super) fn open(app: &AndroidApp) -> Result<Device> {
         available.ext_hand_tracking && available.ext_hand_joints_motion_range;
     extensions.fb_hand_tracking_mesh =
         available.ext_hand_tracking && available.fb_hand_tracking_mesh;
+    let can_detach =
+        available.meta_detached_controllers && available.meta_simultaneous_hands_and_controllers;
+    extensions.meta_detached_controllers = can_detach;
+    extensions.meta_simultaneous_hands_and_controllers = can_detach;
     extensions.fb_display_refresh_rate = available.fb_display_refresh_rate;
+    extensions.meta_performance_metrics = available.meta_performance_metrics;
     extensions.fb_composition_layer_settings = available.fb_composition_layer_settings;
     extensions.khr_android_thread_settings = available.khr_android_thread_settings;
     extensions.ext_performance_settings = available.ext_performance_settings;
@@ -100,20 +117,11 @@ pub(super) fn open(app: &AndroidApp) -> Result<Device> {
         .enumerate_view_configuration_views(system, xr::ViewConfigurationType::PRIMARY_STEREO)?
         .first()
         .context("no eyes")?;
-    // `adb shell setprop debug.minimarc.eye 1.0` is the recommended size.
-    let scale = property("eye").unwrap_or(EYE_SCALE);
-    let side = |recommended: u32, max: u32| ((recommended as f32 * scale) as u32).min(max);
-    let eye_size = (
-        side(eye.recommended_image_rect_width, eye.max_image_rect_width),
-        side(eye.recommended_image_rect_height, eye.max_image_rect_height),
-    );
-    tracing::info!(
-        "eye {eye_size:?}, recommended {}x{}, max {}x{}",
-        eye.recommended_image_rect_width,
-        eye.recommended_image_rect_height,
-        eye.max_image_rect_width,
-        eye.max_image_rect_height
-    );
+    let recommended = [
+        (eye.recommended_image_rect_width, eye.recommended_image_rect_height),
+        (eye.max_image_rect_width, eye.max_image_rect_height),
+    ];
+    tracing::info!("eye, recommended and max: {recommended:?}");
     // Required before the session is created.
     instance.graphics_requirements::<xr::Vulkan>(system)?;
 
@@ -156,11 +164,26 @@ pub(super) fn open(app: &AndroidApp) -> Result<Device> {
             None,
         )?;
 
-        let exposed = hal_instance
-            .expose_adapter(vk::PhysicalDevice::from_raw(physical_device as _))
+        let physical = vk::PhysicalDevice::from_raw(physical_device as _);
+        let mut exposed = hal_instance
+            .expose_adapter(physical)
             .context("wgpu cannot use the GPU")?;
-        // For the room's textures.
-        let features = wgpu::Features::TEXTURE_COMPRESSION_ASTC;
+        // wgpu also wants 16 bit uniforms for that, which Adrenos have not and `scene.wgsl` does without.
+        let mut half = vk::PhysicalDeviceShaderFloat16Int8Features::default();
+        let mut storage = vk::PhysicalDevice16BitStorageFeatures::default();
+        let mut has = vk::PhysicalDeviceFeatures2::default()
+            .push_next(&mut half)
+            .push_next(&mut storage);
+        let raw = hal_instance.shared_instance().raw_instance();
+        raw.get_physical_device_features2(physical, &mut has);
+        let has_uniforms = storage.uniform_and_storage_buffer16_bit_access;
+        if half.shader_float16 != 0 && storage.storage_buffer16_bit_access != 0 {
+            exposed.features |= wgpu::Features::SHADER_F16;
+        }
+        // For the room's textures, 2 samples, and `scene.wgsl`.
+        let features = wgpu::Features::TEXTURE_COMPRESSION_ASTC
+            | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
+            | exposed.features & wgpu::Features::SHADER_F16;
         let limits = wgpu::Limits::downlevel_defaults()
             .using_resolution(exposed.capabilities.limits.clone());
         let extensions = exposed.adapter.required_device_extensions(features);
@@ -176,6 +199,14 @@ pub(super) fn open(app: &AndroidApp) -> Result<Device> {
                 .queue_create_infos(&queues)
                 .enabled_extension_names(&names),
         );
+        let mut next = info.p_next as *mut vk::BaseOutStructure;
+        while let Some(feature) = next.as_mut() {
+            if feature.s_type == vk::StructureType::PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES {
+                let storage = &mut *next.cast::<vk::PhysicalDevice16BitStorageFeatures>();
+                storage.uniform_and_storage_buffer16_bit_access = has_uniforms;
+            }
+            next = feature.p_next;
+        }
         let raw_device = instance
             .create_vulkan_device(
                 system,
@@ -227,6 +258,9 @@ pub(super) fn open(app: &AndroidApp) -> Result<Device> {
                 tracing::warn!("passthrough: {e}");
                 None
             });
+        let gpu_time = start_metrics(&instance, &session)
+            .inspect_err(|e| tracing::warn!("GPU time: {e}"))
+            .ok();
         Ok(Device {
             passthrough,
             instance,
@@ -235,12 +269,40 @@ pub(super) fn open(app: &AndroidApp) -> Result<Device> {
             stream,
             device,
             queue,
-            eye_size,
+            recommended,
+            gpu_time,
         })
     }
 }
 
 impl Device {
+    /// `adb shell setprop debug.minimarc.eye 1.0` goes before `percent`.
+    pub(super) fn eye_size(&self, percent: i32) -> (u32, u32) {
+        let scale = property("eye").unwrap_or(percent as f32 / 100.0);
+        let [eye, most] = self.recommended;
+        let side = |pixels: u32, most: u32| ((pixels as f32 * scale) as u32).clamp(1, most);
+        (side(eye.0, most.0), side(eye.1, most.1))
+    }
+
+    /// The GPU's time for the last frame, in milliseconds.
+    pub(super) fn gpu_time(&self) -> Option<f32> {
+        let ext = self.instance.exts().meta_performance_metrics?;
+        let mut counter = xr::sys::PerformanceMetricsCounterMETA {
+            ty: xr::sys::PerformanceMetricsCounterMETA::TYPE,
+            next: std::ptr::null(),
+            counter_flags: Default::default(),
+            counter_unit: xr::sys::PerformanceMetricsCounterUnitMETA::GENERIC,
+            uint_value: 0,
+            float_value: 0.0,
+        };
+        // SAFETY: the session lives as long as `self`.
+        let result = unsafe {
+            (ext.query_performance_metrics_counter)(self.session.as_raw(), self.gpu_time?, &mut counter)
+        };
+        let valid = xr::sys::PerformanceMetricsCounterFlagsMETA::FLOAT_VALUE_VALID;
+        (result.into_raw() >= 0 && counter.counter_flags.contains(valid)).then_some(counter.float_value)
+    }
+
     pub(super) fn has_passthrough(&self) -> bool {
         self.passthrough.is_some()
     }

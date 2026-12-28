@@ -8,7 +8,7 @@ use glam::Vec3;
 use serde::Deserialize;
 
 use super::objects::Bounds;
-use super::pack::{self, Image, Span, Texture, vector};
+use super::pack::{self, Image, Inflated, Span, vector};
 use super::scene::Block;
 use crate::settings::Location;
 
@@ -80,6 +80,12 @@ pub(super) struct Shapes {
     pub(super) room: Block,
     /// The furniture, the desk's top first.
     pub(super) blocks: Vec<Block>,
+    /// What else things are put down on: the bed, the shelves and the top of the bookcase.
+    #[serde(default)]
+    pub(super) rests: Vec<Bounds>,
+    /// The top of the shelf over the desk, where disk boxes stand.
+    #[serde(default)]
+    pub(super) box_shelf: Option<Bounds>,
     pub(super) bulb: Bulb,
     /// The arms and the shade of the lamp.
     pub(super) lamp: Vec<Rod>,
@@ -288,13 +294,9 @@ impl Room {
     }
 
     /// That of a surface, or the lightmap, "light". A hall has "night" too, which is not used.
-    pub(super) fn texture(&self, name: &str) -> Result<Texture<'static>> {
+    pub(super) fn texture(&self, name: &str) -> Result<Inflated> {
         let image = self.head.textures.get(name).context("no such texture")?;
-        Ok(Texture {
-            size: image.size,
-            block: image.block,
-            data: self.part(image.data),
-        })
+        image.inflate(self.data)
     }
 }
 

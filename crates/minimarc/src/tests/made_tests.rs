@@ -1,4 +1,7 @@
+use std::path::PathBuf;
+
 use super::*;
+use crate::settings::Keyboard;
 
 fn lines() -> Vec<String> {
     ["Edge of Disgrace", "Booze Design", "C64  Demo  2008"].map(String::from).to_vec()
@@ -85,48 +88,47 @@ fn a_hand_has_every_letter_of_what_it_writes() {
     }
 }
 
-fn set(platform: &'static str, images: u32) -> DiskSet {
+fn disk(platform: &'static str) -> Disk {
     let file = EmuFile {
         platforms: Box::new([platform]),
         ..EmuFile::new("Desert Dream", "desert.dms".into())
     };
-    DiskSet { name: "desert".into(), file, images, look: 0x0301_0200, gone: Vec::new(), labels: Vec::new() }
+    Disk {
+        name: "desert".into(),
+        base: "desert".into(),
+        dir: PathBuf::new(),
+        sides: vec!["desert.dms".into()],
+        file,
+        look: 0x0301_0200,
+        label: None,
+        number: None,
+        id: String::new(),
+        count: 1,
+    }
+}
+
+fn numbered(platform: &'static str, number: u32) -> Disk {
+    Disk { number: Some(number), count: 3, name: format!("desert{number}"), ..disk(platform) }
 }
 
 #[test]
-fn a_small_floppy_has_one_disk_image_and_a_large_one_two() {
-    let images = |platform, images| -> Vec<_> {
-        let made = Made::of(&set(platform, images)).unwrap();
-        let kind = if platform == "C64" { Kind::Floppy525 } else { Kind::Floppy35 };
-        assert!(made.iter().all(|made| made.kind == kind));
-        let media = made.iter().map(|made| made.medium.as_ref().unwrap());
-        media.map(|medium| (medium.image(false), medium.image(true))).collect()
-    };
-    assert_eq!(images("C64", 1), [(0, 1)]);
-    assert_eq!(images("C64", 2), [(0, 1)]);
-    assert_eq!(images("C64", 3), [(0, 1), (2, 3)]);
-    assert_eq!(images("Amiga OCS/ECS", 1), [(0, 0)]);
-    assert_eq!(images("Amiga OCS/ECS", 3), [(0, 0), (1, 1), (2, 2)]);
-}
-
-#[test]
-fn a_release_comes_on_its_systems_medium_and_with_its_computer() {
-    for (platform, kind, computer) in [
-        ("C64", Kind::Floppy525, Keyboard::C64),
-        ("Amstrad CPC", Kind::Floppy525, Keyboard::C64),
-        ("Atari XL", Kind::Floppy525, Keyboard::AtariXl),
-        ("ZX Spectrum", Kind::Cassette, Keyboard::Spectrum),
-        ("Amiga AGA", Kind::Floppy35, Keyboard::A1200),
-        ("Atari ST", Kind::Floppy35, Keyboard::A1200),
-        ("MS-Dos", Kind::Floppy35, Keyboard::A1200),
+fn a_release_comes_on_its_systems_medium_and_is_there_with_every_computer() {
+    for (platform, kind) in [
+        ("C64", Kind::Floppy525),
+        ("Amstrad CPC", Kind::Floppy525),
+        ("Atari XL", Kind::Floppy525),
+        ("ZX Spectrum", Kind::Cassette),
+        ("Amiga AGA", Kind::Floppy35),
+        ("Atari ST", Kind::Floppy35),
+        ("MS-Dos", Kind::Floppy35),
     ] {
-        let made = Made::of(&set(platform, 1)).unwrap();
-        assert_eq!((made.len(), made[0].kind), (1, kind), "{platform}");
-        let object = made[0].object(0);
+        let made = Made::of(&disk(platform)).unwrap();
+        assert_eq!(made.kind, kind, "{platform}");
+        let object = made.object(0);
         assert!(object.is_medium());
         for keyboard in Keyboard::ALL {
             for mixed in [false, true] {
-                assert_eq!(object.is_there(mixed, keyboard.id()), keyboard == computer, "{platform}");
+                assert!(object.is_there(mixed, keyboard.id()), "{platform}");
             }
         }
     }
@@ -134,8 +136,7 @@ fn a_release_comes_on_its_systems_medium_and_with_its_computer() {
 
 #[test]
 fn a_cassette_is_written_on_above_its_hubs() {
-    let made = Made::of(&DiskSet { look: 0x0401_0000, ..set("ZX Spectrum", 2) }).unwrap();
-    assert_eq!(made.len(), 2);
+    let made = [1, 2].map(|n| Made::of(&Disk { look: 0x0401_0000, ..numbered("ZX Spectrum", n) }).unwrap());
     for made in &made {
         let (width, height) = made.label.size;
         let top = made.label.pixels[..(width * height * 4) as usize].as_chunks::<4>().0;
@@ -148,28 +149,8 @@ fn a_cassette_is_written_on_above_its_hubs() {
 }
 
 #[test]
-fn a_floppy_is_numbered_by_its_disk_images() {
-    let numbers = |sides: u32, images: u32| -> Vec<_> {
-        (0..images.div_ceil(sides)).map(|disk| number(disk * sides, sides, images)).collect()
-    };
-    assert_eq!(numbers(1, 1), [""]);
-    assert_eq!(numbers(1, 2), ["#1", "#2"]);
-    assert_eq!(numbers(2, 1), [""]);
-    assert_eq!(numbers(2, 2), ["#1+2"]);
-    assert_eq!(numbers(2, 3), ["#1+2", "#3"]);
-}
-
-#[test]
-fn a_destroyed_floppy_is_not_made_again() {
-    let set = DiskSet { gone: vec![2], ..set("C64", 5) };
-    let made = Made::of(&set).unwrap();
-    let first: Vec<_> = made.iter().map(|made| made.medium.as_ref().unwrap().first).collect();
-    assert_eq!(first, [0, 4]);
-}
-
-#[test]
-fn the_floppies_of_a_set_look_alike() {
-    let made = Made::of(&set("Amiga AGA", 3)).unwrap();
+fn the_floppies_of_a_release_look_alike_but_for_their_numbers() {
+    let made = [1, 2, 3].map(|n| Made::of(&numbered("Amiga AGA", n)).unwrap());
     // The bar is in the last row and column, as the label is turned.
     let corner = |made: &Made| {
         let end = (made.label.size.0 * made.label.size.1 * 4) as usize;
@@ -178,11 +159,11 @@ fn the_floppies_of_a_set_look_alike() {
     assert!(made.iter().all(|other| other.color == made[0].color && corner(other) == corner(&made[0])));
     assert!(made[0].label.pixels != made[1].label.pixels);
     let ids: Vec<_> = made.iter().map(|made| made.object(0).id.clone()).collect();
-    assert_eq!(ids, ["made-desert-0", "made-desert-1", "made-desert-2"]);
+    assert_eq!(ids, ["made-desert1", "made-desert2", "made-desert3"]);
 }
 
 #[test]
-fn a_label_has_the_sets_picture_without_its_margin() {
+fn a_label_has_its_picture_without_the_margin() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("label.png");
     let mut picture = image::RgbaImage::from_pixel(200, 160, image::Rgba([255; 4]));
@@ -193,17 +174,15 @@ fn a_label_has_the_sets_picture_without_its_margin() {
     picture.save(&path).unwrap();
     let broken = dir.path().join("broken.png");
     std::fs::write(&broken, "no picture").unwrap();
-    let made = Made::of(&DiskSet { labels: vec![Some(path), Some(broken)], ..set("Amiga", 3) }).unwrap();
-    let plain = Made::of(&set("Amiga", 3)).unwrap();
-    let (width, height) = made[0].label.size;
-    assert_eq!((width, height), plain[0].label.size);
+    let made = |label: Option<PathBuf>| Made::of(&Disk { label, ..disk("Amiga") }).unwrap();
+    let (plain, broken, made) = (made(None), made(Some(broken)), made(Some(path)));
+    let (width, height) = made.label.size;
+    assert_eq!((width, height), plain.label.size);
     // Turned, so its bottom is first.
-    let pixels = &made[0].label.pixels;
+    let pixels = &made.label.pixels;
     let end = (width * height * 4) as usize;
     assert_eq!((&pixels[..4], &pixels[end - 4..end]), (&[0, 0, 200, 255][..], &[200, 0, 0, 255][..]));
-    for i in [1, 2] {
-        assert!(made[i].label.pixels == plain[i].label.pixels);
-    }
+    assert!(broken.label.pixels == plain.label.pixels);
 }
 
 #[test]
@@ -216,7 +195,7 @@ fn a_white_label_is_not_trimmed_to_its_text() {
 
 #[test]
 fn the_two_sizes_of_floppies_have_stacks_of_their_own() {
-    let start = |platform, count| Made::of(&set(platform, 1)).unwrap()[0].object(count).start().position;
+    let start = |platform, count| Made::of(&disk(platform)).unwrap().object(count).start().position;
     let (large, small) = (start("C64", 0), start("Amiga", 0));
     let wide = (Kind::Floppy525.size().x + Kind::Floppy35.size().x) / 2.0;
     assert!((large.x - small.x).abs() > wide + 0.02);

@@ -49,6 +49,11 @@ impl Footprint {
         Self { center, ..*self }
     }
 
+    /// With `more` on every side.
+    pub(super) fn grown(&self, more: f32) -> Self {
+        Self { half: self.half + more, ..*self }
+    }
+
     /// The least it has to turn, around y, for its sides to be along those of `other`.
     pub(super) fn turn_to(&self, other: &Self) -> f32 {
         use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
