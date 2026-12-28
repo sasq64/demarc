@@ -33,13 +33,13 @@ mod desktop;
 #[cfg(target_os = "android")]
 mod device;
 mod floating;
+mod hands;
 #[cfg(target_os = "android")]
 mod headset;
-mod hands;
 mod input;
-mod library;
 #[cfg(target_os = "android")]
 mod keyboard;
+mod library;
 mod render;
 mod reverb;
 mod sound;
@@ -202,7 +202,11 @@ impl Paper {
 
     /// How thick it is drawn now, of its own thickness.
     fn part(&self) -> f32 {
-        if self.book.is_closed() { self.squeeze } else { 1.0 }
+        if self.book.is_closed() {
+            self.squeeze
+        } else {
+            1.0
+        }
     }
 
     #[cfg(test)]
@@ -314,12 +318,18 @@ struct Press {
 }
 
 impl Press {
-    const TAKES: Self = Self { seconds: Some(0.0), first: true };
+    const TAKES: Self = Self {
+        seconds: Some(0.0),
+        first: true,
+    };
 
     /// How long it was, if it ends now.
     fn step(&mut self, now: &Hand, gripping: bool, began: bool, seconds: f32) -> Option<f32> {
         if began {
-            *self = Self { seconds: Some(0.0), first: false };
+            *self = Self {
+                seconds: Some(0.0),
+                first: false,
+            };
         }
         // A controller that lies still goes idle: that lets go of nothing.
         if !now.tracked {
@@ -336,7 +346,8 @@ impl Press {
     /// Whether what is moved is let go as it ends: a click takes it for good.
     fn lets_go(&mut self, now: &Hand, gripping: bool, began: bool, seconds: f32) -> bool {
         let first = self.first;
-        self.step(now, gripping, began, seconds).is_some_and(|time| !first || time >= AIM_DELAY)
+        self.step(now, gripping, began, seconds)
+            .is_some_and(|time| !first || time >= AIM_DELAY)
     }
 
     /// It may be a click that takes something.
@@ -371,15 +382,22 @@ impl Reach {
         zone: Option<Pose>,
         hand: &Reaching,
     ) -> Pose {
-        let Reaching { aim, stick, turn, home, press } = hand;
+        let Reaching {
+            aim,
+            stick,
+            turn,
+            home,
+            press,
+        } = hand;
         if stick.y.abs() > STICK_PUSH.max(stick.x.abs()) {
             self.projected = stick.y > 0.0;
         }
         let shows = zone.is_none() && !press.may_take() && !room.is_over(place, thing, &held);
         let dir = aim.rotation * Vec3::NEG_Z;
         let aims = self.projected || shows;
-        self.target =
-            aims.then(|| room.target(place, thing, &held, *turn, aim.position, dir, self.target)).flatten();
+        self.target = aims
+            .then(|| room.target(place, thing, &held, *turn, aim.position, dir, self.target))
+            .flatten();
         let out = self.target.filter(|_| self.projected);
         let to = out.map(|goal| goal.pose).or(zone).unwrap_or(held);
         if out.is_some() != self.out {
@@ -504,7 +522,8 @@ impl Controls {
     /// The active hand slides the mouse, or carries it.
     fn has_mouse(&self, room: &Room) -> bool {
         let grab = self.grab.as_ref();
-        self.slide.is_some() || grab.is_some_and(|own| room.things[own.thing].object.role == Role::Mouse)
+        self.slide.is_some()
+            || grab.is_some_and(|own| room.things[own.thing].object.role == Role::Mouse)
     }
 
     /// Have the hands drawn as the controllers have them, and around what is in one.
@@ -524,12 +543,20 @@ impl Controls {
                 _ => None,
             };
             self.joints[i] = now.joints;
-            let (Some(aim), Some(palm)) = (now.aim, now.palm) else { continue };
-            let Some(shape) = room.renderer.hand_shape(i) else { continue };
-            let hand = Pose { position: palm, ..aim };
+            let (Some(aim), Some(palm)) = (now.aim, now.palm) else {
+                continue;
+            };
+            let Some(shape) = room.renderer.hand_shape(i) else {
+                continue;
+            };
+            let hand = Pose {
+                position: palm,
+                ..aim
+            };
             let there = |joints: hands::Joints| joints.map(|joint| hand.put(&joint));
-            let free =
-                now.joints.unwrap_or_else(|| there(hands::idle(shape, i, now.select, now.grip)));
+            let free = now
+                .joints
+                .unwrap_or_else(|| there(hands::idle(shape, i, now.select, now.grip)));
             self.joints[i] = Some(match self.grips[i] {
                 Some((grip, part)) => {
                     let part = part * part * (3.0 - 2.0 * part);
@@ -564,7 +591,9 @@ impl Controls {
         for (i, now) in actions.hands.iter().enumerate() {
             let x = now.stick.x;
             let flick = x.abs() > STICK_PUSH.max(now.stick.y.abs());
-            let holds = self.carried[i].is_some() || (busy && self.active == i) || self.on_stick(room) == Some(i);
+            let holds = self.carried[i].is_some()
+                || (busy && self.active == i)
+                || self.on_stick(room) == Some(i);
             if flick && !self.flicked[i] && !holds && !aims && !room.mixed {
                 self.turn -= VIEW_TURN * x.signum();
             }
@@ -588,7 +617,9 @@ impl Controls {
 
     /// Have what is in the other hand go to the one that is `to`.
     fn pass_to(&mut self, room: &mut Room, place: &Pose, to: usize) {
-        let Some(carried) = self.carried[1 - to].take() else { return };
+        let Some(carried) = self.carried[1 - to].take() else {
+            return;
+        };
         let held = room.pose(place, carried.thing);
         let object = room.things[carried.thing].object;
         // `carry` has it go on from there to the hand.
@@ -611,7 +642,9 @@ impl Controls {
         self.browse = None;
         self.cycles = None;
         for carried in &mut self.carried {
-            let Some(carried) = carried.take() else { continue };
+            let Some(carried) = carried.take() else {
+                continue;
+            };
             room.things[carried.thing].carried = false;
             room.open_book(carried.thing, false);
             if let Some(place) = room.place {
@@ -635,7 +668,10 @@ impl Controls {
     }
 
     fn has_joystick(&self, room: &Room) -> bool {
-        self.carried.iter().flatten().any(|c| room.things[c.thing].object.role == Role::Joystick)
+        self.carried
+            .iter()
+            .flatten()
+            .any(|c| room.things[c.thing].object.role == Role::Joystick)
     }
 
     /// Have the joystick in the hands when a gamepad is used, also in those that hold only that.
@@ -645,7 +681,10 @@ impl Controls {
         let front = actions.head.map(Pose::upright);
         let empty = hands.map(|hand| self.gamepad && hand.away);
         for (hand, _) in hands.iter_mut().zip(empty).filter(|(_, empty)| *empty) {
-            let aim = hand.bare.zip(front).map(|(position, front)| Pose { position, ..front });
+            let aim = hand
+                .bare
+                .zip(front)
+                .map(|(position, front)| Pose { position, ..front });
             *hand = Hand {
                 aim,
                 palm: hand.bare,
@@ -668,7 +707,10 @@ impl Controls {
                 && !self.is_busy()
             {
                 let home = room.take_up(&place, stick);
-                let palm = Pose { position: hands[i].palm.unwrap_or(aim.position), ..aim };
+                let palm = Pose {
+                    position: hands[i].palm.unwrap_or(aim.position),
+                    ..aim
+                };
                 self.take(room, &place, stick, i, &palm, home);
             } else {
                 self.gamepad = false;
@@ -688,7 +730,15 @@ impl Controls {
     }
 
     /// Have `thing` go into hand `i`, that is at `palm`.
-    fn take(&mut self, room: &mut Room, place: &Pose, thing: usize, i: usize, palm: &Pose, home: Pose) {
+    fn take(
+        &mut self,
+        room: &mut Room,
+        place: &Pose,
+        thing: usize,
+        i: usize,
+        palm: &Pose,
+        home: Pose,
+    ) {
         let object = room.things[thing].object;
         let held = room.pose(place, thing);
         let grip = hands::Grip::of(object, &held);
@@ -721,7 +771,9 @@ impl Controls {
 
     /// The hands that play the joystick in the hand.
     fn players(&self, room: &Room) -> impl Iterator<Item = usize> + use<> {
-        [self.joystick(room), self.on_stick(room)].into_iter().flatten()
+        [self.joystick(room), self.on_stick(room)]
+            .into_iter()
+            .flatten()
     }
 
     /// Have what is in the hands go with them, onto the desk or into a drive, by the `grips` that
@@ -739,7 +791,9 @@ impl Controls {
         let mut pointers = Vec::new();
         for i in 0..2 {
             let now = &actions.hands[i];
-            let Some(mut carried) = self.carried[i].take() else { continue };
+            let Some(mut carried) = self.carried[i].take() else {
+                continue;
+            };
             let object = room.things[carried.thing].object;
             let began = grips[i] && passed != Some(i);
             let (gripping, seconds) = (self.hands[i].gripping, actions.seconds);
@@ -747,7 +801,9 @@ impl Controls {
             let lets_go = if sticks {
                 let first = carried.press.first;
                 let ended = carried.press.step(now, gripping, began, seconds);
-                ended.is_some_and(|time| !first && (time < AIM_DELAY || carried.reach.target.is_some()))
+                ended.is_some_and(|time| {
+                    !first && (time < AIM_DELAY || carried.reach.target.is_some())
+                })
             } else {
                 carried.press.lets_go(now, gripping, began, seconds)
             };
@@ -757,7 +813,13 @@ impl Controls {
                 continue;
             }
             if lets_go {
-                let Carried { thing, zone, home, reach, .. } = carried;
+                let Carried {
+                    thing,
+                    zone,
+                    home,
+                    reach,
+                    ..
+                } = carried;
                 self.release(room, place, thing, zone, reach.target, home);
                 let other = 1 - i;
                 if !self.is_busy() && !grips[other] && !pulls[other] {
@@ -765,14 +827,22 @@ impl Controls {
                 }
                 continue;
             }
-            let aims = if sticks { carried.press.aims() } else { carried.reach.projected };
+            let aims = if sticks {
+                carried.press.aims()
+            } else {
+                carried.reach.projected
+            };
             carried.aims = aims;
             if sticks && !aims {
                 carried.turn = 0.0;
             }
             let (x, y) = (now.stick.x.abs(), now.stick.y.abs());
             let flick = x > STICK_PUSH.max(y);
-            let leafs = y > if carried.leafing.is_some() { DEAD_ZONE } else { STICK_PUSH.max(x) };
+            let leafs = y > if carried.leafing.is_some() {
+                DEAD_ZONE
+            } else {
+                STICK_PUSH.max(x)
+            };
             let mut note = None;
             if aims {
                 carried.leafing = None;
@@ -784,7 +854,8 @@ impl Controls {
                 if leafs {
                     let leaves = book.leaves() as f32;
                     let part = ((y - DEAD_ZONE) / (1.0 - DEAD_ZONE)).min(1.0);
-                    let step = part * part * LEAF_SPEED.0.max(LEAF_SPEED.1 * leaves) * actions.seconds;
+                    let step =
+                        part * part * LEAF_SPEED.0.max(LEAF_SPEED.1 * leaves) * actions.seconds;
                     let at = carried.leafing.unwrap_or(book.target() as f32 + way);
                     carried.leafing = Some((at + way * step).clamp(0.0, leaves));
                 } else if let Some(at) = carried.leafing.take() {
@@ -803,7 +874,10 @@ impl Controls {
                 self.carried[i] = Some(carried);
                 continue;
             };
-            let palm = Pose { position: now.palm.unwrap_or(aim.position), ..aim };
+            let palm = Pose {
+                position: now.palm.unwrap_or(aim.position),
+                ..aim
+            };
             let mut held = carried.grab.follow(&palm);
             let zone = room.drop_zone(place, carried.thing, &held);
             carried.zone = zone.map(|(owner, flipped, _)| (owner, flipped));
@@ -816,7 +890,11 @@ impl Controls {
                 // The other stick turns what is aimed too, unless that hand needs it.
                 let other = 1 - i;
                 let free = aims && self.carried[other].is_none() && self.grab.is_none();
-                let other = if free { actions.hands[other].stick.x } else { 0.0 };
+                let other = if free {
+                    actions.hands[other].stick.x
+                } else {
+                    0.0
+                };
                 carried.turn += (push(now.stick.x, actions) + push(other, actions)) * TURN_SPEED;
             }
             let turn = carried.turn;
@@ -824,12 +902,23 @@ impl Controls {
             let thing = carried.thing;
             if sticks {
                 held = near.unwrap_or(held);
-                carried.reach.target =
-                    aims.then(|| room.target(place, thing, &held, turn, from, dir, carried.reach.target)).flatten();
-                room.renderer.ghosts.extend(carried.reach.target.map(|target| (thing, target.pose)));
+                carried.reach.target = aims
+                    .then(|| {
+                        room.target(place, thing, &held, turn, from, dir, carried.reach.target)
+                    })
+                    .flatten();
+                room.renderer
+                    .ghosts
+                    .extend(carried.reach.target.map(|target| (thing, target.pose)));
             } else {
                 let Carried { home, press, .. } = carried;
-                let hand = Reaching { aim, stick: now.stick, turn, home, press };
+                let hand = Reaching {
+                    aim,
+                    stick: now.stick,
+                    turn,
+                    home,
+                    press,
+                };
                 held = carried.reach.follow(room, place, thing, held, near, &hand);
             }
             if carried.reach.out {
@@ -888,7 +977,11 @@ impl Controls {
 
 /// How far a stick at `v` goes in this frame.
 fn push(v: f32, actions: &Actions) -> f32 {
-    if v.abs() < DEAD_ZONE { 0.0 } else { v * actions.seconds }
+    if v.abs() < DEAD_ZONE {
+        0.0
+    } else {
+        v * actions.seconds
+    }
 }
 
 /// Where a hand points.
@@ -974,7 +1067,11 @@ fn written_place(pose: Option<Pose>) -> String {
 fn read_place(file: &[u8], head: Vec3) -> Option<Pose> {
     let saved: serde_json::Value = serde_json::from_slice(file).ok()?;
     // Older files are bare lists.
-    let pose = if saved.is_array() { &saved } else { &saved["pose"] };
+    let pose = if saved.is_array() {
+        &saved
+    } else {
+        &saved["pose"]
+    };
     let pose: Vec<f32> = serde_json::from_value(pose.clone()).ok()?;
     Pose::from_saved(&pose, head)
 }
@@ -1109,7 +1206,8 @@ impl Room {
 
     /// Put what was made in the room, where it starts.
     fn add(&mut self, xr: &Device, made: &Made) -> Result<()> {
-        let is_same = |thing: &&Thing| thing.object.is_made() && thing.object.model == made.kind.model();
+        let is_same =
+            |thing: &&Thing| thing.object.is_made() && thing.object.model == made.kind.model();
         let object = made.object(self.things.iter().filter(is_same).count());
         let there = object.is_there(self.mixed, self.keyboard_model.id());
         self.renderer.add(xr, object, made, there)?;
@@ -1122,12 +1220,14 @@ impl Room {
 
     /// Put a document in the room, where it was left or where it starts.
     fn add_document(&mut self, xr: &Device, document: Document) -> Result<()> {
-        let mut book = Book::new(document.size, document.pages, document.is_magazine).with(&document.look);
+        let mut book =
+            Book::new(document.size, document.pages, document.is_magazine).with(&document.look);
         book.has_spine = document.spine.is_some();
         let object = document_object(&document.id, book.bounds());
         let there = object.is_there(self.mixed, self.keyboard_model.id());
         let shape = book.shape();
-        self.renderer.add_document(xr, object, &document, &shape, there)?;
+        self.renderer
+            .add_document(xr, object, &document, &shape, there)?;
         self.things.push(Thing {
             paper: Some(Paper {
                 book,
@@ -1185,7 +1285,10 @@ impl Room {
     }
 
     fn has_open_book(&self, thing: usize) -> bool {
-        self.things[thing].paper.as_ref().is_some_and(|paper| paper.book.is_open)
+        self.things[thing]
+            .paper
+            .as_ref()
+            .is_some_and(|paper| paper.book.is_open)
     }
 
     /// The open document that a ray gets to first, whether on its right side, and how far that is.
@@ -1196,13 +1299,17 @@ impl Room {
         }
         let pose = self.pose(place, thing);
         let paper = self.things[thing].paper.as_ref()?;
-        let (_, right) = paper.shape.hit(pose.find(from), pose.rotation.inverse() * dir)?;
+        let (_, right) = paper
+            .shape
+            .hit(pose.find(from), pose.rotation.inverse() * dir)?;
         Some((thing, right || paper.book.is_at_cover(), distance))
     }
 
     fn advance_books(&mut self, seconds: f32) {
         for (i, thing) in self.things.iter_mut().enumerate() {
-            let Some(paper) = &mut thing.paper else { continue };
+            let Some(paper) = &mut thing.paper else {
+                continue;
+            };
             let has_ended = paper.reader.as_ref().is_some_and(|reader| reader.has_ended);
             let ready = |page| has_ended || self.renderer.has_page(i, page);
             paper.moved |= paper.book.advance(seconds, ready);
@@ -1212,7 +1319,9 @@ impl Room {
     /// Show the documents as they are now, and get their pages.
     fn update_books(&mut self, xr: &Device) {
         for (i, thing) in self.things.iter_mut().enumerate() {
-            let Some(paper) = &mut thing.paper else { continue };
+            let Some(paper) = &mut thing.paper else {
+                continue;
+            };
             if paper.book.is_closed() {
                 if paper.reader.take().is_some() {
                     self.renderer.keep_pages(i, &[]);
@@ -1224,7 +1333,11 @@ impl Room {
                 let mut wanted = paper.book.wanted();
                 let covers = [0, paper.book.pages().saturating_sub(1)];
                 let covers = [0, 1].map(|side| (paper.small[side], covers[side]));
-                let sharper: Vec<_> = covers.iter().filter(|(small, _)| *small).map(|(_, page)| *page).collect();
+                let sharper: Vec<_> = covers
+                    .iter()
+                    .filter(|(small, _)| *small)
+                    .map(|(_, page)| *page)
+                    .collect();
                 wanted.extend(&sharper);
                 if wanted != paper.wanted {
                     let mut missing = self.renderer.keep_pages(i, &wanted);
@@ -1250,7 +1363,8 @@ impl Room {
                 let part = paper.part();
                 paper.shape.positions.iter_mut().for_each(|at| at.y *= part);
                 let pages = Part::ALL.map(|part| paper.book.page(part));
-                self.renderer.bend(&xr.queue, i, &paper.shape, pages, paper.book.light());
+                self.renderer
+                    .bend(&xr.queue, i, &paper.shape, pages, paper.book.light());
             }
         }
     }
@@ -1270,7 +1384,9 @@ impl Room {
         let is_own = |thing: &Thing| {
             thing.inside.is_none() && thing.media.as_ref().is_some_and(|disk| disk.id == id)
         };
-        let own: Vec<_> = (0..self.things.len()).filter(|&i| is_own(&self.things[i])).collect();
+        let own: Vec<_> = (0..self.things.len())
+            .filter(|&i| is_own(&self.things[i]))
+            .collect();
         for &thing in &own {
             self.things[thing].pose = None;
         }
@@ -1282,12 +1398,19 @@ impl Room {
         }
         self.save_places();
         let there: Vec<_> = self.disks().filter(|disk| disk.id == id).collect();
-        there.first().is_some_and(|disk| there.len() >= disk.count as usize)
+        there
+            .first()
+            .is_some_and(|disk| there.len() >= disk.count as usize)
     }
 
     /// Whether it is drawn: what is in a drive only with that.
     fn is_there(&self, thing: usize) -> bool {
-        let Thing { object, inside, fall, .. } = &self.things[thing];
+        let Thing {
+            object,
+            inside,
+            fall,
+            ..
+        } = &self.things[thing];
         let shows = |owner: usize| {
             self.things[owner].object.zone.is_some() || self.is_near(owner) && self.is_filled(owner)
         };
@@ -1298,21 +1421,35 @@ impl Room {
 
     /// Whether it lies where others may not, or on a stack.
     fn is_solid(&self, thing: usize) -> bool {
-        let Thing { object, inside, carried, .. } = &self.things[thing];
-        object.rests && self.is_there(thing) && inside.is_none() && !carried && !self.on_shelf(thing)
+        let Thing {
+            object,
+            inside,
+            carried,
+            ..
+        } = &self.things[thing];
+        object.rests
+            && self.is_there(thing)
+            && inside.is_none()
+            && !carried
+            && !self.on_shelf(thing)
     }
 
     /// The thing whose latch has let go of `thing`, while that is still at its mouth.
     fn mouth_of(&self, place: &Pose, thing: usize) -> Option<usize> {
         let at = self.rest(place, thing);
         let model = &self.things[thing].object.model;
-        (0..self.things.len()).filter(|&owner| self.is_there(owner)).find(|&owner| {
-            let zone = self.things[owner].object.zone.as_ref();
-            zone.filter(|zone| zone.takes == *model).is_some_and(|zone| {
-                let owner = self.rest(place, owner);
-                [false, true].iter().any(|&flipped| zone.pose(&owner, 0.0, flipped).is_near(&at))
+        (0..self.things.len())
+            .filter(|&owner| self.is_there(owner))
+            .find(|&owner| {
+                let zone = self.things[owner].object.zone.as_ref();
+                zone.filter(|zone| zone.takes == *model)
+                    .is_some_and(|zone| {
+                        let owner = self.rest(place, owner);
+                        [false, true]
+                            .iter()
+                            .any(|&flipped| zone.pose(&owner, 0.0, flipped).is_near(&at))
+                    })
             })
-        })
     }
 
     /// Let `thing` fall from where it is. Outside the desk it goes back to where it starts, but a
@@ -1385,7 +1522,13 @@ impl Room {
     }
 
     /// The same, where it does not leave the stack at `last` so soon.
-    fn spot_near(&self, place: &Pose, thing: usize, from: &Pose, last: Option<Vec2>) -> Option<(Vec2, Pose)> {
+    fn spot_near(
+        &self,
+        place: &Pose,
+        thing: usize,
+        from: &Pose,
+        last: Option<Vec2>,
+    ) -> Option<(Vec2, Pose)> {
         let object = self.things[thing].object;
         let (bounds, floppy) = (object.bounds(), object.is_medium());
         let mut at = from.within(place);
@@ -1399,7 +1542,10 @@ impl Room {
             object.stacks_with(self.things[i].object) && self.mouth_of(place, i).is_none()
         });
         let footprints = |things: Vec<usize>| -> Vec<_> {
-            things.into_iter().map(|i| self.footprint(place, i)).collect()
+            things
+                .into_iter()
+                .map(|i| self.footprint(place, i))
+                .collect()
         };
         let (stacked, mut solid) = (footprints(stacked), footprints(solid));
         let shapes = super::room::shapes();
@@ -1422,7 +1568,8 @@ impl Room {
         };
         // The nearest stack under it that it fits on, and how it has to turn for that.
         let stack = |own: Footprint| {
-            let is_last = |other: &Footprint| last.is_some_and(|last| last.distance(other.center) < STACKED);
+            let is_last =
+                |other: &Footprint| last.is_some_and(|last| last.distance(other.center) < STACKED);
             let is_under = |other: &&Footprint| {
                 own.overlaps(other) || is_last(other) && own.grown(STICKY).overlaps(other)
             };
@@ -1438,7 +1585,12 @@ impl Room {
             })
         };
         let beside = || stack(own.at(own.free_spot(table, &solid)?));
-        let all = || Some((own.free_spot(table, &[&solid[..], &stacked[..]].concat())?, 0.0));
+        let all = || {
+            Some((
+                own.free_spot(table, &[&solid[..], &stacked[..]].concat())?,
+                0.0,
+            ))
+        };
         let (center, angle) = stack(own).or_else(beside).or_else(all)?;
         let height = at.position.y;
         at.rotation = (Quat::from_rotation_y(angle) * at.rotation).normalize();
@@ -1457,7 +1609,10 @@ impl Room {
     }
 
     fn footprint(&self, place: &Pose, thing: usize) -> Footprint {
-        Footprint::new(&self.rest(place, thing).within(place), &self.things[thing].object.bounds())
+        Footprint::new(
+            &self.rest(place, thing).within(place),
+            &self.things[thing].object.bounds(),
+        )
     }
 
     /// What `thing` is on a stack with around `center`, from the lowest up.
@@ -1519,13 +1674,17 @@ impl Room {
 
     /// Take `thing` out of a stack, and what was at its own mouth falls.
     fn lift(&mut self, place: &Pose, thing: usize) {
-        if self.is_solid(thing) && self.things[thing].object.is_stacked() && self.mouth_of(place, thing).is_none() {
+        if self.is_solid(thing)
+            && self.things[thing].object.is_stacked()
+            && self.mouth_of(place, thing).is_none()
+        {
             let center = self.footprint(place, thing).center;
             self.restack(place, center, thing, None);
         }
         let floppies = (0..self.things.len()).filter(|&i| self.is_solid(i));
-        let at_mouth: Vec<_> =
-            floppies.filter(|&i| self.mouth_of(place, i) == Some(thing)).collect();
+        let at_mouth: Vec<_> = floppies
+            .filter(|&i| self.mouth_of(place, i) == Some(thing))
+            .collect();
         for floppy in at_mouth {
             self.let_go(floppy, false);
         }
@@ -1539,7 +1698,9 @@ impl Room {
             if self.on_shelf(i) || self.holder_of(i).is_some() {
                 continue;
             }
-            let Thing { object, pose: left, .. } = &mut self.things[i];
+            let Thing {
+                object, pose: left, ..
+            } = &mut self.things[i];
             if object.mixed && object.role != Role::Screen {
                 *left = Some(pose);
             }
@@ -1567,9 +1728,9 @@ impl Room {
     /// The monitor has none: in the real room it is where the scene is. Nor has anything in the
     /// party's hall.
     fn thing_file(&self, thing: &Thing) -> Option<PathBuf> {
-        let kept = thing.object.role != Role::Screen
-            && self.location == Location::Room;
-        self.file(&format!("{}.json", thing.object.name())).filter(|_| kept)
+        let kept = thing.object.role != Role::Screen && self.location == Location::Room;
+        self.file(&format!("{}.json", thing.object.name()))
+            .filter(|_| kept)
     }
 
     fn save_places(&self) {
@@ -1596,19 +1757,31 @@ impl Room {
 
     /// Which of `things` does that.
     fn index(&self, role: Role) -> usize {
-        let index = self.things.iter().position(|thing| thing.object.role == role);
+        let index = self
+            .things
+            .iter()
+            .position(|thing| thing.object.role == role);
         index.expect("one of each")
     }
 
     /// Where a thing is, with the scene at `place`.
     fn pose(&self, place: &Pose, thing: usize) -> Pose {
         let rest = self.rest(place, thing);
-        self.things[thing].fall.map_or(rest, |fall| fall.pose(&rest))
+        self.things[thing]
+            .fall
+            .map_or(rest, |fall| fall.pose(&rest))
     }
 
     /// The same once it has fallen.
     fn rest(&self, place: &Pose, thing: usize) -> Pose {
-        let Thing { object, pose, inside, shelf, stand, .. } = &self.things[thing];
+        let Thing {
+            object,
+            pose,
+            inside,
+            shelf,
+            stand,
+            ..
+        } = &self.things[thing];
         if let Some(owner) = self.holder_of(thing) {
             return self.pose(place, owner).put(stand);
         }
@@ -1621,7 +1794,9 @@ impl Room {
     }
 
     fn poses(&self, place: &Pose) -> Vec<Pose> {
-        (0..self.things.len()).map(|i| self.pose(place, i)).collect()
+        (0..self.things.len())
+            .map(|i| self.pose(place, i))
+            .collect()
     }
 
     fn pose_of(&self, place: &Pose, role: Role) -> Pose {
@@ -1640,7 +1815,9 @@ impl Room {
     }
 
     fn panel(&self, place: &Pose, screen: Screen) -> Panel {
-        if screen == Screen::Ui && let Some(void) = &self.void {
+        if screen == Screen::Ui
+            && let Some(void) = &self.void
+        {
             return void.buttons();
         }
         let (panel, role) = match screen {
@@ -1652,7 +1829,11 @@ impl Room {
 
     /// The part of `ui_target` that is seen, from the top left.
     fn ui_size(&self) -> (u32, u32) {
-        if self.void.is_some() { void::PIXELS } else { UI_PIXELS }
+        if self.void.is_some() {
+            void::PIXELS
+        } else {
+            UI_PIXELS
+        }
     }
 
     /// Where a point on `screen` is, in pixels. The emulator's are left of
@@ -1683,7 +1864,8 @@ impl Room {
         let poses = self.poses(place);
         self.renderer.window = self.window();
         self.renderer.move_hands(&xr.queue, place, joints);
-        self.renderer.draw(xr, eyes, place, &poses, self.picture && lit, !self.picture)
+        self.renderer
+            .draw(xr, eyes, place, &poses, self.picture && lit, !self.picture)
     }
 
     /// How far along a ray a thing is, with `margin` around it.
@@ -1694,17 +1876,28 @@ impl Room {
             return None;
         }
         let racked = owner.is_some();
-        if self.void.is_some() || !self.is_there(thing) || (self.things[thing].inside.is_some() && !racked) {
+        if self.void.is_some()
+            || !self.is_there(thing)
+            || (self.things[thing].inside.is_some() && !racked)
+        {
             return None;
         }
         // They stand close to each other.
-        let margin = if racked || self.is_near(thing) || self.on_shelf(thing) { 0.0 } else { margin };
+        let margin = if racked || self.is_near(thing) || self.on_shelf(thing) {
+            0.0
+        } else {
+            margin
+        };
         let pose = self.pose(place, thing);
         let (from, dir) = (pose.find(from), pose.rotation.inverse() * dir);
         if self.is_box(thing) {
             return Some(self.hit_box(thing, from, dir)?.0 * pose.scale);
         }
-        if let Some(paper) = self.things[thing].paper.as_ref().filter(|paper| paper.book.is_open) {
+        if let Some(paper) = self.things[thing]
+            .paper
+            .as_ref()
+            .filter(|paper| paper.book.is_open)
+        {
             return Some(paper.shape.hit(from, dir)?.0 * pose.scale);
         }
         // As far along it when both are squeezed the other way.
@@ -1744,7 +1937,9 @@ impl Room {
     ) -> bool {
         let nearest = self.nearest(place, skip, 0.0, from, dir);
         nearest.is_some_and(|(_, other)| other <= distance)
-            || self.ray_to_window(from, dir).is_some_and(|(window, _)| window < distance)
+            || self
+                .ray_to_window(from, dir)
+                .is_some_and(|(window, _)| window < distance)
     }
 
     /// The keyboard's key that a ray gets to, and how far that is.
@@ -1776,7 +1971,11 @@ impl Room {
             return None;
         }
         let reading = super::room::shapes().reading.as_ref()?;
-        let hit = if self.seated { reading.desk } else { reading.hit };
+        let hit = if self.seated {
+            reading.desk
+        } else {
+            reading.hit
+        };
         let (at, turned) = (place.find(from), place.rotation.inverse() * dir);
         let distance = scene::hit_box(hit.min, hit.max, 0.0, at, turned)? * place.scale;
         (!self.hidden(place, None, distance, from, dir)).then_some(distance)
@@ -1795,7 +1994,11 @@ impl Room {
         match &super::room::shapes().reading {
             Some(reading) if self.seated => {
                 let rotation = Quat::from_rotation_y(reading.turn.to_radians());
-                Pose::IDENTITY.within(&Pose { position: reading.eyes, rotation, scale: 1.0 })
+                Pose::IDENTITY.within(&Pose {
+                    position: reading.eyes,
+                    rotation,
+                    scale: 1.0,
+                })
             }
             _ => Pose::IDENTITY,
         }
@@ -1810,7 +2013,10 @@ impl Room {
         let lights = super::room::shapes().lights.iter().enumerate();
         let hits = lights.filter_map(|(i, light)| {
             let hit = light.hit?;
-            Some((i, scene::hit_box(hit.min, hit.max, 0.0, at, turned)? * place.scale))
+            Some((
+                i,
+                scene::hit_box(hit.min, hit.max, 0.0, at, turned)? * place.scale,
+            ))
         });
         let (light, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
         (!self.hidden(place, None, distance, from, dir)).then_some((light, distance))
@@ -1828,7 +2034,11 @@ impl Room {
             .filter(|(i, _)| self.is_there(*i))
             .filter(|(_, owner)| owner.slot.is_open() && owner.inside.is_none())
             .find_map(|(i, owner)| {
-                let zone = owner.object.zone.as_ref().filter(|zone| zone.takes == *model)?;
+                let zone = owner
+                    .object
+                    .zone
+                    .as_ref()
+                    .filter(|zone| zone.takes == *model)?;
                 let owner = self.pose(place, i);
                 let flipped = zone.flipped(&owner, held.rotation);
                 let pose = zone.pose(&owner, 0.0, flipped);
@@ -1879,14 +2089,24 @@ impl Room {
     ) -> Option<Goal> {
         let stack = last.and_then(|last| last.stack);
         let goal = self.aimed(place, thing, held, turn, from, dir, stack);
-        let Some(last) = last.filter(|last| last.zone.is_some() || last.shelf.is_some()) else { return goal };
+        let Some(last) = last.filter(|last| last.zone.is_some() || last.shelf.is_some()) else {
+            return goal;
+        };
         let owner = |goal: &Goal| goal.zone.map(|(owner, _)| owner);
-        if goal.is_some_and(|goal| owner(&goal) == owner(&last) && goal.shelf.is_some() == last.shelf.is_some()) {
+        if goal.is_some_and(|goal| {
+            owner(&goal) == owner(&last) && goal.shelf.is_some() == last.shelf.is_some()
+        }) {
             return goal;
         }
-        let is_fixed = |goal: Goal| goal.stack.is_some() || goal.zone.is_some() || goal.shelf.is_some();
-        let margin = if goal.is_some_and(is_fixed) { STICKY_BESIDE } else { STICKY };
-        self.stays(place, thing, held, &last, margin, from, dir).or(goal)
+        let is_fixed =
+            |goal: Goal| goal.stack.is_some() || goal.zone.is_some() || goal.shelf.is_some();
+        let margin = if goal.is_some_and(is_fixed) {
+            STICKY_BESIDE
+        } else {
+            STICKY
+        };
+        self.stays(place, thing, held, &last, margin, from, dir)
+            .or(goal)
     }
 
     /// `last`, in a drive, a holder or the bookcase, if a ray passes that by no more than `margin`.
@@ -1903,27 +2123,47 @@ impl Room {
     ) -> Option<Goal> {
         let Some((owner, _)) = last.zone else {
             let own = self.things[thing].shelf.as_ref();
-            let case = super::shelf::target(super::room::shapes(), own).filter(|_| self.has_bookcase())?;
+            let case =
+                super::shelf::target(super::room::shapes(), own).filter(|_| self.has_bookcase())?;
             let (from, dir) = (place.find(from), place.rotation.inverse() * dir);
             return scene::hit_box(case.min, case.max, margin, from, dir).map(|_| *last);
         };
-        let own = self.things.get(owner).filter(|_| owner != thing && self.is_there(owner))?;
+        let own = self
+            .things
+            .get(owner)
+            .filter(|_| owner != thing && self.is_there(owner))?;
         let at = self.pose(place, owner);
-        own.object.hit(margin / at.scale, at.find(from), at.rotation.inverse() * dir)?;
-        if own.rack.is_some() { self.holder_goal(place, thing, owner) } else { self.drive_goal(place, thing, owner, held) }
+        own.object.hit(
+            margin / at.scale,
+            at.find(from),
+            at.rotation.inverse() * dir,
+        )?;
+        if own.rack.is_some() {
+            self.holder_goal(place, thing, owner)
+        } else {
+            self.drive_goal(place, thing, owner, held)
+        }
     }
 
     /// Into the drive `owner`, if that is one for `thing`, open and empty.
     fn drive_goal(&self, place: &Pose, thing: usize, owner: usize, held: &Pose) -> Option<Goal> {
         let Thing { object, slot, .. } = &self.things[owner];
-        let zone = object.zone.as_ref().filter(|zone| zone.takes == self.things[thing].object.model)?;
+        let zone = object
+            .zone
+            .as_ref()
+            .filter(|zone| zone.takes == self.things[thing].object.model)?;
         let mut others = (0..self.things.len()).filter(|&i| i != thing && self.is_solid(i));
         if !slot.is_open() || others.any(|i| self.mouth_of(place, i) == Some(owner)) {
             return None;
         }
         let at = self.pose(place, owner);
         let flipped = zone.flipped(&at, held.rotation);
-        Some(Goal { pose: zone.pose(&at, 0.0, flipped), stack: None, zone: Some((owner, flipped)), shelf: None })
+        Some(Goal {
+            pose: zone.pose(&at, 0.0, flipped),
+            stack: None,
+            zone: Some((owner, flipped)),
+            shelf: None,
+        })
     }
 
     /// Where `thing`, that the hand has at `held`, goes when a ray aims it: into an open drive, or
@@ -1952,11 +2192,14 @@ impl Room {
         let desk = (place.find(from).y - scene::DESK) * place.scale / down;
         let desk = (down > 0.0 && desk > 0.0).then_some(desk);
         let on_desk = |&desk: &f32| self.mixed || scene::over_desk(place.find(from + dir * desk));
-        if let Some(goal) = self.library_target(place, thing, hit, desk.filter(on_desk), from, dir) {
+        if let Some(goal) = self.library_target(place, thing, hit, desk.filter(on_desk), from, dir)
+        {
             return Some(goal);
         }
         let hit = hit.map(|(_, distance)| distance).into_iter().chain(desk);
-        let distance = hit.min_by(f32::total_cmp).filter(|&distance| distance < PLACE_REACH)?;
+        let distance = hit
+            .min_by(f32::total_cmp)
+            .filter(|&distance| distance < PLACE_REACH)?;
         let point = place.find(from + dir * distance);
         if !self.mixed && !scene::over_desk(point) {
             return None;
@@ -1969,7 +2212,12 @@ impl Room {
         at.position = point - at.rotation * object.bounds().middle() * at.scale;
         let (center, at) = self.spot_near(place, thing, &place.put(&at), last)?;
         let is_on = object.is_stacked() && !self.stack(place, center, thing).is_empty();
-        Some(Goal { pose: place.put(&at), stack: is_on.then_some(center), zone: None, shelf: None })
+        Some(Goal {
+            pose: place.put(&at),
+            stack: is_on.then_some(center),
+            zone: None,
+            shelf: None,
+        })
     }
 
     /// Have `thing` go from the hand to `target`.
@@ -2038,7 +2286,10 @@ impl Room {
             let slot = &self.things[owner].slot;
             if slot.shut != shut {
                 turned.push(owner);
-                loaded.extend(slot.locked().and_then(|thing| self.inserted(thing, slot.flipped)));
+                loaded.extend(
+                    slot.locked()
+                        .and_then(|thing| self.inserted(thing, slot.flipped)),
+                );
             }
             if let Some(out) = out {
                 // It stays at the mouth.
@@ -2059,7 +2310,8 @@ impl Room {
             }
             let pose = self.pose(place, i);
             let (at, turned) = (pose.find(from), pose.rotation.inverse() * dir);
-            let distance = scene::hit_box(lock.hit.min, lock.hit.max, 0.0, at, turned)? * pose.scale;
+            let distance =
+                scene::hit_box(lock.hit.min, lock.hit.max, 0.0, at, turned)? * pose.scale;
             (!self.hidden(place, None, distance, from, dir)).then_some((i, distance))
         });
         hits.min_by(|a, b| a.1.total_cmp(&b.1))
@@ -2255,7 +2507,10 @@ impl App {
     /// Tell the core what the joystick, up, down, left, right and fire, and the gamepad have.
     fn set_pad(&mut self, pad: [bool; 5]) {
         self.pad = pad;
-        let held = JOYSTICK_IDS.into_iter().zip(pad).fold(0, |bits, (id, on)| bits | (on as u16) << id);
+        let held = JOYSTICK_IDS
+            .into_iter()
+            .zip(pad)
+            .fold(0, |bits, (id, on)| bits | (on as u16) << id);
         let joypad = held | self.gamepad.state();
         let changed = joypad ^ std::mem::replace(&mut self.joypad, joypad);
         if let Some(core) = self.core.as_mut() {
@@ -2327,10 +2582,19 @@ impl App {
             let Hand { stick, clicks, .. } = actions.hands[controls.active];
             (stick, clicks[0])
         } else {
-            (players().map(|hand| hand.stick).sum(), players().any(|hand| hand.clicks[0] || hand.select))
+            (
+                players().map(|hand| hand.stick).sum(),
+                players().any(|hand| hand.clicks[0] || hand.select),
+            )
         };
         let pushed = |v: f32| v > STICK_PUSH;
-        let pad = [pushed(stick.y), pushed(-stick.y), pushed(-stick.x), pushed(stick.x), fire];
+        let pad = [
+            pushed(stick.y),
+            pushed(-stick.y),
+            pushed(-stick.x),
+            pushed(stick.x),
+            fire,
+        ];
         self.set_pad(pad);
         let space = players().any(|hand| hand.clicks[1]);
         if space != controls.space {
@@ -2340,8 +2604,12 @@ impl App {
         if let Some(gfx) = self.gfx.as_ref() {
             room.renderer.press_mouse(&gfx.queue, clicks);
             let pad = JOYSTICK_IDS.map(|id| self.joypad >> id & 1 != 0);
-            room.renderer.move_joystick(&gfx.queue, actions.seconds, pad);
-            let leds = self.core.as_ref().map_or(0, |core| retro_core::backend::leds(Backend::state(core)).1);
+            room.renderer
+                .move_joystick(&gfx.queue, actions.seconds, pad);
+            let leds = self
+                .core
+                .as_ref()
+                .map_or(0, |core| retro_core::backend::leds(Backend::state(core)).1);
             room.renderer.light_leds(&gfx.queue, leds);
         }
         room.advance_falls(actions.seconds);
@@ -2354,7 +2622,8 @@ impl App {
                 && let Some(node) = &lock.node
                 && let Some(gfx) = self.gfx.as_ref()
             {
-                room.renderer.turn_part(&gfx.queue, owner, node, lock.turn(slot.shut));
+                room.renderer
+                    .turn_part(&gfx.queue, owner, node, lock.turn(slot.shut));
             }
         }
         for (file, image) in loaded {
@@ -2397,7 +2666,9 @@ impl App {
         room.renderer.ghosts.clear();
         room.renderer.notes.clear();
         // B and Y are also the mouse's right button, and Space with the joystick.
-        let space = controls.players(room).any(|hand| actions.hands[hand].clicks[1]);
+        let space = controls
+            .players(room)
+            .any(|hand| actions.hands[hand].clicks[1]);
         if actions.back && !controls.has_mouse(room) && !space {
             self.xr_back();
         }
@@ -2472,8 +2743,7 @@ impl App {
         // One hand takes it from the other.
         let to = controls.active;
         let other = controls.carried[1 - to].as_ref().filter(|_| gripped);
-        let passed =
-            other.is_some_and(|other| room.takes(&place, other.thing, &actions.hands[to]));
+        let passed = other.is_some_and(|other| room.takes(&place, other.thing, &actions.hands[to]));
         if passed {
             controls.pass_to(room, &place, to);
         }
@@ -2488,10 +2758,19 @@ impl App {
             controls.window = None;
             room.save_places();
         }
-        let lets_go =
-            |own: &mut Distant| own.press.lets_go(now, gripping, grips[active], actions.seconds);
+        let lets_go = |own: &mut Distant| {
+            own.press
+                .lets_go(now, gripping, grips[active], actions.seconds)
+        };
         if let Some(own) = controls.grab.take_if(lets_go) {
-            controls.release(room, &place, own.thing, own.zone, own.reach.target, own.home);
+            controls.release(
+                room,
+                &place,
+                own.thing,
+                own.zone,
+                own.reach.target,
+                own.home,
+            );
         }
         // A hand that cannot point leaves that to the other one.
         controls.plays &= controls.hands[active].down && actions.hands[active].aim.is_some();
@@ -2514,7 +2793,9 @@ impl App {
             if let Some(screen) = controls.held.take() {
                 self.xr_touch(input, screen, TouchPhase::Cancelled, controls.pos);
             }
-            controls.window.take_if(|hold| matches!(hold, floating::Hold::Press(_)));
+            controls
+                .window
+                .take_if(|hold| matches!(hold, floating::Hold::Press(_)));
             return None;
         };
         let pointer = self.point_at_window(room, controls, actions, &aim, (pulled, gripped));
@@ -2522,7 +2803,10 @@ impl App {
             return pointer;
         }
         let hand = &controls.hands[controls.active];
-        let palm = Pose { position: now.palm.unwrap_or(aim.position), ..aim };
+        let palm = Pose {
+            position: now.palm.unwrap_or(aim.position),
+            ..aim
+        };
         let from = aim.position;
         let dir = aim.rotation * Vec3::NEG_Z;
         let lamp = room.hit_lamp(&place, from, dir);
@@ -2536,7 +2820,9 @@ impl App {
             room.lamp_level = (room.lamp_level + dim).clamp(LAMP_LEVEL.0, LAMP_LEVEL.1);
             self.redraw();
         }
-        let switch = room.hit_switch(&place, from, dir).filter(|_| lamp.is_none());
+        let switch = room
+            .hit_switch(&place, from, dir)
+            .filter(|_| lamp.is_none());
         if pulled && let Some((light, _)) = switch {
             room.lights[light - 1] ^= true;
             self.redraw();
@@ -2557,7 +2843,9 @@ impl App {
             pulled = false;
         }
         // What the trigger works by itself.
-        let lamp = lamp.or(latch.map(|(_, distance)| distance)).or(page.map(|(_, _, distance)| distance));
+        let lamp = lamp
+            .or(latch.map(|(_, distance)| distance))
+            .or(page.map(|(_, _, distance)| distance));
         if pulled && room.hits(&place, Role::Joystick, from, dir) {
             let joystick = room.index(Role::Joystick);
             controls.plays = !room.things[joystick].carried;
@@ -2566,7 +2854,11 @@ impl App {
             return None;
         }
         if pulled && room.hits(&place, Role::Mouse, from, dir) {
-            controls.slide = Some(Grab::new(&aim, &room.pose_of(&place, Role::Mouse), Vec3::ZERO));
+            controls.slide = Some(Grab::new(
+                &aim,
+                &room.pose_of(&place, Role::Mouse),
+                Vec3::ZERO,
+            ));
         }
         if let Some(slide) = &controls.slide {
             self.slide_mouse(room, &place, slide.follow(&aim).position);
@@ -2574,13 +2866,17 @@ impl App {
         }
         let mut taken = None;
         if let Some(owner) = controls.browse {
-            let shown = room.shown_in_box(owner).filter(|_| hand.down && room.is_open_box(owner));
+            let shown = room
+                .shown_in_box(owner)
+                .filter(|_| hand.down && room.is_open_box(owner));
             if grips[controls.active] && shown.is_some() {
                 (taken, controls.browse) = (shown, None);
             } else if let Some(shown) = shown {
                 room.browse(owner, now.stick.y, actions.seconds);
                 room.renderer.pointed = Some(shown);
-                let to = room.pose(&place, shown).at(room.things[shown].object.bounds().middle());
+                let to = room
+                    .pose(&place, shown)
+                    .at(room.things[shown].object.bounds().middle());
                 return Some(Pointer { from, to, on: None });
             } else {
                 room.browse(owner, 0.0, 0.0);
@@ -2604,7 +2900,11 @@ impl App {
             room.browse(owner, 0.0, 0.0);
         }
         if let Some((owner, _)) = cycles {
-            room.browse(owner, if pushed { now.stick.y } else { 0.0 }, actions.seconds);
+            room.browse(
+                owner,
+                if pushed { now.stick.y } else { 0.0 },
+                actions.seconds,
+            );
             if let Some(shown) = room.shown_in_box(owner) {
                 if gripped {
                     room.browse(owner, 0.0, 0.0);
@@ -2612,13 +2912,18 @@ impl App {
                 } else {
                     controls.cycles = cycles;
                     room.renderer.pointed = Some(shown);
-                    let to = room.pose(&place, shown).at(room.things[shown].object.bounds().middle());
+                    let to = room
+                        .pose(&place, shown)
+                        .at(room.things[shown].object.bounds().middle());
                     return Some(Pointer { from, to, on: None });
                 }
             }
         }
         if pulled && let Some((thing, _)) = room.nearest(&place, None, 0.0, from, dir) {
-            if let Some(owner) = room.holder_of(thing).filter(|&owner| room.is_open_box(owner)) {
+            if let Some(owner) = room
+                .holder_of(thing)
+                .filter(|&owner| room.is_open_box(owner))
+            {
                 room.show_in_box(owner, thing);
                 controls.browse = Some(owner);
                 return None;
@@ -2654,12 +2959,31 @@ impl App {
                 }
             };
             let (press, reach) = (Press::TAKES, Reach::default());
-            controls.grab = Some(Distant { thing, grab, zone: None, home, press, reach });
+            controls.grab = Some(Distant {
+                thing,
+                grab,
+                zone: None,
+                home,
+                press,
+                reach,
+            });
             room.things[thing].fall = None;
         }
-        if let Some(Distant { thing, grab, zone, home, press, reach }) = &mut controls.grab {
+        if let Some(Distant {
+            thing,
+            grab,
+            zone,
+            home,
+            press,
+            reach,
+        }) = &mut controls.grab
+        {
             let slides = room.slides(*thing);
-            let away = if slides { push(now.stick.y, actions) * PUSH_SPEED } else { 0.0 };
+            let away = if slides {
+                push(now.stick.y, actions) * PUSH_SPEED
+            } else {
+                0.0
+            };
             grab.adjust(push(now.stick.x, actions) * TURN_SPEED, away.exp());
             let mut held = grab.follow(&aim);
             let object = room.things[*thing].object;
@@ -2673,8 +2997,13 @@ impl App {
                 }
                 if !slides {
                     let zone = near.map(|(_, _, pose)| pose);
-                    let hand =
-                        Reaching { aim, stick: now.stick, turn: 0.0, home: *home, press: *press };
+                    let hand = Reaching {
+                        aim,
+                        stick: now.stick,
+                        turn: 0.0,
+                        home: *home,
+                        press: *press,
+                    };
                     held = reach.follow(room, &place, *thing, held, zone, &hand);
                 }
                 let near = near.filter(|_| !reach.out);
@@ -2695,7 +3024,10 @@ impl App {
         let has_part = room.renderer.pointed_part.is_some();
         room.renderer.pointed = nearest.map(|(thing, _)| thing).filter(|_| !has_part);
         // It would tint what is read.
-        room.renderer.pointed = room.renderer.pointed.filter(|&thing| !room.has_open_book(thing));
+        room.renderer.pointed = room
+            .renderer
+            .pointed
+            .filter(|&thing| !room.has_open_book(thing));
         let hit = |screen| {
             let (distance, uv) = room.panel(&place, screen).hit(from, dir)?;
             Some((screen, distance, uv))
@@ -2748,7 +3080,10 @@ impl App {
             None => room.hit_key(&place, from, dir).map(|(key, distance)| {
                 let key = room.renderer.keys()[key].pose.rotation;
                 let up = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
-                (distance, room.pose_of(&place, Role::Keys).rotation * key * up)
+                (
+                    distance,
+                    room.pose_of(&place, Role::Keys).rotation * key * up,
+                )
             }),
         };
         let distance = on
@@ -2877,12 +3212,7 @@ impl App {
     }
 
     /// Go to the setup picker's place or back, or have it show another thing.
-    fn update_void(
-        &mut self,
-        xr: &Device,
-        room: &mut Room,
-        controls: &mut Controls,
-    ) -> Result<()> {
+    fn update_void(&mut self, xr: &Device, room: &mut Room, controls: &mut Controls) -> Result<()> {
         let last = room.void.as_ref().map(|void| (void.place, void.shown));
         if self.ui.setup == last.map(|(_, shown)| shown) {
             return Ok(());
