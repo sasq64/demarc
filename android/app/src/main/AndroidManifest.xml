@@ -23,7 +23,7 @@
 
         <meta-data
             android:name="com.oculus.supportedDevices"
-            android:value="quest3|quest3s" />
+            android:value="quest2|quest3|quest3s" />
 
         <!-- No orientation is pinned: configChanges keeps the activity alive
              across a rotation, and the player letterboxes to whatever it gets. -->
