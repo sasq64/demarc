@@ -767,7 +767,7 @@ impl App {
 
     #[cfg(feature = "quest")]
     fn has_ssh(&self) -> bool {
-        self.ui.has_ssh()
+        self.ui.has_ssh() || self.ui.has_create()
     }
 
     #[cfg(not(feature = "quest"))]
@@ -775,10 +775,10 @@ impl App {
         false
     }
 
-    /// Whether the page that connects a terminal was there.
+    /// Whether the page that connects a terminal, or the create page, was there.
     fn close_ssh(&mut self) -> bool {
         #[cfg(feature = "quest")]
-        return self.ui.close_ssh();
+        return self.ui.close_ssh() || self.ui.close_create();
         #[cfg(not(feature = "quest"))]
         false
     }

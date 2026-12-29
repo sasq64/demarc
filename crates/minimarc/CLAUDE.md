@@ -22,6 +22,7 @@ crates/minimarc/src/player/     gfx.rs (wgpu 30, CRT pass, egui pass), window.rs
                                 (gestures), timing.rs (A/V delay, perf), startup.rs
                                 (android_main, iOS setup, asset unpacking), xr.rs, panel.rs, pace.rs, scene.rs, room.rs and posters.rs (VR, feature `quest`)
 crates/minimarc/src/documents.rs, player/book.rs   the PDFs and comics of the Local folder's `Books` in VR (bookcase, magazine holders, desk: `documents/library.rs`, `player/shelf.rs`, `player/xr/library.rs`): pages by hayro or `documents/comic.rs`, and the book they are drawn as
+crates/minimarc/src/ui/create.rs  the page that makes or changes a disk box or a magazine holder in VR (A on the desk or on one)
 crates/minimarc/src/disks.rs    the sets of floppies in VR: made ones, the Local folder's `Amiga`, and its `Disks`, the disk boxes
 crates/minimarc/src/crt.wgsl    minimarc's own cut-down lottes, and a plain entry point
 crates/minimarc/src/pager.rs    scroll position between the picker and the emulator

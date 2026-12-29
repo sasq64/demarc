@@ -77,6 +77,22 @@ impl Footprint {
         axes.all(|axis| between.dot(axis).abs() < self.extent(axis) + other.extent(axis) - TOUCH)
     }
 
+    pub(super) fn contains(&self, point: Vec2) -> bool {
+        let from = point - self.center;
+        from.dot(self.along).abs() <= self.half.x && from.dot(self.along.perp()).abs() <= self.half.y
+    }
+
+    /// The nearest place for its middle with no more than `over` of it over the edges of `top`,
+    /// or as little as must be.
+    pub(super) fn onto(&self, top: &Self, over: f32) -> Vec2 {
+        let from = self.center - top.center;
+        let sides = top.axes().into_iter().zip(top.half.to_array());
+        sides.fold(top.center, |at, (axis, half)| {
+            let free = (half - self.extent(axis) + over).max(0.0);
+            at + axis * from.dot(axis).clamp(-free, free)
+        })
+    }
+
     /// Whether all of it is on the `table`.
     fn is_inside(&self, table: &Bounds) -> bool {
         let reach = Vec2::new(self.extent(Vec2::X), self.extent(Vec2::Y)) - TOUCH;

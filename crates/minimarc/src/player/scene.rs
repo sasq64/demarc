@@ -12,11 +12,11 @@ use std::sync::LazyLock;
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use serde::Deserialize;
 
-use super::keys::{a1200_key, atari_key, c64_key, spectrum_key, st_key};
+use super::keys::{a1200_key, atari_key, c64_key, pc_key, spectrum_key, st_key};
 use super::objects::{Bounds, Object, Role};
 use super::pack::Mesh;
 use super::panel::Pose;
-use super::room::{Room, shapes};
+use super::room::{Bulb, Room, Shapes, shapes};
 use retro_core::libretro;
 
 /// How high the desk is.
@@ -87,8 +87,42 @@ pub(super) const STICK_TILT: f32 = 14.0 * std::f32::consts::PI / 180.0;
 pub(super) const FIRE_PRESS: f32 = 0.0018;
 pub(super) const STICK_TIME: f32 = 0.1;
 
+/// Which lamp lights what moves about.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Lamp {
+    Desk,
+    /// By the nightstand.
+    Wall,
+}
+
+/// From how far away the wall lamp's light off the walls gets weaker.
+const WALL_NEAR: f32 = 0.9;
+
+impl Lamp {
+    /// The nearest one to `at`. The wall lamp is only one when it `shines`.
+    pub(super) fn nearest(at: Vec3, shines: bool) -> Self {
+        let desk = shapes().bulb.at.distance(at);
+        let wall = shapes().wall_bulb.as_ref().filter(|_| shines);
+        if wall.is_some_and(|wall| wall.at.distance(at) < desk) { Self::Wall } else { Self::Desk }
+    }
+
+    pub(super) fn bulb(self) -> &'static Bulb {
+        let Shapes { bulb, wall_bulb, .. } = shapes();
+        wall_bulb.as_ref().filter(|_| self == Self::Wall).unwrap_or(bulb)
+    }
+
+    /// What is left of its light off the walls at `at`, on something that faces `normal`.
+    fn around(self, at: Vec3, normal: Vec3) -> Vec3 {
+        let part = match self {
+            Self::Desk => 1.0,
+            Self::Wall => (WALL_NEAR / self.bulb().at.distance(at).max(WALL_NEAR)).powi(2),
+        };
+        around(normal) * part
+    }
+}
+
 /// How deep in the drawn desk something can be and still be over it.
-const DEEP: f32 = 0.15;
+pub(super) const DEEP: f32 = 0.15;
 
 /// How much of that gets into the bookcase, by eye beside its shelves, and from how far out all of it does.
 const SHELVED: f32 = 0.25;
@@ -116,31 +150,34 @@ pub(super) fn hit_box(min: Vec3, max: Vec3, margin: f32, from: Vec3, dir: Vec3) 
     (near < far && far > 0.0).then_some(near.max(0.0))
 }
 
-fn over_table(at: Vec3) -> bool {
+fn is_over(top: &Bounds, at: Vec3) -> bool {
+    at.x >= top.min.x && at.x <= top.max.x && at.z >= top.min.z && at.z <= top.max.z
+}
+
+/// The drawn furniture that things are put down on, from the undersides of the tops: the desk and the nightstand.
+pub(super) fn tops() -> impl Iterator<Item = Bounds> {
     let table = shapes().table();
-    at.x >= table.min.x && at.x <= table.max.x && at.z >= table.min.z && at.z <= table.max.z
+    let desk = Bounds { min: table.min, max: table.max.with_y(DESK) };
+    std::iter::once(desk).chain(shapes().nightstand)
 }
 
-/// Whether what is let go at `at` falls on the drawn desk.
-pub(super) fn over_desk(at: Vec3) -> bool {
-    over_table(at) && at.y > DESK - DEEP
+/// The one that what is let go at `at` falls on.
+pub(super) fn top_under(at: Vec3) -> Option<Bounds> {
+    tops().find(|top| is_over(top, at) && at.y > top.max.y - DEEP)
 }
 
-/// Where the foot of something that is carried goes at `at`: not through the drawn desk.
+/// Where the foot of something that is carried goes at `at`: not through the drawn desk or nightstand.
 pub(super) fn keep_above(at: Vec3) -> Vec3 {
-    if over_desk(at) { at.with_y(at.y.max(DESK)) } else { at }
+    top_under(at).map_or(at, |top| at.with_y(at.y.max(top.max.y)))
 }
 
 /// Where the mouse gets when it slides from `at` towards `to`: not over the
-/// edge of the drawn table.
+/// edge of the drawn table or nightstand.
 pub(super) fn slide(at: Vec3, to: Vec3, mixed: bool) -> Vec3 {
     let to = Vec3::new(to.x, at.y, to.z);
-    if !mixed && over_table(at) && (at.y - DESK).abs() < 1e-3 {
-        let table = shapes().table();
-        to.clamp(table.min.with_y(at.y), table.max.with_y(at.y))
-    } else {
-        to
-    }
+    let is_on = |top: &Bounds| !mixed && is_over(top, at) && (at.y - top.max.y).abs() < 1e-3;
+    let top = tops().find(is_on);
+    top.map_or(to, |top| to.clamp(top.min.with_y(at.y), top.max.with_y(at.y)))
 }
 
 /// How far along a ray a rod from `a` to `b` is.
@@ -214,6 +251,7 @@ pub(super) fn keys(object: &Object, mesh: &Mesh) -> Vec<Key> {
         "spectrum" => (spectrum_key, 0.0025),
         "atari800xl" => (atari_key, 0.0035),
         "atarist" => (st_key, 0.004),
+        "modelm" => (pc_key, 0.004),
         _ => (c64_key, 0.004),
     };
     for part in &mesh.parts {
@@ -296,6 +334,8 @@ impl Placed {
 /// The light on a scene's vertices.
 pub(super) struct Baked {
     pub(super) placed: Placed,
+    /// What each of the bodies is lit by.
+    pub(super) lamps: Vec<Lamp>,
     /// On the mesh of each of the bodies.
     pub(super) bodies: Vec<Vec<Light>>,
     /// The light on `Room::lit`.
@@ -357,10 +397,11 @@ pub(super) fn shine(patches: &Patches, mixed: bool) -> (Patches, Vec3) {
     (patches.map(|p| p * gain), night)
 }
 
-/// How much of the lamp's and of the screen's light gets to something, each of 1.
+/// How much of its lamp's and of the screen's light gets to something, each of 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Shade {
-    lamp: f32,
+    pub(super) by: Lamp,
+    pub(super) lamp: f32,
     pub(super) screen: f32,
     /// How much of the room's own light gets to it.
     room: f32,
@@ -392,7 +433,7 @@ pub(super) fn light_alone(
             // `real_light` over the half sphere.
             real_light(normal * (2.0 / 3.0))
         } else {
-            around(normal) * shade.room + lamp(|_, _| false, at, normal) * shade.lamp
+            shade.by.around(at, normal) * shade.room + lamp(shade.by, |_, _| false, at, normal) * shade.lamp
         };
         let screen = share(|_, _| false, monitor, at, normal, points);
         packed(&screen.map(|t| t * shade.screen), ambient)
@@ -486,10 +527,10 @@ fn share(
     })
 }
 
-/// The desk lamp's light on `at`.
-fn lamp(blocked: impl Fn(Vec3, Vec3) -> bool, at: Vec3, normal: Vec3) -> Vec3 {
+/// The light of a lamp on `at`.
+fn lamp(by: Lamp, blocked: impl Fn(Vec3, Vec3) -> bool, at: Vec3, normal: Vec3) -> Vec3 {
     const POINTS: usize = 4;
-    let bulb = &shapes().bulb;
+    let bulb = by.bulb();
     let at = at + normal * OFFSET;
     let aim = bulb.aim.normalize();
     let way = bulb.at - at;
@@ -667,8 +708,8 @@ impl Scene {
         &placed.0[self.screen]
     }
 
-    /// The shadow that the furniture and the bodies throw on something else, with `bounds` at `pose`.
-    pub(super) fn shade(&self, placed: &Placed, bounds: Bounds, pose: &Pose) -> Shade {
+    /// The shadow that the furniture and the bodies throw on something else, with `bounds` at `pose`, lit `by` that lamp.
+    pub(super) fn shade(&self, placed: &Placed, bounds: Bounds, pose: &Pose, by: Lamp) -> Shade {
         // Of the way from the middle to a corner.
         const REACH: f32 = 0.7;
         // The middle and the corners.
@@ -685,10 +726,10 @@ impl Scene {
             // Something flat is not in what it lies on.
             let at = pose.at(bounds.middle() + offset) + Vec3::Y * OFFSET;
             let light = |blocked: &dyn Fn(Vec3, Vec3) -> bool| {
-                let bulb = (shapes().bulb.at - at).normalize();
+                let bulb = (by.bulb().at - at).normalize();
                 let from_screen = share(blocked, monitor, at, (screen - at).normalize(), 1);
                 Vec2::new(
-                    brightness(lamp(blocked, at, bulb)),
+                    brightness(lamp(by, blocked, at, bulb)),
                     from_screen.iter().map(|t| t.x).sum(),
                 )
             };
@@ -697,11 +738,13 @@ impl Scene {
         }
         let part = |left: f32, bare: f32| if bare > 0.0 { left / bare } else { 1.0 };
         let direct = left.x / POINTS as f32;
+        let middle = pose.at(bounds.middle());
         Shade {
+            by,
             lamp: part(left.x, bare.x),
             screen: part(left.y, bare.y),
-            room: in_bookcase(pose.at(bounds.middle())),
-            highlight: direct / (direct + brightness(around(Vec3::Y))),
+            room: in_bookcase(middle),
+            highlight: direct / (direct + brightness(by.around(middle, Vec3::Y))),
         }
     }
 
@@ -756,8 +799,8 @@ impl Scene {
         Some(face.first + v * (face.cells[0] + 1) + u)
     }
 
-    /// Light it with the bodies at `placed`.
-    pub(super) fn bake(&self, placed: Placed, threads: usize) -> Baked {
+    /// Light it with the bodies at `placed`, each by its own of the `lamps`.
+    pub(super) fn bake(&self, placed: Placed, lamps: Vec<Lamp>, threads: usize) -> Baked {
         let len = self.positions.len();
         let direct = parallel(threads, len, |i| {
             let (at, normal) = self.vertex(i, &placed);
@@ -782,35 +825,40 @@ impl Scene {
             }
             (hits, missed)
         });
+        let by_wall = lamps.contains(&Lamp::Wall);
+        // Of the desk lamp and of the wall lamp.
         let lamp = parallel(threads, len, |i| {
             if self.mixed {
-                return Vec3::ZERO;
+                return [Vec3::ZERO; 2];
             }
             let (at, normal) = self.vertex(i, &placed);
             let sky = shapes().sky.map_or(Vec3::ZERO, |_| around(normal));
-            sky + lamp(|from, to| self.blocked(&placed, from, to), at, normal)
+            let light = |by| lamp(by, |from, to| self.blocked(&placed, from, to), at, normal);
+            [sky + light(Lamp::Desk), if by_wall { light(Lamp::Wall) } else { Vec3::ZERO }]
         });
 
-        let mut light = vec![(Transfer::default(), Vec3::ZERO); len];
+        let mut light = vec![(Transfer::default(), [Vec3::ZERO; 2]); len];
         for (light, direct) in light.iter_mut().zip(direct.iter().zip(&lamp)) {
             *light = (*direct.0, *direct.1);
         }
         for _ in 0..BOUNCES {
             light = parallel(threads, len, |i| {
                 let (hits, missed) = &hits[i];
-                let mut sum = (Transfer::default(), *missed);
+                let mut sum = (Transfer::default(), [*missed, Vec3::ZERO]);
                 for &hit in hits {
                     let hit = hit as usize;
                     let color = self.colors[hit];
                     for (sum, light) in sum.0.iter_mut().zip(&light[hit].0) {
                         *sum += *light * color;
                     }
-                    sum.1 += light[hit].1 * color;
+                    for (sum, light) in sum.1.iter_mut().zip(&light[hit].1) {
+                        *sum += *light * color;
+                    }
                 }
                 let share = 1.0 / RAYS as f32;
                 (
                     std::array::from_fn(|p| direct[i][p] + sum.0[p] * share),
-                    lamp[i] + sum.1 * share,
+                    std::array::from_fn(|by| lamp[i][by] + sum.1[by] * share),
                 )
             });
         }
@@ -838,10 +886,10 @@ impl Scene {
             let at = table.min + (table.max - table.min) * Vec3::new(x, 1.0, z);
             (self.lamp_left(&placed, at, Vec3::Y) * 255.0).round() as u8
         });
-        let bodies = self.bodies.iter().map(|body| {
+        let bodies = self.bodies.iter().zip(&lamps).map(|(body, by)| {
             let light = light[body.model.clone()].iter();
             light
-                .map(|(transfer, ambient)| packed(transfer, *ambient))
+                .map(|(transfer, ambient)| packed(transfer, ambient[*by as usize]))
                 .collect()
         });
         Baked {
@@ -849,8 +897,9 @@ impl Scene {
             desk,
             room,
             placed,
+            lamps,
             #[cfg(test)]
-            all: light,
+            all: light.into_iter().map(|(transfer, [ambient, _])| (transfer, ambient)).collect(),
         }
     }
 
@@ -858,8 +907,8 @@ impl Scene {
     /// only has the furniture's shadows.
     fn lamp_left(&self, placed: &Placed, at: Vec3, normal: Vec3) -> f32 {
         let furniture = &self.blocks[..self.furniture];
-        let bare = lamp(|from, to| blocked_by(furniture, from, to), at, normal);
-        let left = lamp(|from, to| self.blocked(placed, from, to), at, normal);
+        let bare = lamp(Lamp::Desk, |from, to| blocked_by(furniture, from, to), at, normal);
+        let left = lamp(Lamp::Desk, |from, to| self.blocked(placed, from, to), at, normal);
         (brightness(left) + SHADOW) / (brightness(bare) + SHADOW)
     }
 
@@ -868,7 +917,7 @@ impl Scene {
     fn bounced(
         &self,
         placed: &Placed,
-        light: &[(Transfer, Vec3)],
+        light: &[(Transfer, [Vec3; 2])],
         room: &Room,
         i: usize,
     ) -> [f32; PATCH_COUNT] {

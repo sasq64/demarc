@@ -90,6 +90,8 @@ pub(super) struct Object {
     pub(super) computers: Option<Vec<String>>,
     /// Where it takes another.
     pub(super) zone: Option<Zone>,
+    /// Where a monitor can stand on it.
+    pub(super) top: Option<Bounds>,
 }
 
 /// What is in the room with these settings, always as many and in the same order.
@@ -141,6 +143,7 @@ impl Object {
             party: true,
             computers: None,
             zone: None,
+            top: None,
         }
     }
 

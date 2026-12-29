@@ -321,6 +321,7 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - A keyboard's `hits` in `objects.py` must not stand more than about a centimetre over any key, seen from the seat: the 800XL's
   console keys are lower than the keys beside them and needed stepped boxes of their own (`each_key_is_hit_from_the_eyes`).
 - Every thing that moves is lit again on the CPU each frame, about 0.15 ms each on the desktop: what is carried with 40 others in it needs them to take turns.
+- An object's `bounds()` is around all of its `hits`, not the first one: the TAC-2 is 41 mm high without its stick, and too high for a drawer with it.
 - A test that aims at the desk near (0.25, -0.52) with the A1200 there hits its drive, and starts a release.
 - Shoot every kind of a thing that is made, from close up: a bug in the 3.5" floppy passed a test that shot only the 5.25".
 
@@ -461,6 +462,45 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
   `keyboards_are_on_the_table_in_front_of_the_monitor`): check a new one's depth against that before choosing its place.
 - A medium's origin is its underside (`floppy35`: y from 0 to 3.3 mm), so a zone's `at` is the slot's middle less half of that.
 - A new last entry of `Keyboard::ALL` or `Monitor::ALL`: `the_setup_picker_shows_a_thing_and_takes_it` (ignored) names the last one.
+- A brief's "expected look" is still memory: the PS/2's bezel has no horizontal grooves and its rear panel is grey plastic, the Model M's
+  grey function keys are F5-F8, not F1-F4. Say "to be confirmed" and have the report list what the photos showed instead.
+- Fit a camera from outer corners only, then read inner lines off the overlay: inner points clicked by guess gave the PS/2's bezel rows
+  30, 34.5 and 36 mm in turn. A corner clicked on the wrong edge (the cover's seam for the bezel's front) moves a whole face while the
+  residuals stay small.
+- A homography of four case corners stretches a wedge keyboard 5-8% in y (the corners are at different heights): fit a pinhole camera to
+  the well's corners and draw `layout.py`'s lines through it, which needs no build. Two published sizes 1% apart (487 and 492) cannot be
+  told apart from one photo without the camera's distance: case width over key pitches at one image row, with the parallax stated.
+- A notch or a tab on a small crop can be read inverted (the PS/2's blank panel): follow the edge from the neighbouring panel.
+- A box inside a case that ends flush behind a recessed panel shows its end in every recess; a closed cap behind a bezel blocks the disk
+  slot, which only the disk's path check in `verify.py` found. A flat face with many recesses as a grid of `(x0, x1, z0, z1, depth)`
+  cells, walls where depths differ, makes every correction a number.
+- `from_pydata` with a repeated vertex index in a face crashes Blender 5.2: drop such faces.
+- One plan-projection chart for a whole keycap, top and sides at its place in the layout, makes the painter a flat top photo.
+- An off LED without an emissive colour renders white when `render.py` raises its strength: set the colour too.
+- Agents waiting for Blender: `while ps | grep blender` never ends when another agent runs one, and a `done` marker left from the last
+  run ends the wait at once. Wait on the own PID. zsh's `kill $A $B` fails on a PID with a leading space and kills neither.
+- A quoted heredoc does not expand `$W`; Blender under `uv run` prints a harmless `ModuleNotFoundError: cattrs`, which a grep for errors matches.
+- Photos of a keyboard: deskthority answers with a Cloudflare challenge, sharktastica timed out, Bing and DuckDuckGo gave decoys or a
+  challenge. Openverse (`api.openverse.org/v1/images/?q=...&source=flickr`) and Flickr's search page (`live.staticflickr.com` URLs,
+  `_b.jpg`) worked and give licences. "IBM PS/2 Model 55SX side" on Bing gave eBay side photos at once.
+- A keyboard came back after 45 minutes without a side photo and its height "estimated", as the Spectrum once: make the side photo the
+  first thing the brief asks for, before any build, and name a free source for it (Commons).
+- An oblique photo gives a side profile: fit the camera to points on one known plane (the top face), cast rays onto the side plane,
+  and repeat at several fixed focal lengths for the error. In the case's own frame extended legs do not matter. It does not give the
+  height over the table. `Category:IBM_Model_M_Keyboard` on Commons has a public-domain walk-round.
+- Two faces on the same texels spoil the occlusion bake, the hidden one darkening the one seen: a swatch UV for hidden faces.
+- Open the low-angle render of a keyboard as well as the top ones: the Model M's caps had a dark V on every front face that no view from above showed.
+  It was the dish's height field, non-zero only inside a margin round the top, stepping on the sloped faces of the same chart: mask the
+  gradient to the face, not the height. `grey` against `nonormal` against the full render tells geometry, bake and normal map apart.
+- zsh's `set -- $v` does not split words either: an agent's render loop ran nothing and still wrote its done marker.
+
+- Instagram: the embed page has no image URLs without a login, and other routes are refused here. Ask for the photos as files at once.
+  A carousel mixes 1x and zoomed shots (f from 512 to 1130 px for one thing), so a depth-to-width ratio read from above cannot check a given size.
+- Small parts from one oblique close-up: a handle was read as a bowl, then a wedge, and only a 7x crop with a grid showed a neck and a hanging
+  flap. A pale shape beside a part on gloss lacquer is its reflection, not a backplate. A "set-in plinth with a shadow" in three-quarter
+  photos was a flush base under a 3 mm reveal: the close-up from above showed its roundover right under the body's edge.
+- Near-black paint on faces seen through a 2 mm gap draws a hard outline at any distance: a darkened body colour plus the bake's occlusion is enough.
+- A drawer's front is not found by the mean of its vertices: a handle and beads put most of them at the front. Go by the node's origin.
 
 **Lightmaps** (`models/room`, `models/party`)
 
@@ -480,4 +520,7 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - A bake at 512 is no trial: every island is thin, and a whole wall came out black. 1024 with 24 samples is the least.
 - A lamp's shade or bulb that should glow when on: a lit node of the room whose texels in that light's map are set after the
   bake (`GLOWS`), with `visible_shadow` off. No emissive material, and it is switched with its light for nothing.
+- Light for a part that slides: bake once with all shut, then each such part alone, pulled out and the only one selected, into the same
+  image without clearing, and take its inside faces' texels from that (`inside_faces` in `build_room.py`). The extra bakes cost seconds.
+- A GPU test that clicks in the drawn room needs `settings.mixed_reality = false` first, or `Room::mixed` hides everything pointed at.
 - `pack_room.py` needs `uv run --no-project --with astc-encoder-py --with numpy --with pillow python pack_room.py`.

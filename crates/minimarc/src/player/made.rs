@@ -10,6 +10,7 @@ use glam::{Quat, Vec3};
 
 use super::objects::Object;
 use crate::disks::Disk;
+use crate::documents::library::{self, Holder};
 use crate::load::Platform;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -296,6 +297,12 @@ const PLASTICS: [[u8; 3]; 5] = [[40, 70, 150], [120, 120, 125], [25, 25, 28], [1
 /// What a label's bar and rules are printed in, sRGB.
 const PRINTS: [[u8; 3]; 5] = [[200, 45, 40], [45, 85, 180], [50, 140, 75], [130, 70, 150], [235, 140, 30]];
 
+/// What a holder is made of, sRGB.
+pub(super) fn holder_color(holder: &Holder) -> [u8; 3] {
+    let name = holder.dir.file_name().unwrap_or_default().as_encoded_bytes();
+    holder.color.unwrap_or(PLASTICS[crc32fast::hash(name) as usize % PLASTICS.len()])
+}
+
 /// What `file` comes on.
 fn comes_on(file: &EmuFile) -> Kind {
     match Platform::of(file) {
@@ -339,19 +346,27 @@ impl Made {
     }
 
     /// A magazine holder with a word of its label on each line.
-    pub(super) fn holder(holder: &crate::documents::library::Holder) -> Result<Self> {
-        let name = holder.dir.file_name().unwrap_or_default().as_encoded_bytes();
-        let color = holder.color.unwrap_or(PLASTICS[crc32fast::hash(name) as usize % PLASTICS.len()]);
+    pub(super) fn holder(holder: &Holder) -> Result<Self> {
         let lines: Vec<_> = holder.label.split_whitespace().map(String::from).collect();
-        Self::new(Kind::Holder, color, LabelType::Blank, [0; 3], crate::ui::FONT, &lines)
+        Self::labelled(Kind::Holder, holder_color(holder), holder, &lines)
     }
 
     /// A disk box with its label on one line.
-    pub(super) fn disk_box(holder: &crate::documents::library::Holder, own: &super::shelf::BoxModel) -> Result<Self> {
+    pub(super) fn disk_box(holder: &Holder, own: &super::shelf::BoxModel) -> Result<Self> {
         let is_big = own.model == super::shelf::BOX_525.model;
         let kind = if is_big { Kind::DiskBox525 } else { Kind::DiskBox35 };
-        let lines = [holder.label.clone()];
-        Self::new(kind, [255; 3], LabelType::Blank, [0; 3], crate::ui::FONT, &lines)
+        Self::labelled(kind, holder.color.unwrap_or([255; 3]), holder, &[holder.label.clone()])
+    }
+
+    fn labelled(kind: Kind, color: [u8; 3], holder: &Holder, lines: &[String]) -> Result<Self> {
+        let label = match holder.label_type {
+            library::LabelType::Blank => LabelType::Blank,
+            library::LabelType::Vertical => LabelType::LinesLeft,
+            library::LabelType::Horizontal => LabelType::LinesTop,
+        };
+        let font = holder.font.checked_sub(1).and_then(|hand| HANDS.get(hand));
+        let font = font.map_or(crate::ui::FONT, |font| *font);
+        Self::new(kind, color, label, holder.label_color.unwrap_or(PRINTS[0]), font, lines)
     }
 
     /// Whether what `of` makes goes in such a disk box.

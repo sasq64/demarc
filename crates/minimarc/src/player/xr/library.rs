@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::mpsc::Receiver;
 
 use super::*;
+use crate::documents::library::What;
 use crate::documents::{by_number, library};
 use crate::player::shelf;
 
@@ -59,7 +60,7 @@ impl Room {
                 tracing::warn!("{}: {e:#}", holder.dir.display());
             }
         }
-        for own in library::holders(&disks::dir(&self.local)) {
+        for own in library::boxes(&disks::dir(&self.local)) {
             if let Err(e) = self.add_box(xr, &own) {
                 tracing::warn!("{}: {e:#}", own.dir.display());
             }
@@ -70,8 +71,9 @@ impl Room {
     }
 
     fn add_holder(&mut self, xr: &Device, holder: &library::Holder) -> Result<()> {
-        let name = holder.dir.file_name().unwrap_or_default().as_encoded_bytes();
-        let id = format!("{}-holder-{:08x}", Object::MADE, crc32fast::hash(name));
+        let name = holder.dir.strip_prefix(&self.books).unwrap_or(&holder.dir);
+        let name = crc32fast::hash(name.as_os_str().as_encoded_bytes());
+        let id = format!("{}-holder-{name:08x}", Object::MADE);
         let waiting = library::documents(&holder.dir).len();
         let rack = Rack { dir: holder.dir.clone(), waiting, coming: None, disks: None };
         self.add_rack(xr, Object::holder(id), &Made::holder(holder)?, shelf::HOLDER, rack)
@@ -81,7 +83,7 @@ impl Room {
         let mut disks = Vec::new();
         let all = disks::all(&own.dir);
         let fitting = |model| all.iter().filter(|disk| Made::fits_box(disk, model)).count();
-        let is_big = fitting(&shelf::BOX_525) > fitting(&shelf::BOX_35);
+        let is_big = own.big.unwrap_or(fitting(&shelf::BOX_525) > fitting(&shelf::BOX_35));
         let model = if is_big { &shelf::BOX_525 } else { &shelf::BOX_35 };
         for disk in all {
             if !Made::fits_box(&disk, model) {
@@ -109,6 +111,65 @@ impl Room {
         let object: &'static Object = Box::leak(Box::new(object));
         self.renderer.add(xr, object, made, false)?;
         self.things.push(Thing { shelf: Some(at), rack: Some(rack), ..Thing::new(object) });
+        Ok(())
+    }
+
+    /// What the create dialog has for a holder or a box, and its directory.
+    pub(super) fn design_of(&self, thing: usize) -> Option<(PathBuf, Design)> {
+        let rack = self.things[thing].rack.as_ref()?;
+        let own = library::holder(rack.dir.clone());
+        let (what, color) = match self.box_model(thing) {
+            Some(model) if model.model == shelf::BOX_525.model => (What::Box525, own.color),
+            Some(_) => (What::Box35, own.color),
+            None => (What::Holder, Some(crate::player::made::holder_color(&own))),
+        };
+        let design = Design {
+            what,
+            label_type: own.label_type,
+            text: own.label,
+            font: own.font,
+            ..Design::default()
+        };
+        let design = Design {
+            color: color.unwrap_or(design.color),
+            label_color: own.label_color.unwrap_or(design.label_color),
+            ..design
+        };
+        Some((rack.dir.clone(), design))
+    }
+
+    /// Have the holder or the box of `dir` as `design` has it, or with none make one, on the desk at `at`.
+    pub(super) fn design(&mut self, xr: &Device, dir: Option<PathBuf>, design: &Design, at: Vec3) -> Result<()> {
+        if let Some(dir) = dir {
+            let is_own = |own: &Thing| own.rack.as_ref().is_some_and(|rack| rack.dir == dir);
+            let thing = self.things.iter().position(is_own).context("it is gone")?;
+            library::write(&dir, design)?;
+            let own = library::holder(dir);
+            let made = match self.box_model(thing) {
+                Some(model) => Made::disk_box(&own, model)?,
+                None => Made::holder(&own)?,
+            };
+            self.renderer.restyle(xr, thing, &made);
+            return Ok(());
+        }
+        let is_box = design.what != What::Holder;
+        let parent = if is_box { disks::dir(&self.local) } else { self.books.clone() };
+        let own = library::holder(library::create(&parent, design)?);
+        let added = if is_box { self.add_box(xr, &own) } else { self.add_holder(xr, &own) };
+        if let Err(e) = added {
+            let _ = std::fs::remove_file(own.dir.join("layout.toml"));
+            let _ = std::fs::remove_dir(&own.dir);
+            return Err(e);
+        }
+        let thing = self.things.len() - 1;
+        let Some(place) = self.place else { return Ok(()) };
+        let object = self.things[thing].object;
+        let position = at - object.bounds().middle();
+        let from = place.put(&Pose { position, ..Pose::IDENTITY });
+        if let Some((_, spot)) = self.spot(&place, thing, &from) {
+            self.things[thing].pose = Some(place.put(&spot));
+            self.save_places();
+        }
         Ok(())
     }
 
@@ -182,8 +243,9 @@ impl Room {
         for owner in 0..self.things.len() {
             let on_shelf = self.on_shelf(owner);
             let has_landed = self.things[owner].fall.is_none();
+            let shuts = self.things[owner].drawer.is_some_and(|(drawer, _)| !self.drawers.get(drawer).is_some_and(|own| own.1));
             let Some(own) = self.disk_box_mut(owner) else { continue };
-            if on_shelf {
+            if on_shelf || shuts {
                 (own.opens, own.goal) = (false, 0.0);
             }
             let step = seconds / LID_TIME;
@@ -227,8 +289,8 @@ impl Room {
 
     /// Whether it stands in the bookcase, or is on its way there.
     pub(super) fn on_shelf(&self, thing: usize) -> bool {
-        let Thing { shelf, pose, inside, carried, .. } = &self.things[thing];
-        shelf.is_some() && pose.is_none() && inside.is_none() && !carried
+        let Thing { shelf, pose, drawer, inside, carried, .. } = &self.things[thing];
+        shelf.is_some() && pose.is_none() && drawer.is_none() && inside.is_none() && !carried
     }
 
     /// The bookcase is there.
@@ -509,7 +571,7 @@ impl Room {
             let Thing { inside: None, carried: false, .. } = self.things[i] else { continue };
             if let Some(owner) = self.box_of(i) {
                 let own = &mut self.things[i];
-                (own.inside, own.out_of, own.pose) = (Some(owner), None, None);
+                (own.inside, own.out_of, own.pose, own.drawer) = (Some(owner), None, None, None);
                 self.close_up(owner);
                 self.things[i].fall = None;
             }

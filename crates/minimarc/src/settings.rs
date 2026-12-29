@@ -55,10 +55,11 @@ pub enum Keyboard {
     Spectrum,
     AtariXl,
     AtariSt,
+    Pc,
 }
 
 impl Keyboard {
-    pub const ALL: [Self; 5] = [Self::C64, Self::A1200, Self::Spectrum, Self::AtariXl, Self::AtariSt];
+    pub const ALL: [Self; 6] = [Self::C64, Self::A1200, Self::Spectrum, Self::AtariXl, Self::AtariSt, Self::Pc];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -67,6 +68,7 @@ impl Keyboard {
             Self::Spectrum => "ZX Spectrum",
             Self::AtariXl => "Atari XL",
             Self::AtariSt => "Atari ST",
+            Self::Pc => "IBM PS/2",
         }
     }
 
@@ -79,6 +81,7 @@ impl Keyboard {
             Self::Spectrum => "spectrum",
             Self::AtariXl => "atari800xl",
             Self::AtariSt => "atarist",
+            Self::Pc => "modelm",
         }
     }
 

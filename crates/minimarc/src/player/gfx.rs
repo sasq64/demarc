@@ -60,6 +60,24 @@ pub(super) fn clip_rect(
     ((x0, y0, cw, ch), crop)
 }
 
+/// `rect` in the middle of `win`, `stretch` times as wide and high. The window's height gets an even
+/// number of the picture's `lines`, for `Crt::size` to give each whole pixels.
+#[cfg(feature = "quest")]
+pub(super) fn stretched(
+    win: (f32, f32),
+    rect: (f32, f32, f32, f32),
+    lines: f32,
+    stretch: (f32, f32),
+) -> (f32, f32, f32, f32) {
+    if stretch == (1.0, 1.0) {
+        return rect;
+    }
+    let seen = lines * win.1 / (rect.3 * stretch.1);
+    let seen = ((seen / 2.0).round() * 2.0).max(2.0);
+    let (w, h) = ((rect.2 * stretch.0).round(), lines * win.1 / seen);
+    (((win.0 - w) * 0.5).floor(), (win.1 - h) * 0.5, w, h)
+}
+
 /// Draws the emulator and the UI into any texture view.
 pub(super) struct Gfx {
     pub(super) device: wgpu::Device,
@@ -86,6 +104,9 @@ pub(super) struct Gfx {
     pub(super) picture: bool,
     /// Display aspect the frame is presented at.
     pub(super) aspect: f32,
+    /// How many times as wide and high as it fits.
+    #[cfg(feature = "quest")]
+    pub(super) stretch: (f32, f32),
     /// Whether `texture` holds a frame of the core that is running.
     pub(super) has_frame: bool,
     #[cfg(feature = "quest")]
@@ -210,6 +231,8 @@ impl Gfx {
             picture: false,
             plain_zoom: false,
             aspect: 0.0,
+            #[cfg(feature = "quest")]
+            stretch: (1.0, 1.0),
             has_frame: false,
             #[cfg(feature = "quest")]
             colors: None,
@@ -368,6 +391,10 @@ impl Gfx {
                 w = h * aspect;
                 x = (win.0 - w) * 0.5;
             }
+        }
+        #[cfg(feature = "quest")]
+        {
+            (x, y, w, h) = stretched(win, (x, y, w, h), tex.1, self.stretch);
         }
         if portrait {
             let margin = KEYBOARD_MARGIN * self.scale as f32;

@@ -396,6 +396,66 @@ pub(super) fn st_key(name: &str) -> Option<libretro::retro_key> {
     })
 }
 
+/// The key `name` of the PC keyboard's model.
+#[cfg(any(test, feature = "quest"))]
+pub(super) fn pc_key(name: &str) -> Option<libretro::retro_key> {
+    use libretro::*;
+    Some(match name {
+        "ESC" => RETROK_ESCAPE,
+        "F11" => RETROK_F11,
+        "F12" => RETROK_F12,
+        "PRINT_SCREEN" => RETROK_PRINT,
+        "SCROLL_LOCK" => RETROK_SCROLLOCK,
+        "PAUSE" => RETROK_PAUSE,
+        "BACKQUOTE" => RETROK_BACKQUOTE,
+        "MINUS" => RETROK_MINUS,
+        "EQUALS" => RETROK_EQUALS,
+        "BACKSPACE" => RETROK_BACKSPACE,
+        "TAB" => RETROK_TAB,
+        "LBRACKET" => RETROK_LEFTBRACKET,
+        "RBRACKET" => RETROK_RIGHTBRACKET,
+        "BACKSLASH" => RETROK_BACKSLASH,
+        "CAPS_LOCK" => RETROK_CAPSLOCK,
+        "SEMICOLON" => RETROK_SEMICOLON,
+        "QUOTE" => RETROK_QUOTE,
+        "RETURN" => RETROK_RETURN,
+        "LSHIFT" => RETROK_LSHIFT,
+        "RSHIFT" => RETROK_RSHIFT,
+        "COMMA" => RETROK_COMMA,
+        "PERIOD" => RETROK_PERIOD,
+        "SLASH" => RETROK_SLASH,
+        "LCTRL" => RETROK_LCTRL,
+        "RCTRL" => RETROK_RCTRL,
+        "LALT" => RETROK_LALT,
+        "RALT" => RETROK_RALT,
+        "SPACE" => RETROK_SPACE,
+        "INSERT" => RETROK_INSERT,
+        "DELETE" => RETROK_DELETE,
+        "HOME" => RETROK_HOME,
+        "END" => RETROK_END,
+        "PAGE_UP" => RETROK_PAGEUP,
+        "PAGE_DOWN" => RETROK_PAGEDOWN,
+        "UP" => RETROK_UP,
+        "DOWN" => RETROK_DOWN,
+        "LEFT" => RETROK_LEFT,
+        "RIGHT" => RETROK_RIGHT,
+        "NUM_LOCK" => RETROK_NUMLOCK,
+        "KP_DIVIDE" => RETROK_KP_DIVIDE,
+        "KP_MULTIPLY" => RETROK_KP_MULTIPLY,
+        "KP_MINUS" => RETROK_KP_MINUS,
+        "KP_PLUS" => RETROK_KP_PLUS,
+        "KP_ENTER" => RETROK_KP_ENTER,
+        "KP_PERIOD" => RETROK_KP_PERIOD,
+        name => match name.as_bytes() {
+            [c @ (b'A'..=b'Z' | b'0'..=b'9')] => c.to_ascii_lowercase() as retro_key,
+            [b'K', b'P', b'_', c @ b'0'..=b'9'] => RETROK_KP0 + (c - b'0') as retro_key,
+            [b'F', c @ b'1'..=b'9'] => RETROK_F1 + (c - b'1') as retro_key,
+            b"F10" => RETROK_F10,
+            _ => return None,
+        },
+    })
+}
+
 /// What fuse has for the key `name` of the Spectrum's model.
 #[cfg(any(test, feature = "quest"))]
 pub(super) fn spectrum_key(name: &str) -> Option<libretro::retro_key> {

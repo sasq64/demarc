@@ -523,7 +523,8 @@ fn the_monitors_and_keyboards_go_around() {
     assert_eq!(Keyboard::A1200.step(1), Keyboard::Spectrum);
     assert_eq!(Keyboard::Spectrum.step(1), Keyboard::AtariXl);
     assert_eq!(Keyboard::AtariXl.step(1), Keyboard::AtariSt);
-    assert_eq!(Keyboard::AtariSt.step(1), Keyboard::C64);
+    assert_eq!(Keyboard::AtariSt.step(1), Keyboard::Pc);
+    assert_eq!(Keyboard::Pc.step(1), Keyboard::C64);
     assert_eq!(Monitor::Commodore.step(1), Monitor::Cm14);
     assert_eq!(Monitor::Sc1224.step(1), Monitor::Commodore);
     assert_eq!(Monitor::Commodore.step(-1), Monitor::Sc1224);
@@ -731,4 +732,88 @@ fn the_connect_page_asks_for_a_terminal() {
     let shapes = draw(&mut ui, vec![]);
     let has = |text: &str| shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == text));
     assert!(has("me@pc") && has("password"));
+}
+
+#[test]
+#[cfg(feature = "quest")]
+fn the_create_page_makes_and_changes() {
+    use crate::documents::library::{Design, LabelType, What};
+    let mut ui = browse();
+    ui.one_page = true;
+    let draw = |ui: &mut Ui, events| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 1040.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ui.ctx.clone().run_ui(input, |egui_ui| {
+            ui.draw(egui_ui.ctx());
+        });
+        out.textures_delta.clear();
+        out.shapes
+    };
+    let place = |ui: &mut Ui, label: &str| {
+        draw(ui, vec![]);
+        let pos = draw(ui, vec![]).iter().rev().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect()),
+            _ => None,
+        });
+        pos.unwrap_or_else(|| panic!("no {label}"))
+    };
+    let click_at = |ui: &mut Ui, pos: egui::Pos2| {
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        draw(ui, vec![egui::Event::PointerMoved(pos), press(true)]);
+        draw(ui, vec![press(false)]);
+        draw(ui, vec![]);
+    };
+    let click = |ui: &mut Ui, label: &str| {
+        let pos = place(ui, label).center();
+        click_at(ui, pos);
+    };
+    ui.open_create(None, Design::default());
+    // All of it is on the page.
+    let all = ["What", "Color", "Label Type", "Label Color", "Label Text", "Font", "Create"];
+    assert!(all.iter().all(|label| place(&mut ui, label).max.y < 1040.0 && place(&mut ui, label).max.x < 480.0));
+    click(&mut ui, "Magazine Holder");
+    click(&mut ui, "Horizontal");
+    // The second colour, and the third ink.
+    let swatch = |ui: &mut Ui, label: &str, n: f32| place(ui, label).left_bottom() + egui::vec2(22.0 + n * 52.0, 32.0);
+    let pos = swatch(&mut ui, "Color", 1.0);
+    click_at(&mut ui, pos);
+    let pos = swatch(&mut ui, "Label Color", 2.0);
+    click_at(&mut ui, pos);
+    let pos = place(&mut ui, "Label Text").left_bottom() + egui::vec2(40.0, 30.0);
+    click_at(&mut ui, pos);
+    assert!(ui.soft_keyboard);
+    draw(&mut ui, vec![egui::Event::Text("Zzap 1986".into())]);
+    click(&mut ui, "Plain");
+    click(&mut ui, "Mononoki");
+    assert!(ui.designed.is_none());
+    click(&mut ui, "Create");
+    let design = Design {
+        what: What::Holder,
+        color: [40, 70, 150],
+        label_type: LabelType::Horizontal,
+        label_color: [45, 85, 180],
+        text: "Zzap 1986".into(),
+        font: 2,
+    };
+    assert_eq!(ui.designed.take(), Some((None, design.clone())));
+    assert!(!ui.has_create() && !ui.soft_keyboard);
+
+    // One that is there keeps what it is, and a colour of its own.
+    let dir = std::path::PathBuf::from("Books/Zzap");
+    ui.open_create(Some(dir.clone()), Design { color: [1, 2, 3], ..design.clone() });
+    click(&mut ui, "3.5\" Box");
+    click(&mut ui, "Blank");
+    click(&mut ui, "Change");
+    let changed = Design { color: [1, 2, 3], label_type: LabelType::Blank, ..design };
+    assert_eq!(ui.designed.take(), Some((Some(dir), changed)));
+    ui.open_create(None, Design::default());
+    assert!(ui.close_create() && !ui.close_create() && ui.designed.is_none());
 }

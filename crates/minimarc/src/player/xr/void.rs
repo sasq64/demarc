@@ -4,13 +4,15 @@ use super::*;
 
 /// The box that they stand on, in metres.
 pub(super) const BOX: Vec3 = Vec3::new(0.5, 1.0, 0.5);
-/// Where the middle of its top is from the head, for a monitor, and the buttons, behind the computer
-/// and over the monitor.
+/// Where the middle of its top is from the head, for a monitor or a computer in two parts, and the
+/// buttons, behind the computer and over the monitor.
 const TOP: Vec3 = Vec3::new(0.0, -0.38, -0.5);
-const MONITOR_TOP: Vec3 = Vec3::new(0.0, -0.62, -0.9);
+const FAR_TOP: Vec3 = Vec3::new(0.0, -0.62, -0.9);
 const BUTTONS: Vec3 = Vec3::new(0.0, -0.16, -0.8);
-const MONITOR_BUTTONS: Vec3 = Vec3::new(0.0, -0.08, -0.8);
+const FAR_BUTTONS: Vec3 = Vec3::new(0.0, -0.08, -0.8);
 const BUTTONS_WIDTH: f32 = 0.34;
+/// How much larger the box is under a computer in two parts.
+const WIDE: f32 = 1.4;
 /// How far the buttons lean to the eyes.
 const BUTTONS_TILT: f32 = -0.2;
 /// How long it takes to go around, in seconds.
@@ -37,26 +39,44 @@ impl Void {
         self.turn = (self.turn + seconds / TURN_TIME).fract();
     }
 
-    pub(super) fn object(&self) -> &'static Object {
+    /// The one that was chosen, and what else it comes with.
+    pub(super) fn objects(&self) -> Vec<&'static Object> {
         let (monitor, keyboard, role) = match self.shown {
             Setup::Monitor(monitor) => (monitor, Keyboard::C64, Role::Screen),
             Setup::Keyboard(keyboard) => (Monitor::Commodore, keyboard, Role::Keys),
         };
         let objects = objects::chosen_at(Location::Room, monitor, keyboard);
-        objects.into_iter().find(|object| object.role == role).expect("one of each")
+        let is_part = |object: &Object| {
+            role == Role::Keys && object.top.is_some() && object.is_there(false, keyboard.id())
+        };
+        let mut own: Vec<_> =
+            objects.into_iter().filter(|object| object.role == role || is_part(object)).collect();
+        own.sort_by_key(|object| object.role != role);
+        own
     }
 
     /// Where the box's top and the buttons are.
     fn places(&self) -> (Vec3, Vec3) {
         match self.shown {
-            Setup::Monitor(_) => (MONITOR_TOP, MONITOR_BUTTONS),
-            Setup::Keyboard(_) => (TOP, BUTTONS),
+            Setup::Keyboard(_) if !self.is_wide() => (TOP, BUTTONS),
+            _ => (FAR_TOP, FAR_BUTTONS),
         }
     }
 
-    /// Where what it shows is, turned around its middle.
+    fn is_wide(&self) -> bool {
+        self.objects().len() > 1
+    }
+
+    /// Where the scene is for what it shows to be there, turned around its middle.
     pub(super) fn thing(&self) -> Pose {
-        let bounds = self.object().bounds();
+        let objects = self.objects().into_iter();
+        let around = objects.map(|object| {
+            let (start, bounds) = (object.start(), object.bounds());
+            // They start turned by nothing.
+            Bounds { min: start.at(bounds.min), max: start.at(bounds.max) }
+        });
+        let bounds = around.reduce(|a, b| Bounds { min: a.min.min(b.min), max: a.max.max(b.max) });
+        let bounds = bounds.expect("one of each");
         let foot = bounds.middle().with_y(bounds.min.y);
         let rotation = Quat::from_rotation_y(self.turn * std::f32::consts::TAU);
         self.place.put(&Pose { position: self.places().0 - rotation * foot, rotation, scale: 1.0 })
@@ -64,7 +84,11 @@ impl Void {
 
     /// Where the middle of the box's top is.
     pub(super) fn stand(&self) -> Pose {
-        self.place.put(&Pose { position: self.places().0, ..Pose::IDENTITY })
+        self.place.put(&Pose {
+            position: self.places().0,
+            scale: if self.is_wide() { WIDE } else { 1.0 },
+            ..Pose::IDENTITY
+        })
     }
 
     pub(super) fn buttons(&self) -> Panel {

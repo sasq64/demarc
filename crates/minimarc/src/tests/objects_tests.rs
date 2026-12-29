@@ -70,7 +70,8 @@ fn the_drive_and_the_mouse_come_with_their_computers() {
         assert_eq!(there("atari1050", false), keyboard == Keyboard::AtariXl);
         assert_eq!(there("rq2102", false), keyboard == Keyboard::Spectrum);
         for mixed in [false, true] {
-            assert_eq!(there("mouse", mixed), matches!(keyboard, Keyboard::C64 | Keyboard::A1200 | Keyboard::AtariSt));
+            assert_eq!(there("mouse", mixed), matches!(keyboard, Keyboard::C64 | Keyboard::A1200 | Keyboard::AtariSt | Keyboard::Pc));
+            assert_eq!(there("ps2_55sx", mixed), keyboard == Keyboard::Pc);
             assert!(there(keyboard.id(), mixed) && there("phone", mixed));
         }
     }

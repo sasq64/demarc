@@ -47,11 +47,12 @@ place of OpenXR (`xr/headset.rs`). Mixed Reality shows grey for the real room.
 |---|---|
 | Click in the window, Esc | catch the mouse, let it go |
 | Mouse, WASD, E and Q | look, fly, up and down; Shift is faster |
-| Left button | the trigger: click, turn the desk lamp, the wall lamp or the night light off and on, sit down to read on the bed or back at the desk, press a key of the keyboard, or hold and look to drag, to slide the mouse, or to play the joystick |
+| Left button | the trigger: click, turn the desk lamp, the wall lamp or the night light off and on, slide a drawer out or in, sit down to read on the bed or back at the desk, press a key of the keyboard, or hold and look to drag, to slide the mouse, or to play the joystick |
 | Right button | the grip: held, it takes a thing until it is let go; a click takes it until the next one; the wheel forward sends it to where one looks, back returns it, Shift and the wheel turn it |
 | Shift and the wheel | turn the view, when nothing is held |
+| The wheel, and with Shift | the picture's height and width, when the monitor is pointed at |
 | The wheel | the desk lamp's light, when it is pointed at |
-| Z and X | A and B of the controller: the left and the right button of the mouse, while it is held; Z is the joystick's fire, and X is Space while that is in the hand |
+| Z and X | A and B of the controller: the left and the right button of the mouse, while it is held; Z is the joystick's fire, and X is Space while that is in the hand; Z on the desk, a disk box or a magazine holder opens the create page |
 | Z and the wheel | fire and the stick of the joystick, while it is held or played; the left button fires too while it is in the hand |
 | Left button, or Shift and the wheel | turn a page of the document in the hand; the wheel alone looks for a page |
 | B | Back, in the navigator |
@@ -116,6 +117,12 @@ cargo feature.
 - **The stick of a hand that holds nothing turns the view**, 30 degrees for each push (`Controls::turn_view`, `VIEW_TURN`), but not in Mixed
   Reality. The headset gets a new reference space, turned around the head (`Spaces::turn`); resetting the view undoes that.
   **To check in the headset:** that it turns on the spot, and that no frame is seen from the old place.
+- **The stick of the hand that points at the monitor sizes the picture** (`App::size_picture`, 2026-12-29, only tried in the desktop window's
+  tests): to the side its width, forward and back its height, 0.6 to 2 times what fits (`Gfx::stretch`). Larger crops it, smaller has black
+  borders. Each monitor and big screen has its own, in `<data>/picture_sizes.json`. The push has to begin on the monitor, and until the stick is
+  back that hand does not turn the view. The height goes in steps of two lines, for the scanlines to stay on whole pixels; a picture of more
+  than 288 lines with its borders has them on parts of pixels.
+  **To check in the headset:** the speed (`SIZE_SPEED`), and the scanlines of a picture with borders.
 - The emulator and UI layers are only drawn again when the app has something new; the
   compositor keeps the last image.
 
@@ -208,8 +215,22 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   dims it or makes it brighter meanwhile (`Room::lamp_level`). Off, there is the
   street's light and the screen's. Nothing is baked anew: its channel of the lightmap is left out, and the lamp's light on the objects is left out by the shader.
 - **The trigger on the wall lamp or the night light switches that** (`Room::lights`, `Room::hit_switch`, the boxes of `LIGHTS`). The wall lamp
-  starts off. The street's light has no switch. What can be moved gets nothing from these two.
+  starts off. The street's light has no switch. What can be moved gets nothing from the night light.
   **To check in the headset:** that they are easy to hit from the seat, and whether the alpha's light bands.
+- **The trigger on a drawer's front slides it out, and back in** (`Room::drawers`, `Room::hit_drawer`, `Renderer::slide_drawers`): three in the
+  desk and three in the nightstand by the bed, `shapes.drawers` of `room.pack`. A drawer is a range of the room's vertices, written anew as it
+  moves. Its inside has the lightmap of when it alone is out, its front that of when shut; the screen's light on it stays as when shut, and
+  it throws no shadow when out. **To check in the headset:** hitting the fronts from the seat and from the bed.
+  - **Things go into one that is all the way out** as onto the desk (`Room::ground`, `Thing::drawer`, `Drawer::inside`): let go over it or aimed
+    into it, beside each other or stacked, if they are not higher than its sides (the TAC-2 is too high for the desk's top drawer). They slide
+    with it, and are not drawn or hit while it is shut. Their place is saved as with it shut, and drawers start shut. In Mixed Reality they stay
+    hidden, but the keyboard and the mouse come back to the desk. The mouse does not slide in one.
+    **To check in the headset:** reaching the bottom drawer, and how dark things are in there.
+- **The nightstand's top takes things as the desk does** (`scene::tops`, `Shapes::nightstand`), and A makes a box or a holder there too.
+- **What moves is lit by the nearest of the desk lamp and the wall lamp** (`scene::Lamp`, `Shapes::wall_bulb`), never by both. The wall lamp
+  only counts while it is on: else the desk lamp's faint light off the walls is all there is by the nightstand, as before. What has blocks (keyboard,
+  drive, monitor) is baked anew when its lamp changes. Things throw no shadow on the nightstand from the wall lamp, as its lightmap has none of them.
+  **To check in the headset:** what is carried changes lamp halfway, which should not show.
 - **The trigger on the bed seats one on its edge to read** (`Room::hit_seat`, `Room::change_seat`, `READ_HIT` in `plan.py`; the chair
   that stood there is left out since 2026-12-27), with the wall lamp on, and the
   trigger on the desk from there takes one back. The space moves, as for the stick's turn (`Controls::seat`, `Spaces::set_turned`), so what is in
@@ -248,7 +269,7 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   a book, each where it starts). They turn every way with the hand and
   stay where they are let go; near something to rest on a book does so on its lowest corner (`Object::foot`). Where they were left is kept in `book<n>.json`. Not in Mixed Reality.
   **To check in the headset:** that a book is easy to take out of the shelf and to lay flat.
-- Left out: the window's glass, and moving the lamp or opening the drawers. The phone, the mouse and the books throw no shadow.
+- Left out: the window's glass, and moving the lamp. The phone, the mouse and the books throw no shadow.
 - The ignored test `the_drawn_room_from_all_sides` saves pictures of it in `$MINIMARC_SHOTS`.
 - **To check in the headset:** the frame rate and the GPU's share, how long loading takes, the size of the room
   around a real seat, whether the dark walls band, more so with the lamp off, and that the lamp is easy to hit.
@@ -325,7 +346,8 @@ root is what its pack is made of.
 ### The Amiga 1200, and moving the keyboard (built 2026-12-23, only seen in the desktop window)
 
 The setup picker chooses between the C64, an Amiga 1200, `models/a1200/a1200.glb` in the repo's root, a ZX Spectrum,
-`models/spectrum/spectrum.glb`, an Atari XL and an Atari ST, `models/atarist/atarist.glb` (`settings::Keyboard`). It does not follow the machine that runs.
+`models/spectrum/spectrum.glb`, an Atari XL, an Atari ST, `models/atarist/atarist.glb`, and an IBM PS/2, `models/ps2_55sx` with the keyboard
+`models/modelm` (`settings::Keyboard`). It does not follow the machine that runs.
 
 - **The setup picker** (2026-12-27, only seen in a test's screenshots) opens with Change setup in the settings, or with Change
   monitor for the monitors, further away, their screens off. It takes
@@ -335,6 +357,10 @@ The setup picker chooses between the C64, an Amiga 1200, `models/a1200/a1200.glb
   Its buttons are the top of the UI's target, on a panel of their own. OK sets the keyboard or the monitor, Back leaves it. A demo plays on.
 - `the_setup_picker_shows_a_thing_and_takes_it` in `desktop_tests.rs` (ignored) saves pictures of it to `MINIMARC_SHOTS`.
 
+- **A monitor stands on a desktop** (built 2026-12-29, only seen in the desktop window): any object with a `top` in `objects.py`
+  is one. `Thing::on` is the desktop, and the monitor's place comes from that one's, so they move together. It starts there, unless
+  it was put elsewhere, and lands there when let go over it. In mixed reality, where nothing falls, it snaps on from `TOP_REACH`,
+  and the scene's place follows (`Room::follow_desktop`).
 - `keys::a1200_key` has the key of each for amiberry. The keypad's two brackets do nothing: amiberry has them on F14 and
   F15, which its libretro keyboard callback does not pass on. The caps lock's LED does not light up.
 - **The grip carries it alone**, in the dark room too, upright, and it falls as the mouse does. Once anything is
@@ -485,6 +511,7 @@ The Local folder's `Books` directory fills the bookcase (`documents/library.rs` 
 
     Books/*.pdf          stand on the shelves, spine out, after the holders
     Books/<dir>/*.pdf    magazines in a holder (`models/magholder`), which is there without any too
+    Books/<dir>/<dir>/   of nested directories only the innermost are holders; a PDF beside a directory is left out
     Books/Desk/*.pdf     lie on the desk
 
 A comic, `.cbz` or `.cbr`, goes wherever a `.pdf` does.
@@ -497,6 +524,8 @@ A comic, `.cbz` or `.cbr`, goes wherever a `.pdf` does.
   label = "Zzap! 1986"      # the directory's name without. Each word gets a line
   color = "#a02020"         # one of `made::PLASTICS` without
   ```
+
+  Of nested directories the inner one's goes over the outer one's, key by key. The outer `label` is not used, nor `Books/layout.toml` in a holder.
 - **Holders** are placed by name from the left, on the fourth shelf and then on the fifth, right of the night light: 13 of them. The other
   shelves are 3 to 6 mm too low, but take books. What gets no place is left out, with a warning in the log.
 - **The grip takes a holder** into the hand. It can stand on the desk, where it is at the next start too; let go elsewhere, or aimed at the
@@ -515,6 +544,23 @@ A comic, `.cbz` or `.cbr`, goes wherever a `.pdf` does.
 - **To check in the headset:** how the holder lies in the hand (`HOLDER_*` in `hands.rs`), whether a magazine of 5 mm is easy to point at, how
   long a holder of 400 MB takes to open, and the frame time while one is carried.
 
+### Making and changing boxes and holders (built 2026-12-29, only seen in pictures from the test)
+
+**A (X) with the beam on a free place of the desk opens the create page** in the UI (`ui/create.rs`, `Room::create`): what to make, a box for 3.5"
+or 5.25" floppies or a magazine holder, its colour, the label's type (blank, or ruled with a bar down its left side or along its top), the
+label's colour, its text and its font (`library::FONTS`: the UI's, or one of `made::HANDS`). **On a box or a holder**, or what is in one, the same page
+has what that is, with What greyed out. Not while the mouse or the joystick is in the hand, and not in Mixed Reality or at the party.
+
+- Create makes a directory named after the text in `Local/Disks` or `Local/Books` (`library::create`) with a `layout.toml`, and the thing
+  stands on the desk, at the free place nearest to where the beam was. It needs a free place on the shelves too, where it goes back to.
+- Change rewrites the `[container]` of `layout.toml` (`library::write`; its comments are lost) and gives the thing a new colour and label
+  (`Renderer::restyle`). The directory keeps its name.
+- `[container]` has `label`, `color`, `label_type` ("blank", "vertical", "horizontal"), `label_color`, `font`, and for a box `size`, "3.5" or
+  "5.25", which goes before what is in it.
+- A box has a colour now: `Base` and `Lid` are tinted in its pack (`TINTED_IN` in `pack_objects.py`); without one it is the model's own.
+- The ignored test `a_on_the_desk_makes_a_box...` saves pictures in `$MINIMARC_SHOTS`.
+- **To check in the headset:** that A is not pressed by accident, that the page is seen when it opens, the dropdown with the beam, and typing the text.
+
 ### Disk boxes (built 2026-12-28, only seen in pictures from the test)
 
 Boxes for 3.5" floppies (`models/diskbox35`) and 5.25" ones (`models/diskbox525`) stand on the shelf over the desk (`models/shelf`, `BOX_SHELF` in `plan.py`, `shelf::on_wall`), ten from
@@ -525,7 +571,7 @@ at the shelf it stands on to go back (`shelf::target`). The shelf is 0.38 deep, 
     Local/Disks/<box>/                  a box, also without anything in it
     Local/Disks/<box>/game.adf          its floppies, with their other files, as in `Local/Disks` itself
 
-- `layout.toml` in a box's directory gives the label (`[container] label`). The colour is the model's own.
+- `layout.toml` in a box's directory gives the label (`[container] label`) and the rest that the create page writes. Without a colour it is the model's own.
 - They are there with every computer. A box is for 40 3.5" floppies or 100 5.25" ones (`shelf::BoxModel`): the size that most in its directory
   have, 3.5" when it is empty. Those of the other size are left out, with a warning in the log.
 - **The trigger opens a box** that is on the desk or in the other hand, and on the open lid shuts it. It shuts by itself on its way to its shelf. Nothing
@@ -588,6 +634,7 @@ a document goes back to where it was taken.
   Let go while it is open it shuts onto its cover, and the upper half folds up and over the lower one (`Book::is_on_cover`).
   The PDF has that first page sideways: pages wider than high are turned to the left (the spine is at the cover's top: in 1990/05
   the cover's address label shows through page 2).
+  `layout = "Flat"` is for one that is not folded, where its directory says Datormagazin.
 - `Book` has three parts, whose vertices are made anew on the CPU while it moves: the pages before and those after, with 6 segments
   each, and the leaf that is turned, with 18. `Book::at` is how many leaves are turned, with the turn itself as its fraction.
 - `hayro` renders the pages, 1448 pixels high, in a thread for each open document (`Reader`): what is seen and the turns next to it, about 8, of

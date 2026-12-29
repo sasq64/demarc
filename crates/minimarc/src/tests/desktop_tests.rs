@@ -994,18 +994,23 @@ fn the_computers_lamps_go_on_and_off() {
     for (keyboard, lamps) in [
         (Keyboard::C64, &["LED_Power"][..]),
         (Keyboard::A1200, &["LED_Power", "LED_Floppy", "LED_HardDisk"]),
+        (Keyboard::Pc, &["LED_Power", "LED_Disk"]),
     ] {
         let objects = objects::chosen(Monitor::Commodore, keyboard);
         let mut renderer = Renderer::new(&device, false, objects.clone()).unwrap();
         renderer.set_light(&[Vec3::ZERO; 12], 1.0);
-        let poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
-        let own = objects.iter().position(|object| object.role == Role::Keys).unwrap();
+        let mut poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
+        if keyboard == Keyboard::Pc {
+            poses[objects.iter().position(|object| object.role == Role::Screen).unwrap()].position.y += 0.102;
+        }
+        let id = if keyboard == Keyboard::Pc { "ps2_55sx" } else { keyboard.id() };
+        let own = objects.iter().position(|object| object.id == id).unwrap();
         let mesh = crate::player::pack::Mesh::new(objects[own]).unwrap();
         for (i, lamp) in lamps.iter().enumerate() {
             let part = mesh.parts.iter().find(|part| part.name == *lamp).unwrap().range();
             let at = mesh.positions[part.clone()].iter().sum::<Vec3>() / part.len() as f32;
             let at = poses[own].at(at);
-            let mut flight = Flight { position: at + Vec3::new(0.0, 0.12, 0.05), ..Default::default() };
+            let mut flight = Flight { position: at + if keyboard == Keyboard::Pc { Vec3::new(0.0, 0.05, 0.15) } else { Vec3::new(0.0, 0.12, 0.05) }, ..Default::default() };
             look_at(&mut flight, at);
             let side = TAN_UP * SIZE.0 as f32 / SIZE.1 as f32;
             let view = render::View {
@@ -1030,6 +1035,377 @@ fn the_computers_lamps_go_on_and_off() {
             assert_eq!(shoot(0), off);
         }
     }
+}
+
+/// Needs a GPU. A click on the front of a drawer slides it out, and one more where it then is, back in.
+#[test]
+#[ignore]
+fn a_click_slides_a_drawer_out_and_in() {
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    crate::settings::set(settings);
+    let mut app = App::new(Vec::new());
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    let click = |world: &mut World| {
+        world.flight.select = true;
+        run(world, 3);
+        world.flight.select = false;
+        run(world, 40);
+    };
+    let save = |world: &World, name: &str| {
+        let image = shot.read(&world.device);
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            image.save(Path::new(&dir).join(format!("{name}.png"))).unwrap();
+        }
+        image
+    };
+    run(&mut world, 25);
+    let place = world.room.place.unwrap();
+    let drawers = &crate::player::room::shapes().drawers;
+    assert_eq!(drawers.len(), 6);
+    world.room.lights[1] = true;
+    world.app.redraw();
+    for (i, drawer) in drawers.iter().enumerate() {
+        let front = drawer.hit.middle();
+        let before = front + drawer.slide.normalize() * 0.8 + Vec3::Y * 0.5;
+        world.flight.position = place.at(before);
+        look_at(&mut world.flight, place.at(front));
+        run(&mut world, 3);
+        let shut = save(&world, &format!("drawer{i}_shut"));
+        click(&mut world);
+        assert_eq!(world.room.drawers[i], (1.0, true));
+        let open = save(&world, &format!("drawer{i}_open"));
+        assert!(open != shut);
+        // Not where it was.
+        click(&mut world);
+        assert_eq!(world.room.drawers[i], (1.0, true));
+        look_at(&mut world.flight, place.at(front + drawer.slide));
+        run(&mut world, 3);
+        click(&mut world);
+        assert_eq!(world.room.drawers[i], (0.0, false));
+        look_at(&mut world.flight, place.at(front));
+        run(&mut world, 3);
+        assert!(save(&world, &format!("drawer{i}_shut_again")) == shut);
+    }
+}
+
+/// Needs a GPU. Things go into an open drawer, out and in with it, are not there while it is shut, and
+/// are still in it at the next start.
+#[test]
+#[ignore]
+fn things_lie_in_the_drawers() {
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    settings.keyboard = Keyboard::C64;
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let dir = tempfile::tempdir().unwrap();
+    crate::ui::set_local_dir(dir.path().join("local"));
+    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    world.room.place_file = Some(dir.path().join("monitor.json"));
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    let save = |world: &World, name: &str| {
+        let image = shot.read(&world.device);
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            image.save(Path::new(&dir).join(format!("in_{name}.png"))).unwrap();
+        }
+        image
+    };
+    run(&mut world, 2);
+    let mut floppies = Vec::new();
+    for _ in 0..2 {
+        let lines = ["Second"].map(String::from);
+        let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
+        world.room.add(&world.device, &made).unwrap();
+        floppies.push(world.room.things.len() - 1);
+        world.room.reset(world.room.things.len() - 1);
+    }
+    // The top one first.
+    floppies.reverse();
+    let place = world.room.place.unwrap();
+    let middle = |world: &World, thing: usize| {
+        world.room.pose(&place, thing).at(world.room.things[thing].object.bounds().middle())
+    };
+    let step = |world: &mut World, aim: Pose, grip: bool, stick: Vec2, frames: u32| {
+        for _ in 0..frames {
+            let hand = Hand { aim: Some(aim), palm: Some(aim.position), tracked: true, grip, stick, ..Hand::default() };
+            let actions = Actions { hands: [hand, Hand::default()], ..world.flight.actions(0.02) };
+            let World { app, room, controls, input, .. } = &mut *world;
+            app.controls(room, controls, input, &actions);
+        }
+    };
+    let slide = |world: &mut World, drawer: usize, opens: bool| {
+        world.room.drawers[drawer].1 = opens;
+        run(world, 40);
+        assert_eq!(world.room.drawers[drawer].0, opens as u32 as f32);
+    };
+    let drawers = &crate::player::room::shapes().drawers;
+    let mouse = world.room.index(Role::Mouse);
+    let stick = world.room.index(Role::Joystick);
+    let keys = world.room.index(Role::Keys);
+    // In the drawer, in it as it is drawn, and not in the others on it.
+    let lies_in = |world: &World, thing: usize, drawer: usize| {
+        assert_eq!(world.room.drawer_of(thing), Some(drawer));
+        let space = world.room.drawer_space(drawer).unwrap();
+        let own = world.room.rest(&place, thing).within(&place);
+        let around = crate::player::shelf::around(&own, &world.room.things[thing].object.bounds());
+        assert!(around.min.cmpge(space.min - 2e-3).all(), "{around:?} {space:?}");
+        assert!(around.max.cmple(space.max + 2e-3).all(), "{around:?} {space:?}");
+    };
+    // From over the drawer, to a point in it.
+    let over = |drawer: usize| {
+        let own = &drawers[drawer];
+        let floor = (own.inside.middle() + own.slide).with_y(own.inside.min.y);
+        let mut fly = Flight { position: place.at(floor + Vec3::new(0.0, 0.6, 0.0) + own.slide.normalize() * 0.15), ..Default::default() };
+        look_at(&mut fly, place.at(floor));
+        fly
+    };
+    let take = |world: &mut World, thing: usize| {
+        let to = middle(world, thing);
+        let mut fly = Flight { position: to + Vec3::new(0.0, 0.3, 0.1), ..Default::default() };
+        look_at(&mut fly, to);
+        step(world, fly.head(), false, Vec2::ZERO, 2);
+        step(world, fly.head(), true, Vec2::ZERO, 20);
+        assert_eq!(held(world), Some(thing), "{}", world.room.things[thing].object.id);
+    };
+    // Aimed there with the stick, and let go.
+    let aim_at = |world: &mut World, thing: usize, drawer: usize| {
+        take(world, thing);
+        let aim = over(drawer).head();
+        if world.room.uses_stick(thing) {
+            // The next press aims it.
+            step(world, aim, false, Vec2::ZERO, 2);
+        } else {
+            step(world, aim, true, Vec2::Y, 5);
+        }
+        step(world, aim, true, Vec2::ZERO, 20);
+        step(world, aim, false, Vec2::ZERO, 30);
+    };
+    let put = |world: &mut World, thing: usize, drawer: usize| {
+        aim_at(world, thing, drawer);
+        assert!(held(world).is_none(), "{}", world.room.things[thing].object.id);
+        run(world, 5);
+    };
+
+    let shut = |world: &World, thing: usize| !world.room.is_there(thing);
+    // Shut, nothing goes in.
+    let start = world.room.rest(&place, mouse);
+    put(&mut world, mouse, 0);
+    assert!(world.room.drawer_of(mouse).is_none() && world.room.rest(&place, mouse).is_near(&start));
+
+    slide(&mut world, 0, true);
+    put(&mut world, mouse, 0);
+    lies_in(&world, mouse, 0);
+    put(&mut world, floppies[0], 0);
+    lies_in(&world, floppies[0], 0);
+    let print = |world: &World, thing: usize| world.room.footprint(&place, thing);
+    assert!(!print(&world, mouse).overlaps(&print(&world, floppies[0])));
+    // The joystick is too high for this one, and stays in the hand.
+    let lay = world.room.rest(&place, stick);
+    aim_at(&mut world, stick, 0);
+    assert_eq!(held(&world), Some(stick));
+    world.controls.put_back(&mut world.room);
+    run(&mut world, 30);
+    assert!(world.room.rest(&place, stick).is_near(&lay));
+    world.flight = over(0);
+    run(&mut world, 3);
+    let open = save(&world, "top_open");
+    slide(&mut world, 0, false);
+    assert!(shut(&world, mouse) && shut(&world, floppies[0]));
+    let own = &drawers[0];
+    let down = (own.inside.middle() + Vec3::Y, Vec3::NEG_Y);
+    assert!(world.room.hit(&place, mouse, 0.5, place.at(down.0), down.1).is_none());
+    assert!(save(&world, "top_shut") != open);
+    slide(&mut world, 0, true);
+    lies_in(&world, mouse, 0);
+    assert!(!shut(&world, mouse));
+
+    // Floppies stack, and are not thrown away as far down.
+    take(&mut world, floppies[0]);
+    world.controls.put_back(&mut world.room);
+    run(&mut world, 30);
+    lies_in(&world, floppies[0], 0);
+    world.room.reset(floppies[0]);
+    slide(&mut world, 0, false);
+    slide(&mut world, 2, true);
+    let count = world.room.things.len();
+    for &floppy in &floppies {
+        put(&mut world, floppy, 2);
+        lies_in(&world, floppy, 2);
+    }
+    assert_eq!(world.room.things.len(), count);
+    let [a, b] = [0, 1].map(|i| world.room.rest(&place, floppies[i]).position);
+    assert!((b.y - a.y - 0.0016).abs() < 2e-4 && (b - a).with_y(0.0).length() < 1e-3, "{a} {b}");
+    world.flight = over(2);
+    run(&mut world, 3);
+    save(&world, "floppies");
+    // Out from under the other one, that falls.
+    world.room.take_up(&place, floppies[0]);
+    world.room.things[floppies[0]].carried = true;
+    assert!((world.room.rest(&place, floppies[1]).position.y - a.y).abs() < 2e-4);
+    lies_in(&world, floppies[1], 2);
+    world.room.things[floppies[0]].carried = false;
+    let home = world.room.rest(&place, floppies[0]);
+    world.room.go_home(&place, floppies[0], home);
+    lies_in(&world, floppies[0], 2);
+    run(&mut world, 30);
+
+    // With all three open, into the one under it.
+    slide(&mut world, 0, true);
+    slide(&mut world, 1, true);
+    let ground = |world: &World, drawer: usize, up: f32| {
+        let own = &drawers[drawer];
+        let at = (own.inside.middle() + own.slide).with_y(own.inside.min.y + up);
+        world.room.ground(at).and_then(|own| own.drawer)
+    };
+    for drawer in 0..3 {
+        assert_eq!(ground(&world, drawer, 0.05), Some(drawer));
+    }
+    assert_eq!(ground(&world, 0, 0.5), Some(0));
+    slide(&mut world, 0, false);
+    put(&mut world, stick, 1);
+    lies_in(&world, stick, 1);
+    slide(&mut world, 1, false);
+    // The nightstand's, too low for the monitor and wide enough for the keyboard.
+    slide(&mut world, 3, true);
+    put(&mut world, keys, 3);
+    lies_in(&world, keys, 3);
+    world.flight = over(3);
+    run(&mut world, 3);
+    save(&world, "nightstand");
+    let screen = world.room.index(Role::Screen);
+    let own = &drawers[3];
+    let to = (own.inside.middle() + own.slide).with_y(own.inside.min.y + 0.05);
+    let bounds = world.room.things[screen].object.bounds();
+    let from = place.put(&Pose { position: to - bounds.middle(), ..Pose::IDENTITY });
+    assert!(world.room.spot(&place, screen, &from).is_none());
+
+    // At the next start they are in it, and it is shut.
+    for drawer in 0..4 {
+        slide(&mut world, drawer, false);
+    }
+    world.room.save_places();
+    let all = [mouse, stick, floppies[0], floppies[1], keys];
+    let was = all.map(|thing| world.room.things[thing].drawer.unwrap());
+    world.room.forget_places();
+    assert!(all.iter().all(|&thing| world.room.drawer_of(thing).is_none()));
+    let head = world.room.head.unwrap();
+    world.room.first_place(head);
+    for (&thing, (drawer, at)) in all.iter().zip(was) {
+        let (own, back) = world.room.things[thing].drawer.expect("in a drawer");
+        assert!(own == drawer && back.is_near(&at) && shut(&world, thing));
+    }
+
+    // The real room has no drawers: what one needs there comes out.
+    settings.mixed_reality = true;
+    crate::settings::set(settings);
+    world.room.mixed = true;
+    world.room.tidy();
+    assert!(world.room.is_there(keys) && world.room.is_there(mouse));
+    assert!(shut(&world, floppies[0]) && world.room.drawer_of(floppies[0]) == Some(2));
+}
+
+/// Needs a GPU. The nightstand takes things as the desk does, lit by the wall lamp.
+#[test]
+#[ignore]
+fn things_lie_on_the_nightstand() {
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    settings.keyboard = Keyboard::C64;
+    crate::settings::set(settings);
+    let dir = tempfile::tempdir().unwrap();
+    crate::ui::set_local_dir(dir.path().join("local"));
+    let mut app = App::new(Vec::new());
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    let save = |world: &World, name: &str| {
+        let image = shot.read(&world.device);
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            image.save(Path::new(&dir).join(format!("night_{name}.png"))).unwrap();
+        }
+        image
+    };
+    run(&mut world, 2);
+    let mut floppies = Vec::new();
+    for _ in 0..2 {
+        let lines = ["Second"].map(String::from);
+        let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [200; 3], crate::ui::FONT, &lines).unwrap();
+        world.room.add(&world.device, &made).unwrap();
+        floppies.push(world.room.things.len() - 1);
+        world.room.reset(world.room.things.len() - 1);
+    }
+    let place = world.room.place.unwrap();
+    let top = crate::player::room::shapes().nightstand.unwrap();
+    let mouse = world.room.index(Role::Mouse);
+    // Pointed at from over the bed's end, with what a hand has from the desk.
+    let put = |world: &mut World, thing: usize, x: f32, z: f32| {
+        let point = top.middle().with_y(top.max.y) + Vec3::new(x, 0.0, z);
+        let from = place.at(point + Vec3::new(-0.2, 0.6, -0.5));
+        let dir = (place.at(point) - from).normalize();
+        let home = world.room.take_up(&place, thing);
+        let goal = world.room.target(&place, thing, &home, 0.0, from, dir, None).unwrap();
+        world.room.put(&place, thing, goal, home);
+        run(world, 40);
+        let bounds = world.room.things[thing].object.bounds();
+        let at = world.room.pose(&place, thing).within(&place);
+        let middle = at.at(bounds.middle());
+        assert!(middle.with_y(0.0).distance(point.with_y(0.0)) < 0.1, "{middle} {point}");
+        crate::player::shelf::around(&at, &bounds).min.y - top.max.y
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 3e-4;
+    assert!(near(put(&mut world, mouse, 0.2, -0.05), 0.0));
+    assert!(near(put(&mut world, floppies[1], -0.1, 0.0), 0.0));
+    assert!(near(put(&mut world, floppies[0], -0.09, 0.01), 0.0016));
+    // It stays at the next start.
+    let was = world.room.rest(&place, mouse);
+    world.room.tidy();
+    assert!(world.room.rest(&place, mouse).is_near(&was));
+    // The mouse slides on it, not off it.
+    let to = scene::slide(place.find(was.position), Vec3::new(3.0, 0.0, 2.0), false);
+    assert!((to.x - top.max.x).abs() < 1e-4 && near(to.y, top.max.y));
+
+    world.flight.position = place.at(top.middle() + Vec3::new(-0.15, 0.55, -0.45));
+    look_at(&mut world.flight, place.at(top.middle()));
+    let bright = |image: &image::RgbaImage| image.pixels().map(|p| p[0] as u64).sum::<u64>();
+    run(&mut world, 5);
+    let off = save(&world, "off");
+    world.room.lights[1] = true;
+    world.app.redraw();
+    run(&mut world, 5);
+    assert!(bright(&save(&world, "on")) > bright(&off));
+
+    // The keyboard's light is baked.
+    let keys = world.room.index(Role::Keys);
+    for thing in [mouse, floppies[0], floppies[1]] {
+        world.room.reset(thing);
+    }
+    assert!(near(put(&mut world, keys, 0.0, 0.0), 0.0));
+    run(&mut world, 60);
+    save(&world, "keys");
+    world.room.lamp = false;
+    world.app.redraw();
+    run(&mut world, 5);
+    save(&world, "keys_alone");
 }
 
 /// Needs a GPU. The party's hall from each of its seats, in `MINIMARC_SHOTS`.
@@ -1522,7 +1898,8 @@ fn the_setup_picker_shows_a_thing_and_takes_it() {
         assert_eq!(world.room.screens(&Pose::IDENTITY).len(), 1);
         for turn in [0.0, 0.125, 0.5, 0.75] {
             world.room.void.as_mut().unwrap().turn = turn;
-            look_at(&mut world.flight, Vec3::new(0.0, -0.38, -0.5));
+            let at = if keyboard == Keyboard::Pc { Vec3::new(0.0, -0.6, -0.9) } else { Vec3::new(0.0, -0.38, -0.5) };
+            look_at(&mut world.flight, at);
             run(&mut world, 1);
             if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
                 let name = format!("setup_{}_{}.png", keyboard.id(), (turn * 360.0) as u32);
@@ -1539,13 +1916,13 @@ fn the_setup_picker_shows_a_thing_and_takes_it() {
             shot.read(&world.device).save(Path::new(&dir).join(name)).unwrap();
         }
         world.flight.position = Vec3::ZERO;
-        if keyboard != Keyboard::AtariSt {
+        if keyboard != Keyboard::Pc {
             click(&mut world, next.0, next.1);
         }
     }
     click(&mut world, ok.0, ok.1);
     assert!(world.room.void.is_none() && world.app.ui.setup.is_none());
-    assert_eq!(world.room.keyboard_model, Keyboard::AtariSt);
+    assert_eq!(world.room.keyboard_model, Keyboard::Pc);
 
     world.app.ui.setup = Some(Setup::Monitor(Monitor::Commodore));
     run(&mut world, 4);
@@ -1569,7 +1946,7 @@ fn the_setup_picker_shows_a_thing_and_takes_it() {
     click(&mut world, ok.0, ok.1);
     assert!(world.room.void.is_none() && world.app.ui.setup.is_none());
     assert_eq!(world.room.monitor_model, Monitor::Sc1224);
-    assert_eq!(world.room.keyboard_model, Keyboard::AtariSt);
+    assert_eq!(world.room.keyboard_model, Keyboard::Pc);
 
     // Back changes nothing.
     world.app.ui.setup = Some(Setup::Keyboard(Keyboard::C64));
@@ -1577,7 +1954,7 @@ fn the_setup_picker_shows_a_thing_and_takes_it() {
     world.flight.back = true;
     run(&mut world, 3);
     assert!(world.room.void.is_none());
-    assert_eq!(world.room.keyboard_model, Keyboard::AtariSt);
+    assert_eq!(world.room.keyboard_model, Keyboard::Pc);
 }
 
 /// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
@@ -3887,4 +4264,338 @@ fn a_box_of_c64_disks_is_the_bigger_one() {
         world.frame(&shot.view, PERIOD).unwrap();
     }
     println!("open and full: {:?} a frame", started.elapsed() / 60);
+}
+
+/// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
+#[test]
+#[ignore]
+fn the_monitor_stands_on_the_desktop_and_goes_with_it() {
+    let mut settings = crate::settings::get();
+    (settings.mixed_reality, settings.keyboard) = (false, Keyboard::Pc);
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let dir = tempfile::tempdir().unwrap();
+    crate::ui::set_local_dir(dir.path().join("local"));
+    let (device, shot) = device().expect("no GPU");
+    let mut app = App::new(vec![]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    let save = |world: &World, name: &str| {
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            shot.read(&world.device).save(Path::new(&dir).join(format!("pc_{name}.png"))).unwrap();
+        }
+    };
+    let at = |world: &World, i: usize| world.room.pose(&world.room.place.unwrap(), i);
+    // How high the monitor's foot is over the desk's top, as the scene has that.
+    let height = |world: &World| {
+        let place = world.room.place.unwrap();
+        let object = world.room.things[world.room.index(Role::Screen)].object;
+        let foot = world.room.pose_of(&place, Role::Screen).at(object.foot(Quat::IDENTITY));
+        place.find(foot).y - scene::DESK
+    };
+    run(&mut world, 20);
+    let screen = world.room.index(Role::Screen);
+    let own = world.room.things.iter().position(|thing| thing.object.id == "ps2_55sx").unwrap();
+    assert_eq!(world.room.things[screen].on, Some(own));
+    assert!((height(&world) - 0.102).abs() < 1e-4, "{}", height(&world));
+    look_at(&mut world.flight, Vec3::new(0.0, -0.25, -0.7));
+    run(&mut world, 30);
+    save(&world, "start");
+
+    // Carried, it has the monitor with it.
+    let offset = |world: &World| at(world, screen).within(&at(world, own));
+    let before = (offset(&world), at(&world, own));
+    let take = |world: &mut World, point: Vec3| {
+        look_at(&mut world.flight, point);
+        run(world, 2);
+        world.flight.grip = true;
+        run(world, 2);
+    };
+    let front = at(&world, own).at(Vec3::new(-0.15, 0.05, 0.1985));
+    take(&mut world, front);
+    assert_eq!(held(&world), Some(own));
+    world.flight.yaw += 0.25;
+    run(&mut world, 2);
+    assert!(offset(&world).is_near(&before.0));
+    save(&world, "carried");
+    drop_it(&mut world, &shot);
+    run(&mut world, 40);
+    assert!(at(&world, own).position.distance(before.1.position) > 0.1);
+    assert!(offset(&world).is_near(&before.0) && (height(&world) - 0.102).abs() < 1e-4);
+    save(&world, "moved");
+
+    // The monitor alone comes off, onto the desk, and goes back on.
+    let left = at(&world, own);
+    let middle = at(&world, screen).at(scene::SCREEN_CENTER);
+    take(&mut world, middle);
+    assert_eq!(held(&world), Some(screen));
+    assert_eq!(world.room.things[screen].on, None);
+    world.flight.yaw = -0.6;
+    run(&mut world, 2);
+    drop_it(&mut world, &shot);
+    run(&mut world, 40);
+    save(&world, "beside");
+    assert!(height(&world).abs() < 1e-3, "{}", height(&world));
+    assert!(world.room.things[screen].on.is_none() && at(&world, own).is_near(&left));
+    let middle = at(&world, screen).at(scene::SCREEN_CENTER);
+    take(&mut world, middle);
+    assert_eq!(held(&world), Some(screen));
+    let bounds = world.room.things[screen].object.bounds().middle();
+    let to = left.at(Vec3::new(0.02, 0.35, 0.0));
+    world.flight.position += to - at(&world, screen).at(bounds);
+    run(&mut world, 3);
+    drop_it(&mut world, &shot);
+    run(&mut world, 40);
+    save(&world, "back");
+    assert_eq!(world.room.things[screen].on, Some(own));
+    assert!((height(&world) - 0.102).abs() < 1e-4);
+    world.flight.position = Vec3::ZERO;
+
+    // Another model stands there too, and without the desktop it is on the desk.
+    settings.monitor = Monitor::C1950;
+    crate::settings::set(settings);
+    run(&mut world, 3);
+    assert_eq!(world.room.things[screen].on, Some(own));
+    assert!((height(&world) - 0.102).abs() < 1e-3, "{}", height(&world));
+    settings.keyboard = Keyboard::C64;
+    crate::settings::set(settings);
+    run(&mut world, 3);
+    assert!(world.room.things[screen].on.is_none() && height(&world).abs() < 1e-3);
+
+    // In the real room too, where nothing else goes with it.
+    (settings.keyboard, settings.mixed_reality) = (Keyboard::Pc, true);
+    crate::settings::set(settings);
+    world.room.forget_places();
+    run(&mut world, 3);
+    settings.monitor = Monitor::Commodore;
+    crate::settings::set(settings);
+    run(&mut world, 3);
+    assert_eq!(world.room.things[screen].on, Some(own));
+    let before = offset(&world);
+    let keys = world.room.index(Role::Keys);
+    let keyboard = at(&world, keys);
+    let (front, desktop) = (at(&world, own).at(Vec3::new(-0.15, 0.05, 0.1985)), at(&world, own));
+    take(&mut world, front);
+    assert_eq!(held(&world), Some(own));
+    world.flight.yaw += 0.3;
+    run(&mut world, 2);
+    drop_it(&mut world, &shot);
+    run(&mut world, 40);
+    save(&world, "mixed");
+    assert!(at(&world, own).position.distance(desktop.position) > 0.1);
+    assert!(offset(&world).is_near(&before) && at(&world, keys).is_near(&keyboard));
+    // The scene follows, with the desktop's foot as high as the desk.
+    assert!((world.room.place.unwrap().find(at(&world, own).position).y - scene::DESK).abs() < 1e-3);
+    let (middle, desktop) = (at(&world, screen).at(scene::SCREEN_CENTER), at(&world, own));
+    let was = at(&world, screen);
+    take(&mut world, middle);
+    assert_eq!(held(&world), Some(screen));
+    run(&mut world, 2);
+    // It does not jump in the hand.
+    assert!(at(&world, screen).position.distance(was.position) < 0.01);
+    world.flight.yaw -= 0.8;
+    run(&mut world, 2);
+    drop_it(&mut world, &shot);
+    run(&mut world, 5);
+    assert!(world.room.things[screen].on.is_none() && at(&world, own).is_near(&desktop));
+}
+
+/// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
+#[test]
+#[ignore]
+fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
+    use crate::documents::library::{Design, LabelType, What};
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("local");
+    crate::ui::set_local_dir(local.clone());
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    settings.keyboard = Keyboard::C64;
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    let save = |world: &World, name: &str| {
+        let picture = shot.read(&world.device);
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            picture.save(Path::new(&dir).join(format!("create_{name}.png"))).unwrap();
+        }
+        picture
+    };
+    let press_a = |world: &mut World| {
+        world.flight.held.insert(KeyCode::KeyZ);
+        run(world, 1);
+        world.flight.held.remove(&KeyCode::KeyZ);
+        run(world, 1);
+    };
+    let named = |world: &World, name: &str| {
+        let is_it = |thing: &Thing| thing.rack.as_ref().is_some_and(|rack| rack.dir.ends_with(name));
+        world.room.things.iter().position(is_it).unwrap()
+    };
+    run(&mut world, 5);
+    let place = world.room.place.unwrap();
+    let count = world.room.things.len();
+
+    // The keyboard is nothing to change.
+    world.flight.position = place.at(Vec3::new(-0.3, 0.12, 0.05));
+    look_at(&mut world.flight, world.room.pose_of(&place, Role::Keys).position);
+    press_a(&mut world);
+    assert!(!world.app.ui.has_create());
+
+    let spot = Vec3::new(-0.35, scene::DESK, -0.5);
+    look_at(&mut world.flight, place.at(spot));
+    press_a(&mut world);
+    assert!(world.app.ui.has_create() && world.room.create_at.distance(spot) < 0.01);
+    let design = Design {
+        what: What::Box525,
+        color: [170, 35, 35],
+        label_type: LabelType::Vertical,
+        label_color: [45, 85, 180],
+        text: "Games".into(),
+        font: 1,
+    };
+    assert!(world.app.ui.close_create());
+    world.app.ui.designed = Some((None, design.clone()));
+    run(&mut world, 3);
+    assert_eq!(world.room.things.len(), count + 1);
+    let own = named(&world, "Disks/Games");
+    assert_eq!(world.room.things[own].object.model, "diskbox525");
+    let at = world.room.pose(&place, own).within(&place);
+    let middle = at.at(world.room.things[own].object.bounds().middle());
+    // Beside what lies there.
+    assert!(middle.with_y(spot.y).distance(spot) < 0.15 && (at.position.y - scene::DESK).abs() < 1e-4, "{at:?}");
+    assert!(world.room.is_solid(own));
+    let red = save(&world, "box");
+
+    // On it, the dialog has what it is.
+    look_at(&mut world.flight, place.at(middle));
+    run(&mut world, 1);
+    assert_eq!(world.room.renderer.pointed, Some(own));
+    press_a(&mut world);
+    assert!(world.app.ui.has_create());
+    let dir = local.join("Disks/Games");
+    assert_eq!(world.room.design_of(own), Some((dir.clone(), design.clone())));
+    assert!(world.app.ui.close_create());
+    let changed = Design { color: [40, 70, 150], text: "Other".into(), label_type: LabelType::Horizontal, ..design };
+    world.app.ui.designed = Some((Some(dir.clone()), changed.clone()));
+    run(&mut world, 3);
+    assert_eq!(world.room.things.len(), count + 1);
+    assert_eq!(world.room.design_of(own), Some((dir, changed.clone())));
+    let blue = save(&world, "changed");
+    let differ = red.pixels().zip(blue.pixels()).filter(|(a, b)| a != b).count();
+    assert!(differ > 2000, "{differ}");
+    world.flight.position = place.at(middle + Vec3::new(-0.1, 0.25, 0.45));
+    look_at(&mut world.flight, place.at(middle - Vec3::X * 0.2));
+    run(&mut world, 2);
+    save(&world, "box_close");
+
+    // A holder beside it, which is there at the next start too.
+    let spot = Vec3::new(0.45, scene::DESK, -0.5);
+    world.flight.position = place.at(Vec3::new(0.3, 0.2, 0.1));
+    look_at(&mut world.flight, place.at(spot));
+    press_a(&mut world);
+    assert!(world.app.ui.close_create());
+    world.app.ui.designed = Some((None, Design { what: What::Holder, text: "Zzap 1986".into(), ..changed }));
+    run(&mut world, 3);
+    let holder = named(&world, "Books/Zzap 1986");
+    assert!(world.room.things[holder].object.is_holder() && world.room.things[holder].pose.is_some());
+    save(&world, "holder");
+    world.flight.position = place.at(spot + Vec3::new(-0.1, 0.3, 0.5));
+    look_at(&mut world.flight, place.at(spot + Vec3::new(-0.15, 0.15, 0.0)));
+    run(&mut world, 2);
+    save(&world, "holder_close");
+    assert!(std::fs::read_to_string(local.join("Books/Zzap 1986/layout.toml")).unwrap().contains("horizontal"));
+}
+
+/// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
+#[test]
+#[ignore]
+fn the_stick_sizes_the_picture_of_each_monitor() {
+    let mut settings = crate::settings::get();
+    (settings.mixed_reality, settings.monitor) = (false, Monitor::Commodore);
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let dir = tempfile::tempdir().unwrap();
+    crate::ui::set_local_dir(dir.path().join("local"));
+    let (device, shot) = device().expect("no GPU");
+    let mut app = App::new(vec![]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    world.room.place_file = Some(dir.path().join("monitor.json"));
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    let save = |world: &World, name: &str| {
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            shot.read(&world.device).save(Path::new(&dir).join(format!("size_{name}.png"))).unwrap();
+        }
+    };
+    let push = |world: &mut World, by: Vec2| {
+        world.flight.stick = by;
+        run(world, 1);
+        run(world, 2);
+    };
+    world.app.picked = true;
+    world.app.load(EmuFile {
+        path: FileSource::Path(Path::new(env!("DEMARC_ROOT")).join("testdata/c64/quantum.prg")),
+        ..Default::default()
+    });
+    for _ in 0..100 {
+        run(&mut world, 10);
+        if world.room.picture {
+            break;
+        }
+    }
+    assert!(world.room.picture);
+    let place = world.room.place.unwrap();
+    world.flight.position = place.at(scene::SCREEN_CENTER + Vec3::Z * 0.4);
+    look_at(&mut world.flight, place.at(scene::SCREEN_CENTER));
+    run(&mut world, 200);
+    save(&world, "fits");
+    let yaw = world.flight.yaw;
+
+    push(&mut world, Vec2::new(0.8, 0.0));
+    push(&mut world, Vec2::new(0.0, 1.2));
+    let (x, y) = world.room.picture_stretch();
+    assert!((x - 1.2).abs() < 1e-3 && (y - 1.3).abs() < 1e-3, "{x} {y}");
+    assert_eq!(world.flight.yaw, yaw);
+    save(&world, "cropped");
+
+    // Another monitor has its own.
+    settings.monitor = Monitor::Cm14;
+    crate::settings::set(settings);
+    run(&mut world, 5);
+    assert_eq!(world.room.picture_stretch(), (1.0, 1.0));
+    push(&mut world, Vec2::new(-0.8, 0.0));
+    push(&mut world, Vec2::new(0.0, -0.8));
+    save(&world, "borders");
+    settings.monitor = Monitor::Commodore;
+    crate::settings::set(settings);
+    run(&mut world, 5);
+    assert_eq!(world.room.picture_stretch(), (x, y));
+
+    world.room.sizes.clear();
+    world.room.first_place(world.flight.head());
+    assert_eq!(world.room.picture_stretch(), (x, y));
+    assert_eq!(world.room.sizes.len(), 2);
+
+    // Beside the monitor the stick turns the view, also when that gets the beam to it.
+    world.flight.yaw += 1.2;
+    run(&mut world, 2);
+    push(&mut world, Vec2::new(0.8, 0.0));
+    assert_eq!(world.room.picture_stretch(), (x, y));
 }

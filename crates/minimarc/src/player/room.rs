@@ -34,7 +34,7 @@ pub(super) struct Surface {
     pub(super) both_sides: bool,
 }
 
-/// The desk lamp's light. Half the cone's angle, how much of that fades, and the light at a metre.
+/// The light of the desk lamp, or of the wall lamp by the bed. Half the cone's angle, how much of that fades, and the light at a metre.
 #[derive(Deserialize)]
 pub(super) struct Bulb {
     pub(super) at: Vec3,
@@ -66,6 +66,18 @@ pub(super) struct Reading {
     pub(super) desk: Bounds,
 }
 
+/// A drawer of the furniture, which slides.
+#[derive(Deserialize)]
+pub(super) struct Drawer {
+    pub(super) vertices: Span,
+    /// To where it is out.
+    pub(super) slide: Vec3,
+    /// Its front when shut, which is pointed at.
+    pub(super) hit: Bounds,
+    /// The space in it that comes out, when shut.
+    pub(super) inside: Bounds,
+}
+
 #[derive(Deserialize)]
 pub(super) struct Rod {
     pub(super) from: Vec3,
@@ -86,7 +98,12 @@ pub(super) struct Shapes {
     /// The top of the shelf over the desk, where disk boxes stand.
     #[serde(default)]
     pub(super) box_shelf: Option<Bounds>,
+    /// The top of the nightstand.
+    #[serde(default)]
+    pub(super) nightstand: Option<Bounds>,
     pub(super) bulb: Bulb,
+    #[serde(default)]
+    pub(super) wall_bulb: Option<Bulb>,
     /// The arms and the shade of the lamp.
     pub(super) lamp: Vec<Rod>,
     pub(super) lamp_foot: Bounds,
@@ -95,6 +112,8 @@ pub(super) struct Shapes {
     /// A hall has none, and its lightmap is the light.
     #[serde(default)]
     pub(super) lights: Vec<Light>,
+    #[serde(default)]
+    pub(super) drawers: Vec<Drawer>,
     /// Where the pack's mesh is, seen from here.
     #[serde(default)]
     pub(super) at: Vec3,

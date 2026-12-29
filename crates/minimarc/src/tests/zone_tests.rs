@@ -134,6 +134,26 @@ fn the_st_takes_a_floppy_at_its_right_side() {
 }
 
 #[test]
+fn the_pc_takes_a_floppy_at_its_front() {
+    let objects = chosen(Monitor::Commodore, Keyboard::Pc);
+    let pc = objects.iter().find(|object| object.id == "ps2_55sx").unwrap();
+    let zone = pc.zone.as_ref().unwrap();
+    assert_eq!(zone.takes, "floppy35");
+    let lock = zone.lock.as_ref().unwrap();
+    let mesh = Mesh::new(pc).unwrap();
+    assert!(mesh.parts.iter().any(|part| Some(&part.name) == lock.node.as_ref()));
+    let (out, inside) = (zone.pose(&Pose::IDENTITY, 0.0, false), zone.pose(&Pose::IDENTITY, 1.0, false));
+    // The shutter first and flat, and all of it in the case after that.
+    assert!((out.position - inside.position).abs_diff_eq(Vec3::Z * 0.094, 1e-5));
+    assert!(out.rotation.abs_diff_eq(Quat::IDENTITY, 1e-5));
+    assert!(inside.at(Vec3::Z * 0.047).z < 0.1985);
+    // A ray from the front gets to the button before the case.
+    let button = (lock.hit.min + lock.hit.max) / 2.0;
+    let box_at = hit_box(lock.hit.min, lock.hit.max, 0.0, button + Vec3::Z, Vec3::NEG_Z).unwrap();
+    assert!(pc.hit(0.0, button + Vec3::Z, Vec3::NEG_Z).is_some_and(|case| box_at < case));
+}
+
+#[test]
 fn the_recorder_shuts_its_door_on_a_cassette() {
     let objects = chosen(Monitor::Commodore, Keyboard::Spectrum);
     let recorder = objects.iter().find(|object| object.id == "rq2102").unwrap();

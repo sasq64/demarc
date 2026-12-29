@@ -16,6 +16,8 @@ use retro_ui::popup_menu::PopupMenu;
 use retro_ui::{Hud, HudLocation, Picker, TitleClick};
 
 #[cfg(feature = "quest")]
+mod create;
+#[cfg(feature = "quest")]
 mod ssh;
 #[cfg(feature = "quest")]
 pub use ssh::SshRequest;
@@ -303,6 +305,12 @@ pub struct Ui {
     /// There is a terminal.
     #[cfg(feature = "quest")]
     pub ssh_open: bool,
+    /// The page that makes or changes a box or a holder, while that is open.
+    #[cfg(feature = "quest")]
+    create: Option<create::Form>,
+    /// What it was left with, and the directory of the one to change.
+    #[cfg(feature = "quest")]
+    pub designed: Option<(Option<std::path::PathBuf>, crate::documents::library::Design)>,
 }
 
 /// The pages of [`Ui::lists`].
@@ -512,6 +520,10 @@ impl Ui {
             ssh_request: None,
             #[cfg(feature = "quest")]
             ssh_open: false,
+            #[cfg(feature = "quest")]
+            create: None,
+            #[cfg(feature = "quest")]
+            designed: None,
             launch: None,
             import_kind: RomKind::Kickstart,
             load_failed: false,
@@ -1374,6 +1386,11 @@ impl Ui {
         #[cfg(feature = "quest")]
         if self.has_ssh() {
             self.draw_ssh(ctx);
+            return None;
+        }
+        #[cfg(feature = "quest")]
+        if self.has_create() {
+            self.draw_create(ctx);
             return None;
         }
         let margin = INFO_MARGIN / ctx.pixels_per_point();

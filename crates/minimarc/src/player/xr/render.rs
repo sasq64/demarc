@@ -7,7 +7,7 @@ use wgpu::util::DeviceExt;
 
 use glam::Mat4;
 
-use super::scene::{self, Baked, Placed, Scene};
+use super::scene::{self, Baked, Lamp, Placed, Scene};
 use super::*;
 use crate::documents::{Document, Picture};
 use crate::player::book::{Part, Shape};
@@ -100,7 +100,7 @@ impl Model {
         let scene = Scene::new(mixed, &own.collect::<Vec<_>>());
         let start = |&i: &usize| things[i].object.start();
         let placed = Placed(bodies.iter().map(start).collect());
-        let baked = scene.bake(placed.clone(), scene::cores());
+        let baked = scene.bake(placed.clone(), vec![Lamp::Desk; bodies.len()], scene::cores());
         info!("baked the light in {:?}", started.elapsed());
         Self {
             scene: Arc::new(scene),
@@ -112,9 +112,9 @@ impl Model {
         }
     }
 
-    /// Have the bodies at `placed`, and once they are still the light for that. Whether there
+    /// Have the bodies at `placed`, each lit by its own of the `lamps`, and once they are still the light for that. Whether there
     /// is new light.
-    fn place(&mut self, placed: Placed) -> bool {
+    fn place(&mut self, placed: Placed, lamps: Vec<Lamp>) -> bool {
         let baked = self.baking.take_if(|baking| baking.is_finished());
         let lit = baked.is_some();
         if let Some(baked) = baked {
@@ -122,12 +122,13 @@ impl Model {
         }
         self.still = self.placed == placed;
         self.placed = placed;
-        if self.still && self.baking.is_none() && !self.baked.placed.is_near(&self.placed) {
+        let is_lit = self.baked.placed.is_near(&self.placed) && self.baked.lamps == lamps;
+        if self.still && self.baking.is_none() && !is_lit {
             let scene = self.scene.clone();
             // The rest are for the emulator and the display.
             let threads = (scene::cores() / 2).max(1);
             let placed = self.placed.clone();
-            self.baking = Some(std::thread::spawn(move || scene.bake(placed, threads)));
+            self.baking = Some(std::thread::spawn(move || scene.bake(placed, lamps, threads)));
         }
         lit
     }
@@ -143,6 +144,8 @@ struct Interior {
     textures: Vec<wgpu::BindGroup>,
     /// The indices of each picture on the wall, and its textures as above.
     posters: Vec<(Range<u32>, wgpu::BindGroup)>,
+    /// How far out each of `Shapes::drawers` is drawn, and its vertices when shut.
+    drawers: Vec<(f32, Vec<u8>)>,
     /// Which one it is.
     location: crate::settings::Location,
 }
@@ -180,8 +183,13 @@ impl Interior {
         let posters = posters.collect::<Result<_>>()?;
         info!("loaded the room in {:?}", started.elapsed());
         let size = (room.positions.len() * size_of::<scene::RoomLight>()) as u64;
+        let drawers = room::shapes().drawers.iter();
+        let shut = |[start, end]: [usize; 2]| vertices[start * room::VERTEX_SIZE..end * room::VERTEX_SIZE].to_vec();
+        let drawers = drawers.map(|drawer| (0.0, shut(drawer.vertices))).collect();
+        let usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
         Ok(Self {
-            vertices: buffer(&xr.device, &vertices, wgpu::BufferUsages::VERTEX),
+            drawers,
+            vertices: buffer(&xr.device, &vertices, usage),
             indices: buffer(&xr.device, room.indices(), wgpu::BufferUsages::INDEX),
             light: changing(&xr.device, size),
             textures,
@@ -422,13 +430,14 @@ impl Shown {
     }
 
     /// Light it where it is, in the scene, if it is not a body.
-    fn place(&mut self, queue: &wgpu::Queue, pose: Pose, model: &Model, mixed: bool, seated: bool) {
+    /// `by` is its lamp.
+    fn place(&mut self, queue: &wgpu::Queue, pose: Pose, by: Lamp, model: &Model, mixed: bool, seated: bool) {
         if self.is_body() || !self.there {
             return;
         }
         let placed = &model.placed;
         let monitor = model.scene.monitor(placed);
-        let here = self.lit.as_mut().filter(|lit| lit.pose == pose);
+        let here = self.lit.as_mut().filter(|lit| lit.pose == pose && lit.shade.by == by);
         // With many of them it takes too long for each frame that a body is carried.
         if let Some(lit) = here
             && (!model.still || lit.placed == *placed)
@@ -438,18 +447,24 @@ impl Shown {
             }
             lit.monitor = *monitor;
         } else {
-            let shade = model.scene.shade(placed, self.object.bounds(), &pose);
+            let shade = model.scene.shade(placed, self.object.bounds(), &pose, by);
             let new = Lit { pose, monitor: *monitor, placed: placed.clone(), shade };
             let old = self.lit.replace(new);
             if old.is_some_and(|o| o.pose == pose && o.monitor == *monitor && o.shade == shade) {
                 return;
             }
         }
-        let shade = self.lit.as_ref().expect("just set").shade;
+        let mut shade = self.lit.as_ref().expect("just set").shade;
+        let by_wall = by == Lamp::Wall;
+        let page = self.pages.as_ref().map_or(0.0, |pages| pages.light);
+        if by_wall && !mixed {
+            // `READING_BY_WALL` has it.
+            shade.lamp *= 1.0 - page;
+        }
         // The phone and a page are large and flat.
         let points = if self.object.role == Role::Ui || self.object.is_document() { 2 } else { 1 };
         let mut light = scene::light_alone(&self.mesh, &pose, monitor, shade, mixed, points);
-        let reading = if seated { READING_BY_WALL } else { READING };
+        let reading = if seated || by_wall { READING_BY_WALL } else { READING };
         if let Some(pages) = self.pages.as_ref().filter(|pages| pages.light > 0.0 && !mixed) {
             light.iter_mut().for_each(|light| scene::add_light(light, reading * pages.light));
         }
@@ -698,8 +713,9 @@ pub(super) struct Renderer {
     /// Those of each file in use.
     textures: Vec<(&'static str, wgpu::BindGroup)>,
     hands: [Option<Hand>; 2],
-    /// What the setup picker has shown, with their textures, the current one last.
+    /// What the setup picker has shown, with their textures, and how many of the last it shows now.
     shown: Vec<(Shown, wgpu::BindGroup)>,
+    showing: usize,
     /// The box under them.
     stand: wgpu::Buffer,
     dirt_light: Vec3,
@@ -1276,6 +1292,7 @@ impl Renderer {
                 wgpu::BufferUsages::VERTEX,
             ),
             shown: Vec::new(),
+            showing: 0,
             stand: buffer(device, &stand(), wgpu::BufferUsages::VERTEX),
             pipelines,
             quality,
@@ -1373,22 +1390,23 @@ impl Renderer {
 
     /// Light the lamps of the computer that are in `on`, by the core's numbers, and put out its others.
     pub(super) fn light_leds(&mut self, queue: &wgpu::Queue, on: u16) {
-        let computer = self.things.iter_mut().find(|thing| thing.object.role == Role::Keys);
-        let Some(computer) = computer.filter(|thing| thing.leds != Some(on)) else {
-            return;
-        };
-        computer.leds = Some(on);
-        for part in computer.mesh.parts.iter().filter(|part| part.name.starts_with("LED_")) {
-            let led = LEDS.iter().position(|name| *name == part.name);
-            let Range { start, end } = part.range();
-            let own = start * pack::SURFACE_SIZE..end * pack::SURFACE_SIZE;
-            let mut surface = computer.mesh.surface[own.clone()].to_vec();
-            if led.is_none_or(|led| on & (1 << led) == 0) {
-                for vertex in surface.as_chunks_mut::<{ pack::SURFACE_SIZE }>().0 {
-                    vertex[pack::GLOW].fill(0);
+        let has_lamps = |thing: &&mut Shown| thing.object.role == Role::Keys || thing.object.top.is_some();
+        for computer in self.things.iter_mut().filter(has_lamps).filter(|thing| thing.leds != Some(on)) {
+            computer.leds = Some(on);
+            for part in computer.mesh.parts.iter().filter(|part| part.name.starts_with("LED_")) {
+                // The PS/2's is its floppy drive's.
+                let name = if part.name == "LED_Disk" { "LED_Floppy" } else { &part.name };
+                let led = LEDS.iter().position(|own| *own == name);
+                let Range { start, end } = part.range();
+                let own = start * pack::SURFACE_SIZE..end * pack::SURFACE_SIZE;
+                let mut surface = computer.mesh.surface[own.clone()].to_vec();
+                if led.is_none_or(|led| on & (1 << led) == 0) {
+                    for vertex in surface.as_chunks_mut::<{ pack::SURFACE_SIZE }>().0 {
+                        vertex[pack::GLOW].fill(0);
+                    }
                 }
+                queue.write_buffer(&computer.surface, own.start as u64, &surface);
             }
-            queue.write_buffer(&computer.surface, own.start as u64, &surface);
         }
     }
 
@@ -1555,6 +1573,13 @@ impl Renderer {
         self.load_textures(xr)
     }
 
+    /// Have a thing that was made in the colour and with the label of `made`.
+    pub(super) fn restyle(&mut self, xr: &Device, thing: usize, made: &Made) {
+        let label = self.picture(xr, made.label.size, &made.label.pixels);
+        self.things[thing].tint = made.color;
+        self.things[thing].label = Some(label);
+    }
+
     /// A picture without relief, sRGB with all of its levels.
     fn picture(&self, xr: &Device, size: (u32, u32), pixels: &[u8]) -> wgpu::BindGroup {
         // x and y of a normal map are its red and alpha.
@@ -1711,6 +1736,25 @@ impl Renderer {
         Ok(())
     }
 
+    /// Draw each of the room's drawers out by that share of its way.
+    pub(super) fn slide_drawers(&mut self, queue: &wgpu::Queue, out: &[f32]) {
+        let Some(room) = &mut self.room else { return };
+        let drawers = room::shapes().drawers.iter().zip(out);
+        for ((drawer, &out), (drawn, shut)) in drawers.zip(&mut room.drawers) {
+            if *drawn == out {
+                continue;
+            }
+            *drawn = out;
+            let mut moved = shut.clone();
+            for vertex in moved.as_chunks_mut::<{ room::VERTEX_SIZE }>().0 {
+                let at = (pack::vector(vertex) + drawer.slide * out).to_array();
+                vertex[..12].copy_from_slice(bytemuck::cast_slice(&at));
+            }
+            let start = drawer.vertices[0] * room::VERTEX_SIZE;
+            queue.write_buffer(&room.vertices, start as u64, &moved);
+        }
+    }
+
     fn light_bodies(&self, queue: &wgpu::Queue) {
         for (i, light) in self.model.bodies.iter().zip(&self.model.baked.bodies) {
             queue.write_buffer(&self.things[*i].light, 0, bytemuck::cast_slice(light));
@@ -1775,10 +1819,11 @@ impl Renderer {
     ) -> Result<()> {
         let queue = &xr.queue;
         let of = |i: &usize| poses[*i].within(place);
-        if self
-            .model
-            .place(Placed(self.model.bodies.iter().map(of).collect()))
-        {
+        let shines = self.lights[WALL_LAMP - 1] && !self.mixed;
+        let nearest = |i: usize| Lamp::nearest(of(&i).at(self.things[i].object.bounds().middle()), shines);
+        let lamps: Vec<_> = (0..self.things.len()).map(nearest).collect();
+        let own = self.model.bodies.iter().map(|&i| lamps[i]).collect();
+        if self.model.place(Placed(self.model.bodies.iter().map(of).collect()), own) {
             self.light_room(queue);
             self.light_bodies(queue);
         }
@@ -1797,7 +1842,7 @@ impl Renderer {
         let (now, later) = moved.split_at(moved.len().min(MEDIA_LIT));
         self.turn = now.last().map_or(0, |last| last + 1);
         for (i, thing) in self.things.iter_mut().enumerate().filter(|(i, _)| !later.contains(i)) {
-            thing.place(queue, of(&i), &self.model, self.mixed, self.seated);
+            thing.place(queue, of(&i), lamps[i], &self.model, self.mixed, self.seated);
         }
         self.write_notes(xr, place);
         if let Some(window) = &self.window {
@@ -1829,8 +1874,15 @@ impl Renderer {
         let read = |thing: &Shown| {
             thing.pages.as_ref().filter(|_| self.seated && !self.mixed).map_or(0.0, |pages| pages.light)
         };
-        let wall_lamp = shapes.lights.get(WALL_LAMP).and_then(|light| light.hit);
-        let wall_lamp = wall_lamp.map_or(shapes.bulb.at, |hit| hit.middle());
+        let wall_lamp = Lamp::Wall.bulb().at;
+        // As it was last lit.
+        let by_wall = |i: usize| {
+            let body = self.model.bodies.iter().position(|&body| body == i);
+            let by = body.map(|body| self.model.baked.lamps[body]);
+            let by = by.or(self.things[i].lit.as_ref().map(|lit| lit.shade.by));
+            by == Some(Lamp::Wall)
+        };
+        let share = |i: usize| (by_wall(i), read(&self.things[i]));
         let wall_level = self.lights[WALL_LAMP - 1] as u32 as f32;
         // The street's.
         let night = night * self.lights[0] as u32 as f32;
@@ -1843,9 +1895,9 @@ impl Renderer {
             let tints = self.things.iter().enumerate().map(|(i, thing)| {
                 thing.tint.extend((self.pointed == Some(i)) as u32 as f32)
             });
-            let tints = tints.zip(self.things.iter().map(read));
-            let tints = std::iter::once((Vec3::ONE.extend(0.0), 0.0)).chain(tints);
-            let pointed = |i: usize| (self.things[i].tint.extend(1.0), read(&self.things[i]));
+            let tints = tints.zip((0..self.things.len()).map(share));
+            let tints = std::iter::once((Vec3::ONE.extend(0.0), (false, 0.0))).chain(tints);
+            let pointed = |i: usize| (self.things[i].tint.extend(1.0), share(i));
             // Of the room, the things, the ghosts and the pointed part, as below.
             let screen_middle = poses[screen].at(scene::SCREEN_CENTER);
             let highlight = |i: usize| {
@@ -1859,17 +1911,22 @@ impl Renderer {
             let ghosts = self.ghosts.iter().map(|(i, pose)| (pose, pointed(*i)));
             let part = self.pointed_part.map(|(i, _)| (&poses[i], pointed(i)));
             let places = std::iter::once(place).chain(poses).zip(tints).chain(ghosts).chain(part);
-            for ((pose, (tint, read)), (highlight, screen_highlight)) in places.zip(highlights) {
+            for ((pose, (tint, (by_wall, read))), (highlight, screen_highlight)) in places.zip(highlights) {
                 let own = Mat4::from_scale_rotation_translation(
                     Vec3::splat(pose.scale),
                     pose.rotation,
                     pose.position,
                 );
                 let eye_at = pose.find(view.position).extend(self.mixed as u32 as f32);
-                let from = pose.within(place).rotation.inverse() * FROM;
-                let bulb = if read > 0.0 { wall_lamp } else { shapes.bulb.at };
+                let bulb = if by_wall || read > 0.0 { wall_lamp } else { shapes.bulb.at };
                 let bulb = pose.find(place.at(bulb));
-                let level = self.level + (wall_level - self.level) * read;
+                let from = if by_wall {
+                    bulb.normalize_or(Vec3::Y) * FROM.length()
+                } else {
+                    pose.within(place).rotation.inverse() * FROM
+                };
+                let level = if by_wall { 1.0 } else { read };
+                let level = self.level + (wall_level - self.level) * level;
                 let dirt_light = self.dirt_light.extend(level).to_array();
                 let screen_at = pose.find(screen_middle);
                 uniforms.extend(floats(
@@ -2020,8 +2077,13 @@ impl Renderer {
         }
     }
 
-    /// Have `draw_void` draw `object`.
-    pub(super) fn show(&mut self, xr: &Device, object: &'static Object) -> Result<()> {
+    /// Have `draw_void` draw `objects`.
+    pub(super) fn show(&mut self, xr: &Device, objects: Vec<&'static Object>) -> Result<()> {
+        self.showing = objects.len();
+        objects.into_iter().try_for_each(|object| self.show_one(xr, object))
+    }
+
+    fn show_one(&mut self, xr: &Device, object: &'static Object) -> Result<()> {
         let seen = self.shown.iter().position(|(shown, _)| std::ptr::eq(shown.object, object));
         let shown = match seen {
             Some(i) => self.shown.remove(i),
@@ -2041,10 +2103,10 @@ impl Renderer {
         self.shown.clear();
     }
 
-    /// Draw what `views` see of the setup picker: the last object that `show` got, its box, and
+    /// Draw what `views` see of the setup picker: the objects that `show` got, their box, and
     /// a hole for the buttons.
     pub(super) fn draw_void(&mut self, xr: &Device, views: &[View], void: &Void) -> Result<()> {
-        let Some((thing, textures)) = self.shown.last() else { return Ok(()) };
+        let things = &self.shown[self.shown.len().saturating_sub(self.showing)..];
         let (at, buttons) = (void.thing(), void.buttons());
         let panel = Pose { position: buttons.center, rotation: buttons.rotation, scale: 1.0 };
         let hole = buffer(&xr.device, &hole(buttons.size - VOID_INSET), wgpu::BufferUsages::VERTEX);
@@ -2052,8 +2114,10 @@ impl Renderer {
             let matrix = scene::view_projection(view.position, view.rotation, view.tan, NEAR);
             let size = scene::SCREEN_SIZE;
             let off = [size.x, size.y, 0.0, 1.0];
-            let mut uniforms = Vec::with_capacity(STRIDE as usize * 4);
-            for pose in [&void.place, &at, &panel, &void.stand()] {
+            let mut uniforms = Vec::with_capacity(STRIDE as usize * (3 + things.len()));
+            let (stand, own) = (void.stand(), things.iter().map(|(thing, _)| at.put(&thing.object.start())));
+            let poses: Vec<_> = [void.place, panel, stand].into_iter().chain(own).collect();
+            for pose in &poses {
                 let own = Mat4::from_scale_rotation_translation(
                     Vec3::splat(pose.scale),
                     pose.rotation,
@@ -2084,21 +2148,23 @@ impl Renderer {
                 {
                     let mut pass = begin_eye(&mut encoder, self.color.as_ref(), &self.depth, target, wgpu::Color::BLACK);
                     let own = |i: u32| [i * STRIDE as u32];
-                    pass.set_bind_group(0, &eye.bind_group, &own(1));
-                    thing.draw(&mut pass, &self.pipelines.void, Some(textures));
-                    if thing.object.role == Role::Screen {
-                        pass.set_pipeline(&self.pipelines.glass);
-                        pass.set_vertex_buffer(0, self.glass.slice(..));
-                        pass.draw(0..4, 0..1);
-                        pass.set_pipeline(&self.pipelines.panel);
-                        pass.draw(4..8, 0..1);
+                    for (i, (thing, textures)) in things.iter().enumerate() {
+                        pass.set_bind_group(0, &eye.bind_group, &own(3 + i as u32));
+                        thing.draw(&mut pass, &self.pipelines.void, Some(textures));
+                        if thing.object.role == Role::Screen {
+                            pass.set_pipeline(&self.pipelines.glass);
+                            pass.set_vertex_buffer(0, self.glass.slice(..));
+                            pass.draw(0..4, 0..1);
+                            pass.set_pipeline(&self.pipelines.panel);
+                            pass.draw(4..8, 0..1);
+                        }
                     }
                     pass.set_pipeline(&self.pipelines.stand);
-                    pass.set_bind_group(0, &eye.bind_group, &own(3));
+                    pass.set_bind_group(0, &eye.bind_group, &own(2));
                     pass.set_vertex_buffer(0, self.stand.slice(..));
                     pass.draw(0..36, 0..1);
                     pass.set_pipeline(&self.pipelines.hole);
-                    pass.set_bind_group(0, &eye.bind_group, &own(2));
+                    pass.set_bind_group(0, &eye.bind_group, &own(1));
                     pass.set_vertex_buffer(0, hole.slice(..));
                     pass.draw(0..4, 0..1);
                     pass.set_bind_group(0, &eye.bind_group, &own(0));

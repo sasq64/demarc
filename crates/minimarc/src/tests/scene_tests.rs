@@ -3,8 +3,8 @@ use crate::player::objects::chosen;
 use crate::settings::{Keyboard, Monitor};
 
 /// Baking takes seconds in a debug build.
-static BAKED: LazyLock<Baked> = LazyLock::new(|| SCENE.bake(home(), cores()));
-const OPEN: Shade = Shade { lamp: 1.0, screen: 1.0, room: 1.0, highlight: 1.0 };
+static BAKED: LazyLock<Baked> = LazyLock::new(|| SCENE.bake(home(), vec![Lamp::Desk; SCENE.bodies.len()], cores()));
+const OPEN: Shade = Shade { by: Lamp::Desk, lamp: 1.0, screen: 1.0, room: 1.0, highlight: 1.0 };
 static SCENE: LazyLock<Scene> = LazyLock::new(|| scene(Keyboard::C64));
 
 fn scene(keyboard: Keyboard) -> Scene {
@@ -13,7 +13,7 @@ fn scene(keyboard: Keyboard) -> Scene {
 
 fn bodies(mixed: bool, monitor: Monitor, keyboard: Keyboard) -> Vec<(&'static Object, Mesh)> {
     let objects = chosen(monitor, keyboard).into_iter();
-    let objects = objects.filter(|o| !o.blocks.is_empty() && (o.mixed || !mixed));
+    let objects = objects.filter(|o| !o.blocks.is_empty() && o.is_there(mixed, keyboard.id()));
     objects.map(|o| (o, Mesh::new(o).unwrap())).collect()
 }
 
@@ -138,7 +138,7 @@ fn mixed_reality_has_only_the_monitor_and_the_keyboard() {
     }
     // Lit by the real room, from above.
     let scene = scene_of(true, Monitor::Commodore, Keyboard::C64);
-    let baked = scene.bake(Placed(vec![Pose::IDENTITY; 2]), cores());
+    let baked = scene.bake(Placed(vec![Pose::IDENTITY; 2]), vec![Lamp::Desk; 2], cores());
     let top = scene.normals.iter().position(|n| n.y > 0.99).unwrap();
     assert!(baked.all[top].1.x > 0.5);
 }
@@ -182,7 +182,7 @@ fn keyboards_are_on_the_table_in_front_of_the_monitor() {
 
 #[test]
 fn each_key_is_hit_from_the_eyes() {
-    for (keyboard, count) in [(Keyboard::C64, 66), (Keyboard::A1200, 96), (Keyboard::Spectrum, 40), (Keyboard::AtariXl, 62), (Keyboard::AtariSt, 95)] {
+    for (keyboard, count) in [(Keyboard::C64, 66), (Keyboard::A1200, 96), (Keyboard::Spectrum, 40), (Keyboard::AtariXl, 62), (Keyboard::AtariSt, 95), (Keyboard::Pc, 101)] {
         let object = object(Role::Keys, Monitor::Tv, keyboard);
         let mesh = Mesh::new(object).unwrap();
         let keys = keys(object, &mesh);
@@ -225,7 +225,7 @@ fn the_keyboards_shadow_moves_with_it() {
         rotation: Quat::from_rotation_y(0.3),
         scale: 1.0,
     };
-    let baked = SCENE.bake(with(Role::Keys, moved), cores());
+    let baked = SCENE.bake(with(Role::Keys, moved), vec![Lamp::Desk; SCENE.bodies.len()], cores());
     let shine = |baked: &Baked, i: usize| light(baked, &[Vec3::ONE; PATCH_COUNT], 0.0)[i].x;
     // On the table, under where the keyboard starts.
     let under = nearest(keyboard_foot(), Vec3::Y);
@@ -318,7 +318,7 @@ fn the_phone_is_lit_by_the_screen_it_faces() {
 fn what_stands_in_a_shadow_is_dark() {
     let shade = |placed: &Placed, bounds: Bounds, x: f32, z: f32| {
         let position = Vec3::new(x, DESK, z);
-        SCENE.shade(placed, bounds, &Pose { position, ..Pose::IDENTITY })
+        SCENE.shade(placed, bounds, &Pose { position, ..Pose::IDENTITY }, Lamp::Desk)
     };
     let mouse = a(Role::Mouse).bounds();
     let disk = Bounds {
@@ -345,7 +345,7 @@ fn what_stands_in_a_shadow_is_dark() {
         let light = light_alone(&mesh(Role::Mouse), &pose, &Pose::IDENTITY, shade, false, 1);
         light.iter().map(|l| l[PATCH_COUNT] as u64).sum::<u64>()
     };
-    let dark = sum(Shade { lamp: 0.0, screen: 0.0, room: 1.0, highlight: 0.0 });
+    let dark = sum(Shade { by: Lamp::Desk, lamp: 0.0, screen: 0.0, room: 1.0, highlight: 0.0 });
     assert!(dark > 0 && dark * 3 < sum(OPEN));
 }
 
@@ -359,7 +359,7 @@ fn the_mouse_starts_on_the_table_beside_the_keyboard() {
             "{at}"
         );
         let at = *at + start;
-        assert!(at.y > DESK - 1e-4 && over_table(at));
+        assert!(at.y > DESK - 1e-4 && is_over(&tops().next().unwrap(), at));
         for keyboard in Keyboard::ALL {
             assert!(
                 object(Role::Keys, Monitor::Tv, keyboard)
@@ -372,15 +372,57 @@ fn the_mouse_starts_on_the_table_beside_the_keyboard() {
     assert!((eyes - start.length()).abs() < 0.06);
 }
 
+/// What lies on the nightstand has the wall lamp's light as the lightmap has it there, and that of the desk lamp with
+/// that off. On the desk the wall lamp does nothing.
+#[test]
+fn the_nearest_lamp_lights_what_moves() {
+    let top = shapes().nightstand.unwrap();
+    let on = Pose { position: top.middle().with_y(top.max.y), ..Pose::IDENTITY };
+    let desk = Pose { position: Vec3::new(-0.4, DESK, -0.6), ..Pose::IDENTITY };
+    let by = |pose: &Pose, shines| Lamp::nearest(pose.position, shines);
+    assert_eq!([by(&on, true), by(&on, false)], [Lamp::Wall, Lamp::Desk]);
+    assert_eq!([by(&desk, true), by(&desk, false)], [Lamp::Desk; 2]);
+
+    let mouse = mesh(Role::Mouse);
+    let bounds = a(Role::Mouse).bounds();
+    let home = home();
+    let light = |pose: &Pose, by| {
+        let shade = SCENE.shade(&home, bounds, pose, by);
+        assert!(shade.lamp > 0.95, "{shade:?}");
+        let light = light_alone(&mouse, pose, &Pose::IDENTITY, shade, false, 1);
+        let up = mouse.normals.iter().position(|n| n.y > 0.95).unwrap();
+        light[up][PATCH_COUNT] as f32 / 65535.0 * AMBIENT_MAX
+    };
+    let lit = light(&on, Lamp::Wall);
+    assert!((0.6..1.2).contains(&lit), "{lit}");
+
+    // So does a body.
+    let mut lamps = vec![Lamp::Desk; SCENE.bodies.len()];
+    let keys = body(Role::Keys);
+    lamps[keys] = Lamp::Wall;
+    let middle = a(Role::Keys).bounds().middle();
+    let placed = with(Role::Keys, Pose { position: on.position + Vec3::Y * 0.03 - middle, ..Pose::IDENTITY });
+    let mean = |baked: &Baked| {
+        let light = &baked.bodies[keys];
+        light.iter().map(|l| l[PATCH_COUNT] as f32).sum::<f32>() / light.len() as f32 / 65535.0 * AMBIENT_MAX
+    };
+    let by_desk = mean(&SCENE.bake(placed.clone(), vec![Lamp::Desk; SCENE.bodies.len()], cores()));
+    let by_wall = mean(&SCENE.bake(placed, lamps, cores()));
+    assert!(by_wall > 0.2 && by_wall > 5.0 * by_desk, "{by_wall} {by_desk}");
+}
+
 #[test]
 fn what_is_carried_stays_above_the_desk() {
     let over = Vec3::new(0.3, DESK + 0.03, -0.6);
-    assert!(over_desk(over) && keep_above(over) == over);
+    assert!(top_under(over).is_some() && keep_above(over) == over);
     let deep = over.with_y(DESK - 0.1);
-    assert!(over_desk(deep) && keep_above(deep) == over.with_y(DESK));
+    assert!(top_under(deep).is_some() && keep_above(deep) == over.with_y(DESK));
+    let top = shapes().nightstand.unwrap();
+    let on = top.middle().with_y(top.max.y);
+    assert!(keep_above(on - Vec3::Y * 0.02) == on);
     // Under it, and beside it.
     for off in [over.with_y(DESK - 0.3), Vec3::new(1.5, DESK - 0.03, -0.6)] {
-        assert!(!over_desk(off) && keep_above(off) == off);
+        assert!(top_under(off).is_none() && keep_above(off) == off);
     }
 }
 
@@ -414,13 +456,13 @@ fn the_phones_screen_is_on_its_front() {
 fn the_lamp_shines_on_the_desk() {
     let under = Vec3::new(-0.206, DESK, -0.736);
     let open = |_, _| false;
-    let light = lamp(open, under, Vec3::Y);
+    let light = lamp(Lamp::Desk, open, under, Vec3::Y);
     // As much as Blender has in the lightmap there.
     assert!(light.x > 2.0 && light.x < 3.2, "{light}");
-    assert_eq!(lamp(open, under, Vec3::NEG_Y), Vec3::ZERO);
-    assert_eq!(lamp(|_, _| true, under, Vec3::Y), Vec3::ZERO);
+    assert_eq!(lamp(Lamp::Desk, open, under, Vec3::NEG_Y), Vec3::ZERO);
+    assert_eq!(lamp(Lamp::Desk, |_, _| true, under, Vec3::Y), Vec3::ZERO);
     // Outside its cone.
-    assert_eq!(lamp(open, Vec3::new(-2.0, 0.0, 1.0), Vec3::X), Vec3::ZERO);
+    assert_eq!(lamp(Lamp::Desk, open, Vec3::new(-2.0, 0.0, 1.0), Vec3::X), Vec3::ZERO);
 }
 
 /// How much is left of the lamp's light on the room at a point, and how much gets there from
@@ -464,7 +506,7 @@ fn the_blocks_are_where_the_room_is() {
     assert_eq!(shapes().table().max.y, DESK);
     assert!((low.y - shapes().room.min.y).abs() < 1e-3 && (low.x - shapes().room.min.x).abs() < 1e-3);
     // The desk's top.
-    let top = |p: &&Vec3| (p.y - DESK).abs() < 1e-3 && over_table(**p);
+    let top = |p: &&Vec3| (p.y - DESK).abs() < 1e-3 && is_over(&tops().next().unwrap(), **p);
     assert!(room.positions.iter().filter(top).count() > 500);
     // What stands on it does so on something.
     for (object, _) in bodies(false, Monitor::Commodore, Keyboard::C64) {
@@ -473,7 +515,7 @@ fn the_blocks_are_where_the_room_is() {
                 [block.min, block.max]
                     .map(|p| object.start().at(p))
                     .into_iter()
-                    .all(over_table)
+                    .all(|at| is_over(&tops().next().unwrap(), at))
             );
         }
     }
@@ -511,7 +553,7 @@ fn the_screens_light_moves_with_the_monitor() {
             (Vec3::new(x, 0.0, z) - shapes().table().min) / (shapes().table().max - shapes().table().min);
         (uv.z * DESK_SHADE.1 as f32) as usize * DESK_SHADE.0 + (uv.x * DESK_SHADE.0 as f32) as usize
     };
-    let baked = SCENE.bake(aside, cores());
+    let baked = SCENE.bake(aside, vec![Lamp::Desk; SCENE.bodies.len()], cores());
     assert!(BAKED.desk[texel(-0.05, -1.0)] < 60 && baked.desk[texel(-0.05, -1.0)] == 255);
 }
 

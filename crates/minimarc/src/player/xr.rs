@@ -14,6 +14,7 @@ use super::panel::{Grab, Panel, Pose, in_front, inside};
 use super::zone::Slot;
 use super::*;
 use crate::disks::{self, Disk};
+use crate::documents::library::Design;
 use crate::documents::{self, Document, Reader};
 use crate::settings::{Keyboard, Location, Monitor, Setup};
 use crt::Crt;
@@ -84,6 +85,11 @@ const LAMP_LEVEL: f32 = 0.4;
 const STICK_PUSH: f32 = 0.5;
 /// How far a push of the stick turns the view, in radians.
 const VIEW_TURN: f32 = std::f32::consts::FRAC_PI_6;
+/// How much of its size a full push of the stick gives the picture in a second, and the least and
+/// the most it can have of what fits.
+const SIZE_SPEED: f32 = 0.25;
+const SIZES: (f32, f32) = (0.6, 2.0);
+const SIZES_FILE: &str = "picture_sizes.json";
 /// How many leaves of a document a full push of the stick goes by in a second: at least so many, and
 /// a part of all.
 const LEAF_SPEED: (f32, f32) = (10.0, 0.35);
@@ -125,16 +131,31 @@ const RETREAT: f32 = 0.008;
 
 /// How far beside a thing the grip still takes it.
 const GRIP_MARGIN: f32 = 0.03;
+/// Seconds a drawer takes to slide out.
+const DRAWER_TIME: f32 = 0.5;
 
-/// How far something may stick out over the desk's edge, and how much of its half.
+/// A share of a way, slow at both ends.
+fn eased(share: f32) -> f32 {
+    share * share * (3.0 - 2.0 * share)
+}
+
+/// How far something may stick out over the edge of the desk or a desktop, and on the desk how
+/// much of its half.
 const OVERHANG: f32 = 0.05;
 const OVERHANG_PART: f32 = 0.8;
+
+/// How far something may be under the floor of a drawer and still not be in the one below.
+const SUNK: f32 = 0.03;
 
 /// How near a hand takes what is in the other one, without pointing at it.
 const HAND_REACH: f32 = 0.08;
 
 /// How far apart the middles of floppies in one stack may be.
 const STACKED: f32 = 0.005;
+/// How far beside a desktop the middle of a monitor may be, and in the real room how far over or
+/// under its top, to stand on it.
+const TOP_MARGIN: f32 = 0.02;
+const TOP_REACH: f32 = 0.15;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Screen {
@@ -152,6 +173,8 @@ struct Thing {
     /// Where it was left, once it or something else has been moved. For what is in a slot, where
     /// the scene would be for it to start there.
     pose: Option<Pose>,
+    /// The drawer it is in, one of `Shapes::drawers`, and where the scene has it with that shut. It then has no `pose`.
+    drawer: Option<(usize, Pose)>,
     /// It is still on its way there.
     fall: Option<Fall>,
     /// What its zone has in it.
@@ -166,8 +189,10 @@ struct Thing {
     shelf: Option<Pose>,
     /// Of a magazine holder or a disk box.
     rack: Option<Rack>,
-    /// Where it stands in the holder it is in, as that has it.
+    /// Where it stands in the holder it is in, or on the desktop, as that has it.
     stand: Pose,
+    /// Of a monitor: the desktop that it stands on, and moves with.
+    on: Option<usize>,
     /// The holder it was taken from, until it is put somewhere.
     out_of: Option<usize>,
     /// Its place among the floppies of its box; those with the same go by name.
@@ -221,6 +246,7 @@ impl Thing {
         Self {
             object,
             pose: None,
+            drawer: None,
             fall: None,
             slot: Slot::default(),
             inside: None,
@@ -230,6 +256,7 @@ impl Thing {
             shelf: None,
             rack: None,
             stand: Pose::IDENTITY,
+            on: None,
             out_of: None,
             order: 0,
         }
@@ -503,10 +530,16 @@ struct Controls {
     space: bool,
     /// Each stick is to the side, and not back yet.
     flicked: [bool; 2],
+    /// Each stick is out of its middle.
+    pushed: [bool; 2],
+    /// The active hand's stick sizes the picture, until it is back.
+    sizes: bool,
     /// How far the view is to turn to the left, until the headset or the window has done it.
     turn: f32,
     /// Where the space is to be, as `Room::change_seat` has it, until the headset or the window has done it.
     seat: Option<Pose>,
+    /// A or X of each hand was down last time.
+    clicked: [bool; 2],
     /// Where that finger is, in the UI's pixels.
     pos: (f64, f64),
     /// It has moved from where it came down.
@@ -594,6 +627,7 @@ impl Controls {
             let flick = x.abs() > STICK_PUSH.max(now.stick.y.abs());
             let holds = self.carried[i].is_some()
                 || (busy && self.active == i)
+                || (self.sizes && self.active == i)
                 || self.on_stick(room) == Some(i);
             if flick && !self.flicked[i] && !holds && !aims && !room.mixed {
                 self.turn -= VIEW_TURN * x.signum();
@@ -962,6 +996,8 @@ impl Controls {
             }
         } else if !room.slides(thing) {
             room.drop_from_hand(place, thing, home);
+        } else {
+            room.snap_to_desktop(thing);
         }
         if room.things.len() < count {
             // The things after a destroyed one have moved up.
@@ -972,6 +1008,7 @@ impl Controls {
                 other.thing -= (other.thing > thing) as usize;
             }
         }
+        room.follow_desktop();
         room.save_places();
     }
 }
@@ -994,6 +1031,24 @@ struct Pointer {
     on: Option<(Vec3, Quat)>,
 }
 
+/// What things are put down on.
+#[derive(Clone, Copy)]
+struct Ground {
+    /// Which of `Shapes::drawers`, or the desk or the nightstand.
+    drawer: Option<usize>,
+    /// The space in the drawer, or the top. The real room's desk has no end.
+    space: Option<Bounds>,
+    height: f32,
+}
+
+impl Ground {
+    const ENDLESS: Self = Self { drawer: None, space: None, height: scene::DESK };
+
+    fn top(top: Bounds) -> Self {
+        Self { drawer: None, space: Some(top), height: top.max.y }
+    }
+}
+
 struct Room {
     /// The real room shows around the monitor.
     mixed: bool,
@@ -1001,6 +1056,8 @@ struct Room {
     lamp: bool,
     /// And the street's light, the wall lamp and the night light.
     lights: [bool; 3],
+    /// How far out each of `Shapes::drawers` is, from 0 to 1, and whether it is on its way out.
+    drawers: Vec<(f32, bool)>,
     /// One sits where one reads, not at the desk.
     seated: bool,
     /// Where the scene is, once the head has been found. In the real room it
@@ -1030,6 +1087,8 @@ struct Room {
     floating: Option<Floating>,
     /// The setup picker is open.
     void: Option<Void>,
+    /// Where on the desk the create dialog was asked for, as the scene has it.
+    create_at: Vec3,
     /// Where it was last.
     head: Option<Pose>,
     emulator_target: Target,
@@ -1043,6 +1102,8 @@ struct Room {
     drawn_level: u32,
     /// How much of the target it takes up.
     picture_size: (u32, u32),
+    /// How wide and high it is on each monitor, of what fits.
+    sizes: std::collections::BTreeMap<String, (f32, f32)>,
     renderer: Renderer,
 }
 
@@ -1093,6 +1154,7 @@ impl Room {
             mixed,
             lamp: true,
             lights: [true, false, true],
+            drawers: Vec::new(),
             seated: false,
             place: None,
             things: things.collect(),
@@ -1119,6 +1181,7 @@ impl Room {
             },
             floating: None,
             void: None,
+            create_at: Vec3::ZERO,
             head: None,
             emulator_target,
             ui_target: Target::new(xr, UI_PIXELS)?,
@@ -1127,6 +1190,7 @@ impl Room {
             level: 0,
             drawn_level: 0,
             picture_size: crt::PIXELS,
+            sizes: Default::default(),
             renderer: Renderer::new(xr, mixed, objects)?,
         };
         room.add_library(xr);
@@ -1175,6 +1239,10 @@ impl Room {
         }
         let objects = objects::chosen_at(location, monitor, keyboard);
         for (thing, object) in self.things.iter_mut().zip(&objects) {
+            if !std::ptr::eq(thing.object, *object) {
+                // Another one may not fit.
+                thing.drawer = None;
+            }
             thing.object = object;
         }
         self.mixed = mixed;
@@ -1193,13 +1261,29 @@ impl Room {
     fn first_place(&mut self, head: Pose) {
         let saved = |file: Option<PathBuf>| read_place(&std::fs::read(file?).ok()?, head.position);
         self.place = saved(self.place_file.clone()).or(Some(head.upright()));
+        if let Some(file) = self.file(SIZES_FILE).and_then(|file| std::fs::read(file).ok()) {
+            self.sizes = serde_json::from_slice(&file).unwrap_or_default();
+        }
         for i in 0..self.things.len() {
             // The place of a file goes before that.
             if self.keeps_place(i) {
-                self.things[i].pose = saved(self.thing_file(&self.things[i]));
+                let saved = saved(self.thing_file(&self.things[i]));
+                self.restore(i, saved);
             }
         }
         self.tidy();
+    }
+
+    /// Have `thing` where it was `saved`, which for one in a drawer is with that shut.
+    fn restore(&mut self, thing: usize, saved: Option<Pose>) {
+        let at = self.place.zip(saved).map(|(place, saved)| saved.within(&place));
+        self.things[thing].drawer = at.and_then(|at| {
+            let middle = at.at(self.things[thing].object.bounds().middle());
+            let is_in = |space: &Bounds| middle.cmpge(space.min).all() && middle.cmple(space.max).all();
+            let mut drawers = super::room::shapes().drawers.iter();
+            Some((drawers.position(|drawer| is_in(&drawer.inside))?, at))
+        });
+        self.things[thing].pose = saved.filter(|_| self.things[thing].drawer.is_none());
     }
 
     /// Put what was made in the room, where it starts.
@@ -1256,8 +1340,10 @@ impl Room {
             let saved = file.and_then(|file| read_place(&std::fs::read(file).ok()?, head.position));
             self.reset(thing);
             if saved.is_some() {
-                self.things[thing].pose = saved;
-                self.let_go(thing, false);
+                self.restore(thing, saved);
+                if self.things[thing].drawer.is_none() {
+                    self.let_go(thing, false);
+                }
                 self.things[thing].fall = None;
             }
         }
@@ -1407,6 +1493,7 @@ impl Room {
             object,
             inside,
             fall,
+            drawer,
             ..
         } = &self.things[thing];
         let shows = |owner: usize| {
@@ -1414,6 +1501,7 @@ impl Room {
         };
         object.is_there(self.mixed, self.keyboard_model.id())
             && (!self.on_shelf(thing) || self.has_bookcase())
+            && drawer.is_none_or(|(drawer, _)| self.has_bookcase() && self.way_out(drawer) > 0.0)
             && inside.is_none_or(|owner| (shows(owner) || fall.is_some()) && self.is_there(owner))
     }
 
@@ -1423,9 +1511,11 @@ impl Room {
             object,
             inside,
             carried,
+            on,
             ..
         } = &self.things[thing];
         object.rests
+            && on.is_none()
             && self.is_there(thing)
             && inside.is_none()
             && !carried
@@ -1476,12 +1566,100 @@ impl Room {
     /// Whether `thing` is over the desk when it is at `at`.
     fn is_over(&self, place: &Pose, thing: usize, at: &Pose) -> bool {
         let middle = at.at(self.things[thing].object.bounds().middle());
-        self.mixed || scene::over_desk(place.find(middle))
+        self.ground(place.find(middle)).is_some()
+    }
+
+    /// How far out a drawer is drawn, from 0 to 1.
+    fn way_out(&self, drawer: usize) -> f32 {
+        self.drawers.get(drawer).map_or(0.0, |&(out, _)| eased(out))
+    }
+
+    /// Where the space in a drawer is, if it is all the way out.
+    fn drawer_space(&self, drawer: usize) -> Option<Bounds> {
+        let own = &super::room::shapes().drawers[drawer];
+        let is_out = !self.mixed && self.drawers.get(drawer) == Some(&(1.0, true));
+        is_out.then(|| Bounds { min: own.inside.min + own.slide, max: own.inside.max + own.slide })
+    }
+
+    fn open_drawers(&self) -> impl Iterator<Item = Ground> {
+        (0..super::room::shapes().drawers.len()).filter_map(|i| {
+            let space = self.drawer_space(i)?;
+            Some(Ground { drawer: Some(i), space: Some(space), height: space.min.y })
+        })
+    }
+
+    /// What is let go at `at`, as the scene has it, falls on that.
+    fn ground(&self, at: Vec3) -> Option<Ground> {
+        if self.mixed {
+            return Some(Ground::ENDLESS);
+        }
+        let top = scene::top_under(at);
+        if let Some(top) = top.filter(|top| at.y >= top.min.y) {
+            return Some(Ground::top(top));
+        }
+        let is_over = |own: &Ground| {
+            own.space.is_some_and(|space| {
+                let (low, high) = (space.min.with_y(own.height - scene::DEEP), space.max.with_y(f32::MAX));
+                at.cmpge(low).all() && at.cmple(high).all()
+            })
+        };
+        // The highest one under it, else the lowest that it is in.
+        let order = |own: &Ground| {
+            let is_under = at.y > own.height - SUNK;
+            (is_under, if is_under { own.height } else { -own.height })
+        };
+        let drawers = self.open_drawers().filter(is_over);
+        let drawer = drawers.max_by(|a, b| order(a).partial_cmp(&order(b)).expect("no NaN"));
+        drawer.or(top.map(Ground::top))
+    }
+
+    fn ground_under(&self, place: &Pose, thing: usize, at: &Pose) -> Ground {
+        let middle = at.at(self.things[thing].object.bounds().middle());
+        self.ground(place.find(middle)).unwrap_or(Ground::ENDLESS)
+    }
+
+    /// The first of the desk, the nightstand and the open drawers that a ray gets to, how far that is and where, as
+    /// the scene has it.
+    fn aimed_ground(&self, from: Vec3, dir: Vec3) -> Option<(f32, Vec3, Ground)> {
+        let all: Vec<_> = if self.mixed {
+            vec![Ground::ENDLESS]
+        } else {
+            scene::tops().map(Ground::top).chain(self.open_drawers()).collect()
+        };
+        let hits = all.into_iter().filter_map(|own| {
+            let distance = (from.y - own.height) / -dir.y;
+            let mut at = from + dir * distance;
+            if let Some(space) = own.space {
+                let end = at.clamp(space.min, space.max);
+                let is_in = own.drawer.is_some() && scene::hit_box(space.min, space.max, 0.0, from, dir).is_some();
+                if !is_in && (at.x, at.z) != (end.x, end.z) {
+                    return None;
+                }
+                at = end;
+            }
+            (dir.y < 0.0 && distance > 0.0).then_some((distance, at, own))
+        });
+        hits.min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    /// Whether the front or the floor of a drawer that is out hides what a ray gets to at `distance`, as the scene has it.
+    fn behind_drawer(&self, distance: f32, from: Vec3, dir: Vec3) -> bool {
+        let drawers = super::room::shapes().drawers.iter().enumerate();
+        let mut out = drawers.map(|(i, own)| (own, own.slide * self.way_out(i))).filter(|(_, out)| *out != Vec3::ZERO);
+        out.any(|(own, out)| {
+            let before = |min: Vec3, max: Vec3| {
+                scene::hit_box(min + out, max + out, 0.0, from, dir).is_some_and(|own| own < distance - 0.001)
+            };
+            let floor = own.inside.min.y;
+            before(own.hit.min, own.hit.max) || before(own.inside.min.with_y(floor - 0.005), own.inside.max.with_y(floor))
+        })
     }
 
     /// Put `thing` where it starts, or beside what is there now.
     fn reset(&mut self, thing: usize) {
         self.things[thing].pose = None;
+        self.things[thing].drawer = None;
+        self.things[thing].on = None;
         self.things[thing].fall = None;
         if let Some(place) = self.place
             && self.is_over_desk(&place, thing)
@@ -1495,6 +1673,8 @@ impl Room {
     fn send(&mut self, place: &Pose, thing: usize, to: Pose) {
         let from = self.pose(place, thing);
         self.things[thing].fall = None;
+        self.things[thing].on = None;
+        self.things[thing].drawer = None;
         self.things[thing].pose = Some(to);
         self.let_go(thing, false);
         self.things[thing].fall = Some(Fall::new(from, &self.rest(place, thing)));
@@ -1502,18 +1682,139 @@ impl Room {
 
     /// Have `thing` fall on the desk. False if there is no spot for it.
     fn land(&mut self, place: &Pose, thing: usize) -> bool {
-        let Some((center, at)) = self.spot(place, thing, &self.rest(place, thing)) else {
+        let from = self.rest(place, thing);
+        let drawer = self.ground_under(place, thing, &from).drawer;
+        let Some((center, at)) = self.spot(place, thing, &from) else {
             return false;
         };
         if self.things[thing].object.is_stacked() {
-            self.restack(place, center, thing, Some(at));
+            self.restack(place, center, drawer, thing, Some(at));
         } else {
-            self.move_to(place, thing, &at);
+            self.move_to(place, thing, &at, drawer);
+            if let Some(owner) = self.desktop_under(place, thing, &at) {
+                self.stand_on(place, owner, thing, &at);
+            }
         }
         true
     }
 
-    /// Where on the desk `thing` lands from `from`, as the scene has it, and the middle of that: on a
+    /// The desktop that `thing` is over at `at`, as the scene has it, if it is a monitor.
+    fn desktop_under(&self, place: &Pose, thing: usize, at: &Pose) -> Option<usize> {
+        let object = self.things[thing].object;
+        if object.role != Role::Screen || !object.rests {
+            return None;
+        }
+        let center = Footprint::new(at, &object.bounds()).center;
+        self.desktops()
+            .find(|&i| self.footprint(place, i).grown(TOP_MARGIN).contains(center))
+    }
+
+    fn desktops(&self) -> impl Iterator<Item = usize> {
+        (0..self.things.len()).filter(|&i| self.things[i].object.top.is_some() && self.is_there(i))
+    }
+
+    /// Where `thing`, over the desktop `owner` at `at`, stands on that, and its middle.
+    fn on_top(&self, place: &Pose, owner: usize, thing: usize, at: &Pose) -> Option<(Vec2, Pose)> {
+        let object = self.things[thing].object;
+        let (top, bounds) = (self.things[owner].object.top?, object.bounds());
+        let under = self.rest(place, owner).within(place);
+        let mut at = Pose { rotation: flat(at.rotation, false), ..*at };
+        let center = Footprint::new(&at, &bounds).onto(&Footprint::new(&under, &top), OVERHANG);
+        let middle = at.at(bounds.middle());
+        at.position += Vec3::new(center.x - middle.x, 0.0, center.y - middle.z);
+        at.position.y += under.at(top.max).y - at.at(object.foot(at.rotation)).y;
+        Some((center, at))
+    }
+
+    /// Have `thing` move with the desktop `owner` from now on, at `at` on it.
+    fn stand_on(&mut self, place: &Pose, owner: usize, thing: usize, at: &Pose) {
+        let stand = place.put(at).within(&self.rest(place, owner));
+        self.things[thing].stand = stand;
+        self.things[thing].on = Some(owner);
+    }
+
+    /// In the real room, where nothing falls: a monitor let go close to the top of a desktop stands on it.
+    fn snap_to_desktop(&mut self, thing: usize) {
+        let Some(place) = self.place.filter(|_| self.mixed) else { return };
+        let from = self.pose(&place, thing);
+        let at = from.within(&place);
+        let owner = self.desktop_under(&place, thing, &at);
+        let to = owner.and_then(|owner| Some((owner, self.on_top(&place, owner, thing, &at)?.1)));
+        if let Some((owner, to)) = to.filter(|(_, to)| (to.position.y - at.position.y).abs() < TOP_REACH) {
+            self.stand_on(&place, owner, thing, &to);
+            self.things[thing].fall = Some(Fall::new(from, &place.put(&to)));
+        }
+    }
+
+    /// In the real room the scene goes with the monitor: have it where that would be without the desktop
+    /// under it, whose foot is then at the height of the desk.
+    fn follow_desktop(&mut self) {
+        let screen = self.index(Role::Screen);
+        let Some(place) = self.place.filter(|_| self.mixed) else { return };
+        let Some(owner) = self.things[screen].on else { return };
+        let Some(top) = self.things[owner].object.top else { return };
+        let at = self.rest(&place, screen);
+        let down = self.things[screen].object.start().position + Vec3::Y * top.max.y;
+        self.place = Some(Pose { position: at.at(-down), ..at });
+    }
+
+    /// Have the monitor on the desktop that is there, unless it was put elsewhere, and off one that is not.
+    fn stack_monitor(&mut self, place: &Pose) {
+        let screen = self.index(Role::Screen);
+        let object = self.things[screen].object;
+        if !object.rests {
+            self.things[screen].on = None;
+            return;
+        }
+        if let Some(owner) = self.things[screen].on {
+            let at = self.rest(place, screen);
+            if !self.is_there(owner) {
+                self.things[screen].on = None;
+                self.things[screen].pose = (!self.mixed).then_some(at);
+            } else if let Some((_, at)) = self.on_top(place, owner, screen, &at.within(place)) {
+                // It can be another model.
+                self.stand_on(place, owner, screen, &at);
+            }
+            return;
+        }
+        if self.mixed {
+            return self.snap_to_desktop(screen);
+        }
+        let Some(owner) = self.desktops().next().filter(|_| self.things[screen].pose.is_none()) else { return };
+        let Some(top) = self.things[owner].object.top else { return };
+        let under = self.rest(place, owner).within(place);
+        let position = under.at(top.middle()) - under.rotation * object.bounds().middle() * under.scale;
+        if let Some((_, at)) = self.on_top(place, owner, screen, &Pose { position, ..under }) {
+            self.stand_on(place, owner, screen, &at);
+        }
+    }
+
+    /// What the create dialog starts with when a ray gets to `thing`, a holder or a box, with its directory,
+    /// or with none to a free place on the desk or the nightstand.
+    fn create(
+        &mut self,
+        place: &Pose,
+        thing: Option<usize>,
+        from: Vec3,
+        dir: Vec3,
+    ) -> Option<(Option<PathBuf>, Design)> {
+        if !self.has_bookcase() || self.void.is_some() {
+            return None;
+        }
+        if let Some(thing) = thing {
+            let owner = self.holder_of(thing).unwrap_or(thing);
+            let (dir, design) = self.design_of(owner)?;
+            return Some((Some(dir), design));
+        }
+        let (from, dir) = (place.find(from), place.rotation.inverse() * dir);
+        let (distance, at, ground) = self.aimed_ground(from, dir)?;
+        (ground.drawer.is_none() && distance * place.scale < PLACE_REACH).then(|| {
+            self.create_at = at;
+            (None, Design::default())
+        })
+    }
+
+    /// Where on the desk, on the nightstand or in a drawer `thing` lands from `from`, as the scene has it, and the middle of that: on a
     /// stack if it is a floppy or a document over one, turned as that if it must, else on the nearest free spot.
     fn spot(&self, place: &Pose, thing: usize, from: &Pose) -> Option<(Vec2, Pose)> {
         self.spot_near(place, thing, from, None)
@@ -1529,15 +1830,29 @@ impl Room {
     ) -> Option<(Vec2, Pose)> {
         let object = self.things[thing].object;
         let (bounds, floppy) = (object.bounds(), object.is_medium());
+        let ground = self.ground_under(place, thing, from);
         let mut at = from.within(place);
         let middle = at.at(bounds.middle());
         at.rotation = flat(at.rotation, floppy);
         at.position = middle - at.rotation * bounds.middle() * at.scale;
-        at.position.y += scene::DESK - at.at(object.foot(at.rotation)).y;
+        at.position.y += ground.height - at.at(object.foot(at.rotation)).y;
+        let high = self.thickness(thing, &at);
+        let space = ground.space.filter(|_| ground.drawer.is_some());
+        let has_room = |low: f32| space.is_none_or(|space| low + high <= space.max.y);
+        if !has_room(ground.height) {
+            return None;
+        }
+        if let Some(owner) = self.desktop_under(place, thing, &at) {
+            return self.on_top(place, owner, thing, &at);
+        }
 
-        let others = (0..self.things.len()).filter(|&i| i != thing && self.is_solid(i));
+        let others = (0..self.things.len())
+            .filter(|&i| i != thing && self.is_solid(i) && self.drawer_of(i) == ground.drawer);
         let (stacked, solid): (Vec<_>, Vec<_>) = others.partition(|&i| {
-            object.stacks_with(self.things[i].object) && self.mouth_of(place, i).is_none()
+            let top = || self.rest(place, i).within(place).at(self.things[i].object.bounds().middle()).y + high / 2.0;
+            object.stacks_with(self.things[i].object)
+                && self.mouth_of(place, i).is_none()
+                && (space.is_none() || has_room(top()))
         });
         let footprints = |things: Vec<usize>| -> Vec<_> {
             things
@@ -1550,12 +1865,13 @@ impl Room {
         let size = (bounds.max - bounds.min) * at.scale / 2.0;
         let over = Vec3::splat(OVERHANG.min(size.x.min(size.z) * OVERHANG_PART)).with_y(0.0);
         // Not into a wall.
-        let table = Bounds {
-            min: (shapes.table().min - over).max(shapes.room.min),
-            max: (shapes.table().max + over).min(shapes.room.max),
-        };
-        let table = (!self.mixed).then_some(&table);
-        if !self.mixed {
+        let top = ground.space.map(|top| Bounds {
+            min: (top.min - over).max(shapes.room.min),
+            max: (top.max + over).min(shapes.room.max),
+        });
+        let table = space.or(top);
+        let table = table.as_ref();
+        if !self.mixed && ground.drawer.is_none() {
             solid.push(Footprint::new(&Pose::IDENTITY, &shapes.lamp_foot));
         }
 
@@ -1595,7 +1911,7 @@ impl Room {
         at.position = Vec3::new(center.x, 0.0, center.y) - at.rotation * bounds.middle() * at.scale;
         at.position.y = height;
         if object.is_stacked() {
-            let under = self.stack(place, center, thing).into_iter();
+            let under = self.stack(place, center, ground.drawer, thing).into_iter();
             at.position.y += under.map(|(i, at)| self.thickness(i, &at)).sum::<f32>();
         }
         Some((center, at))
@@ -1613,10 +1929,14 @@ impl Room {
         )
     }
 
-    /// What `thing` is on a stack with around `center`, from the lowest up.
-    fn stack(&self, place: &Pose, center: Vec2, thing: usize) -> Vec<(usize, Pose)> {
+    fn drawer_of(&self, thing: usize) -> Option<usize> {
+        self.things[thing].drawer.map(|(drawer, _)| drawer)
+    }
+
+    /// What `thing` is on a stack with around `center`, on a top or in `drawer`, from the lowest up.
+    fn stack(&self, place: &Pose, center: Vec2, drawer: Option<usize>, thing: usize) -> Vec<(usize, Pose)> {
         let mut stack: Vec<_> = (0..self.things.len())
-            .filter(|&i| i != thing && self.is_solid(i))
+            .filter(|&i| i != thing && self.is_solid(i) && self.drawer_of(i) == drawer)
             .filter(|&i| self.things[thing].object.stacks_with(self.things[i].object))
             .filter(|&i| self.mouth_of(place, i).is_none())
             .filter(|&i| self.footprint(place, i).center.distance(center) < STACKED)
@@ -1627,37 +1947,53 @@ impl Room {
     }
 
     /// Close up the stack around `center` without `thing`, or with that on top `at`.
-    fn restack(&mut self, place: &Pose, center: Vec2, thing: usize, at: Option<Pose>) {
-        let mut stack = self.stack(place, center, thing);
+    fn restack(&mut self, place: &Pose, center: Vec2, drawer: Option<usize>, thing: usize, at: Option<Pose>) {
+        let mut stack = self.stack(place, center, drawer, thing);
         stack.extend(at.map(|at| (thing, at)));
-        let mut height = scene::DESK;
+        let height = || self.ground_under(place, thing, &self.rest(place, thing)).height;
+        let mut height = drawer.map_or_else(height, |own| super::room::shapes().drawers[own].inside.min.y);
         for (i, mut at) in stack {
             let object = self.things[i].object;
             at.position.y += height - at.at(object.foot(at.rotation)).y;
             height += self.thickness(i, &at);
-            self.move_to(place, i, &at);
+            self.move_to(place, i, &at, drawer);
         }
     }
 
-    /// Have `thing` go to `at`, as the scene has it.
-    fn move_to(&mut self, place: &Pose, thing: usize, at: &Pose) {
+    /// Have `thing` go to `at`, as the scene has it, on a top or in `drawer`.
+    fn move_to(&mut self, place: &Pose, thing: usize, at: &Pose, drawer: Option<usize>) {
         let to = place.put(at);
-        if !self.rest(place, thing).is_near(&to) {
-            let from = self.pose(place, thing);
-            self.things[thing].fall = Some(Fall::new(from, &to));
-            self.things[thing].pose = Some(to);
+        if self.rest(place, thing).is_near(&to) && self.drawer_of(thing) == drawer {
+            return;
         }
+        let from = self.pose(place, thing);
+        let shut = drawer.map(|own| {
+            let out = super::room::shapes().drawers[own].slide * self.way_out(own);
+            (own, Pose { position: at.position - out, ..*at })
+        });
+        let own = &mut self.things[thing];
+        own.fall = Some(Fall::new(from, &to));
+        (own.pose, own.drawer) = (drawer.is_none().then_some(to), shut);
     }
 
     /// Put right what was left somewhere under other rules, or in another scene.
     fn tidy(&mut self) {
         let Some(place) = self.place else { return };
+        self.stack_monitor(&place);
+        if self.mixed {
+            // There are no drawers to get them from.
+            for thing in [Role::Keys, Role::Mouse].map(|role| self.index(role)) {
+                if self.things[thing].drawer.is_some() {
+                    self.reset(thing);
+                }
+            }
+        }
         let mut things: Vec<_> = (0..self.things.len())
             .filter(|&i| {
                 let Thing { object, pose, .. } = &self.things[i];
                 object.is_stacked() || (!self.mixed && pose.is_some())
             })
-            .filter(|&i| self.is_solid(i) && self.mouth_of(&place, i).is_none())
+            .filter(|&i| self.is_solid(i) && self.mouth_of(&place, i).is_none() && self.drawer_of(i).is_none())
             .map(|i| (i, place.find(self.rest(&place, i).position).y))
             .collect();
         // Each floppy goes on top of the rest.
@@ -1677,7 +2013,7 @@ impl Room {
             && self.mouth_of(place, thing).is_none()
         {
             let center = self.footprint(place, thing).center;
-            self.restack(place, center, thing, None);
+            self.restack(place, center, self.drawer_of(thing), thing, None);
         }
         let floppies = (0..self.things.len()).filter(|&i| self.is_solid(i));
         let at_mouth: Vec<_> = floppies
@@ -1693,7 +2029,7 @@ impl Room {
         // They do not go along with the monitor.
         for i in 0..self.things.len() {
             let pose = self.rest(place, i);
-            if self.on_shelf(i) || self.holder_of(i).is_some() {
+            if self.on_shelf(i) || self.holder_of(i).is_some() || self.drawer_of(i).is_some() {
                 continue;
             }
             let Thing {
@@ -1706,6 +2042,10 @@ impl Room {
         let home = self.rest(place, thing);
         self.lift(place, thing);
         self.take_out(place, thing);
+        let own = &mut self.things[thing];
+        if own.on.take().is_some() | own.drawer.take().is_some() {
+            own.pose = Some(home);
+        }
         home
     }
 
@@ -1733,7 +2073,9 @@ impl Room {
 
     fn save_places(&self) {
         let things = (0..self.things.len()).filter(|&i| self.keeps_place(i));
-        let things = things.map(|i| (self.thing_file(&self.things[i]), self.things[i].pose));
+        let shut = |thing: &Thing| Some(self.place?.put(&thing.drawer?.1));
+        let things = things.map(|i| &self.things[i]);
+        let things = things.map(|thing| (self.thing_file(thing), shut(thing).or(thing.pose)));
         self.save_window();
         for (file, pose) in things.chain([(self.place_file.clone(), self.place)]) {
             let Some(file) = file else { continue };
@@ -1744,10 +2086,39 @@ impl Room {
         }
     }
 
+    /// How wide and high the picture is on this monitor, of what fits.
+    fn picture_stretch(&self) -> (f32, f32) {
+        let monitor = &self.things[self.index(Role::Screen)].object.id;
+        let (x, y) = self.sizes.get(monitor).copied().unwrap_or((1.0, 1.0));
+        (x.clamp(SIZES.0, SIZES.1), y.clamp(SIZES.0, SIZES.1))
+    }
+
+    /// Make it wider or higher, whichever `by` has more of.
+    fn stretch_picture(&mut self, by: Vec2) {
+        let (mut x, mut y) = self.picture_stretch();
+        if by.x.abs() > by.y.abs() {
+            x = (x + by.x).clamp(SIZES.0, SIZES.1);
+        } else {
+            y = (y + by.y).clamp(SIZES.0, SIZES.1);
+        }
+        let monitor = self.things[self.index(Role::Screen)].object.id.clone();
+        self.sizes.insert(monitor, (x, y));
+    }
+
+    fn save_sizes(&self) {
+        let Some(file) = self.file(SIZES_FILE) else { return };
+        let saved = serde_json::json!(self.sizes).to_string();
+        if let Err(e) = std::fs::write(&file, saved) {
+            tracing::warn!("{}: {e}", file.display());
+        }
+    }
+
     /// Everything goes back to where it starts.
     fn forget_places(&mut self) {
         for thing in &mut self.things {
             thing.pose = None;
+            thing.drawer = None;
+            thing.on = None;
             thing.fall = None;
         }
         self.fill_boxes();
@@ -1778,15 +2149,22 @@ impl Room {
             inside,
             shelf,
             stand,
+            on,
+            drawer,
             ..
         } = &self.things[thing];
-        if let Some(owner) = self.holder_of(thing) {
+        if let Some(owner) = self.holder_of(thing).or(*on) {
             return self.pose(place, owner).put(stand);
         }
         if let Some(owner) = *inside
             && let Some(zone) = &self.things[owner].object.zone
         {
             return zone.held(&self.pose(place, owner), &self.things[owner].slot);
+        }
+        if let Some((drawer, shut)) = drawer {
+            let out = super::room::shapes().drawers.get(*drawer).map_or(Vec3::ZERO, |own| own.slide);
+            let position = shut.position + out * self.way_out(*drawer);
+            return place.put(&Pose { position, ..*shut });
         }
         pose.unwrap_or_else(|| place.put(&shelf.unwrap_or_else(|| object.start())))
     }
@@ -1801,13 +2179,17 @@ impl Room {
         self.pose(place, self.index(role))
     }
 
-    /// Where `held` gets with its `foot`: not through the drawn desk.
+    /// Where `held` gets with its `foot`: not through a drawn top or the floor of a drawer.
     fn keep_above(&self, place: &Pose, held: Pose, foot: Vec3) -> Pose {
         if self.mixed {
             return held;
         }
         let foot = held.at(foot);
-        let at = scene::keep_above(place.find(foot));
+        let at = place.find(foot);
+        let at = match self.ground(at) {
+            Some(own) if own.drawer.is_some() => at.with_y(at.y.max(own.height)),
+            _ => scene::keep_above(at),
+        };
         let position = held.position + place.at(at) - foot;
         Pose { position, ..held }
     }
@@ -1868,7 +2250,6 @@ impl Room {
 
     /// How far along a ray a thing is, with `margin` around it.
     fn hit(&self, place: &Pose, thing: usize, margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
-        let object = self.things[thing].object;
         let owner = self.holder_of(thing);
         if owner.is_some_and(|owner| self.is_box(owner) && !self.is_open_box(owner)) {
             return None;
@@ -1881,11 +2262,21 @@ impl Room {
             return None;
         }
         // They stand close to each other.
-        let margin = if racked || self.is_near(thing) || self.on_shelf(thing) {
+        let in_drawer = self.drawer_of(owner.unwrap_or(thing)).is_some();
+        let margin = if in_drawer || racked || self.is_near(thing) || self.on_shelf(thing) {
             0.0
         } else {
             margin
         };
+        let distance = self.hit_whole(place, thing, margin, from, dir)?;
+        let (at, turned) = (place.find(from), place.rotation.inverse() * dir);
+        let hidden = in_drawer && self.behind_drawer(distance / place.scale, at, turned);
+        (!hidden).then_some(distance)
+    }
+
+    /// The same, whatever is before it.
+    fn hit_whole(&self, place: &Pose, thing: usize, margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
+        let object = self.things[thing].object;
         let pose = self.pose(place, thing);
         let (from, dir) = (pose.find(from), pose.rotation.inverse() * dir);
         if self.is_box(thing) {
@@ -2022,6 +2413,37 @@ impl Room {
         });
         let (light, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
         (!self.hidden(place, None, distance, from, dir)).then_some((light, distance))
+    }
+
+    /// The drawer of the room whose front a ray gets to, and how far that is.
+    fn hit_drawer(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<(usize, f32)> {
+        if self.mixed || self.void.is_some() {
+            return None;
+        }
+        let (at, turned) = (place.find(from), place.rotation.inverse() * dir);
+        let shapes = super::room::shapes();
+        let hits = shapes.drawers.iter().enumerate().filter_map(|(i, drawer)| {
+            let out = drawer.slide * self.way_out(i);
+            let (min, max) = (drawer.hit.min + out, drawer.hit.max + out);
+            Some((i, scene::hit_box(min, max, 0.0, at, turned)?))
+        });
+        let (drawer, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let blocks = shapes.blocks.iter();
+        let behind = blocks.filter_map(|block| scene::hit_box(block.min, block.max, 0.0, at, turned));
+        let is_behind = behind.fold(f32::MAX, f32::min) < distance - 0.001;
+        let distance = distance * place.scale;
+        (!is_behind && !self.hidden(place, None, distance, from, dir)).then_some((drawer, distance))
+    }
+
+    /// Move the drawers on, and say how far out each is drawn.
+    fn advance_drawers(&mut self, seconds: f32) -> Vec<f32> {
+        self.drawers
+            .resize(super::room::shapes().drawers.len(), (0.0, false));
+        for (out, opens) in &mut self.drawers {
+            let step = seconds / DRAWER_TIME;
+            *out = (*out + if *opens { step } else { -step }).clamp(0.0, 1.0);
+        }
+        self.drawers.iter().map(|&(out, _)| eased(out)).collect()
     }
 
     /// The thing with an open zone that takes `thing` when it is carried to `held`, whether
@@ -2169,7 +2591,7 @@ impl Room {
     }
 
     /// Where `thing`, that the hand has at `held`, goes when a ray aims it: into an open drive, or
-    /// onto the desk turned by `turn`. For `last` see `spot_near`.
+    /// onto the desk or the nightstand or into a drawer turned by `turn`. For `last` see `spot_near`.
     #[allow(clippy::too_many_arguments)]
     fn aimed(
         &self,
@@ -2182,7 +2604,8 @@ impl Room {
         last: Option<Vec2>,
     ) -> Option<Goal> {
         let object = self.things[thing].object;
-        let is_other = |i: usize| i != thing && self.holder_of(i) != Some(thing);
+        let is_other =
+            |i: usize| i != thing && self.holder_of(i) != Some(thing) && self.things[i].on != Some(thing);
         let others = (0..self.things.len()).filter(|&i| is_other(i) && self.things[i].object.rests);
         let hit = others
             .filter_map(|i| Some((i, self.hit(place, i, 0.0, from, dir)?)))
@@ -2190,22 +2613,20 @@ impl Room {
         if let Some(goal) = hit.and_then(|(owner, _)| self.drive_goal(place, thing, owner, held)) {
             return Some(goal);
         }
-        let down = -(place.rotation.inverse() * dir).y;
-        let desk = (place.find(from).y - scene::DESK) * place.scale / down;
-        let desk = (down > 0.0 && desk > 0.0).then_some(desk);
-        let on_desk = |&desk: &f32| self.mixed || scene::over_desk(place.find(from + dir * desk));
-        if let Some(goal) = self.library_target(place, thing, hit, desk.filter(on_desk), from, dir)
+        let ground = self.aimed_ground(place.find(from), place.rotation.inverse() * dir);
+        let ground = ground.map(|(distance, at, _)| (distance * place.scale, at));
+        if let Some(goal) =
+            self.library_target(place, thing, hit, ground.map(|(distance, _)| distance), from, dir)
         {
             return Some(goal);
         }
-        let hit = hit.map(|(_, distance)| distance).into_iter().chain(desk);
-        let distance = hit
-            .min_by(f32::total_cmp)
-            .filter(|&distance| distance < PLACE_REACH)?;
-        let point = place.find(from + dir * distance);
-        if !self.mixed && !scene::over_desk(point) {
-            return None;
-        }
+        let hit = hit.map(|(_, distance)| (distance, place.find(from + dir * distance)));
+        let (_, point) = hit
+            .into_iter()
+            .chain(ground)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .filter(|&(distance, _)| distance < PLACE_REACH)?;
+        let drawer = self.ground(point)?.drawer;
         let mut at = held.within(place);
         if object.grab == Hold::Hand {
             at.rotation = object.to_seat(held.rotation);
@@ -2213,7 +2634,7 @@ impl Room {
         at.rotation = Quat::from_rotation_y(turn) * at.rotation;
         at.position = point - at.rotation * object.bounds().middle() * at.scale;
         let (center, at) = self.spot_near(place, thing, &place.put(&at), last)?;
-        let is_on = object.is_stacked() && !self.stack(place, center, thing).is_empty();
+        let is_on = object.is_stacked() && !self.stack(place, center, drawer, thing).is_empty();
         Some(Goal {
             pose: place.put(&at),
             stack: is_on.then_some(center),
@@ -2256,7 +2677,8 @@ impl Room {
     /// Whether `thing` is gone when it is let go at `held`.
     fn is_thrown(&self, place: &Pose, thing: usize, held: &Pose) -> bool {
         let floppy = self.things[thing].object.is_medium();
-        floppy && place.find(held.position).y < scene::DESK - THROWN
+        let in_drawer = self.ground_under(place, thing, held).drawer.is_some();
+        floppy && !in_drawer && place.find(held.position).y < scene::DESK - THROWN
     }
 
     /// What was let go in the zone of `owner` slides in, if that locks.
@@ -2423,6 +2845,7 @@ impl App {
             room.picture = false;
             let mut patches = scene::Patches::default();
             if gfx.has_frame {
+                gfx.stretch = room.picture_stretch();
                 let size = Crt::size(gfx);
                 let (rect, crop) = gfx.frame_rect(size, 0.0, 0.0);
                 crt.draw(gfx, &mut room.emulator_target, room.level, rect, crop)?;
@@ -2567,6 +2990,7 @@ impl App {
         let pointer = self.point(room, controls, input, actions, &mut pointers);
         pointers.extend(pointer);
         self.touch_things(room, controls, input, actions);
+        self.size_picture(room, controls, actions);
         controls.turn_view(room, actions);
         controls.move_hands(room, actions);
         let clicks = if controls.has_mouse(room) {
@@ -2617,6 +3041,10 @@ impl App {
         room.advance_falls(actions.seconds);
         room.advance_books(actions.seconds);
         room.advance_boxes(actions.seconds);
+        let drawers = room.advance_drawers(actions.seconds);
+        if let Some(gfx) = self.gfx.as_ref() {
+            room.renderer.slide_drawers(&gfx.queue, &drawers);
+        }
         let (turned, loaded) = room.advance_slots(actions.seconds);
         for owner in turned {
             let Thing { object, slot, .. } = &room.things[owner];
@@ -2633,6 +3061,32 @@ impl App {
         }
         self.move_keys(room, controls, actions.seconds);
         pointers
+    }
+
+    /// Have the stick of the hand that points at the monitor size the picture. A push that began
+    /// elsewhere does not.
+    fn size_picture(&mut self, room: &mut Room, controls: &mut Controls, actions: &Actions) {
+        let pushed = actions
+            .hands
+            .map(|hand| hand.stick.abs().max_element() > DEAD_ZONE);
+        let last = std::mem::replace(&mut controls.pushed, pushed);
+        let active = controls.active;
+        let now = &actions.hands[active];
+        let free = !controls.is_busy() && controls.carried[active].is_none();
+        let points = || {
+            room.place.zip(now.aim).is_some_and(|(place, aim)| {
+                room.hits(&place, Role::Screen, aim.position, aim.rotation * Vec3::NEG_Z)
+            })
+        };
+        let begins = || !last[active] && room.picture && points();
+        let sizes = pushed[active] && free && (controls.sizes || begins());
+        if sizes {
+            room.stretch_picture(now.stick * actions.seconds * SIZE_SPEED);
+            self.redraw();
+        } else if controls.sizes {
+            room.save_sizes();
+        }
+        controls.sizes = sizes;
     }
 
     /// A floppy with `file` on it went into a drive that reads its disk `image`: the release
@@ -2702,6 +3156,9 @@ impl App {
                 self.xr_key(room, key, false);
             }
         }
+        let clicked = [0, 1].map(|i| actions.hands[i].clicks[0]);
+        let creates = [0, 1].map(|i| clicked[i] && !controls.clicked[i]);
+        controls.clicked = clicked;
         let place = room.place?;
         let on_stick = controls.on_stick(room);
         for i in 0..2 {
@@ -2826,6 +3283,14 @@ impl App {
             pulled = false;
         }
         let lamp = lamp.or(switch.map(|(_, distance)| distance));
+        let drawer = room
+            .hit_drawer(&place, from, dir)
+            .filter(|_| lamp.is_none());
+        if pulled && let Some((drawer, _)) = drawer {
+            room.drawers[drawer].1 ^= true;
+            pulled = false;
+        }
+        let lamp = lamp.or(drawer.map(|(_, distance)| distance));
         let latch = room.hit_latch(&place, from, dir);
         if pulled && let Some((owner, _)) = latch {
             room.things[owner].slot.toggle();
@@ -2850,7 +3315,8 @@ impl App {
         if controls.plays {
             return None;
         }
-        if pulled && room.hits(&place, Role::Mouse, from, dir) {
+        let mouse = room.index(Role::Mouse);
+        if pulled && room.drawer_of(mouse).is_none() && room.hits(&place, Role::Mouse, from, dir) {
             controls.slide = Some(Grab::new(
                 &aim,
                 &room.pose_of(&place, Role::Mouse),
@@ -2986,6 +3452,7 @@ impl App {
             let object = room.things[*thing].object;
             if room.mixed && object.role == Role::Screen {
                 room.place = Some(held);
+                room.things[*thing].pose = None;
             } else {
                 let near = room.drop_zone(&place, *thing, &held);
                 if near.is_none() && object.rests {
@@ -3044,6 +3511,14 @@ impl App {
             })
             .min_by(|a, b| a.1.total_cmp(&b.1)),
         };
+        let on_nothing = on.is_none() && lamp.is_none() && key.is_none();
+        if creates[controls.active] && on_nothing && !controls.has_mouse(room) {
+            let thing = nearest.map(|(thing, _)| thing);
+            if let Some((dir, design)) = room.create(&place, thing, from, dir) {
+                self.ui.open_create(dir, design);
+                self.redraw();
+            }
+        }
         let mut pos = on.map_or(controls.pos, |(screen, _, uv)| room.pixel(screen, uv));
         if controls.held.is_some() && !controls.dragging {
             let (x, y) = (pos.0 - controls.pos.0, pos.1 - controls.pos.1);
@@ -3229,7 +3704,7 @@ impl App {
         }
         let place = last.map(|(place, _)| place).or(room.head).or(room.place);
         let void = Void::new(place.unwrap_or(Pose::IDENTITY), setup);
-        room.renderer.show(xr, void.object())?;
+        room.renderer.show(xr, void.objects())?;
         room.void = Some(void);
         Ok(())
     }
@@ -3256,6 +3731,11 @@ impl App {
             self.release_keys(room, controls);
         }
         self.update_void(xr, room, controls)?;
+        if let Some((dir, design)) = self.ui.designed.take()
+            && let Err(e) = room.design(xr, dir, &design, room.create_at)
+        {
+            self.ui.error(&format!("{e:#}"));
+        }
         if let Some(file) = self.ui.created.take() {
             if !room.bring_back(&disks::id(&file)) {
                 self.loader.create(file);

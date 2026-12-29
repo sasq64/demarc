@@ -63,6 +63,18 @@ fn a_full_table_has_no_free_spot() {
 }
 
 #[test]
+fn on_a_top_it_sticks_out_no_more_than_it_may() {
+    let top = at(0.0, 0.0, 0.0);
+    let near = |a: Vec2, b: Vec2| a.distance(b) < 1e-5;
+    assert!(near(at(0.03, -0.02, 0.0).onto(&top, 0.05), Vec2::new(0.03, -0.02)));
+    assert!(near(at(0.3, -0.3, 0.0).onto(&top, 0.05), Vec2::new(0.05, -0.05)));
+    assert!(near(at(0.3, -0.3, 0.0).onto(&top, 0.0), Vec2::ZERO));
+    // On end it is 0.05 narrower than the top, and 0.05 deeper.
+    let turned = at(0.3, 0.3, std::f32::consts::FRAC_PI_2);
+    assert!(near(turned.onto(&top, 0.05), Vec2::new(0.1, 0.0)));
+}
+
+#[test]
 fn it_lies_flat_and_keeps_its_heading() {
     let yaw = Quat::from_rotation_y(0.7);
     let tilted = Quat::from_rotation_x(0.4) * yaw;
@@ -98,9 +110,12 @@ fn everything_starts_clear_of_the_rest() {
         for (monitor, keyboard) in Monitor::ALL.into_iter().flat_map(|m| Keyboard::ALL.map(|k| (m, k))) {
             let objects = chosen_at(location, monitor, keyboard);
             let there = objects.iter().filter(|o| o.rests && o.is_there(false, keyboard.id()));
+            // The monitor stands on that.
+            let has_desktop = there.clone().any(|o| o.top.is_some());
+            let there = there.filter(|o| !has_desktop || o.slot.as_deref() != Some("monitor"));
             let prints = there.map(|o| (&o.id, Footprint::new(&o.start(), &o.bounds()), o.start()));
             let on_desk: Vec<_> = prints
-                .filter(|(_, _, start)| crate::player::scene::over_desk(start.position) || *start == Pose::IDENTITY)
+                .filter(|(_, _, start)| crate::player::scene::top_under(start.position).is_some() || *start == Pose::IDENTITY)
                 .collect();
             assert!(on_desk.len() >= 2);
             for (i, (id, own, _)) in on_desk.iter().enumerate() {

@@ -52,6 +52,9 @@ pub enum Layout {
     /// and the back of what is folded. Pages wider than high are turned to the left.
     #[serde(alias = "datormagazin")]
     Datormagazin,
+    /// Not folded, whatever its directory says. `Look` has None for it.
+    #[serde(alias = "flat")]
+    Flat,
 }
 
 /// What the `.toml` beside a document of the same name says about it, and the `layout.toml` of its directory.
@@ -76,6 +79,12 @@ struct Container {
     label: Option<String>,
     /// As "#rrggbb".
     color: Option<String>,
+    /// Of a disk box: "3.5" or "5.25".
+    size: Option<String>,
+    label_type: Option<library::LabelType>,
+    label_color: Option<String>,
+    /// One of `library::FONTS`.
+    font: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -100,11 +109,12 @@ impl Paper {
 
 impl Look {
     fn parse(table: toml::Table) -> Result<Self> {
-        let look: Self = table.try_into()?;
+        let mut look: Self = table.try_into()?;
+        look.layout = look.layout.filter(|layout| *layout != Layout::Flat);
         let numbers = [&look.cover, &look.pages].map(|paper| [paper.thickness, paper.glossy]);
         ensure!(numbers.iter().flatten().flatten().all(|v| v.is_finite()), "not a number");
         look.spine.check()?;
-        if let Some(color) = &look.container.color {
+        for color in [&look.container.color, &look.container.label_color].into_iter().flatten() {
             spine::color(color)?;
         }
         Ok(look)

@@ -37,6 +37,39 @@ fn the_room_is_not_too_heavy() {
     assert!(bytes < 44_000_000);
 }
 
+/// Six drawers, three in the desk and three in the nightstand, each of vertices that no other
+/// triangle has, with its front first on the way out.
+#[test]
+fn the_drawers_come_out_into_the_room() {
+    let room = Room::new().unwrap();
+    let shapes = &SHAPES[Location::Room as usize];
+    assert_eq!(shapes.drawers.len(), 6);
+    let indices = room.indices().as_chunks::<2>().0.iter();
+    let indices: Vec<_> = indices.map(|i| u16::from_le_bytes([i[0], i[1]]) as usize).collect();
+    for drawer in &shapes.drawers {
+        let own = drawer.vertices[0]..drawer.vertices[1];
+        assert!(!own.is_empty() && own.end <= room.lit);
+        for triangle in indices.as_chunks::<3>().0 {
+            let inside = triangle.iter().filter(|&i| own.contains(i)).count();
+            assert!(inside == 0 || inside == 3);
+        }
+        let (way, far) = (drawer.slide.normalize(), drawer.slide.length());
+        assert!((0.25..0.5).contains(&far) && way.y.abs() < 1e-4);
+        let along = |at: Vec3| at.dot(way);
+        let front = room.positions[own].iter().map(|&at| along(at)).fold(f32::MIN, f32::max);
+        assert!((along(drawer.hit.min).max(along(drawer.hit.max)) - front).abs() < 1e-3);
+        // What is in it is behind the front, over the floor, and seen when it is out.
+        let (inside, hit) = (&drawer.inside, &drawer.hit);
+        assert!((inside.max - inside.min).cmpgt(Vec3::new(0.3, 0.09, 0.26)).all());
+        assert!(inside.min.x > hit.min.x && inside.max.x < hit.max.x);
+        assert!(inside.min.y > hit.min.y && inside.max.y < hit.max.y);
+        assert!(along(inside.min).max(along(inside.max)) < front - 0.04);
+        for end in [drawer.hit.min + drawer.slide, drawer.hit.max + drawer.slide] {
+            assert!(end.cmpgt(shapes.room.min).all() && end.cmplt(shapes.room.max).all());
+        }
+    }
+}
+
 #[test]
 fn smoothing_evens_out_and_keeps_what_is_even() {
     let room = Room::new().unwrap();
