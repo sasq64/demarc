@@ -223,6 +223,8 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 
 ## minimarc on Android
 
+- `lto` in `[profile.android]` does nothing: cargo passes no `-C lto` to a crate that is both `rlib` and `cdylib`. The slow
+  last step is minimarc's own code in one codegen unit. Check flags with `cargo rustc -v`, not from the profile.
 - `run-android.sh` uninstalls an installed build with a higher version code, and the app's data with it.
 - Something "does nothing": look in logcat for `Can't read .../overrides.toml`. A release that is missing: grep the db the phone has, and
   `scripts/android_dbs.py`, before the filters.

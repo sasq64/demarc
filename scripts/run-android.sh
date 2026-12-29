@@ -104,9 +104,12 @@ if [[ "$FLAVOR" == quest ]]; then
     rm -f "$PACKS"/{books,boombox}.pack
 fi
 
+# One codegen unit for minimarc takes over a minute, 16 take 15 s.
+SPLIT=(--config 'profile.android.package.minimarc.codegen-units=16')
+[[ "$BUNDLE" == 1 ]] && SPLIT=()
 echo "==> cargo ndk ($ABI, API $API)"
 cargo ndk -t "$ABI" -P "$API" -o android/app/src/main/jniLibs \
-    build -p minimarc --lib --profile android "${FEATURES[@]}"
+    build -p minimarc --lib --profile android "${FEATURES[@]}" "${SPLIT[@]}"
 # sevenz-rust2 also builds as a cdylib, which cargo-ndk copies along.
 rm -f "$JNILIBS"/libsevenz_rust2-*.so "$JNILIBS/libretro_core.so"
 # Left over from before amiberry; gradle packages everything in jniLibs.
