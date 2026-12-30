@@ -504,7 +504,7 @@ impl<'a> World<'a> {
         }
         let aspect = device.size.0 as f32 / device.size.1 as f32;
         self.controls.view = Some(Vec2::new(TAN_UP * aspect, TAN_UP));
-        app.controls(room, &mut self.controls, &mut self.input, &actions);
+        let pointers = app.controls(room, &mut self.controls, &mut self.input, &actions);
         self.flight.yaw += std::mem::take(&mut self.controls.turn);
         if let Some(seat) = self.controls.seat.take() {
             let by = self.seat.within(&seat);
@@ -547,11 +547,18 @@ impl<'a> World<'a> {
             if let Some(target) = room.renderer.targets().next() {
                 layers.draw(gpu, &mut pass, full, target, target.size);
             }
-            pass.set_pipeline(&layers.cross);
-            let (w, h) = device.size;
-            let size = Vec3::new(CROSS_PIXELS / w as f32, CROSS_PIXELS / h as f32, 0.5) * 2.0;
-            let target = &room.ui_target;
-            layers.draw(gpu, &mut pass, Mat4::from_scale(size), target, target.size);
+            let icons = || pointers.iter().filter_map(|pointer| Some((pointer.to, pointer.icon?)));
+            for (to, icon) in icons() {
+                let (panel, target) = (Icon::panel(to, head.position), room.icons.target(icon));
+                layers.draw(gpu, &mut pass, matrix * panel_matrix(&panel), target, target.size);
+            }
+            if icons().next().is_none() {
+                pass.set_pipeline(&layers.cross);
+                let (w, h) = device.size;
+                let size = Vec3::new(CROSS_PIXELS / w as f32, CROSS_PIXELS / h as f32, 0.5) * 2.0;
+                let target = &room.ui_target;
+                layers.draw(gpu, &mut pass, Mat4::from_scale(size), target, target.size);
+            }
         }
         device.queue.submit([encoder.finish()]);
 

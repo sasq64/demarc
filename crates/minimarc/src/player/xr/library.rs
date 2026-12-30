@@ -219,6 +219,17 @@ impl Room {
             .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
+    pub(super) fn hits_lid(&self, place: &Pose, owner: usize, from: Vec3, dir: Vec3) -> bool {
+        let pose = self.pose(place, owner);
+        let hit = self.hit_box(owner, pose.find(from), pose.rotation.inverse() * dir);
+        hit.is_some_and(|(_, is_lid)| is_lid)
+    }
+
+    /// Whether the lid of a disk box is up, or on its way there.
+    pub(super) fn lid_opens(&self, owner: usize) -> bool {
+        self.disk_box(owner).is_some_and(|own| own.opens)
+    }
+
     /// Open a disk box, or shut it.
     pub(super) fn turn_lid(&mut self, owner: usize) {
         if let Some(own) = self.disk_box_mut(owner) {

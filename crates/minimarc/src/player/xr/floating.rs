@@ -32,7 +32,7 @@ pub(super) enum Hold {
 }
 
 /// `at`, turned to `head`.
-fn facing(at: Vec3, head: Vec3) -> Pose {
+pub(super) fn facing(at: Vec3, head: Vec3) -> Pose {
     let to = head - at;
     let yaw = to.x.atan2(to.z);
     let pitch = -to.y.atan2(to.x.hypot(to.z));
@@ -195,7 +195,7 @@ impl App {
         let stick = push(actions.hands[controls.active].stick.y, actions);
         let on = |(distance, _): (f32, Vec2)| {
             let to = from + dir * distance;
-            Pointer { from, to, on: Some((to, panel.rotation)) }
+            Pointer { from, to, on: Some((to, panel.rotation)), icon: None }
         };
         let busy = controls.is_busy();
         let hit = match &mut controls.window {
@@ -206,7 +206,7 @@ impl App {
                 if let Some(window) = &mut room.floating {
                     window.pose = facing(to, head.position);
                 }
-                return Some(Pointer { from, to, on: None });
+                return Some(Pointer { from, to, on: None, icon: None });
             }
             Some(Hold::Press(start)) => {
                 let hit = panel.hit(from, dir);

@@ -97,6 +97,14 @@ fn foot(role: Role) -> Vec3 {
     object.unwrap().foot(Quat::IDENTITY)
 }
 
+/// What the beam's icon would be, from the eyes.
+fn icon(world: &mut World) -> Option<Icon> {
+    let (mut controls, mut input) = (Controls::default(), Input::new());
+    let actions = world.flight.actions(0.0);
+    let pointers = world.app.controls(&mut world.room, &mut controls, &mut input, &actions);
+    pointers.iter().find_map(|pointer| pointer.icon)
+}
+
 fn look_at(flight: &mut Flight, point: Vec3) {
     let to = point - flight.position;
     flight.yaw = (-to.x).atan2(-to.z);
@@ -1157,6 +1165,7 @@ fn a_click_slides_a_drawer_out_and_in() {
         look_at(&mut world.flight, place.at(front));
         run(&mut world, 3);
         let shut = save(&world, &format!("drawer{i}_shut"));
+        assert_eq!(icon(&mut world), Some(Icon::Open));
         click(&mut world);
         assert_eq!(world.room.drawers[i], (1.0, true));
         let open = save(&world, &format!("drawer{i}_open"));
@@ -1166,6 +1175,7 @@ fn a_click_slides_a_drawer_out_and_in() {
         assert_eq!(world.room.drawers[i], (1.0, true));
         look_at(&mut world.flight, place.at(front + drawer.slide));
         run(&mut world, 3);
+        assert_eq!(icon(&mut world), Some(Icon::Close));
         click(&mut world);
         assert_eq!(world.room.drawers[i], (0.0, false));
         look_at(&mut world.flight, place.at(front));
@@ -1837,6 +1847,7 @@ fn a_floppy_goes_into_the_drive_and_the_latch_gives_it_back() {
     look_at(&mut world.flight, latch);
     run(&mut world, 2);
     save(&world, "drive_latch");
+    assert_eq!(icon(&mut world), Some(Icon::Eject));
     assert_eq!(world.room.renderer.pointed_part, Some((drive, render::PointedPart::Node("Latch"))));
     assert_eq!(world.room.renderer.pointed, None);
     world.flight.select = true;
@@ -1846,6 +1857,7 @@ fn a_floppy_goes_into_the_drive_and_the_latch_gives_it_back() {
     assert!(at(&world, floppy).is_near(&mouth));
     assert!(world.room.things[floppy].inside.is_none() && world.room.things[drive].slot.is_open());
     save(&world, "drive_open");
+    assert_eq!(icon(&mut world), None);
     world.flight.position = mouth.position + hand;
     look_at(&mut world.flight, mouth.position);
     run(&mut world, 2);
@@ -3985,6 +3997,7 @@ fn a_disk_box_is_opened_and_browsed_and_its_floppies_go_to_the_desk_and_back() {
     run(&mut world, 3);
     save(&world, "shut");
     assert_eq!(world.room.renderer.pointed, Some(own));
+    assert_eq!(icon(&mut world), Some(Icon::Open));
     click(&mut world);
     assert!(world.room.is_open_box(own));
     run(&mut world, 2);
@@ -4011,6 +4024,8 @@ fn a_disk_box_is_opened_and_browsed_and_its_floppies_go_to_the_desk_and_back() {
     run(&mut world, 1);
     let pointed = world.room.renderer.pointed.unwrap();
     assert!(order[8..13].contains(&pointed), "{pointed}");
+    save(&world, "browse");
+    assert_eq!(icon(&mut world), Some(Icon::Browse));
     world.flight.select = true;
     run(&mut world, 30);
     assert_eq!(world.room.shown_in_box(own), Some(pointed));
@@ -4885,6 +4900,7 @@ fn the_stick_sizes_the_picture_of_each_monitor() {
     look_at(&mut world.flight, place.at(scene::SCREEN_CENTER));
     run(&mut world, 200);
     save(&world, "fits");
+    assert_eq!(icon(&mut world), Some(Icon::Monitor));
     let yaw = world.flight.yaw;
 
     push(&mut world, Vec2::new(0.8, 0.0));
@@ -4917,4 +4933,106 @@ fn the_stick_sizes_the_picture_of_each_monitor() {
     run(&mut world, 2);
     push(&mut world, Vec2::new(0.8, 0.0));
     assert_eq!(world.room.picture_stretch(), (x, y));
+}
+
+/// Needs a GPU. The mouse, the joystick and the bed have their icons, and the phone has none.
+#[test]
+#[ignore]
+fn the_beam_shows_what_a_click_does() {
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    crate::settings::set(settings);
+    let dir = tempfile::tempdir().unwrap();
+    crate::ui::set_local_dir(dir.path().join("local"));
+    let mut app = App::new(Vec::new());
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    for _ in 0..5 {
+        world.frame(&shot.view, PERIOD).unwrap();
+    }
+    let place = world.room.place.unwrap();
+    let middle = |world: &World, role| {
+        let i = world.room.index(role);
+        world.room.pose(&place, i).at(world.room.things[i].object.bounds().middle())
+    };
+    let shapes = crate::player::room::shapes();
+    let reading = shapes.reading.as_ref().unwrap();
+    let night = place.at(shapes.lights[3].hit.as_ref().unwrap().middle());
+    world.room.lights = [true, false, true];
+    let cases = [
+        ("light", night, Some(Icon::LightOff)),
+        ("mouse", middle(&world, Role::Mouse), Some(Icon::Mouse)),
+        ("joystick", middle(&world, Role::Joystick), Some(Icon::Joystick)),
+        ("phone", middle(&world, Role::Ui), None),
+        ("bed", place.at(reading.hit.middle()), Some(Icon::GoTo)),
+    ];
+    for (name, at, wanted) in cases {
+        world.flight.position = at + if name == "bed" { Vec3::new(0.0, 0.8, 0.3) } else { Vec3::new(0.0, 0.35, 0.2) };
+        look_at(&mut world.flight, at);
+        for _ in 0..3 {
+            world.frame(&shot.view, PERIOD).unwrap();
+        }
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            shot.read(&world.device).save(Path::new(&dir).join(format!("icon_{name}.png"))).unwrap();
+        }
+        assert_eq!(icon(&mut world), wanted, "{name}");
+        if name == "light" {
+            world.room.lights[2] = false;
+            assert_eq!(icon(&mut world), Some(Icon::LightOn));
+        }
+    }
+}
+
+/// Needs a GPU. The door of the room goes to the party, and each exit there back.
+#[test]
+#[ignore]
+fn the_doors_go_to_the_party_and_back() {
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    (settings.mixed_reality, settings.location) = (false, Location::Room);
+    crate::settings::set(settings);
+    let dir = tempfile::tempdir().unwrap();
+    crate::ui::set_local_dir(dir.path().join("local"));
+    let mut app = App::new(Vec::new());
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+        }
+    };
+    let save = |world: &World, name: &str| {
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            shot.read(&world.device).save(Path::new(&dir).join(format!("door_{name}.png"))).unwrap();
+        }
+    };
+    let click = |world: &mut World| {
+        world.flight.select = true;
+        run(world, 2);
+        world.flight.select = false;
+        run(world, 3);
+    };
+    run(&mut world, 5);
+    let doors = |location| {
+        crate::player::room::set_location(location);
+        crate::player::room::shapes().doors.iter().map(|door| door.middle()).collect::<Vec<_>>()
+    };
+    let exits = doors(Location::Tower);
+    let [door] = doors(Location::Room)[..] else { panic!("one door") };
+    assert_eq!(exits.len(), 6);
+    for (i, exit) in exits.into_iter().enumerate() {
+        world.flight.position = door + Vec3::new(0.0, 0.3, -1.8);
+        look_at(&mut world.flight, door);
+        run(&mut world, 2);
+        save(&world, "room");
+        assert_eq!(icon(&mut world), Some(Icon::GoTo));
+        click(&mut world);
+        assert_eq!(world.room.location, Location::Tower);
+        world.flight.position = Vec3::Y * 0.6;
+        look_at(&mut world.flight, exit);
+        run(&mut world, 2);
+        save(&world, &format!("exit{i}"));
+        assert_eq!(icon(&mut world), Some(Icon::GoTo), "{i}");
+        click(&mut world);
+        assert_eq!(world.room.location, Location::Room, "{i}");
+    }
 }

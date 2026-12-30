@@ -24,6 +24,7 @@ use desktop::{Device, Target};
 #[cfg(target_os = "android")]
 use device::{Device, Target};
 use floating::Floating;
+use icons::{Icon, Icons};
 use input::Input;
 use library::Rack;
 use render::Renderer;
@@ -38,6 +39,7 @@ mod floating;
 mod hands;
 #[cfg(target_os = "android")]
 mod headset;
+mod icons;
 mod input;
 #[cfg(target_os = "android")]
 mod keyboard;
@@ -992,7 +994,7 @@ impl Controls {
             if aims || target.is_some() {
                 let to = target.map(|target| target.pose.at(object.bounds().middle()));
                 let to = to.unwrap_or(from + dir * BEAM_LENGTH);
-                pointers.push(Pointer { from, to, on: None });
+                pointers.push(Pointer { from, to, on: None, icon: None });
             }
             self.carried[i] = Some(carried);
         }
@@ -1056,6 +1058,8 @@ struct Pointer {
     to: Vec3,
     /// Where a dot shows it, and what it lies on.
     on: Option<(Vec3, Quat)>,
+    /// What is there in place of the dot.
+    icon: Option<Icon>,
 }
 
 /// What things are put down on.
@@ -1117,6 +1121,7 @@ struct Room {
     create_at: Vec3,
     /// Where it was last.
     head: Option<Pose>,
+    icons: Icons,
     emulator_target: Target,
     ui_target: Target,
     /// `ui_target` has been drawn: a layer without an image is an error.
@@ -1163,6 +1168,7 @@ fn read_place(file: &[u8], head: Vec3) -> Option<Pose> {
 
 impl Room {
     fn new(xr: &Device) -> Result<Self> {
+        let icons = Icons::new(xr)?;
         let emulator_target = Target::with_levels(xr, crt::PIXELS, crt::LEVELS)?;
         if let Err(e) = emulator_target.set_trilinear(xr) {
             tracing::warn!("{e}");
@@ -1207,6 +1213,7 @@ impl Room {
             void: None,
             create_at: Vec3::ZERO,
             head: None,
+            icons,
             emulator_target,
             ui_target: Target::new(xr, UI_PIXELS)?,
             ui_drawn: false,
@@ -2419,6 +2426,32 @@ impl Room {
         (!self.hidden(place, None, distance, from, dir)).then_some(distance)
     }
 
+    /// How far along a ray a door is: to the party, or from there an exit.
+    fn hit_door(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<f32> {
+        if self.mixed || self.void.is_some() {
+            return None;
+        }
+        let shapes = super::room::shapes();
+        let (at, turned) = (place.find(from), place.rotation.inverse() * dir);
+        let hit = |min, max| scene::hit_box(min, max, 0.0, at, turned);
+        let doors = shapes.doors.iter().filter_map(|door| hit(door.min, door.max));
+        let distance = doors.min_by(f32::total_cmp)?;
+        let mut blocks = shapes.blocks.iter().filter_map(|block| hit(block.min, block.max));
+        let is_behind = blocks.any(|other| other < distance);
+        let distance = distance * place.scale;
+        (!is_behind && !self.hidden(place, None, distance, from, dir)).then_some(distance)
+    }
+
+    /// `update_scene` does the rest.
+    fn go_through_door(&self) {
+        let mut settings = crate::settings::get();
+        settings.location = match self.location {
+            Location::Room => Location::Tower,
+            Location::Tower | Location::Floor => Location::Room,
+        };
+        crate::settings::set(settings);
+    }
+
     /// Sit down in the other seat, with the wall lamp on where one reads. Where the space is then, as it sees the
     /// one that has the scene's origin at its own.
     fn change_seat(&mut self) -> Pose {
@@ -2807,6 +2840,28 @@ impl Room {
         };
         !self.hidden(place, Some(role), distance, from, dir)
             && self.hit_key(place, from, dir).is_none()
+    }
+
+    /// For the thing that a ray gets to, if the trigger or the stick does something with that.
+    fn icon(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<Icon> {
+        if self.ray_to_window(from, dir).is_some() {
+            return None;
+        }
+        let (thing, _) = self.nearest(place, None, 0.0, from, dir)?;
+        let own = &self.things[thing];
+        match own.object.role {
+            Role::Screen if self.picture => Some(Icon::Monitor),
+            Role::Mouse if self.drawer_of(thing).is_none() => Some(Icon::Mouse),
+            Role::Joystick if !own.carried => Some(Icon::Joystick),
+            _ if self.is_box(thing) && !self.on_shelf(thing) && self.hits_lid(place, thing, from, dir) => {
+                Some(Icon::turning(self.lid_opens(thing)))
+            }
+            _ => {
+                let owner = self.holder_of(thing).unwrap_or(thing);
+                let browses = self.can_browse(owner) && self.shown_in_box(owner).is_some();
+                browses.then_some(Icon::Browse)
+            }
+        }
     }
 
     /// The layers that show through the holes in the scene, the nearest last.
@@ -3342,6 +3397,8 @@ impl App {
             self.redraw();
             pulled = false;
         }
+        let light = lamp.map(|_| room.lamp);
+        let light = light.or(switch.map(|(light, _)| room.lights[light - 1]));
         let lamp = lamp.or(switch.map(|(_, distance)| distance));
         let drawer = room
             .hit_drawer(&place, from, dir)
@@ -3356,6 +3413,7 @@ impl App {
             room.things[owner].slot.toggle();
             pulled = false;
         }
+        let ejects = latch.is_some_and(|(owner, _)| room.things[owner].slot.ejects());
         let page = room.hit_page(&place, from, dir).filter(|_| !busy);
         if pulled
             && let Some((thing, right, _)) = page
@@ -3401,7 +3459,7 @@ impl App {
                 let to = room
                     .pose(&place, shown)
                     .at(room.things[shown].object.bounds().middle());
-                return Some(Pointer { from, to, on: None });
+                return Some(Pointer { from, to, on: None, icon: None });
             } else {
                 room.browse(owner, 0.0, 0.0, 0.0);
                 controls.browse = None;
@@ -3449,7 +3507,7 @@ impl App {
                     let to = room
                         .pose(&place, shown)
                         .at(room.things[shown].object.bounds().middle());
-                    return Some(Pointer { from, to, on: None });
+                    return Some(Pointer { from, to, on: None, icon: None });
                 }
             }
         }
@@ -3463,9 +3521,7 @@ impl App {
                 return None;
             }
             if room.is_box(thing) && !room.on_shelf(thing) {
-                let pose = room.pose(&place, thing);
-                let hit = room.hit_box(thing, pose.find(from), pose.rotation.inverse() * dir);
-                if hit.is_some_and(|(_, is_lid)| is_lid) {
+                if room.hits_lid(&place, thing, from, dir) {
                     room.turn_lid(thing);
                 }
                 pulled = false;
@@ -3477,6 +3533,13 @@ impl App {
             self.redraw();
             return None;
         }
+        let door = room.hit_door(&place, from, dir);
+        if pulled && lamp.is_none() && door.is_some() {
+            room.go_through_door();
+            return None;
+        }
+        let seat = seat.or(door);
+        let goes = seat.is_some() && lamp.is_none();
         let lamp = lamp.or(seat);
         let nearest = room.nearest(&place, None, GRIP_MARGIN, from, dir);
         if let Some(thing) = taken.or(nearest.map(|(thing, _)| thing).filter(|_| gripped)) {
@@ -3546,7 +3609,7 @@ impl App {
                 room.things[*thing].pose = Some(held);
             }
             let to = held.at(object.pivot);
-            return Some(Pointer { from, to, on: None });
+            return Some(Pointer { from, to, on: None, icon: None });
         }
         let key = room.hit_key(&place, from, dir);
         let latch = latch.and_then(|(owner, _)| {
@@ -3629,6 +3692,21 @@ impl App {
                 )
             }),
         };
+        let icon = if controls.held.is_some() || key.is_some() {
+            None
+        } else if let Some((drawer, _)) = drawer {
+            Some(Icon::turning(room.drawers[drawer].1))
+        } else if let Some(is_on) = light {
+            Some(Icon::switching(is_on))
+        } else if ejects {
+            Some(Icon::Eject)
+        } else if goes {
+            Some(Icon::GoTo)
+        } else if lamp.is_some() {
+            None
+        } else {
+            room.icon(&place, from, dir)
+        };
         let distance = on
             .map(|(distance, _)| distance)
             .or(nearest.map(|(_, distance)| distance));
@@ -3637,6 +3715,7 @@ impl App {
             from,
             to,
             on: on.map(|(_, rotation)| (to, rotation)),
+            icon,
         })
     }
 

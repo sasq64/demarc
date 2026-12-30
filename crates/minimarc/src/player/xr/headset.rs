@@ -808,13 +808,16 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
             // SAFETY: as made above, with a static added.
             layers.push(unsafe { xr::CompositionLayerQuad::from_raw(layer) });
         }
-        for Pointer { from, to, on } in pointers {
+        for Pointer { from, to, on, icon } in pointers {
             let dot = full(&dot_target);
             let eye = actions.head.map_or(Vec3::ZERO, |h| h.position);
             if let Some(beam) = beam(from, to, BEAM_WIDTH, eye) {
                 layers.push(spaces.layer(&beam, &dot_target, dot));
             }
-            if let Some((center, rotation)) = on {
+            if let Some(icon) = icon {
+                let target = room.icons.target(icon);
+                layers.push(spaces.layer(&Icon::panel(to, eye), target, full(target)));
+            } else if let Some((center, rotation)) = on {
                 let panel = Panel {
                     center,
                     rotation,

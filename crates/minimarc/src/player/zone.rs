@@ -127,6 +127,11 @@ impl Slot {
         self.holds = self.holds.filter(|&own| own != thing).map(|own| own - (own > thing) as usize);
     }
 
+    /// The latch lets go of something when it is opened.
+    pub(super) fn ejects(&self) -> bool {
+        self.holds.is_some() && self.want_shut
+    }
+
     /// Open the latch, or shut it.
     pub(super) fn toggle(&mut self) {
         self.want_shut ^= true;

@@ -116,6 +116,9 @@ pub(super) struct Shapes {
     pub(super) lights: Vec<Light>,
     #[serde(default)]
     pub(super) drawers: Vec<Drawer>,
+    /// What is pointed at to go from the room to the party, or back.
+    #[serde(default)]
+    pub(super) doors: Vec<Bounds>,
     /// Where the pack's mesh is, seen from here.
     #[serde(default)]
     pub(super) at: Vec3,
