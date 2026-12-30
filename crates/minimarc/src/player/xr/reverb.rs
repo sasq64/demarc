@@ -6,10 +6,10 @@ use std::f32::consts::TAU;
 /// Echoes of the ceiling, the two side walls and the back wall: ms after the direct
 /// sound, and how loud in each ear.
 const ECHOES: [(f32, [f32; 2]); 4] = [
-    (28.0, [0.1, 0.1]),
-    (71.0, [0.1, 0.035]),
-    (76.0, [0.035, 0.1]),
-    (130.0, [0.07, 0.07]),
+    (28.0, [0.2, 0.2]),
+    (71.0, [0.2, 0.07]),
+    (76.0, [0.07, 0.2]),
+    (130.0, [0.14, 0.14]),
 ];
 /// ms. The shortest is when the tail starts.
 const LINES: [f32; 8] = [41.3, 47.9, 53.3, 59.9, 67.1, 73.7, 79.3, 89.9];
@@ -22,7 +22,7 @@ const FADE_HIGH: f32 = 1.0;
 const HIGH: f32 = 4000.0;
 /// Hz. Less of what is lower goes in.
 const LOW_CUT: f32 = 120.0;
-const TAIL: f32 = 0.135;
+const TAIL: f32 = 0.27;
 /// Seconds to come and go in.
 const SWITCH: f32 = 0.05;
 

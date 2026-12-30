@@ -20,8 +20,12 @@ const SPEAKER: Vec3 = Vec3::new(-0.16, -0.02, 0.0);
 const FULL: f32 = 0.8;
 /// How many times louder it gets up close.
 const LOUDEST: f32 = 2.0;
+/// How fast it fades past `FULL`: 1 is as in the open air, 6 dB for twice as far.
+const FADE: f32 = 0.5;
 /// How much of that is left in the hall, for its reverb to have room.
-const IN_HALL: f32 = 0.4;
+const IN_HALL: f32 = 0.8;
+/// Seconds to get back up after a peak that was too loud.
+const RELEASE: f32 = 0.2;
 /// Frames worked on at a time: what Android's callback asks for.
 const BLOCK: usize = 512;
 
@@ -36,10 +40,10 @@ impl Heard {
     /// `size` is how many times its size the monitor is: as much further off it is as loud.
     pub(super) fn new(head: &Pose, speaker: Vec3, size: f32) -> Self {
         let from = head.rotation.inverse() * (speaker - head.position);
-        let distance = from.length();
+        let near = FULL * size / from.length().max(1e-3);
         Self {
             towards: from.try_normalize().unwrap_or(Vec3::NEG_Z),
-            gain: (FULL * size / distance.max(1e-3)).min(LOUDEST),
+            gain: if near < 1.0 { near.powf(FADE) } else { near.min(LOUDEST) },
         }
     }
 
@@ -70,9 +74,31 @@ impl Scene {
     }
 }
 
+/// Turns down what is too loud, both ears alike.
+struct Limiter {
+    level: f32,
+    release: f32,
+}
+
+impl Limiter {
+    fn new(rate: u32) -> Self {
+        Self { level: 1.0, release: 1.0 - (-1.0 / (RELEASE * rate as f32)).exp() }
+    }
+
+    fn run(&mut self, (left, right): (f32, f32)) -> [f32; 2] {
+        self.level += (1.0 - self.level) * self.release;
+        let peak = left.abs().max(right.abs());
+        if peak * self.level > 1.0 {
+            self.level = 1.0 / peak;
+        }
+        [left, right].map(|sample| (sample * self.level).clamp(-1.0, 1.0))
+    }
+}
+
 pub(super) struct Spatial {
     processor: HrtfProcessor,
     reverb: Reverb,
+    limiter: Limiter,
     scene: Arc<Mutex<Scene>>,
     last: Scene,
     history: [Vec<f32>; 2],
@@ -92,6 +118,7 @@ impl Spatial {
         Some(Self {
             processor: HrtfProcessor::new(sphere, BLOCK),
             reverb: Reverb::new(rate),
+            limiter: Limiter::new(rate),
             scene,
             last,
             history: Default::default(),
@@ -125,9 +152,8 @@ impl Spatial {
                 self.input[i].drain(..BLOCK);
             }
             self.last = scene;
-            for (left, right) in &self.block {
-                self.ready
-                    .extend([left.clamp(-1.0, 1.0), right.clamp(-1.0, 1.0)]);
+            for &frame in &self.block {
+                self.ready.extend(self.limiter.run(frame));
             }
         }
         let short = output.len().saturating_sub(self.ready.len());

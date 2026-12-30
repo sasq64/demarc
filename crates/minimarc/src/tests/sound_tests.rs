@@ -49,7 +49,7 @@ fn further_off_is_fainter() {
     let near = ears(&HEAD_POSE, Vec3::new(0.0, 0.0, -FULL));
     let far = ears(&HEAD_POSE, Vec3::new(0.0, 0.0, -FULL * 2.0));
     let ratio = near.0 / far.0;
-    assert!((3.5..4.5).contains(&ratio), "{ratio}");
+    assert!((1.8..2.2).contains(&ratio), "{ratio}");
     let close = Heard::new(&HEAD_POSE, Vec3::new(0.0, 0.0, -0.01), 1.0);
     assert_eq!(close.gain, LOUDEST);
 }
@@ -85,7 +85,8 @@ fn the_hall_is_behind_the_music() {
             for (sample, last) in frame.iter_mut().zip(&mut last) {
                 seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
                 *last += (seed as f32 / u32::MAX as f32 * 2.0 - 1.0 - *last) * 0.2;
-                *sample = *last;
+                // Quiet enough for the limiter to leave it alone.
+                *sample = *last * 0.5;
             }
         }
         output.chunks_mut(BLOCK * 2).for_each(|part| spatial.run(part));
@@ -101,4 +102,15 @@ fn the_hall_is_behind_the_music() {
     println!("{level} dB, peak {peak}");
     assert!((-8.0..-4.0).contains(&level), "{level}");
     assert!(peak < 1.0, "{peak}");
+}
+
+#[test]
+fn a_peak_turns_both_ears_down_for_a_while() {
+    let mut limiter = Limiter::new(44100);
+    assert_eq!(limiter.run((0.9, -0.5)), [0.9, -0.5]);
+    assert_eq!(limiter.run((2.0, -1.0)), [1.0, -0.5]);
+    let after = limiter.run((0.5, 0.5))[0];
+    assert!((0.25..0.26).contains(&after), "{after}");
+    (0..44100 * 2).for_each(|_| _ = limiter.run((0.0, 0.0)));
+    assert!(limiter.run((0.5, 0.5))[0] > 0.499);
 }

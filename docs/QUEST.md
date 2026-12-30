@@ -672,7 +672,8 @@ On the monitor it takes the demo's place: starting a demo or stop closes it. Dis
 ### 3D audio (built 2026-12-23, not yet heard)
 
 The left and the right channel come out of two speakers beside the screen (`SPEAKER` in `xr/sound.rs`), each heard
-from where it is, and fainter from further off: as loud as without it at 0.8 m (`FULL`), at most twice that.
+from where it is, and fainter from further off: as loud as without it at 0.8 m (`FULL`), at most twice that, and 3 dB less
+for twice as far (`FADE`; the 6 dB of open air was too much). A limiter takes the peaks.
 A setting, on.
 
 - The `hrtf` crate convolves each with the responses of a measured head, `crates/minimarc/models/IRC_1002_C.bin`:
@@ -684,8 +685,8 @@ A setting, on.
   one takes 0.18 ms.
 - Nothing is in the way of the sound, and one's own room does not answer.
 - The party's hall does (`xr/reverb.rs`, built 2026-12-28, not yet heard): four echoes and a tail of 2.2 s, added to
-  the block after the HRTF. The direct sound is turned down there (`IN_HALL`), so that both fit. `TAIL`, `ECHOES`
-  and `FADE` are what to tune by ear.
+  the block after the HRTF. The direct sound is turned down there (`IN_HALL`). All of it was made 6 dB louder on 2026-12-30.
+  `TAIL`, `ECHOES` and `FADE` are what to tune by ear.
 - **To check in the headset:** that left and right are not swapped, that it stays put when the head turns, the
   level against the picker's silence, and what a block costs (it is in the audio thread, not in `perf:`).
 
