@@ -106,7 +106,8 @@ cargo feature.
 - The trigger is a finger, on the UI and on the emulator. B or Y is Back.
 - **An icon in place of the dot shows what can be done where the beam ends** (`xr/icons.rs`, 2026-12-30, only tried in the desktop window's tests): go to the
   other seat or through a door, open or close a drawer or a disk box, eject a disk, turn a light on or off, go through the disks of a box or the
-  magazines of a holder, size the picture (the stick), slide the mouse, play the joystick. There is none while one goes through a box, to read the labels.
+  magazines of a holder, size the picture (the stick), change the
+  monitor (the trigger beside the picture, or anywhere on it when that is off) or the keyboard (beside the keys), slide the mouse, play the joystick. There is none while one goes through a box, to read the labels.
 - **The trigger on the room's door goes to the party, on the tower, and on an exit there back to the room** (`Room::hit_door`, `doors` in the packs,
   2026-12-30, only tried in the desktop window's tests). It changes the settings' Location, so it is kept.
 - **The grip takes a thing, and letting go of it lets go of that** (`Press`, 2026-12-28, only tried in the desktop window's tests). A click, shorter than

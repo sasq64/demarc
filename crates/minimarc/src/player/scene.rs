@@ -271,6 +271,12 @@ impl Key {
         Some(hit_box(self.min, self.max, 0.0, from, dir)? * self.pose.scale)
     }
 
+    /// Whether a ray passes by no more than `margin`.
+    pub(super) fn is_near(&self, margin: f32, from: Vec3, dir: Vec3) -> bool {
+        let (from, dir) = (self.pose.find(from), self.pose.rotation.inverse() * dir);
+        hit_box(self.min, self.max, margin / self.pose.scale, from, dir).is_some()
+    }
+
     /// Whether `point` is over it, or down in it.
     pub(super) fn is_at(&self, point: Vec3) -> bool {
         let at = self.pose.find(point);

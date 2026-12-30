@@ -64,6 +64,8 @@ const UI_PIXELS: (u32, u32) = (576, 1248);
 const UI_SCALE: f64 = 1.8;
 /// For the size of the text.
 const UI_POINT: f32 = 1.2;
+/// A click this close to a key is not one on the case.
+const KEY_GAP: f32 = 0.005;
 /// What the monitor's screen counts as for a finger on it.
 const TOUCH_PIXELS: (f32, f32) = (1280.0, 960.0);
 
@@ -2844,6 +2846,32 @@ impl Room {
             && self.hit_key(place, from, dir).is_none()
     }
 
+    /// What the setup picker shows for a click on the monitor beside its picture, or on the keyboard
+    /// beside its keys.
+    fn setup(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<Setup> {
+        if self.ray_to_window(from, dir).is_some() {
+            return None;
+        }
+        let (thing, _) = self.nearest(place, None, 0.0, from, dir)?;
+        match self.things[thing].object.role {
+            Role::Screen if self.location.screen().is_none() => {
+                let on_picture = || {
+                    let hit = self.whole_screen(place).hit(from, dir);
+                    hit.is_some_and(|(_, uv)| inside(uv))
+                };
+                (!self.picture || !on_picture()).then_some(Setup::Monitor(self.monitor_model))
+            }
+            Role::Keys => {
+                let keyboard = self.pose_of(place, Role::Keys);
+                let (at, turned) = (keyboard.find(from), keyboard.rotation.inverse() * dir);
+                let near = |key: &scene::Key| key.is_near(KEY_GAP, at, turned);
+                let on_keys = self.renderer.keys().iter().any(near);
+                (!on_keys).then_some(Setup::Keyboard(self.keyboard_model))
+            }
+            _ => None,
+        }
+    }
+
     /// For the thing that a ray gets to, if the trigger or the stick does something with that.
     fn icon(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<Icon> {
         if self.ray_to_window(from, dir).is_some() {
@@ -2852,7 +2880,7 @@ impl Room {
         let (thing, _) = self.nearest(place, None, 0.0, from, dir)?;
         let own = &self.things[thing];
         match own.object.role {
-            Role::Screen if self.picture => Some(Icon::Monitor),
+            Role::Screen if self.picture => Some(Icon::Resize),
             Role::Mouse if self.drawer_of(thing).is_none() => Some(Icon::Mouse),
             Role::Joystick if !own.carried => Some(Icon::Joystick),
             _ if self.is_box(thing) && !self.on_shelf(thing) && self.hits_lid(place, thing, from, dir) => {
@@ -3531,6 +3559,12 @@ impl App {
                 pulled = false;
             }
         }
+        let setup = room.setup(&place, from, dir).filter(|_| lamp.is_none());
+        if pulled && setup.is_some() {
+            self.ui.setup = setup;
+            self.redraw();
+            return None;
+        }
         let seat = room.hit_seat(&place, from, dir);
         if pulled && seat.is_some() {
             controls.seat = Some(room.change_seat());
@@ -3708,6 +3742,8 @@ impl App {
             Some(Icon::GoTo)
         } else if lamp.is_some() {
             None
+        } else if let Some(setup) = setup {
+            Some(Icon::changing(setup))
         } else {
             room.icon(&place, from, dir)
         };

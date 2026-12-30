@@ -4900,7 +4900,13 @@ fn the_stick_sizes_the_picture_of_each_monitor() {
     look_at(&mut world.flight, place.at(scene::SCREEN_CENTER));
     run(&mut world, 200);
     save(&world, "fits");
+    assert_eq!(icon(&mut world), Some(Icon::Resize));
+    look_at(&mut world.flight, place.at(scene::SCREEN_CENTER + Vec3::Y * (scene::SCREEN_SIZE.y / 2.0 + 0.02)));
+    run(&mut world, 2);
+    save(&world, "frame");
     assert_eq!(icon(&mut world), Some(Icon::Monitor));
+    look_at(&mut world.flight, place.at(scene::SCREEN_CENTER));
+    run(&mut world, 2);
     let yaw = world.flight.yaw;
 
     push(&mut world, Vec2::new(0.8, 0.0));
@@ -4979,6 +4985,72 @@ fn the_beam_shows_what_a_click_does() {
         if name == "light" {
             world.room.lights[2] = false;
             assert_eq!(icon(&mut world), Some(Icon::LightOn));
+        }
+    }
+}
+
+/// Needs a GPU. A click on the monitor or the keyboard's case opens the setup picker, one on or between
+/// the keys does not.
+#[test]
+#[ignore]
+fn a_click_on_the_monitor_or_the_keyboard_changes_it() {
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    (settings.mixed_reality, settings.location) = (false, Location::Room);
+    (settings.monitor, settings.keyboard) = (Monitor::Commodore, Keyboard::C64);
+    crate::settings::set(settings);
+    let dir = tempfile::tempdir().unwrap();
+    crate::ui::set_local_dir(dir.path().join("local"));
+    let mut app = App::new(Vec::new());
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+        }
+    };
+    let click = |world: &mut World| {
+        world.flight.select = true;
+        run(world, 3);
+        world.flight.select = false;
+        run(world, 3);
+    };
+    run(&mut world, 5);
+    let place = world.room.place.unwrap();
+    for keyboard in Keyboard::ALL {
+        settings.keyboard = keyboard;
+        crate::settings::set(settings);
+        run(&mut world, 5);
+        let keys = world.room.index(Role::Keys);
+        let pose = world.room.pose(&place, keys);
+        let bounds = world.room.things[keys].object.bounds();
+        let key = |code| {
+            let keys = world.room.renderer.keys();
+            pose.at(keys.iter().find(|key| key.code == code).unwrap().pose.position)
+        };
+        let (g, h) = (key(libretro::RETROK_g), key(libretro::RETROK_h));
+        // The PC's has its cable at the back.
+        let back = if keyboard == Keyboard::Pc { 0.055 } else { 0.012 };
+        let case = pose.at(bounds.middle().with_y(bounds.max.y).with_z(bounds.min.z + back));
+        let cases = [
+            ("key", g, None),
+            ("gap", (g + h) / 2.0, None),
+            ("case", case, Some((Icon::Keyboard, Setup::Keyboard(keyboard)))),
+            ("monitor", place.at(scene::SCREEN_CENTER), Some((Icon::Monitor, Setup::Monitor(Monitor::Commodore)))),
+        ];
+        for (name, at, wanted) in cases {
+            world.flight.position = at + if name == "monitor" { Vec3::Z * 0.5 } else { Vec3::new(0.0, 0.4, 0.05) };
+            look_at(&mut world.flight, at);
+            run(&mut world, 3);
+            if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+                let name = format!("change_{}_{name}.png", keyboard.id());
+                shot.read(&world.device).save(Path::new(&dir).join(name)).unwrap();
+            }
+            assert_eq!(icon(&mut world), wanted.map(|(icon, _)| icon), "{keyboard:?} {name}");
+            click(&mut world);
+            assert_eq!(world.app.ui.setup, wanted.map(|(_, setup)| setup), "{keyboard:?} {name}");
+            assert_eq!(world.room.void.is_some(), wanted.is_some());
+            world.app.ui.setup = None;
+            run(&mut world, 3);
         }
     }
 }

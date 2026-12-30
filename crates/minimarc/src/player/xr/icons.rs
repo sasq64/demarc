@@ -22,13 +22,15 @@ pub(super) enum Icon {
     LightOn,
     LightOff,
     Browse,
+    Resize,
     Monitor,
+    Keyboard,
     Mouse,
     Joystick,
 }
 
 impl Icon {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 12] = [
         Self::GoTo,
         Self::Open,
         Self::Close,
@@ -36,7 +38,9 @@ impl Icon {
         Self::LightOn,
         Self::LightOff,
         Self::Browse,
+        Self::Resize,
         Self::Monitor,
+        Self::Keyboard,
         Self::Mouse,
         Self::Joystick,
     ];
@@ -51,6 +55,14 @@ impl Icon {
         if is_on { Self::LightOff } else { Self::LightOn }
     }
 
+    /// For a click that opens the setup picker.
+    pub(super) fn changing(setup: Setup) -> Self {
+        match setup {
+            Setup::Monitor(_) => Self::Monitor,
+            Setup::Keyboard(_) => Self::Keyboard,
+        }
+    }
+
     /// In our own font, which has no joystick.
     fn glyph(self) -> Option<char> {
         match self {
@@ -61,7 +73,9 @@ impl Icon {
             Self::LightOn => Some('\u{f06e8}'),
             Self::LightOff => Some('\u{f0e4f}'),
             Self::Browse => Some('\u{f1206}'),
-            Self::Monitor => Some('\u{f01be}'),
+            Self::Resize => Some('\u{f01be}'),
+            Self::Monitor => Some('\u{f0379}'),
+            Self::Keyboard => Some('\u{f030c}'),
             Self::Mouse => Some('\u{f037d}'),
             Self::Joystick => None,
         }
