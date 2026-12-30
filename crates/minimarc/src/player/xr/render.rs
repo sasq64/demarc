@@ -331,8 +331,10 @@ impl Pages {
         }
     }
 
-    fn draw(&self, pass: &mut wgpu::RenderPass) {
+    fn draw(&self, pass: &mut wgpu::RenderPass, pipelines: &ObjectPipelines, shines: bool) {
         for (i, indices) in self.parts.iter().enumerate() {
+            let is_outside = matches!(Part::ALL[i], Part::Cover | Part::Spine | Part::Rear | Part::Edges);
+            pass.set_pipeline(if is_outside && shines { &pipelines.paper } else { &pipelines.page });
             pass.set_bind_group(1, self.picture(i), &[]);
             pass.draw_indexed(indices.clone(), 0, 0..1);
         }
@@ -355,6 +357,8 @@ struct ObjectPipelines {
     plastic: wgpu::RenderPipeline,
     metal: wgpu::RenderPipeline,
     paper: wgpu::RenderPipeline,
+    /// Paper without highlights.
+    page: wgpu::RenderPipeline,
     plain: wgpu::RenderPipeline,
 }
 
@@ -363,6 +367,10 @@ struct Shown {
     object: &'static Object,
     /// It is drawn.
     there: bool,
+    /// It is in a hand.
+    is_held: bool,
+    /// It is in a holder or the bookcase.
+    is_stored: bool,
     mesh: pack::Mesh,
     keys: Vec<scene::Key>,
     /// How far down each of them is.
@@ -426,6 +434,8 @@ impl Shown {
         Self {
             object,
             there: true,
+            is_held: false,
+            is_stored: false,
             depths: vec![0.0; keys.len()],
             keys,
             positions: buffer(
@@ -540,8 +550,7 @@ impl Shown {
     fn draw(&self, pass: &mut wgpu::RenderPass, pipelines: &ObjectPipelines, textures: Option<&wgpu::BindGroup>) {
         self.set_buffers(pass);
         if let Some(pages) = &self.pages {
-            pass.set_pipeline(&pipelines.paper);
-            return pages.draw(pass);
+            return pages.draw(pass, pipelines, !self.is_stored);
         }
         if textures.is_none() {
             pass.set_pipeline(&pipelines.plain);
@@ -592,12 +601,11 @@ impl Shown {
             return self.draw_part(pass, PointedPart::Node("Base"));
         }
         let Some(pages) = &self.pages else { return self.draw(pass, pipelines, textures) };
-        pass.set_pipeline(&pipelines.paper);
         self.set_buffers(pass);
         for (slot, buffer) in pages.closed.iter().enumerate() {
             pass.set_vertex_buffer(slot as u32, buffer.slice(..));
         }
-        pages.draw(pass);
+        pages.draw(pass, pipelines, !self.is_stored);
     }
 }
 
@@ -969,7 +977,8 @@ impl Pipelines {
         let pipeline =
             |vertex, fragment, buffers: &[Option<wgpu::VertexBufferLayout>], primitive, blend| {
                 let layout = match fragment {
-                    "object_fragment" | "metal_fragment" | "paper_fragment" | "cheap_fragment" | "note_fragment" => {
+                    "object_fragment" | "metal_fragment" | "paper_fragment" | "page_fragment" | "cheap_fragment"
+                    | "note_fragment" => {
                         &object_layout
                     }
                     "room_fragment" | "desk_fragment" | "poster_fragment" | "unlit_fragment" | "bulb_fragment" => {
@@ -1070,6 +1079,7 @@ impl Pipelines {
             plastic: object_pipeline(vertex, "object_fragment", blend),
             metal: object_pipeline(vertex, "metal_fragment", blend),
             paper: object_pipeline(vertex, "paper_fragment", blend),
+            page: object_pipeline(vertex, "page_fragment", blend),
             plain: object_pipeline(vertex, "plain_fragment", blend),
         };
 
@@ -1082,7 +1092,8 @@ impl Pipelines {
             ObjectPipelines {
                 plastic: textured.clone(),
                 metal: textured.clone(),
-                paper: textured,
+                paper: textured.clone(),
+                page: textured,
                 plain: object_pipeline("object_vertex", "plain_fragment", blend),
             }
         };
@@ -1697,6 +1708,11 @@ impl Renderer {
         self.things[thing].there = there;
     }
 
+    pub(super) fn set_use(&mut self, thing: usize, is_held: bool, is_stored: bool) {
+        let shown = &mut self.things[thing];
+        (shown.is_held, shown.is_stored) = (is_held, is_stored);
+    }
+
     /// Draw a magazine holder as it is when it is `near`, or a disk box, with these of its stand-ins.
     pub(super) fn set_rack(&mut self, thing: usize, near: bool, magazines: Range<usize>) {
         self.things[thing].rack = Some((near, magazines));
@@ -2015,12 +2031,13 @@ impl Renderer {
                 {
                     let mut pass = begin_eye(&mut encoder, self.color.as_ref(), &self.depth, target, background);
                     let own = |i: usize| [i as u32 * STRIDE as u32];
-                    // What is large first, as it hides the rest.
+                    // What is in a hand first, then what is large, as they hide the rest.
                     let things = || self.things.iter().enumerate();
-                    let large = things().filter(|(_, thing)| thing.is_body());
-                    let small = things().filter(|(_, thing)| !thing.is_body());
+                    let held = things().filter(|(_, thing)| thing.is_held);
+                    let large = things().filter(|(_, thing)| !thing.is_held && thing.is_body());
+                    let small = things().filter(|(_, thing)| !thing.is_held && !thing.is_body());
                     let there = |(_, thing): &(usize, &Shown)| thing.there;
-                    for (i, thing) in large.chain(small).filter(there) {
+                    for (i, thing) in held.chain(large).chain(small).filter(there) {
                         let textures = textures_of(&self.textures, &thing.object.model);
                         let pipelines = &self.pipelines.object;
                         // Before the whole, which then does not cover it: it is as far away.

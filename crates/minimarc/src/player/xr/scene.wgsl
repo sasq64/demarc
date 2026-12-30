@@ -222,6 +222,15 @@ fn gloss_of(tinted: f32) -> f32 {
     return select(PAPER, clamp(-2.0 * tinted - 1.0, 0.0, 1.0), tinted < 0.0);
 }
 
+fn printed(ink: half3, mirrors: half) -> half3 {
+    return mix(ink * NEWSPRINT.x + NEWSPRINT.y, ink, mirrors);
+}
+
+fn bumped(in: Object) -> half3 {
+    let bump = vec2<half>(textureSample(normals, dirt_sampler, in.uv.xy).ra) * 2.0 - 1.0;
+    return half3(bump, sqrt(max(1.0 - dot(bump, bump), 0.0)));
+}
+
 // Cheaper than `pow`: up close this is for half of what is seen.
 fn pow4(x: half) -> half {
     let y = x * x;
@@ -236,10 +245,8 @@ const METAL: i32 = 1;
 const IS_PAPER: i32 = 2;
 
 // Lit, with what it mirrors: the light around it, more at a slant, and a highlight of the lamp and of the screen.
-fn lit_object(in: Object, kind: i32) -> vec4<f32> {
+fn lit_object(in: Object, kind: i32, normal: half3) -> vec4<f32> {
     let color = vec4<half>(textureSampleBias(colors, dirt_sampler, in.uv.xy, SHARPEN));
-    let bump = vec2<half>(textureSample(normals, dirt_sampler, in.uv.xy).ra) * 2.0 - 1.0;
-    let normal = half3(bump, sqrt(max(1.0 - dot(bump, bump), 0.0)));
     let view = half3(in.view.xyz);
     let lamp_way = half3(in.to_lamp);
     let screen_way = half3(in.to_screen);
@@ -274,7 +281,7 @@ fn lit_object(in: Object, kind: i32) -> vec4<f32> {
         shine = gloss / PAPER;
         // Glossier than plastic, it mirrors only the lights more, or all would be grey.
         mirrors = min(shine, 1.0);
-        own = mix(own * NEWSPRINT.x + NEWSPRINT.y, own, mirrors);
+        own = printed(own, mirrors);
     } else {
         own *= mix(half3(1.0), half3(u.tint.rgb), half(in.uv.z));
     }
@@ -293,17 +300,27 @@ fn lit_object(in: Object, kind: i32) -> vec4<f32> {
 
 @fragment
 fn object_fragment(in: Object) -> @location(0) vec4<f32> {
-    return lit_object(in, PLASTIC);
+    return lit_object(in, PLASTIC, bumped(in));
 }
 
 @fragment
 fn metal_fragment(in: Object) -> @location(0) vec4<f32> {
-    return lit_object(in, METAL);
+    return lit_object(in, METAL, bumped(in));
 }
 
 @fragment
 fn paper_fragment(in: Object) -> @location(0) vec4<f32> {
-    return lit_object(in, IS_PAPER);
+    return lit_object(in, IS_PAPER, half3(0.0, 0.0, 1.0));
+}
+
+// Paper without highlights: the pages inside, and what is in a holder.
+@fragment
+fn page_fragment(in: Object) -> @location(0) vec4<f32> {
+    let color = vec4<half>(textureSampleBias(colors, dirt_sampler, in.uv.xy, SHARPEN));
+    let mirrors = min(half(gloss_of(in.uv.z)) / PAPER, 1.0);
+    let own = printed(color.rgb, mirrors);
+    let lit = (own + F0 * ROOM * mirrors) * half3(in.light);
+    return surface(color.a * lit + pointed(own), in.position.xy);
 }
 
 struct Cheap {

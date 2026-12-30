@@ -857,6 +857,9 @@ Measured 2026-12-27 by leaving things out, head locked, the dark room, the picke
     tone curve and the dither share a root. Half precision (`half` in `scene.wgsl`) is 0.24 ms of it.
   - The cheap one has no normal map and no highlights. It is on for a Quest 2 (`is_cheap`, by the GPU's name), or with
     the Shader setting; `debug.minimarc.cheap 1` (0 for off) and `MINIMARC_CHEAP=1` on the desktop go before that. Not tried on a Quest 2.
+- Pages inside a document have `page_fragment`, without highlights, as has all of one in a holder or the bookcase. The outside of
+  the others has highlights (`paper_fragment`). Neither reads the normal map, which is flat for paper. What is in a hand is
+  drawn first. The time these save is not measured.
 - The settings have the eyes' resolution, MSAA, the shader and the refresh rate, all changed while running (`Renderer::update_quality`).
   The resolution's row shows the GPU's time and clock (`XR_META_performance_metrics`). The clock follows the load, so only
   times at the same clock compare: `setprop debug.oculus.gpuLevel 4` before launch holds it.

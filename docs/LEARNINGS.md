@@ -296,6 +296,10 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - A desktop GPU does not tell shaders apart: a 4070 takes as long for one of half the instructions (triangles and multisampling). Mesa's
   freedreno driver runs on a PC without the GPU (`-Dtools=drm-shim`, `FD_GPU_ID=740`, 660 for the Quest 2) and prints what it compiles
   (`IR3_SHADER_DEBUG=fs`).
+- `adb logcat -d` holds only the last few minutes of VrApi: log to a file while playing. In its lines `GPU%` over 0.9 with stale frames is the
+  GPU, and `max` the most in a row. On battery the clock stayed at 545 MHz; Meta gives 640 with a charger, so note which when measuring.
+- A new fragment shader with textures has to be in the list of names in `Pipelines::new`, or its layout has no group 1. `cargo check` passes
+  without it; the ignored GPU tests do not.
 - Adreno has 16 bit floats in shaders but not in uniforms, so wgpu hides `SHADER_F16`: `device.rs` turns it on.
 - Black specks that flicker are NaN: a divisor that goes to 0 (`2 + 2 dot(a, b)` with a and b opposite) is infinite in 16 bits. Bound it with `max`.
   Desktop tests may not show it; the same sums in numpy's `float16` do.

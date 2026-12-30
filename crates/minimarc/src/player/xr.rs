@@ -2277,6 +2277,10 @@ impl Room {
         }
         let poses = self.poses(place);
         self.renderer.window = self.window();
+        for thing in 0..self.things.len() {
+            let is_stored = self.holder_of(thing).is_some() || self.on_shelf(thing);
+            self.renderer.set_use(thing, self.things[thing].carried, is_stored);
+        }
         self.renderer.move_hands(&xr.queue, place, joints);
         self.renderer
             .draw(xr, eyes, place, &poses, self.picture && lit, !self.picture)
