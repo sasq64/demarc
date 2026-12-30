@@ -7,8 +7,10 @@ fn the_rate_is_a_multiple_of_the_cores() {
     let pick = |fps| pick_rate(&QUEST, fps);
     assert_eq!(pick(50.12), Some(100.0));
     assert_eq!(pick(59.83), Some(120.0));
-    // Nothing fits.
-    assert_eq!(pick(70.086), Some(120.0));
+    // Nothing fits, but 72 is close.
+    assert_eq!(pick(70.086), Some(72.0));
+    assert_eq!(pick(71.0), Some(72.0));
+    assert_eq!(pick(65.0), Some(120.0));
     assert_eq!(pick_rate(&[72.0, 90.0, 120.0], 50.12), Some(120.0));
     assert_eq!(pick_rate(&[], 50.0), None);
 }

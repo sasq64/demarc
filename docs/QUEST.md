@@ -754,8 +754,8 @@ A setting, on.
 ### M3: make it look right (built 2026-12-20, not yet seen in the headset)
 
 - **Refresh rate** (`player/pace.rs`): the fastest multiple of the core's rate up to 120 Hz:
-  100 for 50 fps, 120 for 60. Nothing fits 70 Hz DOS, which gets 120 too: 140 is not offered,
-  and at 144 the GPU falls behind with the picture close. The picker leaves it to the
+  100 for 50 fps, 120 for 60. Nothing fits 70 Hz DOS, which gets 72 (`NEAR`), with a frame shown twice about
+  two times a second: 140 is not offered, and at 144 the GPU falls behind with the picture close. The picker leaves it to the
   system. 96 and 100 Hz are only offered to an app that says OpenXR 1.0.63 and has `quest3` in
   `com.oculus.supportedDevices`.
 - **Pacing.** When the rate fits within 0.6%, `Pace` steps the core every n-th display frame
@@ -835,6 +835,14 @@ GPU time, of 10 ms:
   monitor 0.8, the picture and the UI 0.7 together, the glass nothing. One sample instead of four saved 1.4 ms,
   eyes at the recommended size (`debug.minimarc.eye 1.0`) about 2.6.
 - The CPU is at 16-23% of a core for the main thread.
+
+Measured 2026-12-30, plugged in, head locked, the dark room, 1084 and A1200, 30 cm:
+
+| | Display | GPU |
+|---|---|---|
+| Second Reality, before | 120 Hz | 85% at 640 MHz, so about 100% at the 545 MHz of the battery |
+| Second Reality | 72 Hz | 71% at 492 MHz |
+| We Were @ (Atari ST, 50 fps) | 100 Hz | 79% at 545 MHz |
 
 Measured 2026-12-27 by leaving things out, head locked, the dark room, the picker at 72 Hz, GPU held at 545 MHz. The app's GPU time:
 

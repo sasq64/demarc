@@ -18,14 +18,21 @@ fn multiple(frame: f64, period: f64) -> Option<i64> {
     (n >= 1.0 && (frame / (n * period) - 1.0).abs() <= SLACK).then_some(n as i64)
 }
 
+/// How much faster than the core a display may be for a frame shown twice now
+/// and then to be better than an uneven pattern at the fastest rate.
+const NEAR: f64 = 0.04;
+
 /// The refresh rate to show `fps` at: the fastest that is a multiple of it,
-/// else the fastest.
+/// else one just above it, else the fastest.
 pub(super) fn pick_rate(rates: &[f32], fps: f64) -> Option<f32> {
     let fits = |rate: &f32| multiple(1.0 / fps, 1.0 / *rate as f64).is_some();
     let fastest = |a: &f32, b: &f32| a.total_cmp(b);
     let rates = rates.iter().copied().filter(|rate| *rate <= MAX_RATE);
     let exact = rates.clone().filter(fits).max_by(fastest);
-    exact.or_else(|| rates.max_by(fastest))
+    let near = |rate: &f32| (1.0..1.0 + NEAR).contains(&(*rate as f64 / fps));
+    exact
+        .or_else(|| rates.clone().find(near))
+        .or_else(|| rates.max_by(fastest))
 }
 
 /// Steps the core every so many display frames. Times are in nanoseconds.

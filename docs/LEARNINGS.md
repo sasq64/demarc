@@ -292,6 +292,8 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - To compare GPU times, hold the clock: `setprop debug.oculus.gpuLevel 4` and `cpuLevel 4` give 545 MHz (clear them afterwards).
   `ovrgpuprofiler -r"<ids>"` has counters for stalls, bandwidth and shading without a relaunch. A switch polled while running
   beats a relaunch per setting.
+- Drops only on battery: the GPU has 545 MHz there and up to 640 plugged in, so scale `GPU%` by the clock. `gpuLevel` and `cpuLevel` do not
+  hold the clocks down for a demo at 120 Hz with the charger in (it went to 640).
 - `App` in VrApi's log wanders by 0.5 ms from run to run at times: take turns between versions. `ovrgpuprofiler`'s instructions a pixel
   repeat to 0.1%, and show whether a change is in the build at all.
 - A desktop GPU does not tell shaders apart: a 4070 takes as long for one of half the instructions (triangles and multisampling). Mesa's
