@@ -1,0 +1,9 @@
+__pycache__/
+*.blend[0-9]*
+.make.json
+*.blend
+*.glb
+textures/
+renders/
+/c64/web/*.jpg
+/c64/web/geometry.json

@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Commodore 64 in 3D</title>
+<meta name="claude:search" content="Interactive 3D viewer of a textured Commodore 64 breadbin home computer on a C64-blue background. Drag to turn it, zoom in, jump to the keyboard, ports, back or underside, and press its keys by clicking or typing. Also: C64 model, retro computer, 3D product viewer.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600&display=swap">
+<style>
+:root{color-scheme:dark;--blue:#4436a0;--deep:#2b2170;--pale:#b9b0f2;--ink:#fff}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;overflow:hidden;background:var(--blue);color:var(--ink);font:500 17px/1.4 "Barlow Semi Condensed","Arial Narrow",sans-serif}
+main{position:relative;height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+canvas{grid-row:2;width:100%;height:100%;display:block;touch-action:none;cursor:grab;outline-offset:-4px}
+canvas.key{cursor:pointer}
+canvas.turn{cursor:grabbing}
+header{grid-row:1;padding:clamp(16px,2.6vw,30px) clamp(16px,3vw,40px) 10px}
+h1{margin:0;font-size:clamp(32px,4.6vw,52px);line-height:1.05;font-weight:600}
+header p{margin:6px 0 0;max-width:34em}
+nav{grid-row:3;padding:10px 16px clamp(16px,2.4vw,28px);display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+button{min-height:44px;padding:0 18px;border:0;border-radius:6px;background:var(--deep);color:#fff;font:inherit;cursor:pointer}
+button:hover{background:#372b8a}
+button[aria-pressed=true]{background:var(--pale);color:#1d1558}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+#load{position:absolute;left:50%;top:50%;width:min(300px,76vw);transform:translate(-50%,-50%);text-align:center}
+#load[hidden]{display:none}
+progress{display:block;width:100%;height:10px;margin-top:10px;appearance:none;border:0;background:var(--deep)}
+progress::-webkit-progress-bar{background:var(--deep)}
+progress::-webkit-progress-value{background:var(--pale)}
+progress::-moz-progress-bar{background:var(--pale)}
+</style>
+</head>
+<body>
+<main>
+<canvas id="view" tabindex="0" role="img" aria-label="Turnable 3D model of a Commodore 64 breadbin computer"></canvas>
+<header>
+<h1>Commodore 64</h1>
+<p>Drag to turn, scroll or pinch to zoom. Click its keys, or type on yours.</p>
+</header>
+<div id="load" role="status"><span id="msg">Loading the model</span><progress id="bar" max="1" value="0"></progress></div>
+<nav aria-label="Views" id="views"></nav>
+</main>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"}}</script>
+<script>
+addEventListener('error', () => { if (!window.started) document.getElementById('msg').textContent = 'The 3D viewer could not start. Try reloading.' }, true)
+</script>
+<script type="module">
+import * as THREE from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+
+const $ = id => document.getElementById(id)
+const canvas = $('view'), still = matchMedia('(prefers-reduced-motion: reduce)')
+const TRAVEL = 0.004
+
+// Direction to the camera, point looked at, and the width and height to fit. Metres.
+const VIEWS = {
+  Whole: [[-0.42, 0.95, 1.15], [0, 0.028, -0.1], 0.5, 0.295],
+  Keyboard: [[-0.05, 1.1, 0.75], [0, 0.055, -0.09], 0.42, 0.2],
+  Badge: [[-0.1, 1, 0.6], [-0.122, 0.072, -0.172], 0.15, 0.05],
+  Ports: [[1, 0.32, -0.12], [0.2, 0.034, -0.13], 0.19, 0.1],
+  Back: [[0.35, 0.5, -1], [0, 0.03, -0.18], 0.46, 0.2],
+  Underside: [[0, -1, -0.02], [0, 0, -0.1], 0.46, 0.26]
+}
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+renderer.toneMapping = THREE.NeutralToneMapping
+renderer.shadowMap.enabled = true
+renderer.shadowMap.type = THREE.PCFSoftShadowMap
+
+const scene = new THREE.Scene()
+const pmrem = new THREE.PMREMGenerator(renderer)
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
+scene.environmentIntensity = 0.55
+const sun = new THREE.DirectionalLight(0xfff4e2, 2.1)
+sun.position.set(-0.45, 0.8, 0.25)
+sun.target.position.set(0, 0, -0.1)
+sun.castShadow = true
+sun.shadow.mapSize.set(2048, 2048)
+sun.shadow.radius = 5
+sun.shadow.bias = -0.0002
+sun.shadow.normalBias = 0.0004
+Object.assign(sun.shadow.camera, { left: -0.32, right: 0.32, top: 0.32, bottom: -0.32, near: 0.2, far: 1.6 })
+const below = new THREE.DirectionalLight(0xffffff, 1)
+below.position.set(0.2, -1, 0.3)
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.ShadowMaterial({ color: 0x120a45, opacity: 0.5 }))
+floor.rotation.x = -Math.PI / 2
+floor.position.y = -0.0017
+floor.receiveShadow = true
+const fill = new THREE.DirectionalLight(0xffffff, 0.9)
+scene.add(sun, sun.target, below, fill, floor)
+
+const camera = new THREE.PerspectiveCamera(28, 1, 0.01, 20)
+const orbit = new OrbitControls(camera, canvas)
+Object.assign(orbit, { enableDamping: !still.matches, dampingFactor: 0.08, minDistance: 0.12, maxDistance: 3, zoomSpeed: 0.8 })
+
+// Drawn only when something changes
+let queued = false, last = 0, fly = null, view = 'Whole'
+const keys = new Map(), moving = new Set()
+const draw = () => { if (!queued) { queued = true; requestAnimationFrame(frame) } }
+orbit.addEventListener('change', draw)
+
+function place(name) {
+  const [dir, at, w, h] = VIEWS[name], t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
+  const dist = Math.max(h / 2 / t, w / 2 / t / camera.aspect) * 1.05
+  const target = new THREE.Vector3(...at)
+  return { target, pos: new THREE.Vector3(...dir).normalize().multiplyScalar(dist).add(target) }
+}
+
+function go(name, jump) {
+  view = name
+  for (const b of $('views').children) b.setAttribute('aria-pressed', b.textContent === name)
+  const to = place(name)
+  if (jump || still.matches) {
+    camera.position.copy(to.pos)
+    orbit.target.copy(to.target)
+    orbit.update()
+  } else {
+    const s = new THREE.Spherical().setFromVector3(camera.position.clone().sub(orbit.target))
+    const e = new THREE.Spherical().setFromVector3(to.pos.clone().sub(to.target))
+    e.theta = s.theta + Math.atan2(Math.sin(e.theta - s.theta), Math.cos(e.theta - s.theta))
+    fly = { s, e, a: orbit.target.clone(), b: to.target, t: 0 }
+  }
+  draw()
+}
+
+function frame(now) {
+  queued = false
+  const dt = Math.min((now - last) / 1000, 0.05)
+  last = now
+  if (fly) {
+    fly.t = Math.min(1, fly.t + dt / 0.9)
+    const k = fly.t * fly.t * (3 - 2 * fly.t), { lerp } = THREE.MathUtils
+    orbit.target.lerpVectors(fly.a, fly.b, k)
+    camera.position.setFromSpherical(new THREE.Spherical(lerp(fly.s.radius, fly.e.radius, k), lerp(fly.s.phi, fly.e.phi, k), lerp(fly.s.theta, fly.e.theta, k))).add(orbit.target)
+    if (fly.t === 1) fly = null
+    draw()
+  }
+  orbit.update()
+  for (const k of moving) {
+    const goal = k.rest - (k.held.size ? TRAVEL : k.latched ? TRAVEL / 2 : 0), d = goal - k.mesh.position.y
+    k.mesh.position.y = Math.abs(d) < 1e-5 ? goal : k.mesh.position.y + d * (1 - Math.exp(-dt * 45))
+    if (k.mesh.position.y === goal) moving.delete(k)
+  }
+  if (moving.size) draw()
+  fill.position.copy(camera.position).sub(orbit.target).normalize()
+  renderer.render(scene, camera)
+}
+
+const size = () => {
+  const w = canvas.clientWidth, h = canvas.clientHeight
+  if (!w || !h) return
+  const moved = camera.position.lengthSq() > 0 && touched
+  renderer.setSize(w, h, false)
+  camera.aspect = w / h
+  camera.updateProjectionMatrix()
+  if (!moved) go(view, true)
+  draw()
+}
+
+// ---- keys
+
+function press(name, by) {
+  const k = keys.get(name)
+  if (!k || k.held.has(by)) return
+  if (name === 'SHIFT_LOCK') k.latched = !k.latched
+  k.held.add(by)
+  moving.add(k)
+  draw()
+}
+
+function release(by) {
+  for (const k of keys.values()) if (k.held.delete(by)) moving.add(k)
+  draw()
+}
+
+const CHAR = { '+': 'PLUS', '-': 'MINUS', '£': 'POUND', '@': 'AT', '*': 'ASTERISK', '^': 'UPARROW', ':': 'COLON', '[': 'COLON', ';': 'SEMICOLON', ']': 'SEMICOLON',
+  '=': 'EQUALS', ',': 'COMMA', '<': 'COMMA', '.': 'PERIOD', '>': 'PERIOD', '/': 'SLASH', '?': 'SLASH' }
+const CODE = { Backquote: 'LEFTARROW', Home: 'CLR_HOME', Backspace: 'INST_DEL', ControlLeft: 'CTRL', PageUp: 'RESTORE', Escape: 'RUN_STOP', CapsLock: 'SHIFT_LOCK',
+  Enter: 'RETURN', ShiftLeft: 'LSHIFT', ShiftRight: 'RSHIFT', ArrowUp: 'CRSR_UD', ArrowDown: 'CRSR_UD', ArrowLeft: 'CRSR_LR', ArrowRight: 'CRSR_LR', Space: 'SPACE' }
+
+addEventListener('keydown', e => {
+  const onButton = e.target.closest?.('button') && (e.code === 'Space' || e.code === 'Enter')
+  if (onButton || e.repeat && !CODE[e.code]) return
+  const chord = (e.ctrlKey || e.metaKey || e.altKey) && e.code !== 'ControlLeft'
+  if (chord) return
+  const digit = /^Digit(\d)$/.exec(e.code)
+  const name = CODE[e.code] || CHAR[e.key] || (/^[a-z]$/i.test(e.key) ? e.key.toUpperCase() : digit && digit[1])
+  if (!name) return
+  if (/^(Arrow|Space|Backspace|Home|PageUp)/.test(e.code) || e.key === '/' || e.key === "'") e.preventDefault()
+  press(name, e.code)
+})
+addEventListener('keyup', e => release(e.code))
+addEventListener('blur', () => { for (const k of keys.values()) { k.held.clear(); moving.add(k) } draw() })
+
+const ray = new THREE.Raycaster(), solid = []
+const under = e => {
+  const r = canvas.getBoundingClientRect()
+  ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), camera)
+  const n = ray.intersectObjects(solid, false)[0]?.object.name || ''
+  return n.startsWith('Key_') ? n.slice(4) : ''
+}
+let touched = false
+canvas.addEventListener('pointerdown', e => {
+  touched = true
+  fly = null
+  const name = e.button === 0 && under(e)
+  if (name) press(name, 'p' + e.pointerId)
+  canvas.classList.add('turn')
+})
+canvas.addEventListener('pointermove', e => { if (!e.buttons && e.pointerType === 'mouse') canvas.classList.toggle('key', !!under(e)) })
+canvas.addEventListener('wheel', () => { touched = true; fly = null }, { passive: true })
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => {
+  setTimeout(() => release('p' + e.pointerId), 60)
+  canvas.classList.remove('turn')
+})
+
+// ---- load
+
+const got = {}, FILES = { 'geometry.json': 1462771, 'basecolor.jpg': 1980450, 'normal.jpg': 472356, 'orm.jpg': 1193995 }
+const total = Object.values(FILES).reduce((a, b) => a + b)
+async function bytes(name) {
+  const r = await fetch(name)
+  if (!r.ok) throw new Error(name + ': ' + r.status)
+  const parts = [], rd = r.body.getReader()
+  for (let n = 0; ;) {
+    const { done, value } = await rd.read()
+    if (done) break
+    parts.push(value)
+    got[name] = n += value.length
+    $('bar').value = Math.min(1, Object.values(got).reduce((a, b) => a + b, 0) / total)
+  }
+  return new Blob(parts, { type: name.endsWith('jpg') ? 'image/jpeg' : '' })
+}
+async function texture(name, srgb) {
+  const img = new Image()
+  img.src = URL.createObjectURL(await bytes(name))
+  await img.decode()
+  const t = new THREE.Texture(img)
+  t.flipY = false
+  t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace
+  t.needsUpdate = true
+  return t
+}
+
+$('views').innerHTML = Object.keys(VIEWS).map(v => `<button type="button" aria-pressed="false">${v}</button>`).join('')
+$('views').addEventListener('click', e => { if (e.target.matches('button')) { touched = false; go(e.target.textContent) } })
+const watch = new ResizeObserver(size)
+
+try {
+  const [geo, map, normalMap, orm] = await Promise.all([bytes('geometry.json'), texture('basecolor.jpg', true), texture('normal.jpg'), texture('orm.jpg')])
+  const glb = Uint8Array.from(atob(JSON.parse(await geo.text()).glb), c => c.charCodeAt(0))
+  const gltf = await new GLTFLoader().parseAsync(glb.buffer, '')
+  const material = new THREE.MeshStandardMaterial({ map, normalMap, aoMap: orm, roughnessMap: orm, metalnessMap: orm, roughness: 1, metalness: 1 })
+  gltf.scene.traverse(o => {
+    if (!o.isMesh) return
+    o.material = material
+    o.castShadow = o.receiveShadow = true
+    solid.push(o)
+    if (o.name.startsWith('Key_')) keys.set(o.name.slice(4), { mesh: o, rest: o.position.y, held: new Set(), latched: false })
+  })
+  scene.add(gltf.scene)
+  window.started = true
+  $('load').hidden = true
+  watch.observe(canvas)
+  size()
+} catch (err) {
+  console.error(err)
+  $('msg').textContent = 'The model could not be loaded. Try reloading the page.'
+  $('bar').hidden = true
+}
+</script>
+</body>
+</html>

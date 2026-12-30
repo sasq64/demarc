@@ -414,7 +414,7 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - Lights from a 40 cm model's scene overexpose furniture about threefold. A spot's watts are per angle: a narrower cone is not brighter.
 - PIL cannot `GaussianBlur` a float image; blur in numpy.
 - `build.sh` of `bookcase` and `books` calls the system `python3` too: run them under `uv run --no-project --with pillow --with numpy`.
-- `models/` is in `.gitignore`: `git diff` shows nothing there and git brings nothing back. Copy what a build overwrites first.
+- What a build writes in `models/` (`.blend`, `.glb`, `textures/`, `renders/`) is in `.gitignore`: git brings none of it back. Copy what a build overwrites first.
 - `render.py` of the room takes `lamp=0` and the like only with `realtime`; judge one light's reach from a trial bake.
 - A monitor's first build had the tube in a deep plain funnel, three times out of three: ask for the frame's steps and the glass's
   depth by name. Widths of each step from a near-orthographic front photo, only the depths from an oblique one.
@@ -469,7 +469,6 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - Occlusion in the base colour makes fine louvres far too dark from the side they face: a low exponent there, the dark only at the foot.
 - When Bing returns only decoys, DuckDuckGo's `i.js` with a `vqd` token gives direct image URLs. atari-computermuseum.de has every side
   of a machine but takes 30 s a file, and its photos are not free: overlays of them stay out of what is published.
-- `models/` is ignored by the outer repository and is one of its own: `git status` there, not at the root, shows a new model.
 - Blender's `EXACT` boolean fails without a word on bevelled operands at some sizes (a 1.5 or 2 mm end bevel gave four faces, or
   nothing after a later cut; 0 and 1.0 work): print the face count after every boolean and assert on it.
 - `recalc_face_normals` may flip a lone quad: build such a part as triangles and assert its normal.
