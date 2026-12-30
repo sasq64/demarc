@@ -20,6 +20,8 @@ fn main() -> Result<()> {
             args
         }
     };
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    minimarc::player::use_local_dir();
     let mut app = App::new(dbs);
     #[cfg(all(feature = "quest", not(target_os = "android")))]
     minimarc::player::run_vr(&mut app)?;

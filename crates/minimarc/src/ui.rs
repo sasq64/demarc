@@ -1563,7 +1563,7 @@ impl Ui {
 /// playlists elsewhere.
 static LOCAL_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
-#[cfg(any(target_os = "android", all(test, feature = "quest")))]
+#[cfg(not(target_os = "ios"))]
 pub fn set_local_dir(dir: std::path::PathBuf) {
     let _ = LOCAL_DIR.set(dir);
 }

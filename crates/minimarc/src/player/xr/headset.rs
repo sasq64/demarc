@@ -221,6 +221,7 @@ impl Bindings {
                 tracked: grip.is_active,
                 clicks: [click(0)?, click(1)?],
                 stick: Vec2::new(stick.x, stick.y),
+                notches: 0.0,
                 tip: None,
                 away,
                 bare: joints.filter(|_| away).map(|joints| joints[hands::PALM].position),
@@ -598,6 +599,7 @@ fn projections<'a>(
 /// Run `app` in the headset until it is closed.
 pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> {
     let mut xr = device::open(android)?;
+    crate::places::create(&crate::ui::local_dir());
     let mut room = Room::new(&xr)?;
     let mut spaces = Spaces::new(&xr)?;
     spaces.settle(&xr, &mut room)?;

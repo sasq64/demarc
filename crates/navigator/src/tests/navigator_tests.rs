@@ -159,6 +159,7 @@ fn local_lists_files_only_when_there_are_some() {
     std::fs::write(dir.path().join("b.prg"), b"").unwrap();
     std::fs::write(dir.path().join("a.d64"), b"").unwrap();
     std::fs::write(dir.path().join(".hidden"), b"").unwrap();
+    std::fs::write(dir.path().join("layout.toml"), b"").unwrap();
     navigator.add_local(dir.path());
     setup_navigator(&IndexMap::new(), &mut navigator, &system_dir()).unwrap();
     navigator.goto("");

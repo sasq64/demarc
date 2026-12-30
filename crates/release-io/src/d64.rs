@@ -1,10 +1,40 @@
-//! Reading the directory of a C64 disk image.
+//! C64 disk images: the directory of one, and both sides of a floppy in a `.dd64`.
 
 use std::path::Path;
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 
 const SECTOR: usize = 256;
+/// The sectors of an image with 35, 40 and 42 tracks. One with error info has a byte more for each.
+const SECTORS: [usize; 3] = [683, 768, 802];
+
+/// How many sectors an image of `size` bytes has.
+fn sectors(size: usize) -> Option<usize> {
+    SECTORS.into_iter().find(|&count| size == count * SECTOR || size == count * (SECTOR + 1))
+}
+
+/// The two D64 images in a `.dd64`.
+pub fn split(data: &[u8]) -> Result<[&[u8]; 2]> {
+    let (front, back) = data.split_at(data.len() / 2);
+    ensure!(front.len() == back.len() && sectors(front.len()).is_some(), "not two D64 images of the same size");
+    Ok([front, back])
+}
+
+/// A `.dd64` of two D64 images. When their sizes differ they lose their error info, and the shorter one gets empty tracks.
+pub fn join(front: &[u8], back: &[u8]) -> Result<Vec<u8>> {
+    let (Some(a), Some(b)) = (sectors(front.len()), sectors(back.len())) else {
+        bail!("not a D64 image");
+    };
+    if front.len() == back.len() {
+        return Ok([front, back].concat());
+    }
+    let size = a.max(b) * SECTOR;
+    let mut both = front[..a * SECTOR].to_vec();
+    both.resize(size, 0);
+    both.extend_from_slice(&back[..b * SECTOR]);
+    both.resize(2 * size, 0);
+    Ok(both)
+}
 
 fn sectors_in(track: usize) -> usize {
     match track {

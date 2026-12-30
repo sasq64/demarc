@@ -92,6 +92,16 @@ use window::AppWindow;
 
 const WINDOW_SIZE: (u32, u32) = (720, 576);
 
+/// Use `local/` of the current directory as the Local folder, if there is one.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn use_local_dir() {
+    if let Ok(dir) = std::path::Path::new("local").canonicalize()
+        && dir.is_dir()
+    {
+        crate::ui::set_local_dir(dir);
+    }
+}
+
 /// Phone text is read at arm's length on a small screen.
 const MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
 const UI_ZOOM: f32 = if MOBILE { 2.0 } else { 1.0 };

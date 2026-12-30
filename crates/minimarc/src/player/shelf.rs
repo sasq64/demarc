@@ -16,17 +16,18 @@ const GAP: f32 = 0.003;
 const INSET: f32 = 0.012;
 /// How high the space over the shelf on the wall is.
 const WALL_ROOM: f32 = 0.3;
-/// The shelves from the lowest up, the first to be filled first.
-const ORDER: [usize; 5] = [3, 4, 2, 1, 0];
+/// The shelves from the lowest up, the first to be filled first: those of holders and boxes, and of books.
+pub(super) const ORDER: [usize; 5] = [3, 2, 1, 0, 4];
+pub(super) const BOOKS: [usize; 5] = [4, 3, 2, 1, 0];
 
 /// How wide, high and deep a holder is.
 pub(super) const HOLDER: Vec3 = Vec3::new(0.075, 0.31, 0.245);
 /// How thick all that is in it is at most, and how much of that a stand-in for a magazine has.
 pub(super) const ROOM: f32 = 0.0705;
 pub(super) const STANDIN: f32 = 0.0054;
-/// The first one's back, and the spines, as the holder has them, and its floor.
+/// The first one's front, and the edges, as the holder has them, and its floor.
 const FIRST: f32 = 0.0352;
-const SPINES: f32 = -0.1185;
+const EDGES: f32 = -0.1185;
 const FLOOR: f32 = 0.0023;
 
 /// How far the lid of a disk box turns about its hinge.
@@ -115,9 +116,9 @@ pub(super) fn bookcase(shapes: &Shapes) -> Option<Bounds> {
     Some(Bounds { min: block.min, max: block.max })
 }
 
-/// The free place furthest to the left for what is so deep, high and wide along the shelf: its front,
+/// The free place furthest to the left, on the first shelf of `order` with one, for what is so deep, high and wide along the shelf: its front,
 /// its underside and its left side. `taken` is what stands there.
-pub(super) fn free(shapes: &Shapes, size: Vec3, taken: &[Bounds]) -> Option<Vec3> {
+pub(super) fn free(shapes: &Shapes, order: &[usize], size: Vec3, taken: &[Bounds]) -> Option<Vec3> {
     let case = bookcase(shapes)?;
     let is_inside = |b: &&Bounds| {
         let at = b.middle();
@@ -127,7 +128,7 @@ pub(super) fn free(shapes: &Shapes, size: Vec3, taken: &[Bounds]) -> Option<Vec3
     shelves.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
     let lights = shapes.lights.iter().filter_map(|light| light.hit);
     let taken: Vec<_> = taken.iter().copied().chain(lights).collect();
-    ORDER.iter().find_map(|&i| {
+    order.iter().find_map(|&i| {
         let shelf = shelves.get(i)?;
         let floor = shelf.min.y;
         let above = shelves.get(i + 1).map_or(case.max.y, |next| next.min.y) - BOARD;
@@ -221,9 +222,9 @@ pub(super) fn stand(sizes: &[Vec3], room: f32) -> (Vec<Pose>, f32) {
     let squeeze = (room / thick.max(1e-6)).min(1.0);
     let mut at = FIRST;
     let poses = sizes.iter().map(|size| {
-        let position = Vec3::new(at, FLOOR + size.z / 2.0, SPINES + size.x / 2.0);
         at -= size.y * squeeze;
-        let rotation = Quat::from_mat3(&Mat3::from_cols(Vec3::Z, Vec3::NEG_X, Vec3::NEG_Y));
+        let position = Vec3::new(at, FLOOR + size.z / 2.0, EDGES + size.x / 2.0);
+        let rotation = Quat::from_mat3(&Mat3::from_cols(Vec3::NEG_Z, Vec3::X, Vec3::NEG_Y));
         Pose { position, rotation, scale: 1.0 }
     });
     (poses.collect(), squeeze)

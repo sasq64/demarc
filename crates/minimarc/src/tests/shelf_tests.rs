@@ -9,27 +9,31 @@ fn bounds(size: Vec3) -> Bounds {
 }
 
 #[test]
-fn holders_fill_two_shelves_from_the_left() {
+fn holders_fill_the_shelves_from_the_left() {
     let shapes = room::shapes();
     let case = bookcase(shapes).unwrap();
-    let night = shapes.lights.iter().filter_map(|light| light.hit).last().unwrap();
     let mut taken: Vec<Bounds> = Vec::new();
-    while let Some(at) = free(shapes, Vec3::new(HOLDER.z, HOLDER.y, HOLDER.x), &taken) {
+    while let Some(at) = free(shapes, &ORDER, Vec3::new(HOLDER.z, HOLDER.y, HOLDER.x), &taken) {
         let own = around(&holder(at, HOLDER), &bounds(HOLDER));
         assert!((own.max - at).abs().max_element() < HOLDER.y + 1e-3 && (own.max.z - at.z).abs() < 1e-4);
         assert!(own.min.cmpge(case.min).all() && own.max.cmple(case.max).all());
-        for other in taken.iter().chain([&night]) {
+        for other in &taken {
             assert!(own.max.cmple(other.min + 1e-4).any() || own.min.cmpge(other.max - 1e-4).any());
         }
         taken.push(own);
     }
-    assert_eq!(taken.len(), 13);
+    assert_eq!(taken.len(), 40);
     assert!(taken[..8].windows(2).all(|two| two[1].max.z < two[0].max.z && two[0].min.y == two[1].min.y));
-    assert!(taken[8].min.y > taken[7].min.y);
+    // The top shelf is the last for holders and the first for books.
+    assert!(taken[8].min.y < taken[7].min.y);
+    let top = taken[32].min.y;
+    assert!(taken[..32].iter().all(|own| own.min.y < top) && taken[32..].iter().all(|own| own.min.y == top));
+    assert_eq!(free(shapes, &BOOKS, standing(BOOK), &taken[..32]).unwrap().y, top);
     // Two boxes go beside them, on another shelf.
+    taken.truncate(13);
     let mut both = taken.clone();
     for _ in 0..2 {
-        let at = free(shapes, Vec3::new(BOX_35.size.z, BOX_35.size.y, BOX_35.size.x), &both).unwrap();
+        let at = free(shapes, &ORDER, Vec3::new(BOX_35.size.z, BOX_35.size.y, BOX_35.size.x), &both).unwrap();
         let own = around(&holder(at, BOX_35.size), &bounds(BOX_35.size));
         assert!(own.min.cmpge(case.min).all() && own.max.cmple(case.max).all());
         assert!(both.iter().all(|o| own.max.cmple(o.min + 1e-4).any() || own.min.cmpge(o.max - 1e-4).any()));
@@ -37,12 +41,12 @@ fn holders_fill_two_shelves_from_the_left() {
     }
     // A place that is given up is the next one's.
     let gone = taken.remove(2);
-    let at = free(shapes, Vec3::new(HOLDER.z, HOLDER.y, HOLDER.x), &taken).unwrap();
+    let at = free(shapes, &ORDER, Vec3::new(HOLDER.z, HOLDER.y, HOLDER.x), &taken).unwrap();
     assert!((at.z - gone.max.z).abs() < 1e-3 && (at.y - gone.min.y).abs() < 1e-3);
     // Books go on the others too.
     taken.push(gone);
     let books = std::iter::from_fn(|| {
-        let at = free(shapes, standing(BOOK), &taken)?;
+        let at = free(shapes, &BOOKS, standing(BOOK), &taken)?;
         let own = around(&book(at, BOOK), &bounds(BOOK));
         assert!((own.min.y - at.y).abs() < 1e-4 && (own.max.z - at.z).abs() < 1e-4 && (own.max.x - at.x).abs() < 1e-4);
         taken.push(own);
@@ -69,12 +73,13 @@ fn magazines_stand_side_by_side_and_get_thinner_to_fit() {
         // Against each other, but not in.
         assert!(boxes.windows(2).all(|two| (two[1].max.x - two[0].min.x).abs() < 1e-5));
     }
-    // The spine to the low end and the front to the left.
+    // The spine to the tall end and the front to the right, upright.
     let pose = stand(&[Vec3::new(0.21, 0.005, 0.297)], ROOM).0[0];
-    assert!((pose.rotation * Vec3::NEG_X).distance(Vec3::NEG_Z) < 1e-5);
-    assert!((pose.rotation * Vec3::Y).distance(Vec3::NEG_X) < 1e-5);
-    // As models/magholder/README.md has the first one.
-    assert!(pose.position.distance(Vec3::new(0.035, 0.1508, -0.0135)) < 1e-3);
+    assert!((pose.rotation * Vec3::NEG_X).distance(Vec3::Z) < 1e-5);
+    assert!((pose.rotation * Vec3::Y).distance(Vec3::X) < 1e-5);
+    assert!((pose.rotation * Vec3::NEG_Z).distance(Vec3::Y) < 1e-5);
+    // Where models/magholder/README.md has the first one, but turned around.
+    assert!(pose.position.distance(Vec3::new(0.0302, 0.1508, -0.0135)) < 1e-3);
 }
 
 /// The sides of a floppy in a box: the corners of its section, seen from the side, from the lower back around.
@@ -154,7 +159,7 @@ fn boxes_stand_on_the_shelf_over_the_desk_and_books_do_not() {
     assert!(again.min.distance(gone.min) < 1e-5);
     // A book's place is in the bookcase, whatever stands there, and so is what is aimed at for it.
     let case = bookcase(shapes).unwrap();
-    let at = book(free(shapes, standing(BOOK), &taken).unwrap(), BOOK);
+    let at = book(free(shapes, &BOOKS, standing(BOOK), &taken).unwrap(), BOOK);
     assert!(at.position.cmpge(case.min).all() && at.position.cmple(case.max).all());
     assert_eq!(target(shapes, Some(&at)).unwrap().min, case.min);
     assert_eq!(target(shapes, None).unwrap().min, case.min);

@@ -4,13 +4,13 @@
 use std::path::Path;
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use database::emu_file::EmuFile;
 use glam::{Quat, Vec3};
 
 use super::objects::Object;
 use crate::disks::Disk;
-use crate::documents::library::{self, Holder};
+use crate::documents::library::{self, Holder, TextDirection};
 use crate::load::Platform;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -119,6 +119,8 @@ const LEADING: f32 = 1.12;
 const BAR: (f32, f32) = (0.1, 0.16);
 /// From one rule to the next, of the label's width.
 const ROW: f32 = 0.12;
+/// The rows of a ruled label whose text runs down it: the text is on the middle one.
+const ROWS_DOWN: usize = 3;
 /// How thick a rule is.
 const RULE: u32 = 2;
 /// What is left of a picture without its white margin is at least this much of it.
@@ -128,8 +130,29 @@ impl Label {
     /// `lines` in `font`, each as wide as fits: the first one larger on a blank label, one to a
     /// rule on the others, whose bar and rules are in `color` (sRGB).
     fn new(kind: Kind, style: LabelType, color: [u8; 3], font: &[u8], lines: &[String]) -> Result<Self> {
-        let font = FontRef::try_from_slice(font)?;
+        let size = kind.label_pixels();
+        Ok(Self::finish(kind, Self::draw(size, kind.written(), style, color, font, lines, false)?))
+    }
+
+    /// `line` from top to bottom, over the whole length of the label.
+    fn down(kind: Kind, style: LabelType, color: [u8; 3], font: &[u8], line: String) -> Result<Self> {
         let (width, height) = kind.label_pixels();
+        let lying = Self::draw((height, width), 1.0, style, color, font, &[line], true)?;
+        let lying = image::RgbaImage::from_raw(height, width, lying).context("the label's size")?;
+        Ok(Self::finish(kind, image::imageops::rotate90(&lying).into_raw()))
+    }
+
+    /// The picture of a label, to be turned clockwise if it `is_down`, when it has a single line.
+    fn draw(
+        (width, height): (u32, u32),
+        written: f32,
+        style: LabelType,
+        color: [u8; 3],
+        font: &[u8],
+        lines: &[String],
+        is_down: bool,
+    ) -> Result<Vec<u8>> {
+        let font = FontRef::try_from_slice(font)?;
         let mut pixels = PAPER
             .iter()
             .chain(&[255])
@@ -142,9 +165,14 @@ impl Label {
                 pixels[at..at + 3].copy_from_slice(&color);
             }
         };
-        let (w, h) = (width as f32, height as f32 * kind.written());
+        let (w, h) = (width as f32, height as f32 * written);
+        // The left side is at the bottom until the label is turned, and the top on the left.
+        let bottom = if is_down && style == LabelType::LinesLeft { (h * BAR.0) as u32 } else { 0 };
+        fill(0..width, height - bottom..height);
         let (left, top) = match style {
             LabelType::Blank => (0, 0),
+            LabelType::LinesLeft if is_down => (0, 0),
+            LabelType::LinesTop if is_down => ((w * BAR.0) as u32, 0),
             LabelType::LinesLeft => ((w * BAR.0) as u32, 0),
             LabelType::LinesTop => (0, (h * BAR.1) as u32),
         };
@@ -164,14 +192,18 @@ impl Label {
                 })
                 .collect()
         } else {
-            let high = h - top as f32;
-            let rows = ((high / (w * ROW)).round() as usize).max(lines.len()).max(1);
+            let high = h - (top + bottom) as f32;
+            let rows = match is_down {
+                true => ROWS_DOWN,
+                false => ((high / (w * ROW)).round() as usize).max(lines.len()).max(1),
+            };
             let pitch = high / (rows as f32 + 0.4);
             let rule = |row: usize| top as f32 + pitch * row as f32;
             for y in (1..=rows).map(|row| rule(row) as u32) {
                 fill(left..width, y..y + RULE);
             }
-            (1..=lines.len()).map(|row| (pitch * 1.1, rule(row) - pitch * 0.1)).collect()
+            let first = if is_down { ROWS_DOWN.div_ceil(2) } else { 1 };
+            (first..first + lines.len()).map(|row| (pitch * 1.1, rule(row) - pitch * 0.1)).collect()
         };
         for (line, (size, at)) in lines.iter().zip(places) {
             let long = |size: f32| {
@@ -180,7 +212,11 @@ impl Label {
             };
             let scale = PxScale::from(size * (room.0 / long(size).max(1.0)).min(1.0));
             let scaled = font.as_scaled(scale);
-            let base = if style == LabelType::Blank { at + scaled.ascent() } else { at };
+            let base = match style {
+                LabelType::Blank if is_down => (h - scaled.height()) / 2.0 + scaled.ascent(),
+                LabelType::Blank => at + scaled.ascent(),
+                _ => at,
+            };
             let mut x = left as f32 + margin;
             for c in line.chars() {
                 let id = scaled.glyph_id(c);
@@ -202,7 +238,7 @@ impl Label {
                 });
             }
         }
-        Ok(Self::finish(kind, pixels))
+        Ok(pixels)
     }
 
     /// The picture in the file `path`, without its white margin, over all of the label.
@@ -303,6 +339,17 @@ pub(super) fn holder_color(holder: &Holder) -> [u8; 3] {
     holder.color.unwrap_or(PLASTICS[crc32fast::hash(name) as usize % PLASTICS.len()])
 }
 
+/// How the label of `holder` is printed: its type, colour (sRGB) and font.
+fn print(holder: &Holder) -> (LabelType, [u8; 3], &'static [u8]) {
+    let style = match holder.label_type {
+        library::LabelType::Blank => LabelType::Blank,
+        library::LabelType::Vertical => LabelType::LinesLeft,
+        library::LabelType::Horizontal => LabelType::LinesTop,
+    };
+    let font = holder.font.checked_sub(1).and_then(|hand| HANDS.get(hand));
+    (style, holder.label_color.unwrap_or(PRINTS[0]), font.map_or(crate::ui::FONT, |font| *font))
+}
+
 /// What `file` comes on.
 fn comes_on(file: &EmuFile) -> Kind {
     match Platform::of(file) {
@@ -336,37 +383,32 @@ impl Made {
         font: &[u8],
         lines: &[String],
     ) -> Result<Self> {
-        let linear = |v: u8| (v as f32 / 255.0).powf(2.2);
-        Ok(Self {
-            kind,
-            color: Vec3::from_array(color.map(linear)),
-            label: Label::new(kind, label, label_color, font, lines)?,
-            medium: None,
-        })
+        Ok(Self::with(kind, color, Label::new(kind, label, label_color, font, lines)?))
     }
 
-    /// A magazine holder with a word of its label on each line.
+    fn with(kind: Kind, color: [u8; 3], label: Label) -> Self {
+        let linear = |v: u8| (v as f32 / 255.0).powf(2.2);
+        Self { kind, color: Vec3::from_array(color.map(linear)), label, medium: None }
+    }
+
+    /// A magazine holder with its label running down it, or with a word on each line.
     pub(super) fn holder(holder: &Holder) -> Result<Self> {
-        let lines: Vec<_> = holder.label.split_whitespace().map(String::from).collect();
-        Self::labelled(Kind::Holder, holder_color(holder), holder, &lines)
+        let (kind, color) = (Kind::Holder, holder_color(holder));
+        let words: Vec<_> = holder.label.split_whitespace().map(String::from).collect();
+        let (style, ink, font) = print(holder);
+        let label = match holder.text_direction {
+            TextDirection::Down => Label::down(kind, style, ink, font, words.join(" "))?,
+            TextDirection::Across => Label::new(kind, style, ink, font, &words)?,
+        };
+        Ok(Self::with(kind, color, label))
     }
 
     /// A disk box with its label on one line.
     pub(super) fn disk_box(holder: &Holder, own: &super::shelf::BoxModel) -> Result<Self> {
         let is_big = own.model == super::shelf::BOX_525.model;
         let kind = if is_big { Kind::DiskBox525 } else { Kind::DiskBox35 };
-        Self::labelled(kind, holder.color.unwrap_or([255; 3]), holder, &[holder.label.clone()])
-    }
-
-    fn labelled(kind: Kind, color: [u8; 3], holder: &Holder, lines: &[String]) -> Result<Self> {
-        let label = match holder.label_type {
-            library::LabelType::Blank => LabelType::Blank,
-            library::LabelType::Vertical => LabelType::LinesLeft,
-            library::LabelType::Horizontal => LabelType::LinesTop,
-        };
-        let font = holder.font.checked_sub(1).and_then(|hand| HANDS.get(hand));
-        let font = font.map_or(crate::ui::FONT, |font| *font);
-        Self::new(kind, color, label, holder.label_color.unwrap_or(PRINTS[0]), font, lines)
+        let (style, ink, font) = print(holder);
+        Self::new(kind, holder.color.unwrap_or([255; 3]), style, ink, font, &[holder.label.clone()])
     }
 
     /// Whether what `of` makes goes in such a disk box.

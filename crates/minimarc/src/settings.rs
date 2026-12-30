@@ -230,7 +230,7 @@ impl Settings {
         disk_sound: true,
         black_frames: false,
         bright: false,
-        mixed_reality: true,
+        mixed_reality: cfg!(target_os = "android"),
         room_brightness: 100,
         monitor: Monitor::Commodore,
         keyboard: Keyboard::C64,

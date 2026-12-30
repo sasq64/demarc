@@ -285,6 +285,9 @@ struct Flight {
     select: bool,
     grip: bool,
     stick: Vec2,
+    /// Whole notches of the wheel, and what is not one yet.
+    notches: f32,
+    wheel: f32,
     back: bool,
     summon: bool,
 }
@@ -305,6 +308,18 @@ impl Flight {
 
     fn fast(&self) -> bool {
         self.held.contains(&KeyCode::ShiftLeft) || self.held.contains(&KeyCode::ShiftRight)
+    }
+
+    fn turn_wheel(&mut self, by: f32) {
+        self.wheel += by;
+        let whole = self.wheel.trunc();
+        self.wheel -= whole;
+        if self.fast() {
+            self.stick.x += whole * NOTCH;
+        } else {
+            self.stick.y += whole * NOTCH;
+            self.notches += whole;
+        }
     }
 
     /// Move on by `seconds`, and take what was done since the last time.
@@ -331,6 +346,7 @@ impl Flight {
             tracked: true,
             clicks: CLICK_KEYS.map(|key| self.held.contains(&key)),
             stick: std::mem::take(&mut self.stick) / seconds.max(1e-3),
+            notches: std::mem::take(&mut self.notches),
             tip: None,
             ..Hand::default()
         };
@@ -374,8 +390,7 @@ struct World<'a> {
 impl<'a> World<'a> {
     /// To draw on views that have `format`.
     fn new(app: &'a mut App, device: Device, format: wgpu::TextureFormat) -> Result<Self> {
-        let mut room = Room::new(&device)?;
-        room.renderer.set_hand(&device, 0, hands::Mesh::plain(0));
+        let room = Room::new(&device)?;
         let gfx = Gfx::new(
             device.device.clone(),
             device.queue.clone(),
@@ -487,6 +502,8 @@ impl<'a> World<'a> {
                 room.tidy();
             }
         }
+        let aspect = device.size.0 as f32 / device.size.1 as f32;
+        self.controls.view = Some(Vec2::new(TAN_UP * aspect, TAN_UP));
         app.controls(room, &mut self.controls, &mut self.input, &actions);
         self.flight.yaw += std::mem::take(&mut self.controls.turn);
         if let Some(seat) = self.controls.seat.take() {
@@ -499,7 +516,6 @@ impl<'a> World<'a> {
         let place = room.place.unwrap_or(Pose::IDENTITY);
         app.redraw |= room.pick_level(&head);
 
-        let aspect = device.size.0 as f32 / device.size.1 as f32;
         let tan = [-TAN_UP * aspect, TAN_UP * aspect, TAN_UP, -TAN_UP];
         let eye = render::View {
             position: head.position,
@@ -696,12 +712,7 @@ impl<'a> Open<'a> {
                     MouseScrollDelta::LineDelta(x, y) => x + y,
                     MouseScrollDelta::PixelDelta(by) => (by.x + by.y) as f32 / 40.0,
                 };
-                let flight = &mut self.world.flight;
-                if flight.fast() {
-                    flight.stick.x += notches * NOTCH;
-                } else {
-                    flight.stick.y += notches * NOTCH;
-                }
+                self.world.flight.turn_wheel(notches);
             }
             _ => {}
         }
@@ -769,6 +780,7 @@ impl ApplicationHandler for Desktop<'_> {
 
 /// Run `app` in a window until it is closed.
 pub fn run(app: &mut App) -> Result<()> {
+    crate::places::create(&crate::ui::local_dir());
     let mut desktop = Desktop {
         app: Some(app),
         open: None,

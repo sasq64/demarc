@@ -1,7 +1,11 @@
 //! Finding what to boot in a C64 release, and the VICE options it needs.
 
 use anyhow::{Context, Result};
-use std::{collections::HashMap, fs, path::Path};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+};
 use tracing::warn;
 
 use retro_core::backend::InputEvent;
@@ -10,6 +14,7 @@ use retro_core::libretro::{RETROK_F1, RETROK_LSHIFT, RETROK_RETURN, retro_key};
 use crate::cbmconvert;
 use crate::release::{collect_disk_images, walk_dir};
 use crate::release_override::BOOT_NAME;
+use crate::utils::{get_ext, sort_disks};
 use crate::workfile::WorkFile;
 
 /// Keys that take the fast-load cartridge's menu into the disk, by frame.
@@ -74,7 +79,7 @@ pub fn bootable_files(dir: &Path) -> Result<Vec<std::path::PathBuf>> {
     let mut files = vec![];
     walk_dir(dir, 12, |path, ext, header| {
         let tape = ext == "tap" && header.starts_with(b"C64-TAPE-RAW");
-        if ["d64", "d81", "crt"].contains(&ext) || tape || is_c64_prg(path, ext, header) {
+        if ["d64", "dd64", "d81", "crt"].contains(&ext) || tape || is_c64_prg(path, ext, header) {
             files.push(path.to_owned());
         }
         Ok(())
@@ -98,6 +103,36 @@ fn three_sids(file: &mut WorkFile) -> Result<()> {
     )
     .context("Could not write vicerc")?;
     file.set_meta("save_dir", saves.to_string_lossy());
+    Ok(())
+}
+
+/// Have `images`, which are in a temp dir, be numbered ones, with two for each `.dd64`.
+fn split_sides(images: &mut Vec<PathBuf>) -> Result<()> {
+    if !images.iter().any(|path| get_ext(path) == "dd64") {
+        return Ok(());
+    }
+    // Before that, or the back of one disk takes the place of the next.
+    sort_disks(images);
+    let mut all = vec![];
+    for path in images.iter() {
+        let data = fs::read(path)?;
+        let ext = get_ext(path);
+        if ext == "dd64" {
+            let sides = crate::d64::split(&data).with_context(|| format!("Could not read {path:?}"))?;
+            all.extend(sides.map(|side| ("d64".to_owned(), side.to_vec())));
+        } else {
+            all.push((ext, data));
+        }
+    }
+    let dir = images[0].parent().unwrap().to_owned();
+    for path in images.drain(..) {
+        fs::remove_file(path)?;
+    }
+    for (i, (ext, data)) in all.into_iter().enumerate() {
+        let path = dir.join(format!("disk{}.{ext}", i + 1));
+        fs::write(&path, data)?;
+        images.push(path);
+    }
     Ok(())
 }
 
@@ -132,15 +167,17 @@ pub fn prepare(file: &mut WorkFile, reu: bool, ntsc: bool) -> Result<bool> {
     let conversions: HashMap<_, _> = [("t64", "-t"), ("lnx", "-l"), ("p00", "-p")].into();
     let mut need_conv = false;
     let mut has_reu = false;
+    let mut has_sides = false;
     walk_dir(file, 4, |_, ext, _| {
         if conversions.contains_key(ext) {
             need_conv = true;
         }
         has_reu |= ext == "reu";
+        has_sides |= ext == "dd64";
         Ok(())
     })?;
     // The REU image gets renamed, so it must not be the user's own copy
-    if need_conv || has_reu {
+    if need_conv || has_reu || has_sides {
         // NOTE:
         file.make_temp()?;
         // NOTE: If incoming was single file, we now switch to the parent dir
@@ -167,7 +204,7 @@ pub fn prepare(file: &mut WorkFile, reu: bool, ntsc: bool) -> Result<bool> {
     walk_dir(file, 12, |path, ext, header| {
         if ext == "reu" {
             reus.push(path.to_owned());
-        } else if ["d64", "d81"].contains(&ext) {
+        } else if ["d64", "dd64", "d81"].contains(&ext) {
             images.push(path.to_owned());
         } else if is_c64_prg(path, ext, header) || ext == "crt" {
             prgs.push(path.to_owned());
@@ -184,6 +221,7 @@ pub fn prepare(file: &mut WorkFile, reu: bool, ntsc: bool) -> Result<bool> {
             file.set_meta("vice_cartridge", "rr38ppal-auto.crt");
             file.set_meta("vice_autostart", "disabled");
         }
+        split_sides(&mut images)?;
         collect_disk_images(file, &mut images)?;
     } else if !prgs.is_empty() {
         file.path = prgs[0].clone();

@@ -41,6 +41,7 @@ impl Mesh {
 
 // Of `Joints`, as OpenXR has them: -z of each is along its bone, y out of the back of the hand.
 pub(super) const PALM: usize = 0;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 const WRIST: usize = 1;
 const THUMB: usize = 2;
 /// Each finger has five from here, the thumb four.
@@ -57,7 +58,7 @@ pub(super) enum Grip {
     Disk { size: Vec3 },
     /// By the lower end of its spine, with the thumb on the pages.
     Book { size: Vec3 },
-    /// By the side of its tall end, with the open side to the eyes.
+    /// By its right end as it is seen, with the first cover to the eyes.
     Holder { size: Vec3 },
     /// By the right side of its base, with the thumb against that.
     Box { size: Vec3 },
@@ -76,10 +77,12 @@ const DISK: Vec3 = Vec3::new(-0.02, 0.031, -0.045);
 /// How far in the thumb is.
 const PINCH: f32 = 0.022;
 /// How far an open book is turned up to the eyes.
+#[cfg(target_os = "android")]
 const BOOK_TILT: f32 = 0.95;
-/// How a magazine holder is turned to the left and up to the eyes, and where along its tall end it is held.
-const HOLDER_TURN: f32 = 0.6;
-const HOLDER_TILT: f32 = 0.35;
+#[cfg(not(target_os = "android"))]
+const BOOK_TILT: f32 = 1.47;
+/// How far a magazine holder leans back, and how high it is held.
+const HOLDER_TILT: f32 = -0.25;
 const HOLDER_HEIGHT: f32 = 0.1;
 /// The middle of the joystick's underside, and its button from there.
 const JOYSTICK: Vec3 = Vec3::new(-0.06, 0.02, -0.01);
@@ -234,7 +237,7 @@ fn to_side(joints: Joints, side: usize) -> Joints {
 const LEFT: usize = 1;
 
 fn holder_turn() -> Quat {
-    Quat::from_rotation_x(HOLDER_TILT) * Quat::from_rotation_y(HOLDER_TURN)
+    Quat::from_rotation_x(HOLDER_TILT)
 }
 
 impl Grip {
@@ -254,7 +257,7 @@ impl Grip {
     pub(super) fn middle(self, side: usize) -> Vec3 {
         if let Self::Holder { size } = self {
             let out = if side == LEFT { Vec3::new(-1.0, 1.0, 1.0) } else { Vec3::ONE };
-            let held = Vec3::new(size.x / 2.0, HOLDER_HEIGHT - size.y / 2.0, size.z / 2.0 - PINCH);
+            let held = Vec3::new(size.z / 2.0, HOLDER_HEIGHT - size.y / 2.0, size.x / 2.0 - PINCH);
             return DISK * out - holder_turn() * (held * out);
         }
         let at = match self {
@@ -375,6 +378,7 @@ pub(super) fn between(a: &Joints, b: &Joints, part: f32) -> Joints {
 
 impl Mesh {
     /// A plain one, for want of the headset's: a round bar for each bone.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub(super) fn plain(side: usize) -> Self {
         let mut rest = [Pose::IDENTITY; JOINTS];
         rest[WRIST].position = Vec3::new(0.002, 0.0, 0.05);

@@ -556,6 +556,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     save(&world, "monitor_moved");
 
     // A click on the lamp turns it off, and one more on.
+    world.room.lights[2] = false;
     look_at(&mut world.flight, Vec3::new(-0.317, 0.08, -0.847));
     run(&mut world, 2);
     let on = save(&world, "lamp_on");
@@ -566,8 +567,9 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     assert!(sum(&off) * 11 < sum(&on) * 10, "{} {}", sum(&off), sum(&on));
     click(&mut world);
     assert!(world.room.lamp);
-    // A click on the night light in the bookcase turns it off, and one more on.
-    look_at(&mut world.flight, Vec3::new(-2.095, 0.36, -0.49));
+    world.room.lights[2] = true;
+    // A click on the light in the window turns it off, and one more on.
+    look_at(&mut world.flight, Vec3::new(-1.35, 0.42, -1.04));
     run(&mut world, 2);
     click(&mut world);
     assert_eq!(world.room.lights, [true, false, false]);
@@ -897,6 +899,49 @@ fn the_drawn_room_from_all_sides() {
     }
 }
 
+/// Needs a GPU.
+#[test]
+#[ignore]
+fn the_desks_shadows_follow_their_setting() {
+    let (device, _) = device().expect("no GPU");
+    let usual = crate::settings::Settings { mixed_reality: false, ..Default::default() };
+    crate::settings::set(usual);
+    let objects = objects::chosen(usual.monitor, usual.keyboard);
+    let mut renderer = Renderer::new(&device, false, objects.clone()).unwrap();
+    let poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
+    let up = TAN_UP;
+    let side = up * SIZE.0 as f32 / SIZE.1 as f32;
+    let view = render::View {
+        position: Vec3::new(0.1, 0.35, -0.1),
+        rotation: Quat::from_rotation_x(-0.85),
+        tan: [-side, side, up, -up],
+    };
+    renderer.set_light(&[Vec3::ZERO; 12], 1.0);
+    let mut shoot = |fine_shadows: bool| {
+        crate::settings::set(crate::settings::Settings { fine_shadows, ..usual });
+        let views = std::slice::from_ref(&view);
+        for _ in 0..500 {
+            renderer.draw(&device, views, &Pose::IDENTITY, &poses, false, false).unwrap();
+            if renderer.is_lit() {
+                // What is lit in turns.
+                for _ in 0..20 {
+                    renderer.draw(&device, views, &Pose::IDENTITY, &poses, false, false).unwrap();
+                }
+                let image = read(renderer.targets().next().unwrap().image.texture(), &device);
+                if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+                    image.save(Path::new(&dir).join(format!("shadows_{fine_shadows}.png"))).unwrap();
+                }
+                return image;
+            }
+            std::thread::sleep(PERIOD);
+        }
+        panic!("no new light");
+    };
+    let fine = shoot(true);
+    assert!(shoot(false) != fine);
+    assert!(shoot(true) == fine);
+}
+
 /// Needs a GPU. The render settings while it runs: the picture changes, and comes back.
 #[test]
 #[ignore]
@@ -984,6 +1029,39 @@ fn how_long_the_things_take() {
             println!("{role:?}, mixed {mixed}: {:?}, from {:?} to {:?}", times[4], times[0], times[7]);
         }
     }
+}
+
+/// Needs a GPU. With many floppies in the room each frame lights only a few of them again, and in the end all.
+#[test]
+#[ignore]
+fn a_carried_monitor_lights_the_floppies_in_turns() {
+    let (device, _) = device().expect("no GPU");
+    let objects = objects::chosen(Monitor::Commodore, Keyboard::C64);
+    let mut renderer = Renderer::new(&device, false, objects.clone()).unwrap();
+    let mut poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
+    let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::ui::FONT, &[]).unwrap();
+    for i in 0..40 {
+        let floppy = made.object(i);
+        renderer.add(&device, floppy, &made, true).unwrap();
+        poses.push(floppy.start());
+    }
+    let screen = objects.iter().position(|object| object.role == Role::Screen).unwrap();
+    let mut draw = |poses: &[Pose]| {
+        let started = Instant::now();
+        renderer.draw(&device, &[], &Pose::IDENTITY, poses, false, true).unwrap();
+        (started.elapsed(), renderer.stale(poses))
+    };
+    assert_eq!(draw(&poses).1, 0);
+    let mut times = Vec::new();
+    for _ in 0..20 {
+        poses[screen].position.x += 0.01;
+        let (time, stale) = draw(&poses);
+        times.push(time);
+        assert!(stale > 0, "all were lit at once, in {time:?}");
+    }
+    times.sort();
+    println!("{:?}, at most {:?}", times[10], times[19]);
+    assert!((0..40).any(|_| draw(&poses).1 == 0));
 }
 
 /// Needs a GPU. Each lamp of the computers from close by, on and off, in `MINIMARC_SHOTS`.
@@ -1319,6 +1397,148 @@ fn things_lie_in_the_drawers() {
     assert!(shut(&world, floppies[0]) && world.room.drawer_of(floppies[0]) == Some(2));
 }
 
+#[test]
+fn drawers_are_in_the_order_of_the_room() {
+    let shapes = crate::player::room::shapes();
+    let night = shapes.nightstand.unwrap();
+    assert_eq!(shapes.drawers.len(), 6);
+    for (i, own) in shapes.drawers.iter().enumerate() {
+        let middle = own.inside.middle();
+        let is_night = middle.x > night.min.x && middle.x < night.max.x && middle.z > night.min.z && middle.z < night.max.z;
+        assert_eq!(is_night, i >= 3, "{i}");
+        assert!(i % 3 == 0 || middle.y < shapes.drawers[i - 1].inside.middle().y);
+        let dir = Place::Drawer(i).dir(Path::new(""));
+        assert_eq!(dir, Path::new(if is_night { "NightStand" } else { "Desk" }).join(format!("Drawer{}", i % 3 + 1)));
+    }
+}
+
+/// Needs a GPU. The files of what is put somewhere go to that place's directory, and what has its files
+/// there is there at the next start, also when it was left elsewhere.
+#[test]
+#[ignore]
+fn files_are_where_their_things_are() {
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    settings.keyboard = Keyboard::C64;
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("local");
+    crate::places::create(&local);
+    let night = Place::NightStand;
+    for (place, name) in [(Place::Desk, "a.adf"), (Place::Drawer(1), "b.d64"), (Place::Drawer(3), "b.adf"), (night, "c.adf")] {
+        std::fs::write(place.dir(&local).join(name), "data").unwrap();
+    }
+    for (place, name) in [(Place::Desk, "x.pdf"), (Place::Drawer(4), "x.pdf"), (Place::Drawer(2), "y.pdf"), (night, "z.pdf")] {
+        std::fs::write(place.dir(&local).join(name), crate::documents::tests::pdf(3, (420, 595), "")).unwrap();
+    }
+    std::fs::write(Place::Desk.dir(&local).join("a.toml"), "[release]\ntitle = \"A\"").unwrap();
+    crate::ui::set_local_dir(local.clone());
+    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    world.room.place_file = Some(dir.path().join("monitor.json"));
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    let all = |world: &World| -> Vec<usize> {
+        let things = &world.room.things;
+        (0..things.len()).filter(|&i| things[i].media.is_some() || things[i].paper.is_some()).collect()
+    };
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(30) && all(&world).len() < 8 {
+        run(&mut world, 1);
+    }
+    assert_eq!(all(&world).len(), 8);
+    let place = world.room.place.unwrap();
+    let lies = |world: &World, thing: usize| match world.room.drawer_of(thing) {
+        Some(drawer) => Place::Drawer(drawer),
+        None => world.room.place_at(&place, thing, &world.room.rest(&place, thing)),
+    };
+    let check = |world: &World| {
+        for thing in all(world) {
+            let id = &world.room.things[thing].object.id;
+            assert_eq!(world.room.file_place(thing), Some(lies(world, thing)), "{id}");
+        }
+    };
+    check(&world);
+    let ids: std::collections::BTreeSet<_> = all(&world).iter().map(|&i| &world.room.things[i].object.id).collect();
+    assert_eq!(ids.len(), 8);
+    let of = |world: &World, title: &str| {
+        let is_it = |i: &usize| world.room.things[*i].media.as_ref().is_some_and(|disk| disk.file.game_info.title == title);
+        all(world).into_iter().find(is_it).unwrap()
+    };
+    let floppy = of(&world, "A");
+    let paper = all(&world).into_iter().find(|&i| {
+        let is_it = |paper: &Paper| paper.path == Place::Desk.dir(&local).join("x.pdf");
+        world.room.things[i].paper.as_ref().is_some_and(is_it)
+    });
+    let paper = paper.unwrap();
+    // Let go over it.
+    let drop = |world: &mut World, thing: usize, to: Place| {
+        let shapes = crate::player::room::shapes();
+        let at = match to {
+            Place::Desk => DOCUMENTS + Vec3::Y * 0.1,
+            Place::NightStand => shapes.nightstand.unwrap().middle().with_y(shapes.nightstand.unwrap().max.y + 0.1),
+            Place::Drawer(i) => {
+                world.room.drawers[i].1 = true;
+                run(world, 40);
+                let own = &shapes.drawers[i];
+                (own.inside.middle() + own.slide).with_y(own.inside.min.y + 0.05)
+            }
+        };
+        let home = world.room.take_up(&place, thing);
+        let position = at - world.room.things[thing].object.bounds().middle();
+        world.room.things[thing].pose = Some(place.put(&Pose { position, ..Pose::IDENTITY }));
+        world.room.drop_from_hand(&place, thing, home);
+        run(world, 40);
+        let there = lies(world, thing);
+        assert_eq!(world.room.file_place(thing), Some(there));
+        if let Place::Drawer(i) = to {
+            world.room.drawers[i].1 = false;
+            run(world, 40);
+        }
+        there
+    };
+    let has = |to: Place, name: &str| to.dir(&local).join(name).exists();
+    for to in [Place::Drawer(0), night, Place::Drawer(5), Place::Desk, Place::Drawer(0)] {
+        // The first is in the middle, with room for the other one beside it.
+        assert_eq!(drop(&mut world, paper, to), to);
+        assert!(has(to, "x.pdf"));
+        assert_eq!(drop(&mut world, floppy, to), to);
+        assert!(has(to, "a.adf") && has(to, "a.toml"));
+    }
+    assert!(!has(Place::Desk, "a.adf") && !has(Place::Desk, "x.pdf"));
+    check(&world);
+
+    // A floppy leaves no room for it there.
+    assert_eq!(drop(&mut world, paper, Place::Drawer(1)), Place::Desk);
+    assert!(has(Place::Desk, "x.pdf"));
+    check(&world);
+
+    // Where they were left in the drawer, else anywhere in it.
+    world.room.save_places();
+    let was = world.room.things[floppy].drawer.unwrap().1;
+    let head = world.room.head.unwrap();
+    world.room.forget_places();
+    world.room.first_place(head);
+    check(&world);
+    assert!(world.room.things[floppy].drawer.unwrap().1.is_near(&was));
+    let files: Vec<_> = all(&world).iter().filter_map(|&i| world.room.thing_file(&world.room.things[i])).collect();
+    files.iter().for_each(|file| std::fs::remove_file(file).unwrap());
+    world.room.forget_places();
+    world.room.first_place(head);
+    check(&world);
+    // Not where another place's file was left.
+    let desk = world.room.thing_file(&world.room.things[floppy]).unwrap();
+    std::fs::write(desk, written_place(Some(place.put(&Pose { position: Vec3::new(0.0, scene::DESK, -0.3), ..Pose::IDENTITY })))).unwrap();
+    world.room.first_place(head);
+    check(&world);
+}
+
 /// Needs a GPU. The nightstand takes things as the desk does, lit by the wall lamp.
 #[test]
 #[ignore]
@@ -1634,13 +1854,12 @@ fn a_floppy_goes_into_the_drive_and_the_latch_gives_it_back() {
     assert!(held(&world) == Some(floppy));
 }
 
-fn disk(name: &str, file: EmuFile, sides: Vec<PathBuf>) -> Disk {
+fn disk(name: &str, file: EmuFile, image: &str) -> Disk {
     Disk {
         name: name.into(),
         base: name.into(),
-        dir: PathBuf::new(),
-        sides,
-        file,
+        image: image.into(),
+        file: EmuFile { path: FileSource::Path(image.into()), ..file },
         look: 0x0301_0200,
         label: None,
         number: None,
@@ -1677,15 +1896,15 @@ fn a_floppy_put_in_upside_down_starts_its_release_with_the_disk_on_that_side() {
     };
     for (owner, keyboard, release, side) in [
         ("1541", Keyboard::C64, release("Edge of Disgrace", "C64"), 1),
-        ("atari1050", Keyboard::AtariXl, release("Numen", "Atari XL"), 1),
+        ("atari1050", Keyboard::AtariXl, release("Numen", "Atari XL"), 0),
         ("a1200", Keyboard::A1200, release("Desert Dream", "Amiga AGA"), 0),
         ("rq2102", Keyboard::Spectrum, release("Across the Edge", "ZX Spectrum"), 0),
     ] {
         settings.keyboard = keyboard;
         crate::settings::set(settings);
         run(&mut world, 2);
-        let sides = ["nowhere", "elsewhere"].map(PathBuf::from)[..side as usize + 1].to_vec();
-        world.room.add_disk(&world.device, &disk(owner, release.clone(), sides)).unwrap();
+        let image = if side == 1 { "nowhere.dd64" } else { "nowhere" };
+        world.room.add_disk(&world.device, &disk(owner, release.clone(), image)).unwrap();
         let floppy = world.room.things.len() - 1;
         let things = world.room.things.iter();
         let drive = things.map(|thing| thing.object.id.as_str()).position(|id| id == owner).unwrap();
@@ -1770,7 +1989,7 @@ fn the_spectrum_comes_without_the_drive_and_the_mouse() {
             game_info: database::emu_file::GameInfo { title: "Shock Megademo", group: "ESI", ..Default::default() },
             ..Default::default()
         };
-        disk(platform, file, vec!["nowhere".into()])
+        disk(platform, file, "nowhere")
     };
     let mut media = Vec::new();
     for platform in ["C64", "ZX Spectrum", "Atari XL", "MS-Dos"] {
@@ -2045,7 +2264,7 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
         ..EmuFile::new("Edge of Disgrace", download.clone())
     };
     let made = crate::disks::save(&release, &download, &images).unwrap();
-    let all = || crate::disks::all(&crate::disks::dir(&local));
+    let all = || crate::disks::all(&Place::Desk.dir(&local));
     let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
@@ -2699,6 +2918,7 @@ fn a_hand_goes_to_the_mouse_and_back() {
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
     let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    world.room.renderer.set_hand(&world.device, 0, hands::Mesh::plain(0));
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
             world.frame(&shot.view, PERIOD).unwrap();
@@ -2791,17 +3011,31 @@ fn a_folded_magazine_opens_in_the_hand_and_its_pages_turn() {
     read_document(3);
 }
 
+/// All of the document in the hand is in the view, and its middle is in the middle.
+fn all_is_seen(world: &World, thing: usize) {
+    let (head, pose) = (world.flight.head(), world.room.pose(&world.room.place.unwrap(), thing));
+    let tan = Vec2::new(TAN_UP * SIZE.0 as f32 / SIZE.1 as f32, TAN_UP);
+    let points = world.room.things[thing].paper.as_ref().unwrap().shape.positions.iter();
+    let points = points.map(|&at| {
+        let at = head.find(pose.at(at));
+        at.truncate() / -at.z / tan
+    });
+    let (min, max) = points.fold((Vec2::MAX, Vec2::MIN), |(min, max), at| (min.min(at), max.max(at)));
+    assert!(min.min_element() > -1.0 && max.max_element() < 1.0, "{min} {max}");
+    assert!((min + max).abs().max_element() < 0.1, "{min} {max}");
+}
+
 /// Take one of the documents, and turn its pages.
 fn read_document(n: usize) {
     let dir = tempfile::tempdir().unwrap();
     let local = std::env::var_os("MINIMARC_LOCAL").map_or(dir.path().to_owned(), PathBuf::from);
-    let documents = dir.path().join("Books/Desk");
+    let documents = dir.path().join("Desk");
     std::fs::create_dir_all(&documents).unwrap();
     for (name, pages, size) in [("a.pdf", 300, (420, 595)), ("b.pdf", 40, (595, 842)), ("c.pdf", 3, (595, 842)), ("d.pdf", 48, (1176, 797))] {
         let pdf = crate::documents::tests::pdf(pages, size, "");
         std::fs::write(documents.join(name), pdf).unwrap();
     }
-    std::fs::write(documents.join("d.toml"), "layout = \"Datormagazin\"").unwrap();
+    std::fs::write(dir.path().join("layout.toml"), "[d]\npattern = \"d.pdf\"\nlayout = \"Datormagazin\"").unwrap();
     crate::ui::set_local_dir(local);
     let (device, shot) = device().expect("no GPU");
     let mut settings = crate::settings::get();
@@ -2878,6 +3112,7 @@ fn read_document(n: usize) {
     (world.flight.yaw, world.flight.pitch) = (0.0, 0.0);
     run(&mut world, 10);
     save(&world, &format!("document{n}_cover"));
+    all_is_seen(&world, thing);
     world.flight.select = true;
     run(&mut world, 1);
     world.flight.select = false;
@@ -2892,6 +3127,7 @@ fn read_document(n: usize) {
     }
     run(&mut world, 60);
     save(&world, &format!("document{n}_open"));
+    all_is_seen(&world, thing);
     let first = at(&world);
     assert_eq!(first, Some(2));
 
@@ -3065,7 +3301,7 @@ fn read_document(n: usize) {
     world.room.place_file = Some(dir.path().join("monitor.json"));
     world.room.save_places();
     let left = world.room.pose(&place, thing);
-    let again = documents::load(documents::library::documents(&documents::library::desk(&world.room.books)), false).into_iter().nth(n).unwrap();
+    let again = documents::load(&world.room.local, documents::files(&Place::Desk.dir(&world.room.local)), false).into_iter().nth(n).unwrap();
     let World { room, device, .. } = &mut world;
     room.things[thing].pose = Some(Pose { position: Vec3::X * 3.0, ..Pose::IDENTITY });
     room.add_document(device, again).unwrap();
@@ -3263,7 +3499,7 @@ fn a_terminal_in_a_window_beside_a_demo() {
 fn a_magazine_goes_from_its_holder_to_the_desk_and_back() {
     let dir = tempfile::tempdir().unwrap();
     let local = std::env::var_os("MINIMARC_LOCAL").map_or(dir.path().to_owned(), PathBuf::from);
-    let books = dir.path().join("Books");
+    let books = dir.path().join("BookCase");
     // The first is too full.
     for (name, count, pages) in [("Alpha", 4, 600), ("Beta", 13, 116), ("Gamma", 0, 0)] {
         std::fs::create_dir_all(books.join(name)).unwrap();
@@ -3272,8 +3508,8 @@ fn a_magazine_goes_from_its_holder_to_the_desk_and_back() {
             std::fs::write(books.join(name).join(format!("{i:02}.pdf")), pdf).unwrap();
         }
     }
-    let layout = "[container]\nlabel = \"The First\"\ncolor = \"#d03020\"";
-    std::fs::write(books.join("Alpha/layout.toml"), layout).unwrap();
+    let layout = "label = \"The First\"\ncolor = \"#d03020\"";
+    std::fs::write(books.join("Alpha/container.toml"), layout).unwrap();
     std::fs::write(books.join("loose.pdf"), crate::documents::tests::pdf(300, (420, 595), "")).unwrap();
     crate::ui::set_local_dir(local);
     let (device, shot) = device().expect("no GPU");
@@ -3333,8 +3569,8 @@ fn a_magazine_goes_from_its_holder_to_the_desk_and_back() {
     };
     let home = world.room.pose(&place, holder);
     assert!(world.room.on_shelf(holder) && is_there(&world, holder));
-    world.flight.position = Vec3::new(-0.9, 0.25, -0.5);
-    look_at(&mut world.flight, Vec3::new(-2.0, 0.15, -0.7));
+    world.flight.position = Vec3::new(-0.9, 0.292, -0.5);
+    look_at(&mut world.flight, Vec3::new(-2.0, 0.192, -0.7));
     run(&mut world, 3);
     save(&world, "bookcase");
     // Also with a white screen, which is far off.
@@ -3398,7 +3634,8 @@ fn a_magazine_goes_from_its_holder_to_the_desk_and_back() {
         (world.room.pose(&place, first).at(Vec3::new(0.0, 0.002, -0.14)), false),
         (world.room.pose(&place, holder).at(Vec3::new(0.0, 0.2, 0.12)), true),
     ] {
-        let from = at + if takes { Vec3::new(0.2, 0.0, 0.4) } else { Vec3::Y * 0.3 };
+        let out = world.room.pose(&place, holder).rotation * Vec3::new(0.2, 0.0, 0.4);
+        let from = at + if takes { out } else { Vec3::Y * 0.3 };
         let dir = (at - from).normalize();
         let aim = Pose { position: from, rotation: Quat::from_rotation_arc(Vec3::NEG_Z, dir), scale: 1.0 };
         let hand = Hand { aim: Some(aim), ..Default::default() };
@@ -3411,19 +3648,97 @@ fn a_magazine_goes_from_its_holder_to_the_desk_and_back() {
     aim(&mut world, "aimed");
     let at = world.room.pose(&place, holder);
     assert!((at.position.y - scene::DESK).abs() < 1e-3, "{at:?}");
-    world.flight.position = at.position + Vec3::new(-0.35, 0.5, 0.25);
+    // The low end to the right.
+    assert!((at.rotation * Vec3::NEG_Z).distance(Vec3::X) < 1e-3, "{at:?}");
+    world.flight.position = at.position + Vec3::new(0.1, 0.4, 0.55);
     look_at(&mut world.flight, at.position + Vec3::Y * 0.2);
     run(&mut world, 3);
     save(&world, "desk");
 
-    // The magazine at the left side is the last one.
+    // The stick goes through it, and what it gets to comes up until the hand points elsewhere.
+    let all = inside(&world);
+    let height = |world: &World, i: usize| {
+        let low = shelf::around(&world.room.pose(&place, all[i]), &world.room.things[all[i]].object.bounds()).min.y;
+        low - scene::DESK
+    };
+    let page = {
+        let bounds = world.room.things[all[1]].object.bounds();
+        bounds.max.z - bounds.min.z
+    };
+    assert!(all.len() > 2 && height(&world, 1) < 0.01);
+    let browse = |world: &mut World| {
+        for _ in 0..200 {
+            if world.room.shown_in_box(holder) == Some(all[1]) && world.room.renderer.pointed == Some(all[1]) {
+                break;
+            }
+            world.flight.stick = Vec2::Y * PERIOD.as_secs_f32();
+            run(world, 1);
+        }
+        world.flight.stick = Vec2::ZERO;
+        run(world, 40);
+        assert_eq!(world.room.renderer.pointed, Some(all[1]));
+    };
+    browse(&mut world);
+    save(&world, "browsed");
+    assert!((height(&world, 1) - page / 2.0).abs() < 0.01, "{}", height(&world, 1));
+    assert!(height(&world, 0) < 0.01 && height(&world, 2) < 0.01);
+    // A notch of the wheel is one of them, also from another part of the holder.
+    let yaw = world.flight.yaw;
+    let pitch = world.flight.pitch;
+    let shown = |world: &World| all.iter().position(|&i| world.room.shown_in_box(holder) == Some(i)).unwrap();
+    let around = world.room.things[holder].object.bounds();
+    let corner = around.min + (around.max - around.min) * Vec3::new(0.5, 0.1, 0.9);
+    let corner = world.room.pose(&place, holder).at(corner);
+    let was = world.flight.head().rotation * Vec3::NEG_Z;
+    look_at(&mut world.flight, corner);
+    assert!((world.flight.head().rotation * Vec3::NEG_Z).angle_between(was) > 2.0 * CYCLE_TURN);
+    run(&mut world, 5);
+    assert_eq!(world.room.renderer.pointed, Some(all[1]));
+    for (by, to) in [(1.0, 2), (-1.0, 1), (-0.5, 1), (-0.5, 0), (1.0, 1)] {
+        world.flight.turn_wheel(by);
+        run(&mut world, 5);
+        assert_eq!(shown(&world), to);
+        assert_eq!(world.room.renderer.pointed, Some(all[to]));
+    }
+    world.flight.pitch = pitch;
+    world.flight.yaw = yaw + 1.0;
+    run(&mut world, 40);
+    assert!(height(&world, 1) < 0.01);
+    world.flight.yaw = yaw;
+    browse(&mut world);
+    grip(&mut world);
+    assert_eq!(held(&world), Some(all[1]));
+    assert!((0..all.len()).all(|i| i == 1 || height(&world, i) < 0.01));
+    let was = world.flight.position;
+    world.flight.position = Vec3::new(0.0, 0.3, 1.2);
+    run(&mut world, 5);
+    drop_it(&mut world, &shot);
+    run(&mut world, 60);
+    assert_eq!(inside(&world), all);
+    assert!(height(&world, 1) < 0.01);
+    // The trigger brings up what it points at, while it is held.
+    world.flight.position = was;
+    let to = world.room.pose(&place, all[2]).at(Vec3::new(0.0, 0.0, -page / 2.0 + 0.002));
+    look_at(&mut world.flight, to);
+    run(&mut world, 2);
+    let pointed = world.room.renderer.pointed.unwrap();
+    let i = all.iter().position(|&i| i == pointed).unwrap();
+    world.flight.select = true;
+    run(&mut world, 40);
+    assert_eq!(world.room.shown_in_box(holder), Some(pointed));
+    assert!((height(&world, i) - page / 2.0).abs() < 0.01);
+    world.flight.select = false;
+    run(&mut world, 40);
+    assert!(height(&world, i) < 0.01);
+
+    // The magazine furthest back is the last one.
     let last = *inside(&world).last().unwrap();
     let path = |world: &World| world.room.things[last].paper.as_ref().unwrap().path.clone();
     let (was, bytes) = (path(&world), std::fs::read(path(&world)).unwrap());
     let point = |world: &mut World| {
         let bounds = world.room.things[last].object.bounds();
-        let to = world.room.pose(&place, last).at(Vec3::new(0.0, bounds.max.y, -bounds.max.z + 0.02));
-        world.flight.position = to + Vec3::new(-0.35, 0.2, -0.05);
+        let to = world.room.pose(&place, last).at(Vec3::new(0.0, 0.0, -bounds.max.z + 0.02));
+        world.flight.position = to + at.rotation * Vec3::new(-0.35, 0.2, -0.05);
         look_at(&mut world.flight, to);
     };
     point(&mut world);
@@ -3463,7 +3778,7 @@ fn a_magazine_goes_from_its_holder_to_the_desk_and_back() {
     look_at(&mut world.flight, Vec3::new(0.25, scene::DESK, -0.52));
     aim(&mut world, "to_desk");
     let name = was.file_name().unwrap();
-    let desk = documents::library::desk(&world.room.books);
+    let desk = Place::Desk.dir(&world.room.local);
     assert_eq!(path(&world), desk.join(name));
     assert_eq!(std::fs::read(path(&world)).unwrap(), bytes);
     assert!(!was.exists());
@@ -3510,7 +3825,7 @@ fn a_magazine_goes_from_its_holder_to_the_desk_and_back() {
     assert_eq!(inside(&world).len(), files);
 
     // The holder goes back to its place.
-    world.flight.position = at.position + Vec3::new(0.05, 0.35, 0.5);
+    world.flight.position = at.at(Vec3::new(0.05, 0.35, 0.5));
     look_at(&mut world.flight, at.at(Vec3::new(0.0, 0.2, 0.12)));
     grip(&mut world);
     assert_eq!(held(&world), Some(holder));
@@ -3561,21 +3876,21 @@ fn a_disk_box_is_opened_and_browsed_and_its_floppies_go_to_the_desk_and_back() {
     };
     // The first has 37, one release of them on three.
     for i in 1..=34 {
-        write(&format!("Disks/Alpha/Game {i}.adf"));
+        write(&format!("Shelf/Alpha/Game {i}.adf"));
     }
     for i in 1..=3 {
-        write(&format!("Disks/Alpha/Set{i}.adf"));
+        write(&format!("Shelf/Alpha/Set{i}.adf"));
     }
     for name in ["One", "Two", "Three"] {
-        write(&format!("Disks/Beta/{name}.adf"));
+        write(&format!("Shelf/Beta/{name}.adf"));
     }
-    write("Disks/Alpha/Set2.jpg");
-    write("Disks/Alpha/Set2.toml");
-    std::fs::write(local.join("Disks/Alpha/Set2.toml"), "").unwrap();
-    write("Disks/Loose.adf");
+    write("Shelf/Alpha/Set2.jpg");
+    write("Shelf/Alpha/Set2.toml");
+    std::fs::write(local.join("Shelf/Alpha/Set2.toml"), "").unwrap();
+    write("Desk/Loose.adf");
     // It is in a box too.
-    write("Disks/One.adf");
-    std::fs::write(local.join("Disks/Alpha/layout.toml"), "[container]\nlabel = \"Games A-M\"").unwrap();
+    write("Desk/One.adf");
+    std::fs::write(local.join("Shelf/Alpha/container.toml"), "label = \"Games A-M\"").unwrap();
     crate::ui::set_local_dir(local.clone());
     let (device, shot) = device().expect("no GPU");
     let mut settings = crate::settings::get();
@@ -3791,14 +4106,14 @@ fn a_disk_box_is_opened_and_browsed_and_its_floppies_go_to_the_desk_and_back() {
     world.flight.position = Vec3::new(0.4, 0.2, 0.0);
     look_at(&mut world.flight, Vec3::new(0.4, scene::DESK, -0.6));
     aim(&mut world, "to_desk");
-    let (was, desk) = (local.join("Disks/Alpha"), local.join("Disks"));
+    let (was, desk) = (local.join("Shelf/Alpha"), local.join("Desk"));
     let has = |dir: &Path| ["Set2.adf", "Set2.jpg", "Set2.toml"].map(|name| dir.join(name).exists());
     assert_eq!((has(&was), has(&desk)), ([false; 3], [true; 3]));
     assert_eq!(inside(&world, own).len(), 36);
     assert!(at(&world, one).position.y < scene::DESK + 0.02);
-    assert_eq!(world.room.things[one].media.as_ref().unwrap().sides, [desk.join("Set2.adf")]);
+    assert_eq!(world.room.things[one].media.as_ref().unwrap().image, desk.join("Set2.adf"));
     // The emulator gets them all, wherever they are.
-    let (file, image) = world.room.inserted(one, false).unwrap();
+    let (file, image) = world.room.inserted(one).unwrap();
     assert_eq!(image, desk.join("Set2.adf"));
     assert_eq!(disks::images(&file), [was.join("Set1.adf"), image, was.join("Set3.adf")]);
     front(&mut world);
@@ -3827,12 +4142,15 @@ fn a_disk_box_is_opened_and_browsed_and_its_floppies_go_to_the_desk_and_back() {
     assert_eq!((has(&was), has(&desk)), ([true; 3], [false; 3]));
     world.app.ui.playing = None;
 
-    // A desk that has its name already keeps it out.
-    write("Disks/Set2.adf");
+    // When its files cannot go there it goes back.
+    use std::os::unix::fs::PermissionsExt;
+    let allow = |mode| std::fs::set_permissions(&desk, std::fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o500);
     take(&mut world, one);
     world.flight.position = Vec3::new(0.4, 0.2, 0.0);
     look_at(&mut world.flight, Vec3::new(0.4, scene::DESK, -0.6));
     aim(&mut world, "refused");
+    allow(0o700);
     assert_eq!(inside(&world, own), order);
     assert_eq!(has(&was), [true; 3]);
 
@@ -4162,12 +4480,12 @@ fn a_box_of_c64_disks_is_the_bigger_one() {
         std::fs::write(path, "data").unwrap();
     };
     for i in 1..=100 {
-        write(&format!("Disks/C64/Game {i}.d64"));
+        write(&format!("Shelf/C64/Game {i}.d64"));
     }
-    write("Disks/C64/Other.adf");
-    write("Disks/Amiga/One.adf");
-    write("Disks/Loose.d64");
-    write("Disks/Small.adf");
+    write("Shelf/C64/Other.adf");
+    write("Shelf/Amiga/One.adf");
+    write("Desk/Loose.d64");
+    write("Desk/Small.adf");
     crate::ui::set_local_dir(local.clone());
     let (device, shot) = device().expect("no GPU");
     let mut settings = crate::settings::get();
@@ -4409,7 +4727,7 @@ fn the_monitor_stands_on_the_desktop_and_goes_with_it() {
 #[test]
 #[ignore]
 fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
-    use crate::documents::library::{Design, LabelType, What};
+    use crate::documents::library::{Design, LabelType, TextDirection, What};
     let dir = tempfile::tempdir().unwrap();
     let local = dir.path().join("local");
     crate::ui::set_local_dir(local.clone());
@@ -4463,6 +4781,7 @@ fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
         color: [170, 35, 35],
         label_type: LabelType::Vertical,
         label_color: [45, 85, 180],
+        text_direction: TextDirection::Down,
         text: "Games".into(),
         font: 1,
     };
@@ -4470,7 +4789,7 @@ fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
     world.app.ui.designed = Some((None, design.clone()));
     run(&mut world, 3);
     assert_eq!(world.room.things.len(), count + 1);
-    let own = named(&world, "Disks/Games");
+    let own = named(&world, "Shelf/Games");
     assert_eq!(world.room.things[own].object.model, "diskbox525");
     let at = world.room.pose(&place, own).within(&place);
     let middle = at.at(world.room.things[own].object.bounds().middle());
@@ -4485,7 +4804,7 @@ fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
     assert_eq!(world.room.renderer.pointed, Some(own));
     press_a(&mut world);
     assert!(world.app.ui.has_create());
-    let dir = local.join("Disks/Games");
+    let dir = local.join("Shelf/Games");
     assert_eq!(world.room.design_of(own), Some((dir.clone(), design.clone())));
     assert!(world.app.ui.close_create());
     let changed = Design { color: [40, 70, 150], text: "Other".into(), label_type: LabelType::Horizontal, ..design };
@@ -4509,14 +4828,14 @@ fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
     assert!(world.app.ui.close_create());
     world.app.ui.designed = Some((None, Design { what: What::Holder, text: "Zzap 1986".into(), ..changed }));
     run(&mut world, 3);
-    let holder = named(&world, "Books/Zzap 1986");
+    let holder = named(&world, "BookCase/Zzap 1986");
     assert!(world.room.things[holder].object.is_holder() && world.room.things[holder].pose.is_some());
     save(&world, "holder");
     world.flight.position = place.at(spot + Vec3::new(-0.1, 0.3, 0.5));
     look_at(&mut world.flight, place.at(spot + Vec3::new(-0.15, 0.15, 0.0)));
     run(&mut world, 2);
     save(&world, "holder_close");
-    assert!(std::fs::read_to_string(local.join("Books/Zzap 1986/layout.toml")).unwrap().contains("horizontal"));
+    assert!(std::fs::read_to_string(local.join("BookCase/Zzap 1986/container.toml")).unwrap().contains("horizontal"));
 }
 
 /// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.

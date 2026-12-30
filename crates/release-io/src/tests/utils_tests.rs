@@ -148,16 +148,3 @@ fn unpacks_a_tgz() {
         );
     }
 }
-
-#[test]
-fn a_disk_comes_with_its_other_side() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = |name: &str| dir.path().join(name);
-    for name in ["a.s1.d64", "a.s2.d64", "b.s1.d64", "c.d64"] {
-        std::fs::write(path(name), "").unwrap();
-    }
-    assert_eq!(disk_sides(&path("a.s1.d64")), [path("a.s1.d64"), path("a.s2.d64")]);
-    for alone in ["a.s2.d64", "b.s1.d64", "c.d64", "s1.d64", "\u{e5}s1.d64"] {
-        assert_eq!(disk_sides(&path(alone)), [path(alone)]);
-    }
-}

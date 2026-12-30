@@ -435,15 +435,18 @@ fn a_release_has_as_many_disk_images_as_its_emulator_gets() {
 #[test]
 fn a_floppy_loads_with_the_other_disks_of_its_game() {
     let dir = tempfile::tempdir().unwrap();
-    for name in ["game1.adf", "game2.adf", "game2.jpg", "eod.s1.d64", "eod.s2.d64"] {
+    for name in ["game1.adf", "game2.adf", "game2.jpg", "eod.dd64"] {
         let mut data = name.as_bytes().to_vec();
         data.resize(174848, b' ');
+        if name == "eod.dd64" {
+            data = [data.clone(), vec![b' '; 174848]].concat();
+        }
         std::fs::write(dir.path().join(name), data).unwrap();
     }
     let all = crate::disks::all(dir.path());
     for (base, core, images) in [
         ("game2", amiga::CORE_NAME_AMIBERRY, ["game1.adf", "game2.adf"]),
-        ("eod", "vice_x64sc", ["eod.s1.d64", "eod.s2.d64"]),
+        ("eod", "vice_x64sc", ["eod.dd64", ""]),
     ] {
         let disk = all.iter().find(|disk| disk.base == base).unwrap();
         let file = crate::disks::with_images(&disk.file, &crate::disks::game_images(disk, all.iter()));

@@ -12,6 +12,8 @@ mod documents;
 mod load;
 mod media;
 pub mod pager;
+#[cfg(feature = "quest")]
+mod places;
 pub mod player;
 mod roms;
 mod settings;

@@ -64,20 +64,11 @@ pub fn build_m3u(files: &[impl AsRef<Path>], target_dir: &Path) -> Result<PathBu
     Ok(m3u_path)
 }
 
-/// `path`, and `x.s2.d64` with it if that is there and `path` is `x.s1.d64`.
-pub fn disk_sides(path: &Path) -> Vec<PathBuf> {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let split = name.len().checked_sub(".s1.d64".len()).and_then(|at| name.split_at_checked(at));
-    let other = split.filter(|(_, end)| end.eq_ignore_ascii_case(".s1.d64"));
-    let other = other.map(|(base, end)| path.with_file_name(format!("{base}{}", end.replace('1', "2"))));
-    std::iter::once(path.to_owned()).chain(other.filter(|path| path.is_file())).collect()
-}
-
 pub fn is_disk_image(path: &Path) -> bool {
     if let Some(ext) = path.extension().and_then(|p| p.to_str()) {
         let ext = ext.to_lowercase();
         return [
-            "d64", "d81", "adf", "dms", "msa", "st", "stx", "dim", "atr", "xex", "cue", "chd",
+            "d64", "dd64", "d81", "adf", "dms", "msa", "st", "stx", "dim", "atr", "xex", "cue", "chd",
         ]
         .contains(&ext.as_str());
     }

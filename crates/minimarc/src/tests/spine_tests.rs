@@ -43,6 +43,15 @@ fn parts_that_are_too_long_are_made_smaller() {
 }
 
 #[test]
+fn rows_are_under_each_other() {
+    let spine = made("front_rows = [[[0.2, 0.2, 0.2, 0.2], [0.6, 0.6, 0.2, 0.2]], [[0.6, 0.6, 0.2, 0.1]]]", 0.3);
+    assert_eq!(spine.dimensions(), (60, 200));
+    // The front is to the right.
+    let seen = [(40, 70), (40, 130), (10, 100), (10, 50)].map(|(x, y)| spine.get_pixel(x, y).0);
+    assert_eq!(seen, [RED, BLUE, BLUE, [255; 4]]);
+}
+
+#[test]
 fn a_text_goes_down_with_its_top_to_the_front() {
     let spine = made("text = \"LLLL\"\ntext_color = \"#ff0000\"", 0.2);
     assert_eq!(spine.get_pixel(1, 1).0, [255; 4]);

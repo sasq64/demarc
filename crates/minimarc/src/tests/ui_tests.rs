@@ -737,7 +737,7 @@ fn the_connect_page_asks_for_a_terminal() {
 #[test]
 #[cfg(feature = "quest")]
 fn the_create_page_makes_and_changes() {
-    use crate::documents::library::{Design, LabelType, What};
+    use crate::documents::library::{Design, LabelType, TextDirection, What};
     let mut ui = browse();
     ui.one_page = true;
     let draw = |ui: &mut Ui, events| {
@@ -780,7 +780,9 @@ fn the_create_page_makes_and_changes() {
     let all = ["What", "Color", "Label Type", "Label Color", "Label Text", "Font", "Create"];
     assert!(all.iter().all(|label| place(&mut ui, label).max.y < 1040.0 && place(&mut ui, label).max.x < 480.0));
     click(&mut ui, "Magazine Holder");
+    assert!(place(&mut ui, "Create").max.y < 1040.0);
     click(&mut ui, "Horizontal");
+    click(&mut ui, "Across");
     // The second colour, and the third ink.
     let swatch = |ui: &mut Ui, label: &str, n: f32| place(ui, label).left_bottom() + egui::vec2(22.0 + n * 52.0, 32.0);
     let pos = swatch(&mut ui, "Color", 1.0);
@@ -800,6 +802,7 @@ fn the_create_page_makes_and_changes() {
         color: [40, 70, 150],
         label_type: LabelType::Horizontal,
         label_color: [45, 85, 180],
+        text_direction: TextDirection::Across,
         text: "Zzap 1986".into(),
         font: 2,
     };

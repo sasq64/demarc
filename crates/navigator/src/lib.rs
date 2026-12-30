@@ -848,7 +848,7 @@ impl Navigator {
             .filter(|p| p.is_file())
             .filter(|p| {
                 !p.file_name()
-                    .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+                    .is_some_and(|n| n.to_string_lossy().starts_with('.') || n == "layout.toml")
             })
             .collect();
         if paths.is_empty() {

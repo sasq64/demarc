@@ -21,9 +21,10 @@ crates/minimarc/src/player.rs   App: loading, stepping the core, events
 crates/minimarc/src/player/     gfx.rs (wgpu 30, CRT pass, egui pass), window.rs (winit), keys.rs, touch.rs
                                 (gestures), timing.rs (A/V delay, perf), startup.rs
                                 (android_main, iOS setup, asset unpacking), xr.rs, panel.rs, pace.rs, scene.rs, room.rs and posters.rs (VR, feature `quest`)
-crates/minimarc/src/documents.rs, player/book.rs   the PDFs and comics of the Local folder's `Books` in VR (bookcase, magazine holders, desk: `documents/library.rs`, `player/shelf.rs`, `player/xr/library.rs`): pages by hayro or `documents/comic.rs`, and the book they are drawn as
+crates/minimarc/src/documents.rs, player/book.rs   the PDFs and comics of the Local folder in VR (bookcase, magazine holders, desk: `documents/library.rs`, `player/shelf.rs`, `player/xr/library.rs`): pages by hayro or `documents/comic.rs`, and the book they are drawn as
 crates/minimarc/src/ui/create.rs  the page that makes or changes a disk box or a magazine holder in VR (A on the desk or on one)
-crates/minimarc/src/disks.rs    the sets of floppies in VR: made ones, the Local folder's `Amiga`, and its `Disks`, the disk boxes
+crates/minimarc/src/places.rs   the Local folder's directories, each a place in the VR room, and moving files between them
+crates/minimarc/src/disks.rs    the floppies in VR: those in the Local folder, and making them
 crates/minimarc/src/crt.wgsl    minimarc's own cut-down lottes, and a plain entry point
 crates/minimarc/src/pager.rs    scroll position between the picker and the emulator
 crates/minimarc/src/stars.rs    star field behind the picker, with stars.wgsl; `Camera::advance` steers it
@@ -56,7 +57,7 @@ change there must keep demarc's behaviour, so run the whole test suite.
 ```sh
 scripts/run-android.sh              # cargo ndk + gradle + adb install + launch (~1 min)
 cargo nextest run --workspace       # ~3 s
-cargo run --profile release-fast -p minimarc -- demodb/csdb.txt   # desktop; opens a window
+cargo run --profile release-fast -p minimarc -- demodb/csdb.txt   # desktop; opens a window, and uses ./local if there is one
 ```
 
 Do not open the desktop window unasked (root rule: windows and audio). The

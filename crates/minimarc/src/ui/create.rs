@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use super::*;
-use crate::documents::library::{Design, FONTS, LabelType, What};
+use crate::documents::library::{Design, FONTS, LabelType, TextDirection, What};
 
 /// What a thing can be made of, sRGB: the first is a box's own colour.
 const COLORS: [[u8; 3]; 7] =
@@ -26,6 +26,7 @@ impl Default for Design {
             color: COLORS[0],
             label_type: LabelType::Blank,
             label_color: INKS[0],
+            text_direction: TextDirection::Down,
             text: String::new(),
             font: 0,
         }
@@ -130,6 +131,17 @@ impl Ui {
                         .font(retro_ui::picker_font(ctx, SETTINGS_ROW_SIZE))
                         .desired_width(f32::INFINITY);
                     typing = ui.add(field).has_focus();
+                    if design.what == What::Holder {
+                        ui.label(sub("Text Direction"));
+                        ui.horizontal_wrapped(|ui| {
+                            for direction in TextDirection::ALL {
+                                let button = choice(direction.name(), design.text_direction == direction);
+                                if ui.add(button).clicked() {
+                                    design.text_direction = direction;
+                                }
+                            }
+                        });
+                    }
                     ui.label(sub("Font"));
                     ui.spacing_mut().interact_size.y = tall.y;
                     egui::ComboBox::from_id_salt("create font")

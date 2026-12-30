@@ -147,7 +147,7 @@ impl Object {
         }
     }
 
-    /// A magazine holder, whose magazines can be pointed at over its low end.
+    /// A magazine holder, whose magazines can be pointed at over its low end, which is to the right.
     #[cfg(feature = "quest")]
     pub(super) fn holder(id: String) -> Self {
         let half = super::shelf::HOLDER.with_y(0.0) / 2.0;
@@ -159,7 +159,7 @@ impl Object {
             hits: vec![end, low],
             mixed: false,
             party: false,
-            ..Self::made(id, Self::HOLDER, at, Quat::IDENTITY, -half, half)
+            ..Self::made(id, Self::HOLDER, at, Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2), -half, half)
         }
     }
 

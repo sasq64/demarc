@@ -39,3 +39,19 @@ fn lists_the_programs_on_every_directory_sector() {
 fn untypeable_characters_become_wildcards() {
     assert_eq!(name(b"A\x12B\xa0\xa0"), "A?B");
 }
+
+#[test]
+fn both_sides_are_one_file() {
+    let (short, long, info) = (vec![1; 174848], vec![2; 196608], vec![3; 175531]);
+    let same = join(&short, &short).unwrap();
+    assert_eq!(split(&same).unwrap(), [&short[..], &short[..]]);
+    let mixed = join(&short, &long).unwrap();
+    let [front, back] = split(&mixed).unwrap();
+    assert!(front[..174848] == short && front[174848..].iter().all(|&b| b == 0) && back == long);
+    let mixed = join(&long, &info).unwrap();
+    let [front, back] = split(&mixed).unwrap();
+    assert!(front == long && back[..174848].iter().all(|&b| b == 3) && back[174848..].iter().all(|&b| b == 0));
+    assert!(join(&short, b"short").is_err());
+    assert!(split(&short).is_err());
+    assert!(split(&[]).is_err());
+}

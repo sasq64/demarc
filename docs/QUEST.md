@@ -47,7 +47,7 @@ place of OpenXR (`xr/headset.rs`). Mixed Reality shows grey for the real room.
 |---|---|
 | Click in the window, Esc | catch the mouse, let it go |
 | Mouse, WASD, E and Q | look, fly, up and down; Shift is faster |
-| Left button | the trigger: click, turn the desk lamp, the wall lamp or the night light off and on, slide a drawer out or in, sit down to read on the bed or back at the desk, press a key of the keyboard, or hold and look to drag, to slide the mouse, or to play the joystick |
+| Left button | the trigger: click, turn the desk lamp, the wall lamp or the window light off and on, slide a drawer out or in, sit down to read on the bed or back at the desk, press a key of the keyboard, or hold and look to drag, to slide the mouse, or to play the joystick |
 | Right button | the grip: held, it takes a thing until it is let go; a click takes it until the next one; the wheel forward sends it to where one looks, back returns it, Shift and the wheel turn it |
 | Shift and the wheel | turn the view, when nothing is held |
 | The wheel, and with Shift | the picture's height and width, when the monitor is pointed at |
@@ -476,6 +476,28 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
   A1200's small eject button are easy to hit, how turning a floppy over feels, and that a release of two disks
   starts from its back.
 
+### The Local folder (places since 2026-12-30)
+
+A place in the room is a directory, and putting a thing somewhere moves its files there (`places.rs`):
+
+    layout.toml                       how books and magazines look, by patterns (see Documents)
+    BookCase/x.pdf                    books on the shelves
+    BookCase/<holder>/                a magazine holder, with a `container.toml` and its magazines
+    Shelf/<box>/                      a disk box, with a `container.toml` and its floppies
+    Desk/, Desk/Drawer1..3/           what lies there: floppies, PDFs and comics. Drawer1 is the top one
+    NightStand/, NightStand/Drawer1..3/
+    Wall/                             the posters
+
+- **The directory says where a thing is, and the saved place where on it.** Without a saved place, or with one that is on another place, it gets a free
+  spot (`Room::settle`). When there is none it is on the desk, with a warning in the log, and its file stays.
+- **What is about a file moves with it** (`places::move_to`): all with its basename that are neither documents nor disk images. When another document or
+  image of that basename stays, it gets a copy. When the name is taken, the second `x.pdf` is `x (2).pdf`.
+- The directory of a holder or a box stays where it is when that is carried; only its place in the room is saved.
+- At the party and in Mixed Reality no file moves from one of these places to another.
+- A floppy put in a drive gets its files where the drive stands, unless it is from a box.
+- `scripts/migrate-local.py` makes this of a folder with `Books` and `Disks`, from before. `sync-local.sh` deletes nothing on the headset: remove those two
+  there by hand, and note that a file that was moved in VR gets a second copy at its old place.
+
 ### Made media (built 2026-12-25, only seen in a test's screenshot)
 
 `player/made.rs` makes a cassette, a floppy or a cartridge of `models/media` while the app runs:
@@ -484,65 +506,61 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
 on its `Shell`, and the label's indices with the picture.
 
 **Create** in the picker's long-press menu (in VR only) downloads the release at once (`Loader::create`) and puts its
-floppies on the desk, each size in a stack of its own (`Kind::stack`): a file for each in `Local/Disks` (`disks::save`), with a `.toml` that has the
+floppies on the desk, each size in a stack of its own (`Kind::stack`): a file for each in `Local/Desk` (`disks::save`), with a `.toml` that has the
 release, `id` and which `disk` of how many `disks` it is. `made::comes_on` has what a system's come on: 3.5" for the Amiga, Atari ST and MS-DOS, a
-cassette for the Spectrum, else 5.25", with two images each. A release without disk images, or with files that its override changes or picks, is one
+cassette for the Spectrum, else 5.25"; a C64 one has two images, as a `.dd64`. A release without disk images, or with files that its override changes or picks, is one
 floppy with the whole download. They are there with every computer. Nothing takes a cassette yet, nor a floppy of the Atari XL's.
 Those of a release share colours and handwriting (one of `models/media/fonts` that has all of its letters, `hand`), and have their number on the
 label. Create once more puts them back where they started, and makes those that were destroyed. Destroying one that Create made deletes its files; the
 user's own are there again at the next start. At most 320 things are made, floppies, holders, boxes and documents together (`SPARE`). Not done: a clear
 cassette, its window. The `disks/` directory of before 2026-12-28, with a directory for each release, is no longer read.
 
-**`Local/Disks`** has the floppies (`disks.rs`), read at each start. The files right in it are those on the desk, its directories are the disk boxes. A
-floppy is all files with one basename, and nothing groups floppies:
+**A floppy** (`disks.rs`) is a disk image with all files of its basename, and nothing groups floppies:
 
-    game.adf                            also .dms, .d64, .g64, .st, .msa, .stx, .atr and .dsk: the type says which system it is for
-    eod.s1.d64, eod.s2.d64              both sides of one 5.25" floppy
+    game.adf                            also .dms, .d64, .dd64, .g64, .st, .msa, .stx, .atr and .dsk: the type says which system it is for
+    eod.dd64                            both sides of a C64 floppy: two D64 images of the same size, one after the other
     game.jpg                            its label, also .png; a white margin is cut off and the rest fills the label
     game.toml                           `[release]` with `title`, `group`, `platforms`..., all optional
 
-- **The label counts each side of a 5.25" floppy as a disk** (`Disk::numbers`), as demos do when they ask for one: "#1+2", "#3+4", and "#5" for a
+- **The label counts each side of a C64 floppy as a disk** (`Disk::numbers`), as demos do when they ask for one: "#1+2", "#3+4", and "#5" for a
   last one with one side. The files are numbered by floppy.
-- **All files with the basename move together** (`disks::move_to`), whatever they are. Not when one of that basename is there already.
+- `release_io::c64::prepare` splits a `.dd64` for VICE, so demarc plays one too. `disks::index` is which disk of the emulator a side is.
 - **The disks of a game find each other by name** when one is put in a drive (`disks::game_images`), wherever they are: `game1` and `game2`, or
   `(Disk 1 of 2)`, alike but for the number. The emulator gets copies of them all (the `disks` meta), so that putting in another one of them changes the
   disk; any other floppy starts its own release. So "Turrican1" and "Turrican2" are taken for one game, but "Turrican" and "Turrican 2" are not.
 
-### The bookcase and the Books folder (built 2026-12-28, only seen in pictures from the test)
+### The bookcase (built 2026-12-28, only seen in pictures from the test)
 
-The Local folder's `Books` directory fills the bookcase (`documents/library.rs` for the files, `player/shelf.rs` for the places,
-`player/xr/library.rs` for the things):
-
-    Books/*.pdf          stand on the shelves, spine out, after the holders
-    Books/<dir>/*.pdf    magazines in a holder (`models/magholder`), which is there without any too
-    Books/<dir>/<dir>/   of nested directories only the innermost are holders; a PDF beside a directory is left out
-    Books/Desk/*.pdf     lie on the desk
+The Local folder's `BookCase` directory fills the bookcase (`documents/library.rs` for the holders and the looks, `player/shelf.rs` for the places,
+`player/xr/library.rs` for the things). The PDFs right in it stand on the shelves, spine out, after the holders, and each directory in it is a magazine
+holder (`models/magholder`), which is there without any too.
 
 A comic, `.cbz` or `.cbr`, goes wherever a `.pdf` does.
 
-- **A `layout.toml` in a directory** says how all of its files look, as the `.toml` of one file does (below), which goes over it key by key. It
-  also has the holder:
+- **A `container.toml` in its directory** says how a holder looks:
 
   ```toml
-  [container]
-  label = "Zzap! 1986"      # the directory's name without. Each word gets a line
+  label = "Zzap! 1986"      # the directory's name without
+  text_direction = "down"   # from top to bottom, the default; "across" has each word on a line
   color = "#a02020"         # one of `made::PLASTICS` without
   ```
-
-  Of nested directories the inner one's goes over the outer one's, key by key. The outer `label` is not used, nor `Books/layout.toml` in a holder.
-- **Holders** are placed by name from the left, on the fourth shelf and then on the fifth, right of the night light: 13 of them. The other
-  shelves are 3 to 6 mm too low, but take books. What gets no place is left out, with a warning in the log.
+- **Holders** are placed by name from the left, on the fourth shelf, then those below and the top one last, eight a shelf: 40 of them. What gets no place is left out, with a warning in the log.
+- **Books** go on the top shelf first, then on those below.
 - **The grip takes a holder** into the hand. It can stand on the desk, where it is at the next start too; let go elsewhere, or aimed at the
   bookcase, it goes to its own place there, which is kept free.
 - **In the bookcase it is `Shell_Far` with stand-ins** for its magazines. Its PDFs are opened when it is first taken, with covers of 512 pixels,
   each in place of a stand-in when it is ready. Taken out, a magazine gets sharp covers from its `Reader`.
-- **The grip takes a magazine out** of a holder on the desk or in the other hand, pointed at over the holder's low side. It goes in when it is let go over a
+- **In the hand and on the desk its low end is to the right**, and the covers face the user: the first magazine is the nearest, with its spine
+  at the tall end, not at the low one as `models/magholder/README.md` has it (`shelf::stand`).
+- **The stick goes through a holder** that is pointed at, as through a disk box, also while the trigger is held on a magazine. The one it gets to comes
+  up by half its height (`Room::raise`), and goes down when the hand points outside the holder (`Room::points_in`). The grip takes it. A notch of the
+  desktop window's wheel is one magazine (`Hand::notches`).
+- **The grip takes a magazine out** of a holder on the desk or in the other hand, pointed at over the holder's side. It goes in when it is let go over a
   holder, or aimed at one, also in the bookcase. They stand by file name, 2 before 10, and close up. A holder takes any
   number: when they are thicker than its 71 mm together, all get thinner by the same part, and one that is taken out has its own thickness again.
 - **What is let go shuts and folds first**, where it was let go, and then goes into the holder, to its shelf or onto the desk (`Paper::is_closing`).
-- **The file moves when its thing is let go**: to the holder's directory, to `Desk` or to `Books` itself. Let go anywhere else the thing goes back and
-  nothing moves. The `.toml` goes along, and what the old directory's `layout.toml` said is written into it, so that it looks the same; `magazine = true`
-  is there for one from a holder. No file is written over: the second `x.pdf` is `x (2).pdf`.
+- **The file moves when its thing is let go**: to the holder's directory, to `BookCase` or to the place where it lies. Let go anywhere else the thing goes
+  back and nothing moves.
 - Not in Mixed Reality and not at the party, where the bookcase is not. What is on the desk is there.
 - The ignored test `a_magazine_goes_from_its_holder...` saves pictures in `$MINIMARC_SHOTS`. It moves files in `$MINIMARC_LOCAL`: give it a copy.
 - **To check in the headset:** how the holder lies in the hand (`HOLDER_*` in `hands.rs`), whether a magazine of 5 mm is easy to point at, how
@@ -552,14 +570,14 @@ A comic, `.cbz` or `.cbr`, goes wherever a `.pdf` does.
 
 **A (X) with the beam on a free place of the desk opens the create page** in the UI (`ui/create.rs`, `Room::create`): what to make, a box for 3.5"
 or 5.25" floppies or a magazine holder, its colour, the label's type (blank, or ruled with a bar down its left side or along its top), the
-label's colour, its text and its font (`library::FONTS`: the UI's, or one of `made::HANDS`). **On a box or a holder**, or what is in one, the same page
+label's colour, its text, for a holder its direction, and its font (`library::FONTS`: the UI's, or one of `made::HANDS`). **On a box or a holder**, or what is in one, the same page
 has what that is, with What greyed out. Not while the mouse or the joystick is in the hand, and not in Mixed Reality or at the party.
 
-- Create makes a directory named after the text in `Local/Disks` or `Local/Books` (`library::create`) with a `layout.toml`, and the thing
+- Create makes a directory named after the text in `Local/Shelf` or `Local/BookCase` (`library::create`) with a `container.toml`, and the thing
   stands on the desk, at the free place nearest to where the beam was. It needs a free place on the shelves too, where it goes back to.
-- Change rewrites the `[container]` of `layout.toml` (`library::write`; its comments are lost) and gives the thing a new colour and label
+- Change rewrites the `container.toml` (`library::write`; its comments are lost) and gives the thing a new colour and label
   (`Renderer::restyle`). The directory keeps its name.
-- `[container]` has `label`, `color`, `label_type` ("blank", "vertical", "horizontal"), `label_color`, `font`, and for a box `size`, "3.5" or
+- `container.toml` has `label`, `color`, `label_type` ("blank", "vertical", "horizontal"), `label_color`, `font`, for a holder `text_direction` ("down", "across"), and for a box `size`, "3.5" or
   "5.25", which goes before what is in it.
 - A box has a colour now: `Base` and `Lid` are tinted in its pack (`TINTED_IN` in `pack_objects.py`); without one it is the model's own.
 - The ignored test `a_on_the_desk_makes_a_box...` saves pictures in `$MINIMARC_SHOTS`.
@@ -572,10 +590,10 @@ the left with their fronts to the room, and the rest in the bookcase after the m
 at the shelf it stands on to go back (`shelf::target`). The shelf is 0.38 deep, for a box of 5.25" floppies; books and holders do not go there. `disks.rs` has the files,
 `player/shelf.rs` the slots and what a ray hits, `DiskBox` in `player/xr/library.rs` the rest:
 
-    Local/Disks/<box>/                  a box, also without anything in it
-    Local/Disks/<box>/game.adf          its floppies, with their other files, as in `Local/Disks` itself
+    Local/Shelf/<box>/                  a box, also without anything in it
+    Local/Shelf/<box>/game.adf          its floppies, with their other files
 
-- `layout.toml` in a box's directory gives the label (`[container] label`) and the rest that the create page writes. Without a colour it is the model's own.
+- `container.toml` in a box's directory gives the `label` and the rest that the create page writes. Without a colour it is the model's own.
 - They are there with every computer. A box is for 40 3.5" floppies or 100 5.25" ones (`shelf::BoxModel`): the size that most in its directory
   have, 3.5" when it is empty. Those of the other size are left out, with a warning in the log.
 - **The trigger opens a box** that is on the desk or in the other hand, and on the open lid shuts it. It shuts by itself on its way to its shelf. Nothing
@@ -583,13 +601,13 @@ at the shelf it stands on to go back (`shelf::target`). The shelf is 0.38 deep, 
 - **The trigger on a floppy goes to that one**: all before it lean forward. While it is held the stick goes on from there, up to the back
   (`BROWSE_SPEED`), and the grip takes the floppy that is shown. Let go, the box stays open at that place.
 - **The stick does that without the trigger too** on an open box that is pointed at (`Controls::cycles`). The grip then takes the
-  floppy that is shown until the hand turns away (`CYCLE_TURN`).
+  floppy that is shown until the hand points outside the box (`Room::points_in`, with `CYCLE_TURN` around where it last was pushed).
 - **A floppy that is added goes in the gap**, before the one that is shown (`Room::move_to_gap`), and one that goes back by itself to its own
   place. At the next start they are by name again.
-- Let go on the desk a floppy's files go to `Local/Disks`, and over an open box to that. Let go in the air, or out of a drive, it goes back to its box.
+- Let go on the desk a floppy's files go to `Local/Desk`, and over an open box to that. Let go in the air, or out of a drive, it goes back to its box.
 - **A floppy's files do not move while it runs**, as one of its game's disks, or is in a drive, as the emulator has its files by their paths (`Room::moves`). It is done
   after that. If the app is killed first, they are where they were at the next start.
-- The floppies are made when the box is first taken; until all are there the model's stand-ins are drawn. Of those that move only `MEDIA_LIT` are lit
+- The floppies are made when the box is first taken; until all are there the model's stand-ins are drawn. Of the things whose light is old only `LIT_AT_ONCE` are lit
   again in a frame: all 37 cost 6 ms on the desktop.
 - The lid is `Lid_Clear` in the pack, drawn last with `smoke_fragment`.
 - The ignored test `a_box_of_c64_disks...` does so for the 5.25" one, and `a_disk_box_is_opened...` saves pictures in `$MINIMARC_SHOTS` and prints the time of a frame with a box in the hand.
@@ -598,7 +616,7 @@ at the shelf it stands on to go back (`shelf::target`). The shelf is 0.38 deep, 
 
 ### Documents (built 2026-12-27, only seen in pictures from the test)
 
-Every `.pdf` in `Books/Desk` is a thing on the desk (`documents.rs`, `player/book.rs`), and those in the bookcase are the same once taken: a box with
+Every `.pdf` in `Desk`, `NightStand` or a drawer is a thing there (`documents.rs`, `player/book.rs`), and those in the bookcase are the same once taken: a box with
 the first page on it, 0.1 mm thick for each sheet, 0.08 for a magazine's. The pages are not changed, and nothing destroys the files: let go beside the desk
 a document goes back to where it was taken.
 
@@ -608,37 +626,46 @@ a document goes back to where it was taken.
   **That stick up or down looks for a page**, up for a later one: a plate over the document has its number, which goes faster the further the stick is
   pushed (`LEAF_SPEED`). Let go, the document opens there at once when the pages are rendered (`Book::jump`).
   Aiming works as with the joystick.
+  In the desktop window it is in the middle of the view, as far away as all of it open fits (`Controls::view`, `Book::fit`), until it is aimed.
 - **A comic** (`documents/comic.rs`) is a zip or a rar, whatever its extension says, with a picture for each page, by name. Its page is 26 cm high, as
   the pictures do not say, and has the shape of the first one; a picture of another shape is in the middle of a white page. A page of a solid rar is slow, as all before it is unpacked.
 - **A magazine** has an edge in place of a spine, and no covers: one with fewer than 100 pages (`MAGAZINE_PAGES`), or with the word
   "magazine" in the PDF's keywords, subject or title. "book" in the keywords makes it a book.
-  What is in a holder is one whatever the PDF says, and `magazine = true` or `false` in the `.toml` goes before all of that.
-- **A `.toml` beside a PDF, with the same name, says how it looks** (`documents::Look`); all of it is optional, and one with an error is
-  left out with a warning in the log:
+  What is in a holder is one whatever the PDF says, and `magazine = true` or `false` in `layout.toml` goes before all of that. One of 100 pages
+  or more needs that to be one outside its holder too.
+- **`layout.toml` in the Local folder says how they look** (`library::Looks`), by the names of the files, wherever those are. A pattern is for the whole
+  name, in upper or lower case, with `*` for any text and `?` for any letter. All sections for a name count, a later one over an earlier one, key by key.
+  All but the pattern is optional (`documents::Look`), and a file whose sections have an error gets none of them, with a warning in the log. A `.toml` beside a PDF, of the same basename, says the same for that one
+  without a pattern or a section name (`[cover]`), and goes over all of them:
 
   ```toml
+  [dmz]                     # any name
+  pattern = "dmz*pdf"       # or a list
   layout = "Datormagazin"
-  [cover]                   # the outside of the first and the last page
+  magazine = true
+  [dmz.cover]               # the outside of the first and the last page
   thickness = 0.25          # of a sheet, in mm. A book's covers come on top of its sheets, 1.2 without; a magazine's are two of them
   glossy = 0.4              # 0 (matte) to 1. 0.3 without, below it the ink gets greyer and the paper duller, to newsprint at 0
-  [pages]
+  [dmz.pages]
   thickness = 0.08
   glossy = 0.1
-  [spine]                   # of a book. Without this it has the colours of the front's edge
+  [dmz.spine]               # of a book. Without this it has the colours of the front's edge
   bg_color = "#009bd9"      # the average of that edge without
   text = "The title"        # from the top down
   text_color = "#ffffff"    # black or white without
-  font = "title.ttf"        # beside the `.toml`. The app's own without
+  font = "title.ttf"        # seen from the Local folder. The app's own without
   # Or, in place of a text, [x, y, width, height] of parts of the front, from 0 to 1. They go side by side along the
   # spine, as high as it is thick, or smaller for all to fit in its length.
   front_rects = [[0.1, 0.1, 0.8, 0.1]]
+  # Or rows of them, under each other. A row is as high as its highest part is on the front, next to the other rows.
+  front_rows = [[[0.1, 0.1, 0.4, 0.1], [0.1, 0.2, 0.4, 0.1]], [[0.1, 0.3, 0.4, 0.05]]]
   ```
 - **The Datormagazin layout** is a magazine folded once across the middle (`book::Fold`). Closed it shows the front half of its first
   page, with the back half behind; the first turn unfolds it, turns it a quarter and opens it, as a magazine twice as large.
   Let go while it is open it shuts onto its cover, and the upper half folds up and over the lower one (`Book::is_on_cover`).
   The PDF has that first page sideways: pages wider than high are turned to the left (the spine is at the cover's top: in 1990/05
   the cover's address label shows through page 2).
-  `layout = "Flat"` is for one that is not folded, where its directory says Datormagazin.
+  `layout = "Flat"` is for one that is not folded, where an earlier section says Datormagazin.
 - `Book` has three parts, whose vertices are made anew on the CPU while it moves: the pages before and those after, with 6 segments
   each, and the leaf that is turned, with 18. `Book::at` is how many leaves are turned, with the turn itself as its fraction.
 - `hayro` renders the pages, 1448 pixels high, in a thread for each open document (`Reader`): what is seen and the turns next to it, about 8, of

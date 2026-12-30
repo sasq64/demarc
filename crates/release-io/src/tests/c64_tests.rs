@@ -138,3 +138,28 @@ fn ntsc_disks_boot_without_the_pal_fast_load_cart() {
     assert!(prepare(&mut file, false, false).unwrap());
     assert_eq!(file.get_meta_or("vice_cartridge", ""), "rr38ppal-auto.crt");
 }
+
+#[test]
+fn a_floppy_with_two_sides_is_two_disks_before_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let release = dir.path().join("release");
+    fs::create_dir(&release).unwrap();
+    let side = |n: u8| vec![n; 174848];
+    fs::write(release.join("eod1.dd64"), [side(1), side(2)].concat()).unwrap();
+    fs::write(release.join("eod2.dd64"), [side(3), side(4)].concat()).unwrap();
+    fs::write(release.join("eod3.d64"), side(5)).unwrap();
+    let first = |file: &WorkFile| -> Vec<u8> {
+        let files = crate::m3u::M3u::from_file(&file.path).unwrap().files;
+        files.iter().map(|name| fs::read(file.path.with_file_name(name)).unwrap()[0]).collect()
+    };
+    let mut file = WorkFile::new(&release);
+    assert!(prepare(&mut file, false, false).unwrap());
+    assert_eq!(first(&file), [1, 2, 3, 4, 5]);
+    // By itself, and the user's own stays.
+    let mut file = WorkFile::new(release.join("eod2.dd64"));
+    assert!(prepare(&mut file, false, false).unwrap());
+    assert_eq!(first(&file), [3, 4]);
+    assert_eq!(fs::read_dir(&release).unwrap().count(), 3);
+    fs::write(release.join("bad.dd64"), [0; 100]).unwrap();
+    assert!(prepare(&mut WorkFile::new(release.join("bad.dd64")), false, false).is_err());
+}

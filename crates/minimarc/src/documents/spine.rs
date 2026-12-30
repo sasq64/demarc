@@ -15,7 +15,7 @@ use super::Picture;
 const LINE: f32 = 0.8;
 const LONGEST: f32 = 0.92;
 
-/// The `[spine]` of a document's `.toml`. Colours are as "#rrggbb".
+/// The `spine` of a section of `layout.toml`. Colours are as "#rrggbb".
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields, default)]
 pub struct Spine {
@@ -23,10 +23,12 @@ pub struct Spine {
     bg_color: Option<String>,
     text: Option<String>,
     text_color: Option<String>,
-    /// A file, from where the `.toml` is.
+    /// A file, seen from the Local folder.
     font: Option<String>,
     /// The left, top, width and height of parts of the front, of 1, in place of a text.
     front_rects: Vec<[f32; 4]>,
+    /// Rows of such parts, from the front's side to the back's.
+    front_rows: Vec<Vec<[f32; 4]>>,
 }
 
 pub(super) fn color(text: &str) -> Result<Rgba<u8>> {
@@ -39,8 +41,9 @@ impl Spine {
         for text in [&self.bg_color, &self.text_color].into_iter().flatten() {
             color(text)?;
         }
-        ensure!(self.text.is_none() || self.front_rects.is_empty(), "spine: both text and front_rects");
-        for rect in &self.front_rects {
+        let kinds = [self.text.is_some(), !self.front_rects.is_empty(), !self.front_rows.is_empty()];
+        ensure!(kinds.iter().filter(|&&is| is).count() < 2, "spine: only one of text, front_rects and front_rows");
+        for rect in self.rows().flatten() {
             let [x, y, w, h] = *rect;
             let is_inside = x >= 0.0 && y >= 0.0 && w > 0.0 && h > 0.0 && x + w <= 1.001 && y + h <= 1.001;
             ensure!(is_inside, "spine: not on the front: {rect:?}");
@@ -83,24 +86,37 @@ impl Spine {
         own.unwrap_or_else(|| FontArc::try_from_slice(crate::ui::FONT).expect("our own font"))
     }
 
-    /// The `front_rects` side by side, as high as the spine is thick or as they fit in its length.
+    fn rows(&self) -> impl Iterator<Item = &[[f32; 4]]> {
+        let one = std::iter::once(&self.front_rects);
+        one.chain(&self.front_rows).map(Vec::as_slice).filter(|row| !row.is_empty())
+    }
+
+    /// The rows under each other, as high as the spine is thick or as they fit in its length.
     fn copy(&self, spine: &mut RgbaImage, front: &RgbaImage) {
         let (width, height) = (front.width() as f32, front.height() as f32);
         let shape = |[_, _, w, h]: &[f32; 4]| w * width / (h * height);
-        let long: f32 = self.front_rects.iter().map(shape).sum();
-        let high = (spine.height() as f32).min(spine.width() as f32 / long);
-        let mut left = (spine.width() as f32 - high * long) / 2.0;
-        let top = ((spine.height() as f32 - high) / 2.0).round() as i64;
-        for rect in &self.front_rects {
-            let [x, y, w, h] = *rect;
-            let pixels = |v: f32| (v.round() as u32).max(1);
-            let (x, y) = ((x * width).round() as u32, (y * height).round() as u32);
-            let part = imageops::crop_imm(front, x, y, pixels(w * width), pixels(h * height)).to_image();
-            let right = left + high * shape(rect);
-            let wide = pixels(right.round() - left.round());
-            let part = imageops::resize(&part, wide, pixels(high), FilterType::CatmullRom);
-            imageops::replace(spine, &part, left.round() as i64, top);
-            left = right;
+        let long = |row: &[[f32; 4]]| row.iter().map(shape).sum::<f32>();
+        // On the front. The parts of a row get the same height.
+        let high = |row: &[[f32; 4]]| row.iter().map(|rect| rect[3]).fold(0.0, f32::max);
+        let all: f32 = self.rows().map(high).sum();
+        let longest = self.rows().map(|row| high(row) * long(row)).fold(0.0, f32::max);
+        let scale = (spine.height() as f32 / all).min(spine.width() as f32 / longest);
+        let mut top = (spine.height() as f32 - scale * all) / 2.0;
+        for row in self.rows() {
+            let high = scale * high(row);
+            let mut left = (spine.width() as f32 - high * long(row)) / 2.0;
+            for rect in row {
+                let [x, y, w, h] = *rect;
+                let pixels = |v: f32| (v.round() as u32).max(1);
+                let (x, y) = ((x * width).round() as u32, (y * height).round() as u32);
+                let part = imageops::crop_imm(front, x, y, pixels(w * width), pixels(h * height)).to_image();
+                let right = left + high * shape(rect);
+                let wide = pixels(right.round() - left.round());
+                let part = imageops::resize(&part, wide, pixels(high), FilterType::CatmullRom);
+                imageops::replace(spine, &part, left.round() as i64, top.round() as i64);
+                left = right;
+            }
+            top += high;
         }
     }
 }

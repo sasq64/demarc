@@ -96,8 +96,7 @@ fn disk(platform: &'static str) -> Disk {
     Disk {
         name: "desert".into(),
         base: "desert".into(),
-        dir: PathBuf::new(),
-        sides: vec!["desert.dms".into()],
+        image: "desert.dms".into(),
         file,
         look: 0x0301_0200,
         label: None,
@@ -214,4 +213,36 @@ fn a_thing_is_taken_by_its_box_and_stands_on_its_lowest_corner() {
     assert!(thing.foot(Quat::IDENTITY).y.abs() < 1e-5);
     let foot = thing.foot(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2));
     assert!((foot.x + size.x / 2.0).abs() < 1e-5);
+}
+
+#[test]
+fn a_holders_text_runs_down_its_label() {
+    let made = |label_type, text_direction| {
+        let dir = PathBuf::from("Zzap");
+        let label = "Zzap! 1986".to_owned();
+        let label_color = Some([200, 45, 40]);
+        Made::holder(&Holder { dir, label, color: None, big: None, label_type, label_color, text_direction, font: 0 }).unwrap()
+    };
+    // How wide and high the text is, and where its middle is across.
+    let ink = |made: &Made| {
+        let (width, height) = made.label.size;
+        assert_eq!((width, height), (512, 1536));
+        let top = &made.label.pixels[..(width * height * 4) as usize];
+        let picture = image::RgbaImage::from_raw(width, height, top.to_vec()).unwrap();
+        let dark = picture.enumerate_pixels().filter(|(.., p)| p.0[..3].iter().all(|v| *v < 100));
+        let (xs, ys): (Vec<_>, Vec<_>) = dark.map(|(x, y, _)| (x, y)).unzip();
+        let (left, right) = (*xs.iter().min().unwrap(), *xs.iter().max().unwrap());
+        (right - left, ys.iter().max().unwrap() - ys.iter().min().unwrap(), (left + right) / 2)
+    };
+    for style in library::LabelType::ALL {
+        let (wide, high, middle) = ink(&made(style, TextDirection::Down));
+        assert!(high > wide * 3 && middle.abs_diff(256) < 60, "{style:?} {wide} {high} {middle}");
+        let (_, high, _) = ink(&made(style, TextDirection::Across));
+        assert!(high < 1536 / 3, "{style:?} {high}");
+    }
+    let is_red = |made: &Made, x: u32, y: u32| made.label.pixels[((y * 512 + x) * 4) as usize..][..3] == [200, 45, 40];
+    let left = made(library::LabelType::Vertical, TextDirection::Down);
+    assert!((0..1536).all(|y| is_red(&left, 0, y)) && !is_red(&left, 511, 0));
+    let top = made(library::LabelType::Horizontal, TextDirection::Down);
+    assert!((0..512).all(|x| is_red(&top, x, 0)) && !is_red(&top, 0, 1535));
 }

@@ -1,28 +1,84 @@
-//! The `Books` directory of the Local folder: what is in the bookcase and on the desk.
+//! How the documents of the Local folder look, by its `layout.toml`, and the magazine holders and disk boxes.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
+use regex::{Regex, RegexBuilder};
+use serde::Deserialize;
 use toml::{Table, Value};
 
-use super::{Container, Look, files, is_hidden};
+use super::Look;
+use crate::places::is_hidden;
 
-const BOOKS: &str = "Books";
-/// The directory in it with what lies on the desk.
-const DESK: &str = "Desk";
-/// What a directory has for all of its files.
+/// What the Local folder has for all documents.
 const LAYOUT: &str = "layout.toml";
+/// What a holder or a box has for itself.
+pub const CONTAINER: &str = "container.toml";
 /// What `size` is for each disk box.
 const SMALL: &str = "3.5";
 const BIG: &str = "5.25";
 
-/// Where the books are, seen from the Local folder.
-pub fn books(local: &Path) -> PathBuf {
-    local.join(BOOKS)
+/// The sections of `layout.toml`, with the names that each is for.
+#[derive(Default)]
+pub struct Looks {
+    pub(super) local: PathBuf,
+    sections: Vec<(Vec<Regex>, Table)>,
 }
 
-pub fn desk(books: &Path) -> PathBuf {
-    books.join(DESK)
+impl Looks {
+    pub fn read(local: &Path) -> Self {
+        let mut sections = Vec::new();
+        for (name, section) in read(&local.join(LAYOUT)) {
+            let Value::Table(mut section) = section else {
+                tracing::warn!("{LAYOUT}: {name} is not in a section");
+                continue;
+            };
+            let patterns = match section.remove("pattern") {
+                Some(Value::String(pattern)) => vec![pattern],
+                Some(Value::Array(all)) => all.iter().filter_map(|own| Some(own.as_str()?.to_owned())).collect(),
+                _ => Vec::new(),
+            };
+            if patterns.is_empty() {
+                tracing::warn!("{LAYOUT}: {name} has no pattern");
+            }
+            sections.push((patterns.iter().filter_map(|own| pattern(own)).collect(), section));
+        }
+        Self { local: local.to_owned(), sections }
+    }
+
+    /// What the sections for the name of `file` say, each over those before it, and then the `.toml` beside it.
+    pub(super) fn of(&self, file: &Path) -> Look {
+        let name = &file.file_name().unwrap_or_default().to_string_lossy();
+        let own = self.sections.iter().filter(|(patterns, _)| patterns.iter().any(|own| own.is_match(name)));
+        let shared = own.fold(Table::new(), |under, (_, over)| merged(under, over.clone()));
+        let mut own = read(&file.with_extension("toml"));
+        // Of a floppy with the same name.
+        own.remove("release");
+        Look::of(merged(shared, own), name)
+    }
+}
+
+/// `*` is any text and `?` any letter.
+fn pattern(text: &str) -> Option<Regex> {
+    let text = regex::escape(text).replace(r"\*", ".*").replace(r"\?", ".");
+    RegexBuilder::new(&format!("^{text}$")).case_insensitive(true).build().ok()
+}
+
+/// The `container.toml` of a holder or a box.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct Container {
+    label: Option<String>,
+    /// As "#rrggbb".
+    color: Option<String>,
+    /// Of a disk box: "3.5" or "5.25".
+    size: Option<String>,
+    label_type: Option<LabelType>,
+    label_color: Option<String>,
+    /// Of a magazine holder.
+    text_direction: Option<TextDirection>,
+    /// One of `FONTS`.
+    font: Option<String>,
 }
 
 /// What a label has besides its text.
@@ -45,6 +101,28 @@ impl LabelType {
             Self::Blank => "Blank",
             Self::Vertical => "Vertical",
             Self::Horizontal => "Horizontal",
+        }
+    }
+}
+
+/// How the text of a magazine holder's label runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TextDirection {
+    /// From top to bottom, turned clockwise.
+    #[default]
+    Down,
+    /// Each word on a line of its own.
+    Across,
+}
+
+impl TextDirection {
+    pub const ALL: [Self; 2] = [Self::Down, Self::Across];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Down => "Down",
+            Self::Across => "Across",
         }
     }
 }
@@ -78,6 +156,7 @@ pub struct Design {
     pub color: [u8; 3],
     pub label_type: LabelType,
     pub label_color: [u8; 3],
+    pub text_direction: TextDirection,
     pub text: String,
     pub font: usize,
 }
@@ -92,45 +171,34 @@ pub struct Holder {
     pub big: Option<bool>,
     pub label_type: LabelType,
     pub label_color: Option<[u8; 3]>,
+    pub text_direction: TextDirection,
     /// One of `FONTS`.
     pub font: usize,
 }
 
 /// The directories in `dir` that are not hidden, by name.
-fn directories(dir: &Path) -> Vec<PathBuf> {
+pub fn directories(dir: &Path) -> Vec<PathBuf> {
     let dirs = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|file| file.path());
     let mut dirs: Vec<_> = dirs.filter(|path| path.is_dir() && !is_hidden(path)).collect();
     dirs.sort();
     dirs
 }
 
-/// The directories in `books` without others in them, at any depth.
-pub fn holders(books: &Path) -> Vec<Holder> {
-    fn add_leaves(dir: PathBuf, leaves: &mut Vec<PathBuf>) {
-        let inner = directories(&dir);
-        if inner.is_empty() {
-            leaves.push(dir);
-        }
-        inner.into_iter().for_each(|dir| add_leaves(dir, leaves));
-    }
-    let mut leaves = Vec::new();
-    let dirs = directories(books).into_iter().filter(|dir| is_holder(books, dir));
-    dirs.for_each(|dir| add_leaves(dir, &mut leaves));
-    leaves.into_iter().map(holder).collect()
-}
-
-/// The directories in `disks`, each of them a box.
-pub fn boxes(disks: &Path) -> Vec<Holder> {
-    directories(disks).into_iter().map(holder).collect()
+/// The directories in `parent`, each of them a holder or a box.
+pub fn holders(parent: &Path) -> Vec<Holder> {
+    directories(parent).into_iter().map(holder).collect()
 }
 
 /// What `dir` is as a holder.
 pub fn holder(dir: PathBuf) -> Holder {
-    let look = Look::of(layout(&dir), &dir.join(LAYOUT));
-    let Container { label, color, size, label_type, label_color, font } = look.container;
+    let own = read(&dir.join(CONTAINER)).try_into().unwrap_or_else(|e| {
+        tracing::warn!("{}: {e}", dir.display());
+        Container::default()
+    });
+    let Container { label, color, size, label_type, label_color, text_direction, font } = own;
     let name = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let rgb = |text: Option<String>| {
-        let color = super::spine::color(&text?).ok()?;
+        let color = super::spine::color(&text?).inspect_err(|e| tracing::warn!("{}: {e:#}", dir.display())).ok()?;
         Some([color.0[0], color.0[1], color.0[2]])
     };
     let font = font.and_then(|font| FONTS.iter().position(|name| name.eq_ignore_ascii_case(&font)));
@@ -140,15 +208,14 @@ pub fn holder(dir: PathBuf) -> Holder {
         big: size.map(|size| size.trim() == BIG),
         label_type: label_type.unwrap_or_default(),
         label_color: rgb(label_color),
+        text_direction: text_direction.unwrap_or_default(),
         font: font.unwrap_or(0),
         dir,
     }
 }
 
-/// Have the `layout.toml` of `dir` say what `design` has.
+/// Have the `container.toml` of `dir` say what `design` has.
 pub fn write(dir: &Path, design: &Design) -> Result<()> {
-    let path = dir.join(LAYOUT);
-    let mut table = read(&path);
     let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
     let mut container = Table::new();
     let mut set = |key: &str, value: String| container.insert(key.into(), Value::String(value));
@@ -157,13 +224,12 @@ pub fn write(dir: &Path, design: &Design) -> Result<()> {
     match design.what {
         What::Box35 => set("size", SMALL.into()),
         What::Box525 => set("size", BIG.into()),
-        What::Holder => None,
+        What::Holder => set("text_direction", design.text_direction.name().to_lowercase()),
     };
     set("label_type", design.label_type.name().to_lowercase());
     set("label_color", hex(design.label_color));
     set("font", FONTS[design.font.min(FONTS.len() - 1)].into());
-    table.insert("container".into(), Value::Table(container));
-    std::fs::write(path, toml::to_string(&table)?)?;
+    std::fs::write(dir.join(CONTAINER), toml::to_string(&container)?)?;
     Ok(())
 }
 
@@ -173,22 +239,11 @@ pub fn create(parent: &Path, design: &Design) -> Result<PathBuf> {
     let stem: String = design.text.trim().chars().map(|c| if keeps(c) { c } else { '_' }).collect();
     let stem = if stem.is_empty() { design.what.name().replace('"', "") } else { stem };
     let names = (1..100).map(|i| if i == 1 { stem.clone() } else { format!("{stem} ({i})") });
-    let mut dirs = names.filter(|name| name != DESK).map(|name| parent.join(name));
+    let mut dirs = names.map(|name| parent.join(name));
     let dir = dirs.find(|dir| !dir.exists()).with_context(|| format!("{stem} is there already"))?;
     std::fs::create_dir_all(&dir)?;
     write(&dir, design)?;
     Ok(dir)
-}
-
-fn is_holder(books: &Path, dir: &Path) -> bool {
-    let Ok(inner) = dir.strip_prefix(books) else { return false };
-    let is_hidden = inner.iter().any(|name| name.to_string_lossy().starts_with('.'));
-    inner.iter().next().is_some_and(|name| name != DESK) && !is_hidden
-}
-
-/// The PDFs and comics in `dir`, by name.
-pub fn documents(dir: &Path) -> Vec<PathBuf> {
-    files(dir)
 }
 
 fn read(path: &Path) -> Table {
@@ -197,37 +252,6 @@ fn read(path: &Path) -> Table {
         tracing::warn!("{}: {e}", path.display());
         Table::new()
     })
-}
-
-/// What `dir` says, over what those around it say up to `Books`, but for their labels.
-fn layout(dir: &Path) -> Table {
-    let own = read(&dir.join(LAYOUT));
-    let Some(around) = dir.parent().filter(|_| !dir.ends_with(BOOKS)) else { return own };
-    if around.ends_with(BOOKS) || !around.ancestors().any(|dir| dir.ends_with(BOOKS)) {
-        return own;
-    }
-    let mut under = layout(around);
-    if let Some(Value::Table(container)) = under.get_mut("container") {
-        container.remove("label");
-    }
-    move_font(&mut under, around, dir);
-    merged(under, own)
-}
-
-/// Have the font of `look`, which is seen from `from`, be seen from `to`.
-fn move_font(look: &mut Table, from: &Path, to: &Path) {
-    if let Some(Value::Table(spine)) = look.get_mut("spine")
-        && let Some(Value::String(font)) = spine.get_mut("font")
-    {
-        *font = from_dir(&from.join(&*font), to).to_string_lossy().into_owned();
-    }
-}
-
-/// What `dir` says of its files.
-fn shared(dir: &Path) -> Table {
-    let mut table = layout(dir);
-    table.remove("container");
-    table
 }
 
 /// `over` on top of `under`, key by key.
@@ -239,95 +263,6 @@ fn merged(mut under: Table, over: Table) -> Table {
         };
     }
     under
-}
-
-/// What the files beside `pdf` say about it: its own, over that of its directory.
-pub(super) fn look(pdf: &Path) -> Look {
-    let own = pdf.with_extension("toml");
-    let dir = pdf.parent().unwrap_or(Path::new(""));
-    let table = if own.ends_with(LAYOUT) { shared(dir) } else { merged(shared(dir), read(&own)) };
-    Look::of(table, &own)
-}
-
-/// `path` without its `..`, where they can be left out.
-fn plain(path: &Path) -> PathBuf {
-    let mut plain = PathBuf::new();
-    for part in path.components() {
-        let has_name = matches!(plain.components().next_back(), Some(Component::Normal(_)));
-        if part == Component::ParentDir && has_name {
-            plain.pop();
-        } else if part != Component::CurDir {
-            plain.push(part);
-        }
-    }
-    plain
-}
-
-/// How to get to `file` from `dir`.
-fn from_dir(file: &Path, dir: &Path) -> PathBuf {
-    let (file, dir) = (plain(file), plain(dir));
-    let same = file.components().zip(dir.components()).take_while(|(a, b)| a == b).count();
-    let up = dir.components().skip(same).map(|_| Component::ParentDir);
-    up.chain(file.components().skip(same)).collect()
-}
-
-/// A path in `dir` for `pdf` that neither it nor its `.toml` takes from another.
-fn free_name(pdf: &Path, dir: &Path) -> Result<PathBuf> {
-    let stem = pdf.file_stem().context("no name")?.to_string_lossy();
-    let extension = pdf.extension().unwrap_or_default().to_string_lossy();
-    let names = (1..100).map(|i| if i == 1 { stem.to_string() } else { format!("{stem} ({i})") });
-    let mut paths = names.map(|name| dir.join(format!("{name}.{extension}")));
-    let is_free = |path: &PathBuf| {
-        let own = path.with_extension("toml");
-        !path.exists() && !own.exists() && !own.ends_with(LAYOUT)
-    };
-    paths.find(is_free).with_context(|| format!("{} is there already", pdf.display()))
-}
-
-/// Move `pdf` to `dir`, one of those in `books` or that itself, where it is to look as it does now.
-/// Its new path.
-pub fn move_to(books: &Path, pdf: &Path, dir: &Path) -> Result<PathBuf> {
-    let from = pdf.parent().context("no directory")?;
-    if from == dir {
-        return Ok(pdf.to_owned());
-    }
-    ensure!(pdf.is_file(), "{} is gone", pdf.display());
-    std::fs::create_dir_all(dir)?;
-    let to = free_name(pdf, dir)?;
-    let (old, new) = (pdf.with_extension("toml"), to.with_extension("toml"));
-    let is_shared = old.ends_with(LAYOUT);
-    let own = if is_shared { Table::new() } else { read(&old) };
-    let mut look = merged(shared(from), own.clone());
-    // One in a holder is a magazine without a word about it.
-    let magazine = Value::Boolean(true);
-    if is_holder(books, from) && !look.contains_key("magazine") {
-        look.insert("magazine".into(), magazine.clone());
-    }
-    if is_holder(books, dir) && look.get("magazine") == Some(&magazine) {
-        look.remove("magazine");
-    }
-    move_font(&mut look, from, dir);
-    let written = if look.is_empty() || look == shared(dir) {
-        false
-    } else if look == own {
-        // With its comments.
-        std::fs::write(&new, std::fs::read(&old)?)?;
-        true
-    } else {
-        std::fs::write(&new, toml::to_string(&look)?)?;
-        true
-    };
-    if let Err(e) = std::fs::rename(pdf, &to) {
-        if written {
-            let _ = std::fs::remove_file(&new);
-        }
-        return Err(e).with_context(|| format!("Could not move {}", pdf.display()));
-    }
-    // Not one that could not be read.
-    if !is_shared && old.exists() && (!own.is_empty() || std::fs::read(&old).is_ok_and(|text| text.trim_ascii().is_empty())) {
-        let _ = std::fs::remove_file(&old);
-    }
-    Ok(to)
 }
 
 #[cfg(test)]

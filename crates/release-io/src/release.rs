@@ -10,7 +10,7 @@ use tracing::{debug, info, trace};
 use crate::m3u::M3u;
 use crate::release_override::RELEASE_DIR;
 use crate::utils::{
-    disk_sides, get_ext, has_archive_filename, has_extension, is_archive, is_disk_image, read_at, sort_disks, unpack_into, unpack_sfx,
+    get_ext, has_archive_filename, has_extension, is_archive, is_disk_image, read_at, sort_disks, unpack_into, unpack_sfx,
 };
 use crate::workfile::WorkFile;
 
@@ -113,10 +113,7 @@ pub fn collect_disk_images(file: &mut WorkFile, images: &mut [PathBuf]) -> Resul
 pub fn unpack_release(path: &Path, meta: &HashMap<String, String>) -> Result<WorkFile> {
     debug!("Trying to load: {path:?}");
     let mut wf = WorkFile::new_with_meta(path, meta.clone());
-    let disks = match meta.get(DISKS) {
-        Some(all) => all.lines().map(PathBuf::from).collect(),
-        None => disk_sides(path),
-    };
+    let disks: Vec<_> = meta.get(DISKS).into_iter().flat_map(|all| all.lines()).map(PathBuf::from).collect();
     if disks.len() > 1 {
         wf = WorkFile::new_dir_with_meta(meta.clone())?;
         for (i, disk) in disks.iter().enumerate() {

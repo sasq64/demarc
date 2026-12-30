@@ -303,11 +303,14 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
   a build, and do not `grep` its output: an old one got installed and measured.
 - The PC's USB port does not keep the headset charged: a series takes about 1% in 2 minutes. Start above 50%, or on a charger.
 - `cfg(feature = "quest")` is also the desktop's VR window. What depends on the headset needs `target_os = "android"` too.
+- A field added to `Hand` or `Actions` in `xr.rs` is also needed in `headset.rs`, which only the Android target compiles. Check that in 15 s with
+  `ANDROID_NDK_HOME=~/Android/Sdk/ndk/<version> cargo ndk -t arm64-v8a -P 26 check -p minimarc --lib --profile android --features quest`.
 - `Passthrough::start` in `openxr` 0.23 pauses it: pause and resume the layer. The camera cannot give the room's light, as
   its exposure follows the head.
 - Check light without the headset: dump the lit vertices from a temporary test in `scene_tests.rs` and draw them in Blender as emission.
 - A field added to `Uniforms` in `scene.wgsl` needs `UNIFORMS` in `render.rs` raised.
 - The lamp's direct light is not what a surface mirrors: a Fresnel term on all of a vertex's light greys everything (`shine`).
+  Nor is the screen's. What plastic mirrors is a fixed share of its light (`ROOM`): a cap on bright light alone left dim rooms the greyest.
 - A highlight in `lit_object` needs the shadow and the distance of its light, as the light of the vertices has: without them the screen's
   turned the holders in the bookcase white whenever the picture was bright. Check light with a white screen too, not only a dark one.
 - A tinted thing that looks grey may have its colour under a highlight: set `LAMP_SHINE` to 0 before looking at the tint or the pack.
@@ -321,9 +324,13 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - A keyboard's `hits` in `objects.py` must not stand more than about a centimetre over any key, seen from the seat: the 800XL's
   console keys are lower than the keys beside them and needed stepped boxes of their own (`each_key_is_hit_from_the_eyes`).
 - Every thing that moves is lit again on the CPU each frame, about 0.15 ms each on the desktop: what is carried with 40 others in it needs them to take turns.
+  So does what is lit by a carried monitor, which is everything: 18 FPS with 40 floppies about, while the `App` time in VrApi's log stayed low.
 - An object's `bounds()` is around all of its `hits`, not the first one: the TAC-2 is 41 mm high without its stick, and too high for a drawer with it.
 - A test that aims at the desk near (0.25, -0.52) with the A1200 there hits its drive, and starts a release.
 - Shoot every kind of a thing that is made, from close up: a bug in the 3.5" floppy passed a test that shot only the 5.25".
+- A test that sets no Local folder has the user's own (`~/.local/share/demarc/local`): make nothing there from `Room::new`.
+- `room.pack` can be rebuilt by another session while tests run. When a picture test fails, compare its time with the pack's first.
+- A binary that nextest runs can be replaced by another cargo build: every test then fails in 3 ms with "failed to exec".
 
 ## Blender models
 
@@ -349,6 +356,12 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 **Building**
 
 - Several Cycles renders at once: `-t 5` each, four at most.
+- Under `uv run`, Blender takes its Python packages from uv's environment (`No module named 'cattrs'`, another numpy): it goes by
+  the `python3` first in the path. `models/make.py` gives it the system's path.
+- Try a build in a copy without any `.glb`, texture or pack: `diskbox525` needed a picture that no script of its own wrote.
+- A round thing lit in flat stripes in the room: its lightmap islands, each smoothed by itself (`room/seams.py` joins them). A change to
+  what is done after the bake can be tried on the lightmap PNGs with `room.blend`'s UVs in a minute, without the 32 minute bake.
+  Joining light at every vertex with one normal also mixed the sides of a bevel over whole faces: diff wide renders, not only the close-up.
 - Booleans: `MANIFOLD`, and `EXACT` with `use_self` only for cutters that overlap. A recess deeper than its part shows what is
   behind it: open that too.
 - Triangulate before the glTF export (`Could not calculate tangents`). The exporter writes a root's children by name.
@@ -400,6 +413,9 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - Cloth: simulate one sheet and add thickness afterwards, put a solid box under pillows, and leave 5-6 cm for what hangs.
 - Lights from a 40 cm model's scene overexpose furniture about threefold. A spot's watts are per angle: a narrower cone is not brighter.
 - PIL cannot `GaussianBlur` a float image; blur in numpy.
+- `build.sh` of `bookcase` and `books` calls the system `python3` too: run them under `uv run --no-project --with pillow --with numpy`.
+- `models/` is in `.gitignore`: `git diff` shows nothing there and git brings nothing back. Copy what a build overwrites first.
+- `render.py` of the room takes `lamp=0` and the like only with `realtime`; judge one light's reach from a trial bake.
 - A monitor's first build had the tube in a deep plain funnel, three times out of three: ask for the frame's steps and the glass's
   depth by name. Widths of each step from a near-orthographic front photo, only the depths from an oblique one.
 - A published depth can exceed the case (SC1224: 367 in the manual, 355.5 in a true side photo). With no published size, a

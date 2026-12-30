@@ -40,6 +40,9 @@ const CREASE_ROUND: f32 = 0.15;
 /// How far each half comes up to the eyes, in radians, and its bow, of a page's width.
 const RISE: f32 = 0.14;
 const BOW: f32 = 0.025;
+/// How much of the view it fills, and how far the pages' edges come up at most, of a page's width.
+const FILL: f32 = 0.96;
+const EDGE_RISE: f32 = 0.25;
 /// How much the leaf is bent when it lies, and in the middle of its turn.
 const CURL: f32 = 0.22;
 const LAG: f32 = 1.5;
@@ -255,6 +258,18 @@ impl Book {
             return Fold::bounds(self.size, self.thickness());
         }
         Vec3::new(self.size.x, self.thickness(), self.size.y)
+    }
+
+    /// Where the middle of its pages is now.
+    pub(super) fn middle(&self) -> Vec3 {
+        let turned = self.fold().map_or(0.0, |fold| fold.turned);
+        Vec3::Z * (self.size.x - self.size.y) / 2.0 * turned
+    }
+
+    /// How far above it an eye sees all of it when it is open, with a view of half `tan`.
+    pub(super) fn fit(&self, tan: Vec2) -> f32 {
+        let half = Vec2::new(self.size.x, self.size.y / 2.0) / (tan * FILL);
+        half.max_element() + EDGE_RISE * self.size.x + self.thickness()
     }
 
     /// Not folded.

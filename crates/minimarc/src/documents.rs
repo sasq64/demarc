@@ -10,6 +10,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
 use anyhow::{Context, Result, anyhow, ensure};
 use comic::Comic;
+use library::Looks;
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::page::Page;
@@ -52,12 +53,12 @@ pub enum Layout {
     /// and the back of what is folded. Pages wider than high are turned to the left.
     #[serde(alias = "datormagazin")]
     Datormagazin,
-    /// Not folded, whatever its directory says. `Look` has None for it.
+    /// Not folded, whatever an earlier section says. `Look` has None for it.
     #[serde(alias = "flat")]
     Flat,
 }
 
-/// What the `.toml` beside a document of the same name says about it, and the `layout.toml` of its directory.
+/// What `layout.toml` says about a document.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Look {
@@ -68,23 +69,6 @@ pub struct Look {
     pub cover: Paper,
     pub pages: Paper,
     spine: Spine,
-    /// Of a directory.
-    container: Container,
-}
-
-/// The magazine holder that a directory is.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-struct Container {
-    label: Option<String>,
-    /// As "#rrggbb".
-    color: Option<String>,
-    /// Of a disk box: "3.5" or "5.25".
-    size: Option<String>,
-    label_type: Option<library::LabelType>,
-    label_color: Option<String>,
-    /// One of `library::FONTS`.
-    font: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -114,16 +98,13 @@ impl Look {
         let numbers = [&look.cover, &look.pages].map(|paper| [paper.thickness, paper.glossy]);
         ensure!(numbers.iter().flatten().flatten().all(|v| v.is_finite()), "not a number");
         look.spine.check()?;
-        for color in [&look.container.color, &look.container.label_color].into_iter().flatten() {
-            spine::color(color)?;
-        }
         Ok(look)
     }
 
-    /// What `table`, from the file `path`, says.
-    fn of(table: toml::Table, path: &Path) -> Self {
+    /// What `table` says about the file `name`.
+    fn of(table: toml::Table, name: &str) -> Self {
         Self::parse(table).unwrap_or_else(|e| {
-            tracing::warn!("{}: {e:#}", path.display());
+            tracing::warn!("{name}: {e:#}");
             Self::default()
         })
     }
@@ -152,12 +133,15 @@ fn thread(name: &str, run: impl FnOnce() + Send + 'static) {
     }
 }
 
-/// Those of `paths`, as they get ready, with small covers and as magazines when they are `in_holder`.
-pub fn load(paths: Vec<PathBuf>, in_holder: bool) -> Receiver<Document> {
+/// Those of `paths` in the Local folder `local`, as they get ready, with small covers and as magazines when
+/// they are `in_holder`.
+pub fn load(local: &Path, paths: Vec<PathBuf>, in_holder: bool) -> Receiver<Document> {
     let (sender, receiver) = channel();
+    let local = local.to_owned();
     thread("documents", move || {
+        let looks = Looks::read(&local);
         for path in paths {
-            match open(&path, in_holder) {
+            match open(&path, &looks, in_holder) {
                 Ok(document) => {
                     if sender.send(document).is_err() {
                         return;
@@ -170,16 +154,16 @@ pub fn load(paths: Vec<PathBuf>, in_holder: bool) -> Receiver<Document> {
     receiver
 }
 
-fn files(dir: &Path) -> Vec<PathBuf> {
-    let files = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|file| file.path());
-    let is_document = |path: &PathBuf| KINDS.contains(&release_io::utils::get_ext(path).as_str()) && !is_hidden(path);
-    let mut files: Vec<_> = files.filter(is_document).collect();
-    files.sort_by_cached_key(|path| by_number(&path.to_string_lossy()));
-    files
+pub fn is_document(path: &Path) -> bool {
+    KINDS.contains(&release_io::utils::get_ext(path).as_str())
 }
 
-fn is_hidden(path: &Path) -> bool {
-    path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.'))
+/// The PDFs and comics in `dir`, by name.
+pub fn files(dir: &Path) -> Vec<PathBuf> {
+    let mut files = crate::places::files(dir);
+    files.retain(|path| is_document(path));
+    files.sort_by_cached_key(|path| by_number(&path.to_string_lossy()));
+    files
 }
 
 /// What to sort names by for 2 to come before 10.
@@ -251,13 +235,14 @@ impl Sheet<'_> {
     }
 }
 
-fn open(path: &Path, in_holder: bool) -> Result<Document> {
+fn open(path: &Path, looks: &Looks, in_holder: bool) -> Result<Document> {
     guarded(|| {
         let source = Source::open(path)?;
         let pages = source.pages();
         ensure!(pages > 0, "no pages");
         let (first, last) = (source.page(0)?, source.page(pages - 1)?);
-        let look = library::look(path);
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let look = looks.of(path);
         let (mut width, mut height) = first.dimensions();
         ensure!(width > 0.0 && height > 0.0, "a page without a size");
         let mut highest = HEIGHT.1;
@@ -268,15 +253,13 @@ fn open(path: &Path, in_holder: bool) -> Result<Document> {
         let high = (height * POINT).clamp(HEIGHT.0, highest);
         let size = (high * (width / height).clamp(SHAPE.0, SHAPE.1), high);
         let cache = RenderCache::new();
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
         let is_magazine = look.magazine.unwrap_or_else(|| {
             in_holder || look.layout.is_some() || is_magazine(source.texts(), pages)
         });
         let longest = if in_holder { SMALL_PIXELS } else { PIXELS };
         let cover = render_at(&first, &cache, size, look.layout, longest)?;
         let thick = Book::new(size, pages, is_magazine).with(&look).bounds().y;
-        let dir = path.parent().unwrap_or(Path::new(""));
-        let spine = if is_magazine { None } else { look.spine.picture(dir, &cover, thick / size.1) };
+        let spine = if is_magazine { None } else { look.spine.picture(&looks.local, &cover, thick / size.1) };
         Ok(Document {
             id: format!("{:08x}", crc32fast::hash(name.as_bytes())),
             pages,
