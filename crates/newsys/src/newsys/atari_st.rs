@@ -38,10 +38,11 @@ impl System for AtariStSystem {
 
     fn create(&self, path: &WorkFile) -> Result<Box<dyn Backend + Send + Sync>> {
         let core = libloader::get_libretro(self.core_name()).context("Could not load core")?;
-        let system = if path.get_meta_or("hatari_machinetype", "") == "falcon" {
+        let machine = path.get_meta_or("hatari_machinetype", "st");
+        let system = if machine == "falcon" {
             atari_st::falcon_system_dir()?
         } else {
-            system_dir().to_path_buf()
+            atari_st::machine_system_dir(&machine, &system_dir().join("tos.img"))?
         };
         retro_emu::create_core(&core, &system, Some(path), path.get_all_meta(), false)
     }

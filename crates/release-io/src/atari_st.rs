@@ -53,6 +53,15 @@ pub fn is_falcon_platform(file: &WorkFile) -> bool {
             .all(|name| name.trim().eq_ignore_ascii_case("Atari Falcon"))
 }
 
+/// Have the TOS image start at 50 Hz: one for the US starts at 60, and European
+/// demos then run too fast.
+fn set_pal(tos: &mut [u8]) {
+    // The low bit of `os_conf`.
+    if let Some(conf) = tos.get_mut(0x1d) {
+        *conf |= 1;
+    }
+}
+
 /// A system dir for `machine`. The core always boots `<system dir>/tos.img`,
 /// so it holds `tos` under that name, plus the `hatari/BOOT.ST` the hard drive
 /// boot needs.
@@ -64,7 +73,10 @@ pub fn machine_system_dir(machine: &str, tos: &Path) -> Result<PathBuf> {
         (hatari.join("BOOT.ST"), dir.join("hatari").join("BOOT.ST")),
     ];
     for (from, to) in files {
-        let data = fs::read(&from).with_context(|| format!("hatari needs {from:?}"))?;
+        let mut data = fs::read(&from).with_context(|| format!("hatari needs {from:?}"))?;
+        if from == tos {
+            set_pal(&mut data);
+        }
         if fs::read(&to).ok().as_ref() != Some(&data) {
             fs::create_dir_all(to.parent().unwrap())?;
             fs::write(&to, data)?;

@@ -176,3 +176,14 @@ fn falcon_platform_must_be_the_only_one() {
     file.set_meta("platform", "Atari ST;Atari Falcon");
     assert!(!is_falcon_platform(&file));
 }
+
+#[test]
+fn a_us_tos_starts_at_50_hz() {
+    let mut us = [0u8; 0x20];
+    set_pal(&mut us);
+    assert_eq!(us[0x1c..0x1e], [0, 1]);
+    let mut german = [0u8; 0x20];
+    german[0x1d] = 3;
+    set_pal(&mut german);
+    assert_eq!(german[0x1c..0x1e], [0, 3]);
+}

@@ -140,7 +140,8 @@ Windows demo's findings go in the `wine-demo-debug` skill.
 - **Amiga boot.** An `.adf` runs its own startup-sequence, so what it needs goes in `assign_commands` with `unadf = true`. `ami13`'s
   `MakeDir` takes one directory a call. Test hard drive access with `nocpuchallenge.lha`; many lhas boot an `.adf` they hold.
 - **Kickstarts.** Amiga Forever's `amiga-os-130.rom` is the A3000's 1.3 (`e0f37258`), not the A500's (`c4f0f55f`).
-- **Atari ST.** TOS 2.06 is no safe default: old demos (The Cuddly Demos) need 1.0x.
+- **Atari ST.** TOS 2.06 is no safe default: old demos (The Cuddly Demos) need 1.0x. A US TOS image (`os_conf` at 0x1c is 0) boots
+  at 60 Hz, and a demo that does not set 50 itself runs too fast: `set_pal`.
 - **C64.** The PAL Retro Replay stalls on an NTSC machine. To find VICE's key for a C64 key, press them all over ctypes and read $CB and $028D, without
   RETROK_END, which resets.
 - **PlayStation.** pcsx_rearmed looks for a cue's `FILE` in the working directory first: a rewritten track needs a new name.
