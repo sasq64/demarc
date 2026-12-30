@@ -68,7 +68,9 @@ const UI_POINT: f32 = 1.2;
 const TOUCH_PIXELS: (f32, f32) = (1280.0, 960.0);
 
 /// What an emulator's mouse counts when the one on the table moves a metre.
-const MOUSE_COUNTS: f32 = 3000.0;
+const MOUSE_COUNTS: f32 = 6000.0;
+/// And in a second with the stick pushed all the way.
+const MOUSE_STICK_COUNTS: f32 = 500.0;
 
 /// How long the beam is when it points at nothing.
 const BEAM_LENGTH: f32 = 1.0;
@@ -3443,6 +3445,8 @@ impl App {
         }
         if let Some(slide) = &controls.slide {
             self.slide_mouse(room, &place, slide.follow(&aim).position);
+            let by = Vec2::new(push(now.stick.x, actions), -push(now.stick.y, actions)) * MOUSE_STICK_COUNTS;
+            self.move_mouse(by.x as f64, by.y as f64);
             return None;
         }
         let mut taken = None;

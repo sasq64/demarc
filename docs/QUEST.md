@@ -446,6 +446,7 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
 - **The trigger slides it** on the level it is at, and the emulator's mouse with it (`App::slide_mouse`), whatever the
   machine. It goes as far as the hand would carry it, not to where the ray meets the table: that point runs away when
   the ray is flat. In the dark room it stops at the table's edge. `MOUSE_COUNTS` is its speed.
+- **The stick moves the pointer too** while the trigger slides it, but not the mouse on the table (`MOUSE_STICK_COUNTS`, 2026-12-30).
 - **The hand goes to it** while it slides, and back after (`hands::Grip::Mouse`, 2026-12-27), and there is no beam then. The
   fingers are bent for their tips to be on the buttons and the sides, whatever their lengths (`hands::curl`).
   `a_hand_goes_to_the_mouse_and_back` in `desktop_tests.rs` saves pictures of it. Only seen with `Mesh::plain`.
