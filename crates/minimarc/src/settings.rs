@@ -209,6 +209,8 @@ pub struct Settings {
     pub hand_tracking: bool,
     /// In VR: the sound comes from the monitor.
     pub spatial_audio: bool,
+    /// In VR: more rays at the edges of the shadows on the desk.
+    pub fine_shadows: bool,
     /// The rest are how VR is drawn.
     pub shader: Shader,
     /// One of `MSAA`.
@@ -235,6 +237,7 @@ impl Settings {
         location: Location::Room,
         hand_tracking: false,
         spatial_audio: true,
+        fine_shadows: true,
         shader: Shader::Auto,
         msaa: 4,
         resolution: 130,
@@ -303,7 +306,7 @@ mod android {
         }
     }
 
-    fn fields(s: &mut Settings) -> [(&'static str, &mut bool); 10] {
+    fn fields(s: &mut Settings) -> [(&'static str, &mut bool); 11] {
         [
             ("hide_ai", &mut s.hide_ai),
             ("autoplay", &mut s.autoplay),
@@ -315,6 +318,7 @@ mod android {
             ("mixed_reality", &mut s.mixed_reality),
             ("hand_tracking", &mut s.hand_tracking),
             ("spatial_audio", &mut s.spatial_audio),
+            ("fine_shadows", &mut s.fine_shadows),
         ]
     }
 

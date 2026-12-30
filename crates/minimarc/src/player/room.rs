@@ -50,6 +50,8 @@ pub(super) struct Bulb {
 #[derive(Deserialize)]
 pub(super) struct Light {
     pub(super) color: Vec3,
+    /// Of the window light: how bright it is at a metre.
+    pub(super) brightness: Option<f32>,
     /// What is pointed at to switch it.
     pub(super) hit: Option<Bounds>,
 }

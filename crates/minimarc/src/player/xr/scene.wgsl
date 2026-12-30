@@ -129,7 +129,8 @@ fn object_vertex(
     @location(9) tint: vec4<f32>,
 ) -> Object {
     let own = ambient.rgb * AMBIENT_MAX * u.dirt_light.w;
-    let light = u.night.rgb + own + tint.rgb * from_screen(a, b, c);
+    let window = u.lamps[3].rgb * ambient.a * AMBIENT_MAX;
+    let light = u.night.rgb + own + window + tint.rgb * from_screen(a, b, c);
     var out = object(position, normal, tangent, uv, glow, light, own);
     out.lamp *= u.bulb.w;
     return out;
@@ -195,7 +196,7 @@ const SMOKE: f32 = 0.5;
 @fragment
 fn smoke_fragment(in: Object) -> @location(0) vec4<f32> {
     let slant = 1.0 - abs(normalize(in.view.xyz).z);
-    let mirrored = (F0 + (F90 - F0) * slant * slant * slant * slant * slant) * in.around;
+    let mirrored = (F0 + (F90 - F0) * slant * slant * slant * slant * slant) * ROOM * in.light;
     let color = surface(half3(in.glow * in.light * SMOKE + mirrored) + pointed(half3(in.glow)), in.position.xy);
     return vec4<f32>(color.rgb, SMOKE);
 }
@@ -203,6 +204,8 @@ fn smoke_fragment(in: Object) -> @location(0) vec4<f32> {
 // What plastic mirrors seen from straight on, and along it: it is not smooth.
 const F0 = 0.04;
 const F90 = 0.2;
+// How bright the room is in it, against the light on it. A fixed share, or dark rooms turn everything grey.
+const ROOM = 0.12;
 // How strong the lamp's highlight is, and the screen's, which is wider.
 const LAMP_SHINE = 2.0;
 const LAMP_CAP: f32 = 3.0;
@@ -277,7 +280,7 @@ fn lit_object(in: Object, kind: i32) -> vec4<f32> {
     }
     let around = half3(in.around);
     let highlights = shine * (lamp * LAMP_SHINE * half3(in.lamp) + screen * half3(SCREEN_SHINE * u.screen_at.w * u.picture.rgb));
-    var lit = own * relief * half3(in.light) + fresnel * mirrors * around + highlights;
+    var lit = own * relief * half3(in.light) + fresnel * mirrors * ROOM * half3(in.light) + highlights;
     if kind == METAL {
         // Metal mirrors in its own colour, and the room is brighter where the light comes from.
         let mirrored = 2.0 * to_view * turned - dot(view, towards) * by_view;
@@ -327,7 +330,8 @@ fn cheap_vertex(
     @location(9) tint: vec4<f32>,
 ) -> Cheap {
     let own = ambient.rgb * AMBIENT_MAX * u.dirt_light.w;
-    let light = u.night.rgb + own + tint.rgb * from_screen(a, b, c);
+    let window = u.lamps[3].rgb * ambient.a * AMBIENT_MAX;
+    let light = u.night.rgb + own + window + tint.rgb * from_screen(a, b, c);
     let around = light - own + mirrored_lamp(own);
     let view = normalize(u.eye.xyz - position);
     let facing = dot(normal.xyz, view);
@@ -341,7 +345,7 @@ fn cheap_vertex(
         u.view_projection * vec4<f32>(position, 1.0),
         uv,
         color * mix(light, room * around, glow.a),
-        fresnel * around * (1.0 - glow.a),
+        fresnel * ROOM * light * (1.0 - glow.a),
         glow.rgb + u.tint.w * POINTED * 0.3,
     );
 }

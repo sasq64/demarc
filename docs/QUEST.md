@@ -170,6 +170,8 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
 - **Light:** the lightmap, plus the screen's light. How much of each part of the screen gets to every vertex, with shadows
   and two bounces, is baked at launch. The things that can be moved are lit by the same lamp (`lamp` in `scene.rs`, as
   `build_room.py` has it), and their shadow takes from the lightmap (`Scene::lamp_left`): in a texture on the desk's top, by the vertex elsewhere.
+- **The desk's shadows** (`Scene::bake_desk`, 2026-12-30, not tried in the headset) are baked in a thread of their own, before the rest. With Fine Shadows
+  in the settings only the edges get more rays (`EDGE_POINTS`): 0.10 s on 3 threads of the desktop, 0.04 s without, 0.84 s for the rest.
 - What can be moved also mirrors a little (`shine` in `scene.wgsl`): 4% of the light around it, up to 20% at a
   slant, and a highlight of the lamp (as far as its light gets there, `Shade::highlight`) and of the screen. Without it black plastic is a hole. One roughness for all:
   the packs have none. The lamp's own light is capped there (`LAMP_CAP`), or what lies under it turns grey.
@@ -214,8 +216,10 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
 - **The trigger on the desk lamp turns it off and on** (`Room::lamp`, `scene::hit_lamp`), until the next start. The stick
   dims it or makes it brighter meanwhile (`Room::lamp_level`). Off, there is the
   street's light and the screen's. Nothing is baked anew: its channel of the lightmap is left out, and the lamp's light on the objects is left out by the shader.
-- **The trigger on the wall lamp or the night light switches that** (`Room::lights`, `Room::hit_switch`, the boxes of `LIGHTS`). The wall lamp
-  starts off. The street's light has no switch. What can be moved gets nothing from the night light.
+- **The trigger on the wall lamp or the window light's shade switches that** (`Room::lights`, `Room::hit_switch`, the boxes of `LIGHTS`). The wall lamp
+  starts off. The street's light has no switch. What can be moved gets the window light
+  (`scene::from_window`) in the fourth part of its vertices' `ambient`: baked with bounces if it throws shadows, else with `WINDOW_AROUND` for those.
+  How bright it is comes from `NIGHT_WATTS` in `models/room/plan.py` with the pack, so change that only with a new bake of the room.
   **To check in the headset:** that they are easy to hit from the seat, and whether the alpha's light bands.
 - **The trigger on a drawer's front slides it out, and back in** (`Room::drawers`, `Room::hit_drawer`, `Renderer::slide_drawers`): three in the
   desk and three in the nightstand by the bed, `shapes.drawers` of `room.pack`. A drawer is a range of the room's vertices, written anew as it

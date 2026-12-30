@@ -4,7 +4,7 @@ use crate::settings::{Keyboard, Monitor};
 
 /// Baking takes seconds in a debug build.
 static BAKED: LazyLock<Baked> = LazyLock::new(|| SCENE.bake(home(), vec![Lamp::Desk; SCENE.bodies.len()], cores()));
-const OPEN: Shade = Shade { by: Lamp::Desk, lamp: 1.0, screen: 1.0, room: 1.0, highlight: 1.0 };
+const OPEN: Shade = Shade { by: Lamp::Desk, lamp: 1.0, screen: 1.0, room: 1.0, window: 0.0, highlight: 1.0 };
 static SCENE: LazyLock<Scene> = LazyLock::new(|| scene(Keyboard::C64));
 
 fn scene(keyboard: Keyboard) -> Scene {
@@ -345,7 +345,7 @@ fn what_stands_in_a_shadow_is_dark() {
         let light = light_alone(&mesh(Role::Mouse), &pose, &Pose::IDENTITY, shade, false, 1);
         light.iter().map(|l| l[PATCH_COUNT] as u64).sum::<u64>()
     };
-    let dark = sum(Shade { by: Lamp::Desk, lamp: 0.0, screen: 0.0, room: 1.0, highlight: 0.0 });
+    let dark = sum(Shade { by: Lamp::Desk, lamp: 0.0, screen: 0.0, room: 1.0, window: 0.0, highlight: 0.0 });
     assert!(dark > 0 && dark * 3 < sum(OPEN));
 }
 
@@ -487,11 +487,12 @@ fn the_monitor_and_the_keyboard_shade_the_room() {
 
 #[test]
 fn the_desks_shadow_is_under_what_stands_there() {
+    let desk = SCENE.bake_desk(&home(), true, cores());
     let shade = |x: f32, z: f32| {
         let uv =
             (Vec3::new(x, 0.0, z) - shapes().table().min) / (shapes().table().max - shapes().table().min);
         let (width, height) = DESK_SHADE;
-        BAKED.desk[(uv.z * height as f32) as usize * width + (uv.x * width as f32) as usize]
+        desk[(uv.z * height as f32) as usize * width + (uv.x * width as f32) as usize]
     };
     assert!(shade(0.0, -0.62) < 60 && shade(0.0, -0.95) < 60);
     assert_eq!((shade(-0.4, -0.6), shade(-0.5, -1.0)), (255, 255));
@@ -553,8 +554,61 @@ fn the_screens_light_moves_with_the_monitor() {
             (Vec3::new(x, 0.0, z) - shapes().table().min) / (shapes().table().max - shapes().table().min);
         (uv.z * DESK_SHADE.1 as f32) as usize * DESK_SHADE.0 + (uv.x * DESK_SHADE.0 as f32) as usize
     };
-    let baked = SCENE.bake(aside, vec![Lamp::Desk; SCENE.bodies.len()], cores());
-    assert!(BAKED.desk[texel(-0.05, -1.0)] < 60 && baked.desk[texel(-0.05, -1.0)] == 255);
+    let [before, after] = [home(), aside].map(|placed| SCENE.bake_desk(&placed, true, cores()));
+    assert!(before[texel(-0.05, -1.0)] < 60 && after[texel(-0.05, -1.0)] == 255);
+}
+
+#[test]
+fn fine_shadows_have_all_their_edges() {
+    let placed = home();
+    let desk = SCENE.bake_desk(&placed, true, cores());
+    let (width, height) = DESK_SHADE;
+    let table = shapes().table();
+    let every = parallel(cores(), width * height, |i| {
+        let uv = Vec3::new(
+            ((i % width) as f32 + 0.5) / width as f32,
+            1.0,
+            ((i / width) as f32 + 0.5) / height as f32,
+        );
+        let at = table.min + (table.max - table.min) * uv;
+        let bare = brightness(lamp(Lamp::Desk, |_, _| false, at, Vec3::Y));
+        let (there, seen) = SCENE.lamp_seen(&placed, at);
+        ((bare * seen + SHADOW) / (bare * there + SHADOW) * 255.0).round() as u8
+    });
+    let wrong = desk.iter().zip(&every).filter(|(a, b)| a.abs_diff(**b) > 8).count();
+    assert!(wrong < 100, "{wrong}");
+    // As dark all in all as without.
+    let coarse = SCENE.bake_desk(&placed, false, cores());
+    let mean = |shade: &[u8]| shade.iter().map(|v| *v as f64).sum::<f64>() / shade.len() as f64;
+    assert!((mean(&desk) - mean(&coarse)).abs() < 2.0, "{} {}", mean(&desk), mean(&coarse));
+}
+
+#[test]
+#[ignore = "takes the time, and saves pictures in $MINIMARC_SHOTS"]
+fn the_shadows_on_the_desk() {
+    for threads in [1, 3, cores()] {
+        for fine in [false, true] {
+            let mut times: Vec<_> = (0..9)
+                .map(|_| {
+                    let started = std::time::Instant::now();
+                    std::hint::black_box(SCENE.bake_desk(&home(), fine, threads));
+                    started.elapsed()
+                })
+                .collect();
+            times.sort();
+            println!("{threads} threads, fine {fine}: {:?}, {:?} to {:?}", times[4], times[0], times[8]);
+        }
+        let started = std::time::Instant::now();
+        std::hint::black_box(SCENE.bake(home(), vec![Lamp::Desk; SCENE.bodies.len()], threads));
+        println!("{threads} threads, the rest: {:?}", started.elapsed());
+    }
+    let Ok(dir) = std::env::var("MINIMARC_SHOTS") else { return };
+    for (name, fine) in [("coarse", false), ("fine", true)] {
+        let shade = SCENE.bake_desk(&home(), fine, cores());
+        let (width, height) = DESK_SHADE;
+        let image = image::GrayImage::from_raw(width as u32, height as u32, shade).unwrap();
+        image.save(std::path::Path::new(&dir).join(format!("desk_{name}.png"))).unwrap();
+    }
 }
 
 #[test]
@@ -589,5 +643,30 @@ fn the_packed_light_is_the_light() {
     }
     for (i, v) in ambient.to_array().into_iter().enumerate() {
         assert!((light[PATCH_COUNT + i] as f32 / 65535.0 * AMBIENT_MAX - v).abs() < 1e-3);
+    }
+}
+
+#[test]
+fn the_window_light_gets_to_the_fronts_in_the_bookcase() {
+    let bulb = window_light().unwrap();
+    let case = crate::player::shelf::bookcase(shapes()).unwrap();
+    let front = Vec3::new(case.max.x - 0.01, 0.0, case.middle().z);
+    let shelves = shapes().rests.iter().filter(|rest| rest.middle().x < case.max.x).map(|rest| rest.max.y);
+    let shelves = shelves.filter(|y| *y > case.min.y + 0.2 && *y < bulb.y - 0.3);
+    for shelf in shelves {
+        assert!(from_window(bulb, front.with_y(shelf + 0.1), Vec3::X) > 0.1, "{shelf}");
+        assert_eq!(from_window(bulb, front.with_y(shelf + 0.1), Vec3::NEG_X), 0.0);
+        // A board is over what is deep in there.
+        let deep = Vec3::new(case.min.x + 0.01, shelf + 0.32, front.z);
+        assert_eq!(from_window(bulb, deep, Vec3::Y), 0.0, "{shelf}");
+    }
+}
+
+#[test]
+fn the_window_light_gets_to_the_computer_and_the_monitor() {
+    for role in [Role::Keys, Role::Screen] {
+        let light = &BAKED.bodies[body(role)];
+        let lit = light.iter().filter(|light| light[PATCH_COUNT + 3] > 0).count();
+        assert!(lit * 10 > light.len() * 9, "{role:?}: {lit} of {}", light.len());
     }
 }

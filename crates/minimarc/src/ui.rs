@@ -712,6 +712,11 @@ impl Ui {
                                 "3D Audio",
                                 "The sound comes from the monitor",
                             ));
+                            rows.push((
+                                &mut new.fine_shadows,
+                                "Fine Shadows",
+                                "Smoother edges of the shadows on the desk",
+                            ));
                         }
                         let list = egui::ScrollArea::vertical()
                             .max_height(rect.height() - 32.0 - SETTINGS_ROW_HEIGHT)

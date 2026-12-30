@@ -20,8 +20,8 @@ const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const UNIFORMS: u64 = 512;
 /// How many things can be made after the start.
 const SPARE: u64 = 320;
-/// How many of the floppies that move are lit again in a frame: a full box has too many.
-const MEDIA_LIT: usize = 4;
+/// How many things are lit again in a frame: a full box that moves, or a monitor among many, has too many.
+const LIT_AT_ONCE: usize = 4;
 /// What is added to the light on a document in the hand, which is too dim to read away from the lamp.
 const READING: Vec3 = Vec3::new(0.5, 0.45, 0.37);
 /// The same where one sits to read, from the wall lamp, and which of `Shapes::lights` that is.
@@ -77,6 +77,21 @@ struct Eye {
     bind_group: wgpu::BindGroup,
 }
 
+/// `Scene::bake_desk`.
+struct Desk {
+    placed: Placed,
+    fine: bool,
+    shade: Vec<u8>,
+}
+
+impl Desk {
+    fn new(scene: &Scene, placed: Placed, threads: usize) -> Self {
+        let fine = crate::settings::get().fine_shadows;
+        let shade = scene.bake_desk(&placed, fine, threads);
+        Self { placed, fine, shade }
+    }
+}
+
 /// The scene, and the light on it.
 struct Model {
     scene: Arc<Scene>,
@@ -85,6 +100,9 @@ struct Model {
     baked: Baked,
     /// Its light with things somewhere else.
     baking: Option<JoinHandle<Baked>>,
+    desk: Desk,
+    /// Apart from the rest, which takes longer.
+    baking_desk: Option<JoinHandle<Desk>>,
     /// Where they were last drawn, and whether they were there before that too.
     placed: Placed,
     still: bool,
@@ -102,35 +120,55 @@ impl Model {
         let placed = Placed(bodies.iter().map(start).collect());
         let baked = scene.bake(placed.clone(), vec![Lamp::Desk; bodies.len()], scene::cores());
         info!("baked the light in {:?}", started.elapsed());
+        let started = Instant::now();
+        let desk = Desk::new(&scene, placed.clone(), scene::cores());
+        info!("baked the desk in {:?}", started.elapsed());
         Self {
             scene: Arc::new(scene),
             bodies,
             baked,
             baking: None,
+            desk,
+            baking_desk: None,
             placed,
             still: true,
         }
     }
 
     /// Have the bodies at `placed`, each lit by its own of the `lamps`, and once they are still the light for that. Whether there
-    /// is new light.
-    fn place(&mut self, placed: Placed, lamps: Vec<Lamp>) -> bool {
+    /// is new light, and whether there is on the desk.
+    fn place(&mut self, placed: Placed, lamps: Vec<Lamp>) -> (bool, bool) {
         let baked = self.baking.take_if(|baking| baking.is_finished());
         let lit = baked.is_some();
         if let Some(baked) = baked {
             self.baked = baked.join().expect("baking failed");
         }
+        let desk = self.baking_desk.take_if(|baking| baking.is_finished());
+        let desk_lit = desk.is_some();
+        if let Some(desk) = desk {
+            self.desk = desk.join().expect("baking the desk failed");
+        }
         self.still = self.placed == placed;
         self.placed = placed;
+        // The rest are for the emulator and the display.
+        let threads = (scene::cores() / 2).max(1);
+        if self.still && self.baking_desk.is_none() && !self.is_desk_lit() {
+            let (scene, placed) = (self.scene.clone(), self.placed.clone());
+            let threads = if self.baking.is_some() { 1 } else { threads };
+            self.baking_desk = Some(std::thread::spawn(move || Desk::new(&scene, placed, threads)));
+        }
         let is_lit = self.baked.placed.is_near(&self.placed) && self.baked.lamps == lamps;
-        if self.still && self.baking.is_none() && !is_lit {
+        if self.still && self.baking.is_none() && self.baking_desk.is_none() && !is_lit {
             let scene = self.scene.clone();
-            // The rest are for the emulator and the display.
-            let threads = (scene::cores() / 2).max(1);
             let placed = self.placed.clone();
             self.baking = Some(std::thread::spawn(move || scene.bake(placed, lamps, threads)));
         }
-        lit
+        (lit, desk_lit)
+    }
+
+    fn is_desk_lit(&self) -> bool {
+        let fine = crate::settings::get().fine_shadows;
+        self.scene.room.is_none() || self.desk.fine == fine && self.desk.placed.is_near(&self.placed)
     }
 }
 
@@ -427,6 +465,15 @@ impl Shown {
     /// It throws shadows, and its light is baked.
     fn is_body(&self) -> bool {
         !self.object.blocks.is_empty()
+    }
+
+    /// It has light, but for another place of it, or of the bodies.
+    fn is_stale(&self, pose: &Pose, model: &Model) -> bool {
+        self.lit.as_ref().filter(|_| self.there && !self.is_body()).is_some_and(|lit| {
+            lit.pose != *pose
+                || lit.monitor != *model.scene.monitor(&model.placed)
+                || (model.still && lit.placed != model.placed)
+        })
     }
 
     /// Light it where it is, in the scene, if it is not a body.
@@ -1474,7 +1521,14 @@ impl Renderer {
     /// The light is for where things are.
     #[cfg(test)]
     pub(super) fn is_lit(&self) -> bool {
-        self.model.baked.placed.is_near(&self.model.placed)
+        self.model.baked.placed.is_near(&self.model.placed) && self.model.is_desk_lit()
+    }
+
+    /// How many things have light for another place of theirs, or of the bodies.
+    #[cfg(test)]
+    pub(super) fn stale(&self, poses: &[Pose]) -> usize {
+        let things = self.things.iter().zip(poses);
+        things.filter(|(thing, pose)| thing.is_stale(pose, &self.model)).count()
     }
 
     #[cfg(test)]
@@ -1733,6 +1787,7 @@ impl Renderer {
             (loaded, room) => loaded.filter(|_| room.is_some()),
         };
         self.light_room(&xr.queue);
+        self.light_desk(&xr.queue);
         Ok(())
     }
 
@@ -1765,12 +1820,17 @@ impl Renderer {
         if let Some(room) = &self.room {
             let light = bytemuck::cast_slice(&self.model.baked.room);
             queue.write_buffer(&room.light, 0, light);
+        }
+    }
+
+    fn light_desk(&self, queue: &wgpu::Queue) {
+        if self.room.is_some() {
             let layout = wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(DESK_SHADE.width),
                 rows_per_image: None,
             };
-            let desk = &self.model.baked.desk;
+            let desk = &self.model.desk.shade;
             queue.write_texture(self.desk_shade.as_image_copy(), desk, layout, DESK_SHADE);
         }
     }
@@ -1823,23 +1883,23 @@ impl Renderer {
         let nearest = |i: usize| Lamp::nearest(of(&i).at(self.things[i].object.bounds().middle()), shines);
         let lamps: Vec<_> = (0..self.things.len()).map(nearest).collect();
         let own = self.model.bodies.iter().map(|&i| lamps[i]).collect();
-        if self.model.place(Placed(self.model.bodies.iter().map(of).collect()), own) {
+        let (lit, desk_lit) = self.model.place(Placed(self.model.bodies.iter().map(of).collect()), own);
+        if lit {
             self.light_room(queue);
             self.light_bodies(queue);
+        }
+        if desk_lit {
+            self.light_desk(queue);
         }
         let index = |role| {
             let mut roles = self.things.iter().map(|thing| thing.object.role);
             roles.position(|own| own == role).expect("one of each")
         };
         let (screen, phone) = (index(Role::Screen), index(Role::Ui));
-        let has_moved = |i: &usize| {
-            let thing = &self.things[*i];
-            let lit = thing.lit.as_ref().filter(|_| thing.there && thing.object.is_medium());
-            lit.is_some_and(|lit| lit.pose != of(i))
-        };
+        let is_stale = |i: &usize| self.things[*i].is_stale(&of(i), &self.model);
         let count = self.things.len();
-        let moved: Vec<_> = (0..count).map(|i| (self.turn + i) % count).filter(has_moved).collect();
-        let (now, later) = moved.split_at(moved.len().min(MEDIA_LIT));
+        let stale: Vec<_> = (0..count).map(|i| (self.turn + i) % count).filter(is_stale).collect();
+        let (now, later) = stale.split_at(stale.len().min(LIT_AT_ONCE));
         self.turn = now.last().map_or(0, |last| last + 1);
         for (i, thing) in self.things.iter_mut().enumerate().filter(|(i, _)| !later.contains(i)) {
             thing.place(queue, of(&i), lamps[i], &self.model, self.mixed, self.seated);
