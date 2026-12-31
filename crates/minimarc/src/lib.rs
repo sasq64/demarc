@@ -9,6 +9,7 @@ mod dbsync;
 mod disks;
 #[cfg(feature = "quest")]
 mod documents;
+mod key_table;
 mod load;
 mod media;
 pub mod pager;

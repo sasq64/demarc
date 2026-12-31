@@ -165,7 +165,7 @@ fn a_sid_tune_is_turned_into_a_prg() {
 fn the_repo_overrides_parse_for_both_dbs() {
     let text = std::fs::read_to_string(root("system/overrides.toml")).unwrap();
     for db in ["csdb", "zoo"] {
-        overrides::parse_for(&text, Some(db), crate::player::key_by_name).unwrap();
+        overrides::parse_for(&text, Some(db), crate::key_table::key_by_name).unwrap();
     }
 }
 

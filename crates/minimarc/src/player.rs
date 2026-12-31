@@ -81,7 +81,6 @@ mod window;
 mod xr;
 
 use gfx::*;
-pub(crate) use keys::key_by_name;
 use keys::*;
 #[cfg(target_os = "android")]
 pub use startup::android_main;

@@ -383,7 +383,7 @@ fn db_overrides() -> &'static HashMap<DemoId, Override> {
     OVERRIDES.get_or_init(|| {
         let mut all = HashMap::new();
         for db in ["csdb", "zoo"] {
-            match overrides::load_default_for(Some(db), crate::player::key_by_name) {
+            match overrides::load_default_for(Some(db), crate::key_table::key_by_name) {
                 Ok(found) => all.extend(found),
                 Err(e) => tracing::warn!("{e:#}"),
             }
