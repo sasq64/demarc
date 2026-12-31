@@ -67,6 +67,8 @@ pub struct Player {
     pub core: Option<RetroCoreThreaded>,
     /// What is shown in place of a core.
     pub picture: Option<Picture>,
+    /// There are files in `roms::import_dir`, for the VR app.
+    pub imported: bool,
     /// The release `core` is running, kept for the temp dir it may sit in.
     pub work: Option<WorkFile>,
     pub core_frames: u64,
@@ -137,6 +139,7 @@ impl Player {
         Self {
             core: None,
             picture: None,
+            imported: false,
             work: None,
             core_frames: 0,
             ui,
@@ -184,11 +187,12 @@ impl Player {
                     Err(e) => self.ui.error(&format!("Could not import {name}: {e:#}")),
                 }
             }
-            Some((Pick::Local, 0)) => self.ui.message("Could not copy the picked files"),
+            Some((Pick::Local | Pick::Disks, 0)) => self.ui.message("Could not copy the picked files"),
             Some((Pick::Local, _)) => {
                 self.ui.reload_local();
                 self.ui.message("Successfully imported to Local");
             }
+            Some((Pick::Disks, _)) => self.imported = true,
             None => {}
         }
         while let Some(loaded) = self.loader.poll() {

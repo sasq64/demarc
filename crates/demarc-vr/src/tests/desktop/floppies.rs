@@ -294,6 +294,64 @@ fn created_floppies_are_there_at_the_next_start() {
     assert_eq!(ids[0], ids[1]);
 }
 
+/// Needs a GPU. `MINIMARC_IMPORT` is a directory with files to pick, and `MINIMARC_SHOTS` one for a picture.
+#[test]
+#[ignore]
+fn picked_files_become_floppies_on_the_desk() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::paths::set_local_dir(dir.path().join("local"));
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let (device, shot) = device().expect("no GPU");
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let from = crate::roms::import_dir();
+    let made = |world: &World| world.vr.room.things.ids().filter(|&i| world.vr.room.things[i].media.is_some()).collect::<Vec<_>>();
+    let mut counts = Vec::new();
+    for _ in 0..2 {
+        std::fs::create_dir_all(&from).unwrap();
+        match std::env::var_os("MINIMARC_IMPORT") {
+            Some(files) => {
+                for file in crate::files::visible(Path::new(&files)) {
+                    std::fs::copy(&file, from.join(file.file_name().unwrap())).unwrap();
+                }
+            }
+            None => ["A", "B"].iter().for_each(|disk| {
+                std::fs::write(from.join(format!("Project-X (Team 17) {disk}.adf")), disk).unwrap();
+            }),
+        }
+        world.app.player.imported = true;
+        for _ in 0..1000 {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+            if crate::files::visible(&from).is_empty() {
+                break;
+            }
+        }
+        for _ in 0..30 {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+        counts.push(made(&world).len());
+    }
+    assert!(counts[0] >= 2 && counts[0] == counts[1], "{counts:?}");
+    let Some(shots) = std::env::var_os("MINIMARC_SHOTS") else { return };
+    let place = world.vr.room.place.unwrap();
+    for (i, thing) in made(&world).into_iter().enumerate() {
+        let position = Vec3::new(-0.45 + 0.11 * (i % 7) as f32, scene::DESK + 0.3, -0.3 + 0.11 * (i / 7) as f32);
+        let lying = world.vr.room.pose(&place, thing);
+        world.vr.room.things[thing].pose = Some(Pose { position, ..lying });
+    }
+    world.flight.position = place.at(Vec3::new(-0.12, scene::DESK + 0.75, -0.1));
+    look_at(&mut world.flight, place.at(Vec3::new(-0.12, scene::DESK + 0.3, -0.25)));
+    for _ in 0..3 {
+        world.frame(&shot.view, PERIOD).unwrap();
+    }
+    shot.read(&world.device).save(Path::new(&shots).join("imported.png")).unwrap();
+}
+
 /// Needs a GPU. `MINIMARC_LOCAL` is a Local folder, whose floppies are shot into `MINIMARC_SHOTS`.
 #[test]
 #[ignore]

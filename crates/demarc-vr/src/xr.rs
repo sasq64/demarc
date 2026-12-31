@@ -18,6 +18,7 @@ use super::things::{ThingId, Things};
 use super::zone::Slot;
 use super::*;
 use crate::disks::{self, Disk};
+use crate::floppies::Batch;
 use crate::documents::library::Design;
 use crate::documents::{self, Document, Reader};
 use crate::places::Place;
@@ -310,13 +311,24 @@ impl VrApp {
             self.release_keys(room, controls);
         }
         self.update_void(xr, room, controls)?;
+        if std::mem::take(&mut self.player.imported) {
+            self.floppies.import();
+        }
         while let Some(made) = self.floppies.poll() {
             self.player.redraw();
-            let made = made.map_err(|e| {
+            let made = made.unwrap_or_else(|e| {
                 tracing::error!("{e:#}");
                 self.player.ui.error(&format!("{e:#}"));
+                Batch::default()
             });
-            for disk in made.into_iter().flatten() {
+            if let Some(message) = made.message {
+                self.player.ui.reload_local();
+                self.player.ui.message(message);
+            }
+            for id in made.there {
+                room.bring_back(&id);
+            }
+            for disk in made.disks {
                 if let Err(e) = room.add_disk(xr, &disk) {
                     disks::remove(&disk);
                     self.player.ui.error(&format!("{e:#}"));

@@ -12,6 +12,7 @@ use release_io::{DISKS, d64, leak};
 use serde::{Deserialize, Serialize};
 
 use crate::files::{self, CONTAINER, is_document, is_image, system};
+use crate::floppies::Batch;
 use crate::places::{self, Place};
 
 const PICTURES: [&str; 3] = ["jpg", "jpeg", "png"];
@@ -245,16 +246,14 @@ pub fn save(file: &EmuFile, download: &Path, images: &[PathBuf]) -> Result<Vec<D
     save_in(&crate::paths::local_dir(), file, download, images)
 }
 
+/// One at a time looks for free names.
+static ONE: Mutex<()> = Mutex::new(());
+
 fn save_in(local: &Path, file: &EmuFile, download: &Path, images: &[PathBuf]) -> Result<Vec<Disk>> {
-    static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let whole = [download.to_owned()];
     let images = if images.is_empty() { &whole } else { images };
     ensure!(images.iter().all(|path| path.is_file()), "Nothing in this release fits on a floppy");
-    let read = |path: &PathBuf| -> Result<_> {
-        let extension = Some(release_io::utils::get_ext(path)).filter(|own| !own.is_empty());
-        Ok((extension.unwrap_or("bin".into()), std::fs::read(path)?))
-    };
     let mut floppies = images.iter().map(read).collect::<Result<Vec<_>>>()?;
     if floppies.iter().all(|(extension, _)| extension == "d64") {
         let pairs = floppies.chunks(2).map(|sides| match sides {
@@ -266,38 +265,111 @@ fn save_in(local: &Path, file: &EmuFile, download: &Path, images: &[PathBuf]) ->
             Err(e) => tracing::warn!("{}: {e:#}", file.game_info.title),
         }
     }
-    let dir = &Place::Desk.dir(local);
-    std::fs::create_dir_all(dir)?;
     let id = id(file);
+    let there: Vec<_> = made_of(local, &id).iter().filter_map(|disk| disk.number).collect();
+    let count = floppies.len() as u32;
+    let new = (1..).zip(floppies).filter(|(number, _)| !there.contains(number)).collect();
+    write(local, file, &id, count, new)
+}
+
+/// Extension and data of the disk image `path`.
+fn read(path: &PathBuf) -> Result<(String, Vec<u8>)> {
+    let extension = Some(release_io::utils::get_ext(path)).filter(|own| !own.is_empty());
+    Ok((extension.unwrap_or("bin".into()), std::fs::read(path)?))
+}
+
+/// The floppies of the release `id`, wherever they are.
+fn made_of(local: &Path, id: &str) -> Vec<Disk> {
     let places = Place::all().map(|place| place.dir(local));
     let boxes = crate::documents::library::directories(&places::shelf(local));
-    let there = places.chain(boxes).flat_map(|dir| all(&dir)).filter(|disk| disk.id == id);
-    let there: Vec<_> = there.filter_map(|disk| disk.number).collect();
-    let bases = free_bases(dir, file.game_info.title, floppies.len(), &there);
+    places.chain(boxes).flat_map(|dir| all(&dir)).filter(|disk| disk.id == id).collect()
+}
+
+/// Put disk images on the desk, by number and each with its extension: all that are new of the
+/// `count` floppies of the release `id`.
+fn write(local: &Path, file: &EmuFile, id: &str, count: u32, new: Vec<(u32, (String, Vec<u8>))>) -> Result<Vec<Disk>> {
+    let dir = &Place::Desk.dir(local);
+    std::fs::create_dir_all(dir)?;
+    let there: Vec<_> = (1..=count).filter(|number| new.iter().all(|(own, _)| own != number)).collect();
+    let bases = free_bases(dir, file.game_info.title, count as usize, &there);
     let mut made = Vec::new();
-    for (i, ((extension, data), base)) in floppies.iter().zip(bases).enumerate() {
-        let number = i as u32 + 1;
-        if there.contains(&number) {
-            continue;
-        }
+    for (number, (extension, data)) in new {
+        let base = &bases[number as usize - 1];
         let texts = |all: &[&str]| all.iter().map(|&s| s.to_owned()).collect();
         let release = Release {
             title: file.game_info.title.to_owned(),
             group: file.game_info.group.to_owned(),
             platforms: texts(&file.platforms),
             categories: texts(&file.categories),
-            id: id.clone(),
+            id: id.to_owned(),
             disk: number,
-            disks: floppies.len() as u32,
+            disks: count,
             meta: file.meta.iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect(),
         };
         let about = toml::to_string(&BTreeMap::from([("release", release)]))?;
-        put(&dir.join(format!("{base}.{extension}")), data)?;
+        put(&dir.join(format!("{base}.{extension}")), &data)?;
         put(&dir.join(format!("{base}.toml")), about.as_bytes())?;
-        let own = files(dir).remove(&base).and_then(|files| of(&base, &files).pop());
+        let own = files(dir).remove(base).and_then(|files| of(base, &files).pop());
         made.push(own.with_context(|| format!("Could not keep {base}"))?);
     }
     Ok(made)
+}
+
+/// Put `images` of the game `key`, by the disk they are if that is known, on floppies on the desk. At
+/// least `of` belong to it. Those that are somewhere already are not made again.
+pub fn import(
+    local: &Path,
+    file: &EmuFile,
+    key: &str,
+    images: &[(Option<u32>, PathBuf)],
+    of: u32,
+    batch: &mut Batch,
+) -> Result<()> {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let id = name(file.game_info.title, key);
+    let is_numbered = images.iter().any(|(number, _)| number.is_some());
+    let mut floppies = Vec::<(u32, (String, Vec<u8>))>::new();
+    let mut images = images.iter().peekable();
+    let mut sides = 1;
+    while let Some((number, path)) = images.next() {
+        let (extension, data) = read(path)?;
+        let number = number.unwrap_or(1);
+        if extension != "d64" {
+            let is_taken = |number: &u32| floppies.iter().any(|(own, _)| own == number);
+            let number = (number..).find(|number| !is_taken(number)).expect("without end");
+            floppies.push((number, (extension, data)));
+            continue;
+        }
+        sides = 2;
+        let is_back = |(own, path): &&(Option<u32>, PathBuf)| {
+            number % 2 == 1 && *own == Some(number + 1) && release_io::utils::get_ext(path) == "d64"
+        };
+        let both = images.peek().filter(|image| is_back(image)).map(|(_, back)| d64::join(&data, &read(back)?.1));
+        let is_taken = |number: &u32| floppies.iter().any(|(own, _)| own == number);
+        let floppy = (number.div_ceil(2)..).find(|number| !is_taken(number)).expect("without end");
+        match both {
+            Some(Ok(both)) => {
+                images.next();
+                floppies.push((floppy, ("dd64".to_owned(), both)));
+            }
+            _ => floppies.push((floppy, (extension, data))),
+        }
+    }
+    let last = floppies.iter().map(|(number, _)| *number).max().unwrap_or(1);
+    // The label has the number of one that has others.
+    let is_part = is_numbered && floppies.iter().any(|(_, (extension, _))| extension != "dd64");
+    let count = last.max(of.div_ceil(sides)).max(if is_part { 2 } else { 1 });
+    let there = made_of(local, &id);
+    let all = floppies.len();
+    floppies.retain(|(number, (_, data))| {
+        let is_it = |disk: &Disk| disk.number == Some(*number) && std::fs::read(&disk.image).is_ok_and(|own| own == *data);
+        !there.iter().any(is_it)
+    });
+    if floppies.len() < all {
+        batch.there.push(id.clone());
+    }
+    batch.disks.extend(write(local, file, &id, count, floppies)?);
+    Ok(())
 }
 
 /// Write a file that is not seen before it is whole.

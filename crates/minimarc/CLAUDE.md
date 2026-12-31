@@ -28,6 +28,7 @@ crates/demarc-vr/src/documents.rs, book.rs   the PDFs and comics of the Local fo
 crates/demarc-vr/src/pages/create.rs  the page that makes or changes a disk box or a magazine holder in VR (A on the desk or on one)
 crates/demarc-vr/src/places.rs  the Local folder's directories, each a place in the VR room, and moving files between them
 crates/demarc-vr/src/disks.rs   the floppies in VR: those in the Local folder, and making them
+crates/demarc-vr/src/import.rs  floppies out of picked files, with labels from their names
 crates/mini-player/src/crt.wgsl    minimarc's own cut-down lottes, and a plain entry point
 crates/mini-player/src/pager.rs    scroll position between the picker and the emulator
 crates/mini-player/src/stars.rs    star field behind the picker, with stars.wgsl; `Camera::advance` steers it
@@ -213,7 +214,7 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   app's external files dir, by hand or with the Import button of the message a pick without
   them shows (`MissingRoms`, `MiniActivity.pickFiles`), and are told by their contents.
 - The root's last line, Import (Android only), opens the same file picker and copies what is
-  picked to the Local folder (`local/` of the external files dir).
+  picked to the Local folder (`local/` of the external files dir); in VR disk images become floppies (`import.rs`).
 - A long press on an entry opens a menu (`Ui::open_menu`, `retro_ui::popup_menu`):
   Open... (`Navigator::open`: pick a download, a file in it, a program on a D64),
   Add Favorite, Delete in Favorites or Local, and in VR Create (downloads it and puts its floppies in the room, `disks.rs` and `made.rs`, which start it when put in a drive).

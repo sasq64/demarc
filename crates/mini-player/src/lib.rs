@@ -14,7 +14,7 @@ pub mod pager;
 pub mod paths;
 pub mod platform;
 pub mod player;
-mod roms;
+pub mod roms;
 pub mod settings;
 mod stars;
 mod tos;

@@ -804,7 +804,7 @@ impl Ui {
             }
             None if self.navigator.at_root() && picked.text == IMPORT => {
                 #[cfg(target_os = "android")]
-                crate::roms::pick(crate::roms::Pick::Local);
+                crate::roms::pick(if self.one_page { crate::roms::Pick::Disks } else { crate::roms::Pick::Local });
                 None
             }
             None => {

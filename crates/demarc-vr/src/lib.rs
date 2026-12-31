@@ -16,7 +16,7 @@ use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 #[cfg(target_os = "android")]
 use mini_player::{android, web};
-use mini_player::{FONT, load, media, paths, platform, settings, ui};
+use mini_player::{FONT, load, media, paths, platform, roms, settings, ui};
 use mini_player::player::*;
 use ui::UiRequest;
 
@@ -30,6 +30,7 @@ mod files;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod gamepad;
 mod floppies;
+mod import;
 mod made;
 mod model_keys;
 mod objects;

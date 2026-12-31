@@ -62,6 +62,8 @@ pub enum Pick {
     Roms(RomKind),
     /// Releases for the Local folder.
     Local,
+    /// Those of the VR app, which finds the disks in them.
+    Disks,
 }
 
 /// The ROMs a release could not start without.
@@ -122,6 +124,11 @@ pub fn for_each_rom(from: &Path, mut found: impl FnMut(&[u8], &Path) -> Result<(
     Ok(())
 }
 
+/// Where the files for [`Pick::Disks`] wait. The Local folder does not show it.
+pub fn import_dir() -> PathBuf {
+    crate::paths::local_dir().join(".import")
+}
+
 /// What the user was last asked to pick.
 static PICKING: Mutex<Option<Pick>> = Mutex::new(None);
 /// How many files were copied, once they are.
@@ -151,6 +158,7 @@ pub fn pick(what: Pick) {
     let (dir, max_size) = match what {
         Pick::Roms(kind) => (kind.user_dir(), 16 << 20),
         Pick::Local => (crate::paths::local_dir(), i64::MAX),
+        Pick::Disks => (import_dir(), i64::MAX),
     };
     *PICKING.lock().unwrap() = Some(what);
     crate::android::with_activity("Can't pick files", |env, activity| {

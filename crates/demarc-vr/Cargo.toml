@@ -22,6 +22,7 @@ pollster.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 zip.workspace = true
+tempfile.workspace = true
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 toml = { version = "1.1.4", features = ["preserve_order"] }
@@ -47,9 +48,6 @@ russh = { version = "0.67", default-features = false, features = ["ring", "ciphe
 tokio = { version = "1", features = ["rt", "net", "sync", "time", "macros"] }
 getrandom = "0.4"
 alacritty_terminal = { version = "0.26", default-features = false }
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { workspace = true, features = ["android-native-activity"] }

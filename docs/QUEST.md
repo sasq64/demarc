@@ -526,6 +526,11 @@ label. Create once more puts them back where they started, and makes those that 
 user's own are there again at the next start. At most 320 things are made, floppies, holders, boxes and documents together (`SPARE`). Not done: a clear
 cassette, its window. The `disks/` directory of before 2026-12-28, with a directory for each release, is no longer read.
 
+**Import** in the picker (Android only) puts what is picked in `Local/.import`, and `import.rs` makes floppies of the disk images there and in
+archives, on the desk like those of Create. Title, group and number come from the file name: "Project-X (Team 17) A", "Cadaver (1990)(Image
+Works)(Disk 1 of 2)", "game_1b". A last letter or digit without brackets before it is a disk only if there are others like it. Importing a disk again
+brings it back, and one of the same game joins that. Files without disk images go to the Local folder, as on the phone.
+
 **A floppy** (`disks.rs`) is a disk image with all files of its basename, and nothing groups floppies:
 
     game.adf                            also .dms, .d64, .dd64, .g64, .st, .msa, .stx, .atr and .dsk: the type says which system it is for

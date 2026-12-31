@@ -11,9 +11,18 @@ use crate::disks::Disk;
 use crate::load::{db_overrides, download, release_meta};
 use crate::platform::Platform;
 
+/// What was made at once.
+#[derive(Default)]
+pub(super) struct Batch {
+    pub(super) disks: Vec<Disk>,
+    /// `Disk::id` of the releases with floppies that were there already.
+    pub(super) there: Vec<String>,
+    pub(super) message: Option<String>,
+}
+
 pub(super) struct Floppies {
-    tx: Sender<Result<Vec<Disk>>>,
-    rx: Receiver<Result<Vec<Disk>>>,
+    tx: Sender<Result<Batch>>,
+    rx: Receiver<Result<Batch>>,
 }
 
 impl Floppies {
@@ -26,12 +35,20 @@ impl Floppies {
     pub(super) fn create(&self, file: EmuFile) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(create(file));
+            let _ = tx.send(create(file).map(|disks| Batch { disks, ..Default::default() }));
+        });
+    }
+
+    /// Keep what the user picked on floppies.
+    pub(super) fn import(&self) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::import::import(&crate::roms::import_dir(), &crate::paths::local_dir()));
         });
     }
 
     /// What one of those made.
-    pub(super) fn poll(&self) -> Option<Result<Vec<Disk>>> {
+    pub(super) fn poll(&self) -> Option<Result<Batch>> {
         self.rx.try_recv().ok()
     }
 }
