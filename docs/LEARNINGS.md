@@ -292,6 +292,9 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - `adb push` into a directory it has just made in `/sdcard/Android/data` can say "1 file pushed" and leave nothing: `md5sum`
   there afterwards. `run-as` cannot read those files, though the app can.
 - Gradle strips bytes appended to a `.so`, so to fake a changed library change a byte inside it.
+- The whole view blinks black: compare the times with `dsi_display_set_mode` (a change of refresh rate) and `empty frames` in
+  `adb logcat`, recorded to a file while playing. Get those times first: I blamed the system's camera calibration, every 21 s, for blinks
+  that came with a machine's start and stop.
 - Placed things keep their saved size and place: read `files/monitor.json` with `run-as` before tuning sizes.
 - Timing: pick a demo that moves, as the light is only computed when the picture changes.
 - To compare GPU times, hold the clock: `setprop debug.oculus.gpuLevel 4` and `cpuLevel 4` give 545 MHz (clear them afterwards).

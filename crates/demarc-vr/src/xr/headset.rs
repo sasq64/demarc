@@ -596,6 +596,17 @@ fn projections<'a>(
     .collect()
 }
 
+/// Log when frames without anything in them start and stop, as they look like a blink.
+fn log_empty(last: &mut Option<&'static str>, reason: Option<&'static str>) {
+    if *last != reason {
+        match reason {
+            Some(reason) => info!("empty frames: {reason}"),
+            None => info!("empty frames: over"),
+        }
+        *last = reason;
+    }
+}
+
 /// Run `app` in the headset until it is closed.
 pub(crate) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()> {
     let mut xr = device::open(android)?;
@@ -632,6 +643,7 @@ pub(crate) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()> {
     let mut events = xr::EventDataBuffer::new();
     // Between the session's begin and end, when there are frames to wait for.
     let mut running = false;
+    let mut empty = None;
     let mut closed = false;
     loop {
         let mut timeout = if running { Duration::ZERO } else { HIDDEN_POLL };
@@ -721,7 +733,8 @@ pub(crate) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()> {
         let playing = app.player.core.is_some() || app.player.picture.is_some();
         let wanted = pick_rate(&rates, 1.0 / app.player.frame_time.as_secs_f64())
             .filter(|_| playing)
-            .unwrap_or(0.0);
+            // A change can blank the display for a moment.
+            .unwrap_or(rate);
         let chosen = crate::settings::get().refresh_rate as f32;
         let has_chosen = rates.iter().any(|rate| (rate - chosen).abs() < 0.5);
         let wanted = if has_chosen { chosen } else { wanted };
@@ -737,6 +750,7 @@ pub(crate) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()> {
         let period = state.predicted_display_period.as_nanos();
         xr.stream.begin()?;
         if !state.should_render {
+            log_empty(&mut empty, Some("not to be rendered"));
             xr.stream.end(time, xr::EnvironmentBlendMode::OPAQUE, &[])?;
             app.advance(&mut vr.pace, time.as_nanos(), period);
             continue;
@@ -756,6 +770,8 @@ pub(crate) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()> {
         )?;
         let seen = flags.contains(xr::ViewStateFlags::ORIENTATION_VALID);
         let place = vr.room.place.filter(|_| seen);
+        let reason = if seen { "no place for the room" } else { "head not tracked" };
+        log_empty(&mut empty, place.is_none().then_some(reason));
         let eyes = views.iter().map(eye_view).collect::<Vec<_>>();
         if let Some(place) = &place {
             vr.room.draw(&xr, &eyes, place, vr.controls.joints, vr.lit)?;

@@ -785,8 +785,8 @@ A setting, on.
 
 - **Refresh rate** (`pace.rs`): the fastest multiple of the core's rate up to 120 Hz:
   100 for 50 fps, 120 for 60. Nothing fits 70 Hz DOS, which gets 72 (`NEAR`), with a frame shown twice about
-  two times a second: 140 is not offered, and at 144 the GPU falls behind with the picture close. The picker leaves it to the
-  system. 96 and 100 Hz are only offered to an app that says OpenXR 1.0.63 and has `quest3` in
+  two times a second: 140 is not offered, and at 144 the GPU falls behind with the picture close. With nothing running
+  the last rate stays, as a change can blank the display for a moment. 96 and 100 Hz are only offered to an app that says OpenXR 1.0.63 and has `quest3` in
   `com.oculus.supportedDevices`.
 - **Pacing.** When the rate fits within 0.6%, `Pace` steps the core every n-th display frame
   and the audio drift control takes the rest; else the clock does, as on the phone. A C64
