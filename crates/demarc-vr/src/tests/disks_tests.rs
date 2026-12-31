@@ -159,6 +159,30 @@ fn a_release_without_disk_images_is_one_floppy() {
 }
 
 #[test]
+fn a_floppy_keeps_how_it_was_changed() {
+    let dir = tree(&["game.adf", "game.jpg", "plain.adf"]);
+    std::fs::write(dir.path().join("game.toml"), "[release]\ntitle = \"The Game\"").unwrap();
+    let disk = find(dir.path(), "game");
+    let was = crate::made::Made::design(&disk);
+    let blue = Design { color: [1, 2, 3], ..was.clone() };
+    let changed = restyle(&disk, &was, &blue).unwrap();
+    // Its picture stays until the label is changed.
+    assert!(!changed.print.has_label());
+    let new = Design { text: "One\nTwo".into(), label_type: LabelType::Blank, font: 2, label_color: [4, 5, 6], ..blue.clone() };
+    assert!(restyle(&changed, &blue, &new).unwrap().print.has_label());
+    let read = find(dir.path(), "game");
+    assert_eq!((crate::made::Made::design(&read), read.file.game_info.title), (new, "The Game"));
+    // One without a file about it gets that, and one that cannot be read is left alone.
+    let plain = find(dir.path(), "plain");
+    let was = crate::made::Made::design(&plain);
+    restyle(&plain, &was, &Design { text: "Mine".into(), ..was.clone() }).unwrap();
+    assert_eq!(crate::made::Made::design(&find(dir.path(), "plain")).text, "Mine");
+    std::fs::write(dir.path().join("plain.toml"), "no toml").unwrap();
+    assert!(restyle(&plain, &was, &blue).is_err());
+    assert_eq!(std::fs::read_to_string(dir.path().join("plain.toml")).unwrap(), "no toml");
+}
+
+#[test]
 fn only_what_create_made_is_deleted() {
     let dir = tree(&["from/x.adf", "Desk/mine.adf", "Desk/mine.jpg"]);
     let desk = Place::Desk.dir(dir.path());

@@ -183,5 +183,6 @@ fn disk(name: &str, file: EmuFile, image: &str) -> Disk {
         number: None,
         id: String::new(),
         count: 1,
+        print: Default::default(),
     }
 }

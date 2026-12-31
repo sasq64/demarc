@@ -9,6 +9,7 @@ use toml::{Table, Value};
 
 use super::Look;
 use crate::files::{CONTAINER, is_hidden};
+use crate::made::Kind;
 
 /// What the Local folder has for all documents.
 const LAYOUT: &str = "layout.toml";
@@ -52,6 +53,7 @@ impl Looks {
         let mut own = read(&file.with_extension("toml"));
         // Of a floppy with the same name.
         own.remove("release");
+        own.remove("floppy");
         Look::of(merged(shared, own), name)
     }
 }
@@ -130,9 +132,12 @@ pub enum What {
     Box35,
     Box525,
     Holder,
+    /// A floppy or a tape, which can only be changed.
+    Medium(Kind),
 }
 
 impl What {
+    /// What can be made.
     pub const ALL: [Self; 3] = [Self::Box35, Self::Box525, Self::Holder];
 
     pub fn name(self) -> &'static str {
@@ -140,6 +145,7 @@ impl What {
             Self::Box35 => "3.5\" Box",
             Self::Box525 => "5.25\" Box",
             Self::Holder => "Magazine Holder",
+            Self::Medium(_) => "Floppy",
         }
     }
 }
@@ -195,11 +201,7 @@ pub fn holder(dir: PathBuf) -> Holder {
     });
     let Container { label, color, size, label_type, label_color, text_direction, font } = own;
     let name = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let rgb = |text: Option<String>| {
-        let color = super::spine::color(&text?).inspect_err(|e| tracing::warn!("{}: {e:#}", dir.display())).ok()?;
-        Some([color.0[0], color.0[1], color.0[2]])
-    };
-    let font = font.and_then(|font| FONTS.iter().position(|name| name.eq_ignore_ascii_case(&font)));
+    let rgb = |text: Option<String>| rgb(&text?, &dir);
     Holder {
         label: label.unwrap_or(name),
         color: rgb(color),
@@ -207,14 +209,30 @@ pub fn holder(dir: PathBuf) -> Holder {
         label_type: label_type.unwrap_or_default(),
         label_color: rgb(label_color),
         text_direction: text_direction.unwrap_or_default(),
-        font: font.unwrap_or(0),
+        font: font.and_then(|name| self::font(&name)).unwrap_or(0),
         dir,
     }
 }
 
+/// "#rrggbb".
+pub fn hex(c: [u8; 3]) -> String {
+    format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
+}
+
+/// sRGB of `text`, "#rrggbb", of the file `of`.
+pub fn rgb(text: &str, of: &Path) -> Option<[u8; 3]> {
+    let color = super::spine::color(text).inspect_err(|e| tracing::warn!("{}: {e:#}", of.display())).ok()?;
+    Some([color.0[0], color.0[1], color.0[2]])
+}
+
+/// Which of `FONTS` has the name `font`.
+pub fn font(font: &str) -> Option<usize> {
+    FONTS.iter().position(|name| name.eq_ignore_ascii_case(font))
+}
+
 /// Have the `container.toml` of `dir` say what `design` has.
 pub fn write(dir: &Path, design: &Design) -> Result<()> {
-    let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+    anyhow::ensure!(!matches!(design.what, What::Medium(_)), "not a holder or a box");
     let mut container = Table::new();
     let mut set = |key: &str, value: String| container.insert(key.into(), Value::String(value));
     set("label", design.text.trim().to_owned());
@@ -222,7 +240,7 @@ pub fn write(dir: &Path, design: &Design) -> Result<()> {
     match design.what {
         What::Box35 => set("size", SMALL.into()),
         What::Box525 => set("size", BIG.into()),
-        What::Holder => set("text_direction", design.text_direction.name().to_lowercase()),
+        _ => set("text_direction", design.text_direction.name().to_lowercase()),
     };
     set("label_type", design.label_type.name().to_lowercase());
     set("label_color", hex(design.label_color));

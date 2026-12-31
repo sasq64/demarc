@@ -325,15 +325,21 @@ impl Room {
         }
     }
 
-    /// What the create dialog starts with when a ray gets to `thing`, a holder or a box, with its directory,
-    /// or with none to a free place on the desk or the nightstand.
+    /// What the create dialog starts with when a ray gets to `thing`, a floppy with its image or a holder or a
+    /// box with its directory, or with none to a free place on the desk or the nightstand.
     pub(in crate::xr) fn create(
         &mut self,
         place: &Pose,
         thing: Option<ThingId>,
         ray: Ray,
     ) -> Option<(Option<PathBuf>, Design)> {
-        if !self.has_bookcase() || self.void.is_some() {
+        if self.void.is_some() {
+            return None;
+        }
+        if let Some(disk) = thing.and_then(|thing| self.things[thing].media.as_ref()) {
+            return Some((Some(disk.image.clone()), Made::design(disk)));
+        }
+        if !self.has_bookcase() {
             return None;
         }
         if let Some(thing) = thing {

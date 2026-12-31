@@ -79,11 +79,11 @@ fn a_hand_has_every_letter_of_what_it_writes() {
     let plain = ["Edge of Disgrace".to_owned()];
     let digits = ["0123456789".to_owned()];
     for lines in [&plain, &digits] {
-        let hands: Vec<_> = (0..HANDS.len()).map(|pick| hand(lines, pick)).collect();
-        assert!(HANDS.iter().all(|font| hands.contains(font)));
+        let hands: Vec<_> = (0..HANDS.len()).map(|pick| hand(&[lines[0].as_str()], pick)).collect();
+        assert!((1..=HANDS.len()).all(|font| hands.contains(&font)));
     }
-    assert!((0..HANDS.len()).all(|pick| hand(&["#0123456789+".to_owned()], pick) != crate::FONT));
-    assert_eq!(hand(&["\u{4e16}\u{754c}".to_owned()], 3), crate::FONT);
+    assert!((0..HANDS.len()).all(|pick| hand(&["#0123456789+"], pick) != 0));
+    assert_eq!(hand(&["\u{4e16}\u{754c}"], 3), 0);
     for (pick, font) in HANDS.iter().enumerate() {
         Made::new(Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], font, &plain).unwrap_or_else(|e| panic!("{pick}: {e}"));
     }
@@ -104,6 +104,7 @@ fn disk(platform: &'static str) -> Disk {
         number: None,
         id: String::new(),
         count: 1,
+        print: Default::default(),
     }
 }
 

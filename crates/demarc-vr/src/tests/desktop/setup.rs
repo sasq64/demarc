@@ -413,9 +413,9 @@ fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
         picture
     };
     let press_a = |world: &mut World| {
-        world.flight.held.insert(KeyCode::KeyZ);
+        world.flight.a = true;
         run(world, 1);
-        world.flight.held.remove(&KeyCode::KeyZ);
+        world.flight.a = false;
         run(world, 1);
     };
     let named = |world: &World, name: &str| {

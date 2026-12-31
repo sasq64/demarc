@@ -10,13 +10,13 @@ use glam::{Quat, Vec3};
 
 use super::objects::Object;
 use crate::disks::Disk;
-use crate::documents::library::{Holder, LabelType, TextDirection};
+use crate::documents::library::{self, Design, Holder, LabelType, TextDirection, What};
 use crate::drawing::{draw_line, line_length, with_levels};
 use crate::platform::{Medium, Platform};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(dead_code)]
-pub(super) enum Kind {
+pub enum Kind {
     Cassette,
     Floppy525,
     Floppy35,
@@ -266,16 +266,22 @@ const HANDS: [&[u8]; 3] = [
     include_bytes!("../../../models/media/fonts/scribeedoo.ttf"),
 ];
 
-/// The `pick`th of `HANDS` that has every letter of `lines`, or the UI's font when none does.
-fn hand(lines: &[String], pick: usize) -> &'static [u8] {
-    let writes = |font: &&&[u8]| {
-        let Ok(font) = FontRef::try_from_slice(font) else {
+/// What the `font`th of `library::FONTS` is.
+fn font(font: usize) -> &'static [u8] {
+    font.checked_sub(1).and_then(|hand| HANDS.get(hand)).map_or(crate::FONT, |font| *font)
+}
+
+/// The `pick`th of `HANDS` that has every letter of `lines`, or the UI's font when none does, by
+/// its place in `library::FONTS`.
+fn hand(lines: &[&str], pick: usize) -> usize {
+    let writes = |&i: &usize| {
+        let Ok(font) = FontRef::try_from_slice(font(i)) else {
             return false;
         };
         lines.iter().flat_map(|line| line.chars()).all(|c| font.glyph_id(c).0 != 0)
     };
-    let able: Vec<_> = HANDS.iter().filter(writes).collect();
-    able.get(pick % able.len().max(1)).map_or(crate::FONT, |font| **font)
+    let able: Vec<_> = (1..=HANDS.len()).filter(writes).collect();
+    able.get(pick % able.len().max(1)).copied().unwrap_or(0)
 }
 
 /// What a 3.5" floppy or a cassette is made of, sRGB.
@@ -292,8 +298,7 @@ pub(super) fn holder_color(holder: &Holder) -> [u8; 3] {
 
 /// How the label of `holder` is printed: its type, colour (sRGB) and font.
 fn print(holder: &Holder) -> (LabelType, [u8; 3], &'static [u8]) {
-    let font = holder.font.checked_sub(1).and_then(|hand| HANDS.get(hand));
-    (holder.label_type, holder.label_color.unwrap_or(PRINTS[0]), font.map_or(crate::FONT, |font| *font))
+    (holder.label_type, holder.label_color.unwrap_or(PRINTS[0]), font(holder.font))
 }
 
 /// What `file` comes on.
@@ -358,32 +363,52 @@ impl Made {
         comes_on(&disk.file).model() == own.takes
     }
 
-    /// `disk`, of the kind that `comes_on` has. On a ruled label is the title and who made it, written by
-    /// one of `HANDS`, unless it has a picture for that.
-    pub(super) fn of(disk: &Disk) -> Result<Self> {
+    /// How `disk` looks: what the user chose, and by its release for the rest. On a ruled label is the
+    /// title and who made it, written by one of `HANDS`.
+    pub(super) fn design(disk: &Disk) -> Design {
         let info = &disk.file.game_info;
         let look = disk.look as usize;
         let kind = comes_on(&disk.file);
+        let tape = kind == Kind::Cassette;
+        let print = &disk.print;
+        let rgb = |color: &Option<String>| library::rgb(color.as_ref()?, &disk.image);
         let color = match kind {
             Kind::Floppy525 => [0; 3],
-            _ => PLASTICS[(look >> 8) % PLASTICS.len()],
+            _ => rgb(&print.color).unwrap_or(PLASTICS[(look >> 8) % PLASTICS.len()]),
         };
-        let tape = kind == Kind::Cassette;
-        let label = match (look >> 16) % 2 {
+        let label_type = print.label_type.unwrap_or(match (look >> 16) % 2 {
             1 if !tape => LabelType::Horizontal,
             _ => LabelType::Vertical,
-        };
-        let print = PRINTS[(look >> 24) % PRINTS.len()];
-        let number = disk.numbers();
-        // A tape has room for two.
-        let lines = if tape {
-            [format!("{} {number}", info.title).trim().to_owned(), info.group.to_owned(), String::new()]
-        } else {
-            [info.title.to_owned(), info.group.to_owned(), number]
-        };
-        let lines: Vec<_> = lines.into_iter().filter(|line| !line.is_empty()).collect();
-        let mut made = Self::new(kind, color, label, print, hand(&lines, look), &lines)?;
-        if let Some(path) = &disk.label {
+        });
+        let text = print.label.clone().unwrap_or_else(|| {
+            let number = disk.numbers();
+            // A tape has room for two.
+            let lines = if tape {
+                [format!("{} {number}", info.title).trim().to_owned(), info.group.to_owned(), String::new()]
+            } else {
+                [info.title.to_owned(), info.group.to_owned(), number]
+            };
+            lines.into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
+        });
+        let font = print.font.as_ref().and_then(|name| library::font(name));
+        Design {
+            what: What::Medium(kind),
+            color,
+            label_type,
+            label_color: rgb(&print.label_color).unwrap_or(PRINTS[(look >> 24) % PRINTS.len()]),
+            font: font.unwrap_or_else(|| hand(&text.lines().collect::<Vec<_>>(), look)),
+            text,
+            ..Design::default()
+        }
+    }
+
+    /// `disk` with its `design`. A picture for its label goes before all but a label that the user chose.
+    pub(super) fn of(disk: &Disk) -> Result<Self> {
+        let (kind, design) = (comes_on(&disk.file), Self::design(disk));
+        let lines: Vec<_> = design.text.lines().map(String::from).collect();
+        let Design { color, label_type, label_color, .. } = design;
+        let mut made = Self::new(kind, color, label_type, label_color, font(design.font), &lines)?;
+        if let Some(path) = disk.label.as_ref().filter(|_| !disk.print.has_label()) {
             match Label::picture(kind, path) {
                 Ok(picture) => made.label = picture,
                 Err(e) => tracing::warn!("{}: {e:#}", path.display()),

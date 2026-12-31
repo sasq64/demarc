@@ -1,7 +1,8 @@
-//! The page that makes a disk box or a magazine holder in VR, or changes one.
+//! The page that makes a disk box or a magazine holder in VR, or changes one or a floppy.
 
 use super::*;
 use crate::documents::library::{FONTS, LabelType, TextDirection, What};
+use crate::made::Kind;
 
 /// What a thing can be made of, sRGB: the first is a box's own colour.
 const COLORS: [[u8; 3]; 7] =
@@ -12,8 +13,8 @@ const INKS: [[u8; 3]; 6] =
 const SWATCH: f32 = 44.0;
 
 pub(super) struct Form {
-    /// The directory of the one that is changed.
-    dir: Option<PathBuf>,
+    /// The directory of the one that is changed, or the image of a floppy.
+    path: Option<PathBuf>,
     design: Design,
 }
 
@@ -55,9 +56,9 @@ impl VrPages {
         self.create.is_some()
     }
 
-    /// Ask what to make, or how the one in `dir` is to be.
-    pub(crate) fn open_create(&mut self, dir: Option<PathBuf>, design: Design) {
-        self.create = Some(Form { dir, design });
+    /// Ask what to make, or how the one of `path` is to be.
+    pub(crate) fn open_create(&mut self, path: Option<PathBuf>, design: Design) {
+        self.create = Some(Form { path, design });
     }
 
     /// Whether the page was there.
@@ -83,8 +84,9 @@ impl VrPages {
             true => boxed(text(t, SETTINGS_ROW_SIZE, egui::Color32::BLACK), tall).fill(egui::Color32::WHITE),
             false => boxed(row(t), tall),
         };
-        let is_new = form.dir.is_none();
+        let is_new = form.path.is_none();
         let design = &mut form.design;
+        let is_medium = matches!(design.what, What::Medium(_));
         let (mut close, mut done, mut typing) = (false, false, false);
         egui::Area::new(egui::Id::new("create"))
             .order(egui::Order::Foreground)
@@ -101,17 +103,22 @@ impl VrPages {
                         .selectable(false)
                         .sense(egui::Sense::click());
                     close = ui.add(title).clicked();
-                    ui.label(sub("What"));
-                    ui.horizontal_wrapped(|ui| {
-                        for what in What::ALL {
-                            let button = choice(what.name(), design.what == what);
-                            if ui.add_enabled(is_new, button).clicked() {
-                                design.what = what;
+                    if !is_medium {
+                        ui.label(sub("What"));
+                        ui.horizontal_wrapped(|ui| {
+                            for what in What::ALL {
+                                let button = choice(what.name(), design.what == what);
+                                if ui.add_enabled(is_new, button).clicked() {
+                                    design.what = what;
+                                }
                             }
-                        }
-                    });
-                    ui.label(sub("Color"));
-                    swatches(ui, &COLORS, &mut design.color);
+                        });
+                    }
+                    // Those are always black.
+                    if design.what != What::Medium(Kind::Floppy525) {
+                        ui.label(sub("Color"));
+                        swatches(ui, &COLORS, &mut design.color);
+                    }
                     ui.label(sub("Label Type"));
                     ui.horizontal_wrapped(|ui| {
                         for kind in LabelType::ALL {
@@ -123,7 +130,11 @@ impl VrPages {
                     ui.label(sub("Label Color"));
                     swatches(ui, &INKS, &mut design.label_color);
                     ui.label(sub("Label Text"));
-                    let field = egui::TextEdit::singleline(&mut design.text)
+                    let field = match is_medium {
+                        true => egui::TextEdit::multiline(&mut design.text).desired_rows(3),
+                        false => egui::TextEdit::singleline(&mut design.text),
+                    };
+                    let field = field
                         .id(egui::Id::new("create text"))
                         .font(retro_ui::picker_font(ctx, SETTINGS_ROW_SIZE))
                         .desired_width(f32::INFINITY);
@@ -156,7 +167,7 @@ impl VrPages {
             });
         base.soft_keyboard = typing;
         if done {
-            self.requests.push(PageRequest::Design(form.dir.take(), form.design.clone()));
+            self.requests.push(PageRequest::Design(form.path.take(), form.design.clone()));
         }
         self.create = Some(form);
         if close || done {

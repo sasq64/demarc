@@ -11,6 +11,7 @@ use regex::Regex;
 use release_io::{DISKS, d64, leak};
 use serde::{Deserialize, Serialize};
 
+use crate::documents::library::{self, Design, LabelType};
 use crate::files::{self, CONTAINER, is_document, is_image, system};
 use crate::floppies::Batch;
 use crate::places::{self, Place};
@@ -34,6 +35,28 @@ pub struct Disk {
     /// `id` of the release that Create made it from, else empty, and how many it made.
     pub id: String,
     pub count: u32,
+    pub print: Print,
+}
+
+/// What the user changed of how a floppy looks.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Print {
+    /// As "#rrggbb".
+    pub color: Option<String>,
+    pub label_type: Option<LabelType>,
+    pub label_color: Option<String>,
+    /// With all of its lines.
+    pub label: Option<String>,
+    /// One of `library::FONTS`.
+    pub font: Option<String>,
+}
+
+impl Print {
+    /// Whether it has a label, which goes before a picture.
+    pub fn has_label(&self) -> bool {
+        self.label.is_some() || self.label_type.is_some() || self.label_color.is_some() || self.font.is_some()
+    }
 }
 
 impl Disk {
@@ -66,6 +89,7 @@ impl Disk {
 #[serde(default)]
 struct Info {
     release: Release,
+    floppy: Print,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -125,17 +149,17 @@ fn of(base: &str, files: &[PathBuf]) -> Vec<Disk> {
         let info = info.and_then(|text| Ok(toml::from_str::<Info>(&text)?));
         info.map_err(|e| tracing::warn!("{}: {e:#}", path.display())).ok()
     });
-    let info = info.unwrap_or_default().release;
+    let Info { release: info, floppy } = info.unwrap_or_default();
     let label = files.iter().find(|path| is(path, &PICTURES));
     let mut images: Vec<_> = files.iter().filter(|path| is_image(path)).collect();
     if images.is_empty() && !info.platforms.is_empty() {
         // What else it is has to be said.
         images.extend(files.iter().find(|path| !is(path, &["toml"]) && !is(path, &PICTURES)));
     }
-    images.into_iter().map(|image| disk(base, image, &info, label)).collect()
+    images.into_iter().map(|image| disk(base, image, &info, label, &floppy)).collect()
 }
 
-fn disk(base: &str, image: &Path, info: &Release, label: Option<&PathBuf>) -> Disk {
+fn disk(base: &str, image: &Path, info: &Release, label: Option<&PathBuf>, print: &Print) -> Disk {
     let texts = |all: &[String]| all.iter().cloned().map(leak).collect::<Box<[_]>>();
     let platforms = match system(&release_io::utils::get_ext(image)) {
         Some(system) if info.platforms.is_empty() => Box::new([system]),
@@ -160,6 +184,7 @@ fn disk(base: &str, image: &Path, info: &Release, label: Option<&PathBuf>) -> Di
         number: Some(info.disk).filter(|disk| *disk > 0).or(number),
         id: info.id.clone(),
         count: info.disks.max(1),
+        print: print.clone(),
     }
 }
 
@@ -221,6 +246,33 @@ pub fn move_to(disk: &Disk, to: &Path) -> Result<Disk> {
     let moved = all(to).into_iter().find(|disk| disk.image == image);
     let moved = moved.with_context(|| format!("{} is gone", image.display()))?;
     Ok(Disk { name: disk.name.clone(), ..moved })
+}
+
+/// Have the `.toml` of `disk` say what `new` has other than `was`, how it looks now.
+pub fn restyle(disk: &Disk, was: &Design, new: &Design) -> Result<Disk> {
+    let path = disk.image.with_extension("toml");
+    let text = if path.exists() { std::fs::read_to_string(&path)? } else { String::new() };
+    let mut about: toml::Table = text.parse().with_context(|| format!("Could not read {}", path.display()))?;
+    let own = about.entry("floppy").or_insert_with(|| toml::Table::new().into());
+    let own = own.as_table_mut().with_context(|| format!("{}: floppy is not a section", path.display()))?;
+    let name = |design: &Design| library::FONTS[design.font.min(library::FONTS.len() - 1)].to_owned();
+    let all = |design: &Design| {
+        [
+            ("color", library::hex(design.color)),
+            ("label_type", design.label_type.name().to_lowercase()),
+            ("label_color", library::hex(design.label_color)),
+            ("label", design.text.trim_end().to_owned()),
+            ("font", name(design)),
+        ]
+    };
+    for ((key, new), (_, was)) in all(new).into_iter().zip(all(was)) {
+        if new != was {
+            own.insert(key.into(), new.into());
+        }
+    }
+    let print = own.clone().try_into().with_context(|| format!("Could not read {}", path.display()))?;
+    put(&path, toml::to_string(&about)?.as_bytes())?;
+    Ok(Disk { print, ..disk.clone() })
 }
 
 /// Whether a file in `dir` has that basename. Android's shared storage does not tell upper case from lower.

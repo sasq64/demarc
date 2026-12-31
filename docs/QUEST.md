@@ -52,11 +52,12 @@ place of OpenXR (`xr/headset.rs`). Mixed Reality shows grey for the real room.
 | Shift and the wheel | turn the view, when nothing is held |
 | The wheel, and with Shift | the picture's height and width, when the monitor is pointed at |
 | The wheel | the desk lamp's light, when it is pointed at |
-| Z and X | A and B of the controller: the left and the right button of the mouse, while it is held; Z is the joystick's fire, and X is Space while that is in the hand; Z on the desk, a disk box or a magazine holder opens the create page |
+| Z and X | A and B of the controller: the left and the right button of the mouse, while it is held; Z is the joystick's fire, and X is Space while that is in the hand |
+| Middle button | A, as Z; on the desk, a disk box or a magazine holder it opens the create page, and on a floppy or a tape the one that changes that |
 | Z and the wheel | fire and the stick of the joystick, while it is held or played; the left button fires too while it is in the hand |
 | Left button, or Shift and the wheel | turn a page of the document in the hand; the wheel alone looks for a page |
 | B | Back, in the navigator |
-| F or the middle button | the monitor in front of you, the rest around it |
+| F | the monitor in front of you, the rest around it |
 | Tab | the keyboard types, in the emulator or a text field, or flies again |
 
 Keys that do not fly always go to the app.
@@ -537,7 +538,7 @@ brings it back, and one of the same game joins that. Files without disk images g
     game.adf                            also .dms, .d64, .dd64, .g64, .st, .msa, .stx, .atr and .dsk: the type says which system it is for
     eod.dd64                            both sides of a C64 floppy: two D64 images of the same size, one after the other
     game.jpg                            its label, also .png; a white margin is cut off and the rest fills the label
-    game.toml                           `[release]` with `title`, `group`, `platforms`..., all optional
+    game.toml                           `[release]` with `title`, `group`, `platforms`..., and `[floppy]` with how it looks, all optional
 
 - **The label counts each side of a C64 floppy as a disk** (`Disk::numbers`), as demos do when they ask for one: "#1+2", "#3+4", and "#5" for a
   last one with one side. The files are numbered by floppy.
@@ -587,13 +588,16 @@ A comic, `.cbz` or `.cbr`, goes wherever a `.pdf` does.
 
 **A (X) with the beam on a free place of the desk opens the create page** in the UI (`pages/create.rs`, `Room::create`): what to make, a box for 3.5"
 or 5.25" floppies or a magazine holder, its colour, the label's type (blank, or ruled with a bar down its left side or along its top), the
-label's colour, its text, for a holder its direction, and its font (`library::FONTS`: the UI's, or one of `made::HANDS`). **On a box or a holder**, or what is in one, the same page
+label's colour, its text, for a holder its direction, and its font (`library::FONTS`: the UI's, or one of `made::HANDS`). **On a box or a holder**, or a magazine in one, the same page
 has what that is, with What greyed out. Not while the mouse or the joystick is in the hand, and not in Mixed Reality or at the party.
 
 - Create makes a directory named after the text in `Local/Shelf` or `Local/BookCase` (`library::create`) with a `container.toml`, and the thing
   stands on the desk, at the free place nearest to where the beam was. It needs a free place on the shelves too, where it goes back to.
 - Change rewrites the `container.toml` (`library::write`; its comments are lost) and gives the thing a new colour and label
   (`Renderer::restyle`). The directory keeps its name.
+- **On a floppy or a tape** (2026-12-31), also one in an open box, the page changes that: its colour, but a 5.25" one is always black, and its
+  label, with a line for each. What differs from before goes in `[floppy]` of its `.toml` (`disks::restyle`): `color`, `label`, `label_type`,
+  `label_color` and `font`. The other disks of its game stay as they are. A label that was changed goes before a picture. This works in Mixed Reality and at the party too.
 - `container.toml` has `label`, `color`, `label_type` ("blank", "vertical", "horizontal"), `label_color`, `font`, for a holder `text_direction` ("down", "across"), and for a box `size`, "3.5" or
   "5.25", which goes before what is in it.
 - A box has a colour now: `Base` and `Lid` are tinted in its pack (`TINTED_IN` in `pack_objects.py`); without one it is the model's own.

@@ -156,9 +156,24 @@ impl Room {
         Some((rack.dir.clone(), design))
     }
 
-    /// Have the holder or the box of `dir` as `design` has it, or with none make one, on the desk at `at`.
-    pub(super) fn design(&mut self, xr: &Device, dir: Option<PathBuf>, design: &Design, at: Vec3) -> Result<()> {
-        if let Some(dir) = dir {
+    /// Have the floppy `image` as `design` has it.
+    fn design_disk(&mut self, xr: &Device, image: &Path, design: &Design) -> Result<()> {
+        let is_it = |own: &Thing| own.media.as_ref().is_some_and(|disk| disk.image == image);
+        let thing = self.things.find(is_it).context("it is gone")?;
+        let disk = self.things[thing].media.as_ref().context("no floppy")?;
+        let disk = disks::restyle(disk, &Made::design(disk), design)?;
+        self.renderer.restyle(xr, thing, &Made::of(&disk)?);
+        self.things[thing].media = Some(disk);
+        Ok(())
+    }
+
+    /// Have the holder or the box of the directory `path`, or the floppy with that image, as `design` has it, or
+    /// with none make one, on the desk at `at`.
+    pub(super) fn design(&mut self, xr: &Device, path: Option<PathBuf>, design: &Design, at: Vec3) -> Result<()> {
+        if let Some(dir) = path {
+            if matches!(design.what, What::Medium(_)) {
+                return self.design_disk(xr, &dir, design);
+            }
             let is_own = |own: &Thing| own.rack.as_ref().is_some_and(|rack| rack.dir == dir);
             let thing = self.things.find(is_own).context("it is gone")?;
             library::write(&dir, design)?;

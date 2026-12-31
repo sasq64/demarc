@@ -943,6 +943,89 @@ fn what_is_in_a_box_stays_there_when_another_floppy_is_gone() {
     world.frame(&shot.view, PERIOD).unwrap();
 }
 
+/// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
+#[test]
+#[ignore]
+fn a_on_a_floppy_changes_it() {
+    use crate::documents::library::{Design, What};
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("local");
+    let (desk, games) = (local.join("Desk"), local.join("Shelf/Games"));
+    for dir in [&desk, &games] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for path in [desk.join("Big.d64"), desk.join("Small.adf"), games.join("In1.adf"), games.join("In2.adf")] {
+        std::fs::write(path, "data").unwrap();
+    }
+    crate::paths::set_local_dir(local);
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    settings.keyboard = Keyboard::C64;
+    crate::settings::set(settings);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    let save = |world: &World, name: &str| {
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            shot.read(&world.device).save(Path::new(&dir).join(format!("change_{name}.png"))).unwrap();
+        }
+    };
+    let floppy = |world: &World, name: &str| {
+        let is_it = |thing: &Thing| thing.media.as_ref().is_some_and(|disk| disk.image.ends_with(name));
+        world.vr.room.things.find(is_it).unwrap()
+    };
+    let press_a = |world: &mut World| {
+        world.flight.a = true;
+        run(world, 1);
+        world.flight.a = false;
+        run(world, 1);
+    };
+    run(&mut world, 5);
+    let place = world.vr.room.place.unwrap();
+    for name in ["Big.d64", "Small.adf"] {
+        let own = floppy(&world, name);
+        let to = world.vr.room.pose(&place, own).at(world.vr.room.things[own].object.bounds().middle());
+        world.flight.position = to + Vec3::new(0.0, 0.2, 0.12);
+        look_at(&mut world.flight, to);
+        run(&mut world, 2);
+        save(&world, &format!("{name}_before"));
+        press_a(&mut world);
+        assert!(world.app.pages.close_create(&mut world.app.player.ui), "{name}");
+        let was = Made::design(world.vr.room.things[own].media.as_ref().unwrap());
+        assert!(matches!(was.what, What::Medium(_)));
+        let color = if name == "Small.adf" { [170, 35, 35] } else { was.color };
+        let design = Design { color, text: "My Own\nText".into(), label_type: LabelType::Blank, font: 2, ..was };
+        ask_page(&mut world, PageRequest::Design(Some(desk.join(name)), design.clone()));
+        run(&mut world, 3);
+        save(&world, name);
+        assert_eq!(Made::design(disks::all(&desk).iter().find(|disk| disk.image.ends_with(name)).unwrap()), design);
+        assert_eq!(Made::design(world.vr.room.things[own].media.as_ref().unwrap()), design);
+    }
+
+    // In an open box it is the floppy that is shown, also while the stick goes through that.
+    let own = world.vr.room.things.find(|thing| thing.rack.is_some()).unwrap();
+    let pose = Pose { position: place.at(Vec3::new(0.35, scene::DESK, -0.4)), ..Pose::IDENTITY };
+    world.vr.room.things[own].pose = Some(pose);
+    world.vr.room.turn_lid(own);
+    run(&mut world, 80);
+    let inside = floppy(&world, "In1.adf");
+    let to = world.vr.room.pose(&place, inside).at(Vec3::new(0.02, 0.003, 0.046));
+    world.flight.position = to + Vec3::new(0.0, 0.3, 0.25);
+    look_at(&mut world.flight, to);
+    run(&mut world, 1);
+    press_a(&mut world);
+    assert!(world.app.pages.close_create(&mut world.app.player.ui));
+    world.vr.controls.cycles = Some((own, (to - world.flight.position).normalize()));
+    press_a(&mut world);
+    assert!(world.vr.controls.cycles.is_some() && world.app.pages.close_create(&mut world.app.player.ui));
+}
+
 /// Needs a GPU. `MINIMARC_SHOTS` is a directory for a picture of it.
 #[test]
 #[ignore]

@@ -16,7 +16,7 @@ const MAX_BRIGHTNESS: i32 = 150;
 /// What a page asks of the app.
 pub(super) enum PageRequest {
     Ssh(SshRequest),
-    /// Make this, or change the one in the directory to it.
+    /// Make this, or change the one in the directory, or the floppy with the image, to it.
     Design(Option<PathBuf>, Design),
 }
 

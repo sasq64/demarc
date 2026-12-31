@@ -517,6 +517,9 @@ impl VrApp {
                     room.browse(owner, 0.0, 0.0, 0.0);
                     taken = Some(shown);
                 } else {
+                    if creates[controls.active] && room.is_box(owner) && !controls.has_mouse(room) {
+                        self.open_create(room, &place, Some(shown), ray);
+                    }
                     controls.cycles = cycles;
                     room.raise(owner);
                     room.renderer.pointed = Some(shown);
@@ -658,10 +661,7 @@ impl VrApp {
         let on_nothing = on.is_none() && matches!(hit, None | Some((Hit::Screen(..) | Hit::Thing, _)));
         if creates[controls.active] && on_nothing && !controls.has_mouse(room) {
             let thing = nearest.map(|(thing, _)| thing);
-            if let Some((dir, design)) = room.create(&place, thing, ray) {
-                self.pages.open_create(dir, design);
-                self.player.redraw();
-            }
+            self.open_create(room, &place, thing, ray);
         }
         let mut pos = on.map_or(controls.pos, |(screen, _, uv)| room.pixel(screen, uv));
         if controls.held.is_some() && !controls.dragging {
@@ -818,6 +818,14 @@ impl VrApp {
                 controls.keys[i] = Some(key);
                 self.xr_key(room, key, true);
             }
+        }
+    }
+
+    /// Open the page that makes a thing, or changes `thing`.
+    fn open_create(&mut self, room: &mut Room, place: &Pose, thing: Option<ThingId>, ray: Ray) {
+        if let Some((path, design)) = room.create(place, thing, ray) {
+            self.pages.open_create(path, design);
+            self.player.redraw();
         }
     }
 

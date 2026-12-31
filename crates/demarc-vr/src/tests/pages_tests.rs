@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use super::*;
+use crate::made::Kind;
 
 fn vr_ui() -> Ui {
     let mut ui = Ui::new();
@@ -243,6 +244,34 @@ fn the_create_page_makes_and_changes() {
     click(&mut ui, "Change");
     let changed = Design { color: [1, 2, 3], label_type: LabelType::Blank, ..design };
     assert!(matches!(pages.borrow_mut().requests.pop(), Some(PageRequest::Design(Some(own), own_design)) if (&own, &own_design) == (&dir, &changed)));
+
+    // A floppy has a line for each of its label, and a 5.25" one no colour.
+    let image = std::path::PathBuf::from("Desk/game.adf");
+    let has = |ui: &mut Ui, label: &str| {
+        draw(ui, vec![]);
+        draw(ui, vec![]).iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label))
+    };
+    for (kind, has_color) in [(Kind::Floppy525, false), (Kind::Floppy35, true)] {
+        let floppy = Design { what: What::Medium(kind), text: "Game\nGroup\n#1".into(), ..Design::default() };
+        pages.borrow_mut().open_create(Some(image.clone()), floppy.clone());
+        assert_eq!((has(&mut ui, "Color"), has(&mut ui, "What")), (has_color, false));
+        assert!(has(&mut ui, &floppy.text) && place(&mut ui, "Change").max.y < 1040.0);
+        click(&mut ui, "Vertical");
+        let title = place(&mut ui, "Label Text").left_bottom() + egui::vec2(300.0, 25.0);
+        click_at(&mut ui, title);
+        let enter = egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        draw(&mut ui, vec![enter, egui::Event::Text("II".into())]);
+        click(&mut ui, "Change");
+        let changed = Design { label_type: LabelType::Vertical, text: "Game\nII\nGroup\n#1".into(), ..floppy };
+        let Some(PageRequest::Design(own, design)) = pages.borrow_mut().requests.pop() else { panic!("no request") };
+        assert_eq!((own.as_ref(), design), (Some(&image), changed));
+    }
     pages.borrow_mut().open_create(None, Design::default());
     assert!(pages.borrow_mut().close_create(&mut ui) && !pages.borrow_mut().close_create(&mut ui) && pages.borrow().requests.is_empty());
 }

@@ -286,6 +286,8 @@ struct Flight {
     held: HashSet<KeyCode>,
     select: bool,
     grip: bool,
+    /// The A button.
+    a: bool,
     stick: Vec2,
     /// Whole notches of the wheel, and what is not one yet.
     notches: f32,
@@ -346,7 +348,10 @@ impl Flight {
             select: self.select,
             grip: self.grip,
             tracked: true,
-            clicks: CLICK_KEYS.map(|key| self.held.contains(&key)),
+            clicks: [
+                self.a || self.held.contains(&CLICK_KEYS[0]),
+                self.held.contains(&CLICK_KEYS[1]),
+            ],
             stick: std::mem::take(&mut self.stick) / seconds.max(1e-3),
             notches: std::mem::take(&mut self.notches),
             tip: None,
@@ -365,6 +370,7 @@ impl Flight {
         self.held.clear();
         self.select = false;
         self.grip = false;
+        self.a = false;
     }
 }
 
@@ -684,7 +690,7 @@ impl<'a> Open<'a> {
                 match button {
                     MouseButton::Left => flight.select = down,
                     MouseButton::Right => flight.grip = down,
-                    MouseButton::Middle => flight.summon |= down,
+                    MouseButton::Middle => flight.a = down,
                     _ => {}
                 }
             }
