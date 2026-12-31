@@ -17,12 +17,14 @@ On a Meta Quest 3 the APK runs as a 2D panel, and `scripts/run-android.sh --ques
 ## Where things are
 
 ```
-crates/minimarc/src/player.rs   App: loading, stepping the core, events
-crates/minimarc/src/player/     gfx.rs (wgpu 30, CRT pass, egui pass), window.rs (winit), keys.rs, touch.rs
-                                (gestures), timing.rs (A/V delay, perf), startup.rs
-                                (android_main, iOS setup, asset unpacking), xr.rs, panel.rs, pace.rs, scene.rs, room.rs and posters.rs (VR, feature `quest`)
-crates/minimarc/src/documents.rs, player/book.rs   the PDFs and comics of the Local folder in VR (bookcase, magazine holders, desk: `documents/library.rs`, `player/shelf.rs`, `player/xr/library.rs`): pages by hayro or `documents/comic.rs`, and the book they are drawn as
-crates/minimarc/src/ui/create.rs  the page that makes or changes a disk box or a magazine holder in VR (A on the desk or on one)
+crates/minimarc/src/player.rs   Player: loading, stepping the core, the UI; the phone's `App` and the VR app's `VrApp` each have one
+crates/minimarc/src/player/     gfx.rs (wgpu 30, CRT pass, egui pass), window.rs (`App`, winit), keys.rs, touch.rs
+                                (`TouchInput`: gestures), timing.rs (A/V delay, perf), startup.rs
+                                (android_main, iOS setup, asset unpacking)
+crates/minimarc/src/player/vr/  the VR app (feature `quest`): app.rs (`VrApp`), pages.rs (its pages and settings rows), xr.rs (the room and what is
+                                done in it), terminal.rs, scene.rs, room.rs, and more
+crates/minimarc/src/documents.rs, player/vr/book.rs   the PDFs and comics of the Local folder in VR (bookcase, magazine holders, desk: `documents/library.rs`, `player/vr/shelf.rs`, `player/vr/xr/library.rs`): pages by hayro or `documents/comic.rs`, and the book they are drawn as
+crates/minimarc/src/player/vr/pages/create.rs  the page that makes or changes a disk box or a magazine holder in VR (A on the desk or on one)
 crates/minimarc/src/places.rs   the Local folder's directories, each a place in the VR room, and moving files between them
 crates/minimarc/src/disks.rs    the floppies in VR: those in the Local folder, and making them
 crates/minimarc/src/crt.wgsl    minimarc's own cut-down lottes, and a plain entry point
@@ -30,7 +32,7 @@ crates/minimarc/src/pager.rs    scroll position between the picker and the emula
 crates/minimarc/src/stars.rs    star field behind the picker, with stars.wgsl; `Camera::advance` steers it
 crates/minimarc/src/settings.rs the settings page's toggles, in SharedPreferences (MiniActivity.getSetting)
 crates/minimarc/src/web.rs      the release page: JNI call to MiniActivity.openWeb, its Open button
-crates/minimarc/src/ui.rs       Ui: picker + HUD + Navigator; draw() returns the picked EmuFile
+crates/minimarc/src/ui.rs       Ui: picker + HUD + Navigator; draw() returns what is asked for (`UiRequest`), and takes the app's own `Pages`
 crates/minimarc/src/load.rs     Loader threads: db parse (CATEGORIES filter), download + unpack,
                                 overrides.toml; `Platform` picks prepare and core
 crates/minimarc/src/roms.rs     user-supplied ROMs: the drop dirs, the Android file picker
@@ -101,7 +103,7 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
 ## How it behaves
 
 - Starts in the picker with no core. A pick goes to a loader thread; the
-  result replaces the core (`App::start`). Stale results are dropped.
+  result replaces the core (`Player::start`). Stale results are dropped.
 - Picker open: all input goes to egui. Closed: keys go to the core.
 - The picker and the emulator are two pages side by side (`pager.rs`): a
   sideways drag scrolls between them and snaps on release
@@ -109,7 +111,7 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   `Gfx::frame_rect` the emulator; the stars fade by the scroll position. A picked demo is scrolled to at
   its first frame (`App::reveal`), a skip does not scroll.
   A failed load shows its error there too (`Ui::load_error`), until the next load. A finger belongs to
-  the page it came down on (`App::ui_touches`). On the emulator the left mouse
+  the page it came down on (`TouchInput::ui_touches`). On the emulator the left mouse
   button is a finger (`App::mouse_event`).
 - In VR there is no emulator page (`Ui::one_page`), see `docs/QUEST.md`.
 - Folders are pages too: entering one, or going back, scrolls (`Ui::lists`
@@ -126,14 +128,14 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   Without it a swipe up shows the soft keyboard and one down hides it. A long press
   (held past `SWIPE_TIME` without moving) or a tap opens or closes the key bar
   (`Ui::draw_keys`, `ui::ROWS`).
-  Its buttons are hit-tested in `App::touch`, not by egui. Row one is
+  Its buttons are hit-tested in `TouchInput::touch`, not by egui. Row one is
   F1/F3/F5/F7/Space/Return (held keys, `Button::key`), the input lock and C; on an Amiga
-  (`ui::AMIGA_ROWS`) the first four are mouse left/right (held), Tab and Esc; row two (`App::bar_button`) is disk flip (shows
+  (`ui::AMIGA_ROWS`) the first four are mouse left/right (held), Tab and Esc; row two (`Player::bar_button`) is disk flip (shows
   the disk number), stop (unloads the core, back to the picker), reset, pause,
   warp (while held, audio dropped), prev, next and back. `Button::closes_bar`
   says which buttons close the bar: C and all of row two.
   With the lock on nothing closes it, and a tap is a left click on an Amiga, Space
-  on the C64, else Return (`App::tap`). One touch gesture
+  on the C64, else Return (`Player::tap`). One touch gesture
   at a time (`touch::Gesture`).
 - C opens the release's page in `WebActivity`, a WebView: the db header's
   `release_url` (with `{id}`) and `release_css`, an APK asset from
@@ -166,7 +168,7 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   next release; play and pause both toggle (a Bluetooth headset sends
   those, see `docs/LEARNINGS.md`). In the foreground they are winit keys; in the background
   `MiniActivity`'s `MediaSession` passes the keycode in over JNI
-  (`nativeMediaKey`), and `App::step` drains them.
+  (`nativeMediaKey`), and `Player::step` drains them.
 - The picker redraws on input and while egui asks for a repaint, not only on
   the core's frame tick.
 - `UI_ZOOM` in `player.rs` is 2.0 on Android, 1.0 elsewhere. The UI scales
@@ -211,7 +213,7 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   picked to the Local folder (`local/` of the external files dir).
 - A long press on an entry opens a menu (`Ui::open_menu`, `retro_ui::popup_menu`):
   Open... (`Navigator::open`: pick a download, a file in it, a program on a D64),
-  Add Favorite, Delete in Favorites or Local, and in VR Create (downloads it and puts its floppies in the room, `disks.rs` and `player/made.rs`, which start it when put in a drive).
+  Add Favorite, Delete in Favorites or Local, and in VR Create (downloads it and puts its floppies in the room, `disks.rs` and `player/vr/made.rs`, which start it when put in a drive).
 - ZX Spectrum: an entry whose platform is "ZX Spectrum" runs in the buildbot's fuse
   (`release_io::spectrum`: a tape or a TR-DOS disk). Fuse switches from the 128K to a
   Scorpion for a disk, whose ROMs (`FUSE_ROMS`) go from the APK to `<data>/fuse`. The
@@ -220,14 +222,14 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
 - Atari 8-bit: an entry whose platform is "Atari XL" runs in the buildbot's atari800
   (`release_io::atari_xl`) on its built-in AltirraOS; no ROM is shipped. The key bar
   (`ui::ATARI_XL_ROWS`) has Option, Select and Start (F2-F4). The core only sees the right
-  shift and Ctrl, so `App::press` sends those; typing is as in DOS.
+  shift and Ctrl, so `Player::press` sends those; typing is as in DOS.
 - Amstrad CPC and TIC-80: entries with those platforms run in the buildbot's cap32
   (`release_io::amstrad`, `.dsk` only) and tic80 (`release_io::tic80`, a `.tic`). Both
   use the DOS key bar and typing.
 - Music and Graphics that are not C64 (`Platform::of`) are modules and
   pictures: a module plays in pt2clone or ft2clone by its type
   (`tracker_core`), a picture (IFF via the `ilbm` crate, else `image`) is
-  shown without a core (`App::picture`), where any pinch toggles fit and
+  shown without a core (`Player::picture`), where any pinch toggles fit and
   cover. `android_dbs.py` keeps all Tracked
   Music that is for the Amiga, MS-Dos or no platform, other music only when
   its download is such a module, and Amiga graphics or bare IFF files.
@@ -241,8 +243,8 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   (`Ui::info`): top left of the window in portrait, bottom right of the
   picture in landscape (`Hud::info_place`).
 - The core runs on a thread of its own (`RetroCoreThreaded`), up to `QUEUE` frames ahead;
-  `App::pull` takes one a tick. Anything counted in core frames goes by `frames_stepped`.
-- Sound goes from there to `retro_core::audio::AudioSink`; `App::step` steers the
+  `Player::pull` takes one a tick. Anything counted in core frames goes by `frames_stepped`.
+- Sound goes from there to `retro_core::audio::AudioSink`; `Player::step` steers the
   resample ratio by the ring fill (`AUDIO_BUF`). The core's thread runs an extra frame when
   the ring is nearly dry.
 

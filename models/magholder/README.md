@@ -17,8 +17,8 @@ Metres, real size. In Blender X is to the right, Y to the back and Z up; the ori
 middle of the 75 x 245 footprint. The tall end, with the label and the finger hole, is -Y, which is +Z in the
 `.glb`; the low end is +Y. On a shelf the tall end looks out.
 
-In minimarc it is `packs/magholder.pack`: `player/shelf.rs` has the slots' places, as the empties are not packed, and
-`player/xr/library.rs` the rest.
+In minimarc it is `packs/magholder.pack`: `player/vr/shelf.rs` has the slots' places, as the empties are not packed, and
+`player/vr/xr/library.rs` the rest.
 
 ## Nodes
 

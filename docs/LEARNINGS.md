@@ -23,6 +23,8 @@ Windows demo's findings go in the `wine-demo-debug` skill.
   heard, how large a lag is, what a recording was played with (mpv's own volume boost sounded like distortion).
 - "Cmd+<key>" in a request is the app's hot key, RightAlt/RightCtrl held (`handle_hotkey`), not Super.
 - Grep for a helper before writing one.
+- A check script that greps a log for errors passes when the log is not there (its path had an unset variable). Go by the
+  exit code of what it checks, and see it fail once.
 
 **Shell**
 

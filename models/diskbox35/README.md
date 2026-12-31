@@ -15,8 +15,8 @@ turns on round pins on the tray's sides, low at the back. A key lock in the lid'
 Metres, real size. In Blender X is to the right, Y to the back and Z up; the origin is on the table under the
 middle of the 106 x 196 box. The front, low and with the lock, is -Y, which is +Z in the `.glb`.
 
-In minimarc it is `packs/diskbox35.pack`: `player/shelf.rs` has the slots' places, as the empties are not packed, and
-`player/xr/library.rs` the rest. The clear part of `Lid` is packed as `Lid_Clear`.
+In minimarc it is `packs/diskbox35.pack`: `player/vr/shelf.rs` has the slots' places, as the empties are not packed, and
+`player/vr/xr/library.rs` the rest. The clear part of `Lid` is packed as `Lid_Clear`.
 
 ## Nodes
 
@@ -59,7 +59,7 @@ stand shutter down with the label's end up and the label to the front, leaning b
 **Shut**: draw `Standin` and no floppies. It has `CAPACITY` boxes of `K` = 10 triangles each (front, top, left,
 right, back), each where the real disk `i` is, and in the index buffer in the disks' order from disk 0: the first
 `10 * n` triangles are a box with `n` disks. They are painted in the atlas in the five plastics of `PLASTICS` in
-`player/made.rs` times the shell's grey (`variant(i)` in `layout.py` says which disk has which), with a label and
+`player/vr/made.rs` times the shell's grey (`variant(i)` in `layout.py` says which disk has which), with a label and
 the shutter on the front, which only shows on the frontmost. Disk `i` of the real ones looks the same when its
 plastic is `PLASTICS[variant(i)]`; any others will change colour when the lid opens.
 

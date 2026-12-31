@@ -19,9 +19,9 @@ Blender bakes and cloth.
 | `books` | four books that can be moved | left out for now |
 | `1541` | disk drive: `Latch` turns, `Led_Power` and `Led_Drive` glow, `Disk_Slot` and `Disk` are where a disk is | in `packs/`; its `zone` in `objects.py` takes a floppy |
 | `atari1050` | Atari 1050 disk drive, with the nodes of the `1541` | in `packs/`, there with the `atari800xl`; its `zone` takes a floppy |
-| `media` | cassette, 5.25" and 3.5" floppy, C64 cartridge: base models with `Shell` (tinted), `Label` (own material, UVs 0..1) and `Fixed` nodes | in `packs/`, made at runtime by `player/made.rs` |
-| `diskbox35`, `diskbox525` | boxes for 40 3.5" and 100 5.25" floppies: `Base` and `Lid` are tinted (`TINTED_IN` in `pack_objects.py`), `Lid` turns and is blended, `Slot_First` and `Slot_Last` are where real disks stand, `Standin` is drawn in their place when shut, a prefix of it for fewer | in `packs/`, sizes in `player/shelf.rs` |
-| `magholder` | magazine holder for 13 A4 magazines: `Shell` (tinted, slots as holes) or `Shell_Far` (36 triangles, slots painted), `Label` on the tall end, `Standin` and `Slot_First`, `Slot_Last` as the disk boxes | in `packs/`, one for each directory of the Local folder's `Books` (`player/xr/library.rs`) |
+| `media` | cassette, 5.25" and 3.5" floppy, C64 cartridge: base models with `Shell` (tinted), `Label` (own material, UVs 0..1) and `Fixed` nodes | in `packs/`, made at runtime by `player/vr/made.rs` |
+| `diskbox35`, `diskbox525` | boxes for 40 3.5" and 100 5.25" floppies: `Base` and `Lid` are tinted (`TINTED_IN` in `pack_objects.py`), `Lid` turns and is blended, `Slot_First` and `Slot_Last` are where real disks stand, `Standin` is drawn in their place when shut, a prefix of it for fewer | in `packs/`, sizes in `player/vr/shelf.rs` |
+| `magholder` | magazine holder for 13 A4 magazines: `Shell` (tinted, slots as holes) or `Shell_Far` (36 triangles, slots painted), `Label` on the tall end, `Standin` and `Slot_First`, `Slot_Last` as the disk boxes | in `packs/`, one for each directory of the Local folder's `Books` (`player/vr/xr/library.rs`) |
 | `rq2102` | Panasonic RQ-2102 cassette recorder: `Lid` turns, six `Key_*` press, `Volume`, `Handle`, `Tape_Slot` is where the `media` cassette lies; the door's pane is the blended `window` and left out of the pack | in `packs/`, there with the `spectrum`; its `zone` takes a cassette, which turns with the door (`hinge`) |
 | `spectrum` | ZX Spectrum 48K, 40 `Key_*` under `Keyboard` | in `packs/` |
 | `atari800xl` | Atari 800XL, 57 `Key_*` under `Keyboard` and five under `Console`, `LED_Power` | in `packs/`; the settings' "Atari XL" |
@@ -148,11 +148,11 @@ with the same packages, after a model's build). `MODELS` in it has the files. Wh
 - A material named `*_label` has its picture made at runtime: its textures are left out, and its nodes
   (`Label*`) are packed last, as `Mesh::label` draws from the first of them to the end.
 
-An object's `zone` is where it takes those of another model, which snap to it when carried near (`player/zone.rs`); its
+An object's `zone` is where it takes those of another model, which snap to it when carried near (`player/vr/zone.rs`); its
 `lock` is how they slide in and which node is the latch. Places are in the object's own axes.
 
 To add an object: its `.glb` in `MODELS`, an entry in `objects.py` (run both), and its name in `FILES` in
-`player/pack.rs`. With `blocks`, boxes inside its surface, it throws shadows and bounces light (`trace` and `blocked`
+`player/vr/pack.rs`. With `blocks`, boxes inside its surface, it throws shadows and bounces light (`trace` and `blocked`
 only know boxes). Without them it is lit by the screen and the lamp without shadows. `hits` is what a ray takes it by.
 Those with the same `slot` are alternatives, chosen in the settings (`Monitor::id`, `Keyboard::id`).
 `computers` has the keyboards it is there with, if not all.
