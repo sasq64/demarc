@@ -2938,14 +2938,31 @@ impl App {
         lit
     }
 
+    /// Do what the UI asked for.
+    fn room_request(&mut self, xr: &Device, room: &mut Room, request: UiRequest) {
+        match request {
+            UiRequest::Design(dir, design) => {
+                if let Err(e) = room.design(xr, dir, &design, room.create_at) {
+                    self.ui.error(&format!("{e:#}"));
+                }
+            }
+            UiRequest::Create(file) => {
+                if !room.bring_back(&disks::id(&file)) {
+                    self.loader.create(file);
+                }
+            }
+            request => self.ui_request(request),
+        }
+    }
+
     /// Draw the UI and the emulator, each on its own target.
-    fn draw_room(&mut self, room: &mut Room, crt: &Crt, input: &mut Input) -> Result<()> {
+    fn draw_room(&mut self, xr: &Device, room: &mut Room, crt: &Crt, input: &mut Input) -> Result<()> {
         let Some(gfx) = self.gfx.as_ref() else {
             return Ok(());
         };
         self.ui.ctx.set_pixels_per_point(UI_POINT);
         let raw = input.take(&self.ui.ctx, gfx);
-        let Some((frame, _, picked)) = self.run_ui(raw) else {
+        let Some((frame, _, requests)) = self.run_ui(raw) else {
             return Ok(());
         };
         let Some(gfx) = self.gfx.as_mut() else {
@@ -2996,7 +3013,9 @@ impl App {
         if let Some(perf) = self.perf.as_mut() {
             perf.render.add(drawn.elapsed());
         }
-        self.ui_requests(picked);
+        for request in requests {
+            self.room_request(xr, room, request);
+        }
         Ok(())
     }
 
@@ -3898,16 +3917,6 @@ impl App {
             self.release_keys(room, controls);
         }
         self.update_void(xr, room, controls)?;
-        if let Some((dir, design)) = self.ui.designed.take()
-            && let Err(e) = room.design(xr, dir, &design, room.create_at)
-        {
-            self.ui.error(&format!("{e:#}"));
-        }
-        if let Some(file) = self.ui.created.take() {
-            if !room.bring_back(&disks::id(&file)) {
-                self.loader.create(file);
-            }
-        }
         for disk in std::mem::take(&mut self.created) {
             if let Err(e) = room.add_disk(xr, &disk) {
                 disks::remove(&disk);
@@ -3947,7 +3956,7 @@ impl App {
             self.redraw();
         }
         if std::mem::take(&mut self.redraw) {
-            self.draw_room(room, crt, input)?;
+            self.draw_room(xr, room, crt, input)?;
         }
         Ok(())
     }

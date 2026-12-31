@@ -281,12 +281,12 @@ impl Gfx {
     }
 
     /// Run one egui frame over `ui`, and return what it wants drawn along with
-    /// the entry the user picked.
+    /// what the user asked for.
     pub(super) fn run_ui(
         &mut self,
         ui: &mut Ui,
         mut input: egui::RawInput,
-    ) -> (UiFrame, egui::PlatformOutput, Option<EmuFile>) {
+    ) -> (UiFrame, egui::PlatformOutput, Vec<UiRequest>) {
         let scale = self.scale as f32;
         let mut insets = self.safe_area / ui.ctx.pixels_per_point();
         if ui.one_page {
@@ -300,11 +300,10 @@ impl Gfx {
         let portrait = self.size.1 > self.size.0;
         ui.bar_top = (portrait && self.has_frame && !ui.one_page).then(|| (frame_rect.1 + frame_rect.3) / ppp);
         let ctx = ui.ctx.clone();
-        let mut picked = None;
+        let mut requests = Vec::new();
         let mut output = ctx.run_ui(input, |egui_ui| {
             // egui may run this twice.
-            let pick = ui.draw(egui_ui.ctx());
-            picked = pick.or(picked.take());
+            requests.extend(ui.draw(egui_ui.ctx()));
         });
         let next = NEXT_DIST / 25.4 * screen_dpi(scale) - PAN_SLOP as f32 * slop() * scale;
         ui.set_next_width((next / self.size.0 as f32).min(1.0));
@@ -343,7 +342,7 @@ impl Gfx {
             textures: output.textures_delta,
             pixels_per_point: output.pixels_per_point,
         };
-        (frame, output.platform_output, picked)
+        (frame, output.platform_output, requests)
     }
 
     /// Where the frame goes on `size` pixels: in portrait, high enough that the key

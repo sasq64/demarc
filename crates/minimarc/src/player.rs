@@ -27,7 +27,7 @@ use crate::media::{self, Media};
 use crate::platform::Platform;
 use crate::roms::{MissingRoms, Pick, RomKind};
 use crate::stars::Stars;
-use crate::ui::{Button, Ui};
+use crate::ui::{Button, Ui, UiRequest};
 use database::emu_file::EmuFile;
 use release_io::workfile::WorkFile;
 
@@ -715,11 +715,11 @@ impl App {
         self.next_frame
     }
 
-    /// Run the UI over `input`. What it picked goes to `ui_requests`.
+    /// Run the UI over `input`. What it asks for goes to `ui_request`.
     fn run_ui(
         &mut self,
         input: egui::RawInput,
-    ) -> Option<(UiFrame, egui::PlatformOutput, Option<EmuFile>)> {
+    ) -> Option<(UiFrame, egui::PlatformOutput, Vec<UiRequest>)> {
         let gfx = self.gfx.as_mut()?;
         self.ui.key_held = self.mouse.map(|(_, b)| b).or(self.gesture.held());
         let began = Instant::now();
@@ -731,33 +731,35 @@ impl App {
         Some(out)
     }
 
-    /// Start what the UI asked for.
-    fn ui_requests(&mut self, picked: Option<EmuFile>) {
-        if let Some(file) = picked {
-            self.picked = true;
-            self.load(file);
-        }
-        if std::mem::take(&mut self.ui.shuffle_requested) {
-            // Shuffling a big list stalls this thread.
-            self.unload();
-            self.ui.info("");
-            if let Some(file) = self.ui.shuffle() {
+    /// Do what the UI asked for.
+    fn ui_request(&mut self, request: UiRequest) {
+        match request {
+            UiRequest::Play(file) => {
                 self.picked = true;
                 self.load(file);
             }
-        }
-        #[cfg(feature = "quest")]
-        if let Some(request) = self.ui.ssh_request.take() {
-            self.ssh_request(request);
-        }
-        if let Some(url) = self.ui.fetch_request.take() {
-            self.loader.fetch(url);
-        }
-        if std::mem::take(&mut self.ui.db_update_requested)
-            && let Some(dir) = &self.db_dir
-        {
-            self.ui.db_updating = true;
-            self.loader.sync_db(dir.clone(), self.db_paths.clone(), true);
+            UiRequest::Shuffle => {
+                // Shuffling a big list stalls this thread.
+                self.unload();
+                self.ui.info("");
+                if let Some(file) = self.ui.shuffle() {
+                    self.picked = true;
+                    self.load(file);
+                }
+            }
+            UiRequest::Fetch(url) => self.loader.fetch(url),
+            UiRequest::UpdateDbs => {
+                if let Some(dir) = &self.db_dir {
+                    self.ui.db_updating = true;
+                    self.loader.sync_db(dir.clone(), self.db_paths.clone(), true);
+                }
+            }
+            #[cfg(feature = "quest")]
+            UiRequest::Ssh(request) => self.ssh_request(request),
+            // These need the room.
+            #[cfg(feature = "quest")]
+            UiRequest::Design(..) => {}
+            UiRequest::Create(_) => {}
         }
     }
 

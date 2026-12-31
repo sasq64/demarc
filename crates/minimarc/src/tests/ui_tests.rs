@@ -90,10 +90,10 @@ fn scrolling_moves_the_picker_and_a_pan_clicks_nothing() {
             events,
             ..Default::default()
         };
-        let mut picked = None;
-        let mut out = ctx.run_ui(input, |egui_ui| picked = ui.draw(egui_ui.ctx()));
+        let mut requests = Vec::new();
+        let mut out = ctx.run_ui(input, |egui_ui| requests.extend(ui.draw(egui_ui.ctx())));
         out.textures_delta.clear();
-        picked
+        requests
     };
     for _ in 0..3 {
         draw(&mut ui, vec![]);
@@ -116,7 +116,7 @@ fn scrolling_moves_the_picker_and_a_pan_clicks_nothing() {
     let moved = ctx.layer_transform_to_global(ui.picker.layer_id());
     let x = moved.expect("the picker did not move").translation.x;
     assert!((x + 100.0).abs() < 1.0, "{x}");
-    assert!(draw(&mut ui, vec![button(to, false)]).is_none());
+    assert!(draw(&mut ui, vec![button(to, false)]).is_empty());
     assert_eq!(depth(&ui), before);
     ui.pan_end();
 
@@ -420,7 +420,7 @@ fn a_long_press_in_favorites_offers_delete() {
     ui.close_menu();
     ui.open_path(vec![list.clone(), item.to_string()]);
     let url = file.get_meta("download");
-    assert_eq!(ui.fetch_request.take(), Some(url));
+    assert!(matches!(ui.requests.pop(), Some(UiRequest::Fetch(asked)) if asked == url));
     ui.fetched(Err(anyhow::anyhow!("gone")));
     assert!(ui.pending_open.is_none());
     ui.delete(&list, &file);
@@ -679,6 +679,7 @@ fn the_connect_page_asks_for_a_terminal() {
     ui.one_page = true;
     ui.settings.go(SETTINGS, Instant::now());
     std::thread::sleep(Duration::from_millis(250));
+    let asked = std::cell::RefCell::new(Vec::new());
     let draw = |ui: &mut Ui, events| {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 1800.0))),
@@ -686,7 +687,7 @@ fn the_connect_page_asks_for_a_terminal() {
             ..Default::default()
         };
         let mut out = ui.ctx.clone().run_ui(input, |egui_ui| {
-            ui.draw(egui_ui.ctx());
+            asked.borrow_mut().extend(ui.draw(egui_ui.ctx()));
         });
         out.textures_delta.clear();
         out.shapes
@@ -711,22 +712,23 @@ fn the_connect_page_asks_for_a_terminal() {
     click(&mut ui, "Connect");
     assert!(ui.has_ssh() && !ui.soft_keyboard);
     click(&mut ui, "In a window");
-    assert!(ui.ssh_request.is_none());
+    assert!(asked.borrow().is_empty());
     click(&mut ui, "user@host");
     assert!(ui.soft_keyboard);
     draw(&mut ui, vec![egui::Event::Text("me@pc".into())]);
     click(&mut ui, "password");
     draw(&mut ui, vec![egui::Event::Text("secret".into())]);
     click(&mut ui, "On the monitor");
-    let Some(SshRequest::Connect { target, password, floats: false }) = ui.ssh_request.take() else {
+    let request = asked.borrow_mut().pop();
+    let Some(UiRequest::Ssh(SshRequest::Connect { target, password, floats: false })) = request else {
         panic!("not asked for");
     };
     assert_eq!((target, password.as_str()), ("me@pc".parse().unwrap(), "secret"));
     ui.ssh_unknown("SHA256:abc".into());
     click(&mut ui, "Trust");
-    assert!(matches!(ui.ssh_request.take(), Some(SshRequest::Trust)));
+    assert!(matches!(asked.borrow_mut().pop(), Some(UiRequest::Ssh(SshRequest::Trust))));
     assert!(ui.close_ssh() && !ui.close_ssh());
-    assert!(matches!(ui.ssh_request.take(), Some(SshRequest::Cancel)));
+    assert!(matches!(ui.requests.pop(), Some(UiRequest::Ssh(SshRequest::Cancel))));
     // The target is kept, and the password is not.
     ui.open_ssh();
     let shapes = draw(&mut ui, vec![]);
@@ -740,6 +742,7 @@ fn the_create_page_makes_and_changes() {
     use crate::documents::library::{Design, LabelType, TextDirection, What};
     let mut ui = browse();
     ui.one_page = true;
+    let asked = std::cell::RefCell::new(Vec::new());
     let draw = |ui: &mut Ui, events| {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 1040.0))),
@@ -747,7 +750,7 @@ fn the_create_page_makes_and_changes() {
             ..Default::default()
         };
         let mut out = ui.ctx.clone().run_ui(input, |egui_ui| {
-            ui.draw(egui_ui.ctx());
+            asked.borrow_mut().extend(ui.draw(egui_ui.ctx()));
         });
         out.textures_delta.clear();
         out.shapes
@@ -795,7 +798,7 @@ fn the_create_page_makes_and_changes() {
     draw(&mut ui, vec![egui::Event::Text("Zzap 1986".into())]);
     click(&mut ui, "Plain");
     click(&mut ui, "Mononoki");
-    assert!(ui.designed.is_none());
+    assert!(asked.borrow().is_empty());
     click(&mut ui, "Create");
     let design = Design {
         what: What::Holder,
@@ -806,7 +809,7 @@ fn the_create_page_makes_and_changes() {
         text: "Zzap 1986".into(),
         font: 2,
     };
-    assert_eq!(ui.designed.take(), Some((None, design.clone())));
+    assert!(matches!(asked.borrow_mut().pop(), Some(UiRequest::Design(None, own)) if own == design));
     assert!(!ui.has_create() && !ui.soft_keyboard);
 
     // One that is there keeps what it is, and a colour of its own.
@@ -816,7 +819,7 @@ fn the_create_page_makes_and_changes() {
     click(&mut ui, "Blank");
     click(&mut ui, "Change");
     let changed = Design { color: [1, 2, 3], label_type: LabelType::Blank, ..design };
-    assert_eq!(ui.designed.take(), Some((Some(dir), changed)));
+    assert!(matches!(asked.borrow_mut().pop(), Some(UiRequest::Design(Some(own), own_design)) if (&own, &own_design) == (&dir, &changed)));
     ui.open_create(None, Design::default());
-    assert!(ui.close_create() && !ui.close_create() && ui.designed.is_none());
+    assert!(ui.close_create() && !ui.close_create() && ui.requests.is_empty());
 }

@@ -3,9 +3,16 @@ use super::*;
 use std::path::Path;
 
 use crate::documents::library::LabelType;
+use crate::ui::UiRequest;
 
 const SIZE: (u32, u32) = (960, 600);
 const PERIOD: Duration = Duration::from_millis(20);
+
+/// Have the UI ask for something in the next frame.
+fn ask(world: &mut World, request: UiRequest) {
+    world.app.ui.request(request);
+    world.app.redraw();
+}
 
 struct Shot {
     texture: wgpu::Texture,
@@ -2225,7 +2232,7 @@ fn created_floppies_are_there_at_the_next_start() {
         let mut world = World::new(&mut app, device, FORMAT).unwrap();
         assert_eq!(made(&world), start * 3);
         if start == 0 {
-            world.app.ui.created = Some(release.clone());
+            ask(&mut world, UiRequest::Create(release.clone()));
         }
         for _ in 0..200 {
             world.frame(&shot.view, PERIOD).unwrap();
@@ -2236,7 +2243,7 @@ fn created_floppies_are_there_at_the_next_start() {
         }
         assert_eq!(made(&world), 3);
         // Once more only brings them back.
-        world.app.ui.created = Some(release.clone());
+        ask(&mut world, UiRequest::Create(release.clone()));
         let place = world.room.place.unwrap();
         let things = world.room.things.values_mut().iter_mut().filter(|thing| thing.object.is_made());
         ids.push(things.map(|thing| thing.object.id.clone()).collect::<Vec<_>>());
@@ -2704,7 +2711,7 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     assert!(near(height(&world, c), 0.0), "{}", height(&world, c));
 
     // Create has all of them again, and the last one takes the files along.
-    world.app.ui.created = Some(release);
+    ask(&mut world, UiRequest::Create(release));
     run(&mut world, 60);
     for (i, first) in [0, 2, 4].into_iter().enumerate() {
         assert!(height(&world, floppy(&world, first)) < 3.0 * thick, "{i}");
@@ -4810,7 +4817,7 @@ fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
         font: 1,
     };
     assert!(world.app.ui.close_create());
-    world.app.ui.designed = Some((None, design.clone()));
+    ask(&mut world, UiRequest::Design(None, design.clone()));
     run(&mut world, 3);
     assert_eq!(world.room.things.len(), count + 1);
     let own = named(&world, "Shelf/Games");
@@ -4832,7 +4839,7 @@ fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
     assert_eq!(world.room.design_of(own), Some((dir.clone(), design.clone())));
     assert!(world.app.ui.close_create());
     let changed = Design { color: [40, 70, 150], text: "Other".into(), label_type: LabelType::Horizontal, ..design };
-    world.app.ui.designed = Some((Some(dir.clone()), changed.clone()));
+    ask(&mut world, UiRequest::Design(Some(dir.clone()), changed.clone()));
     run(&mut world, 3);
     assert_eq!(world.room.things.len(), count + 1);
     assert_eq!(world.room.design_of(own), Some((dir, changed.clone())));
@@ -4850,7 +4857,7 @@ fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
     look_at(&mut world.flight, place.at(spot));
     press_a(&mut world);
     assert!(world.app.ui.close_create());
-    world.app.ui.designed = Some((None, Design { what: What::Holder, text: "Zzap 1986".into(), ..changed }));
+    ask(&mut world, UiRequest::Design(None, Design { what: What::Holder, text: "Zzap 1986".into(), ..changed }));
     run(&mut world, 3);
     let holder = named(&world, "BookCase/Zzap 1986");
     assert!(world.room.things[holder].object.is_holder() && world.room.things[holder].pose.is_some());
@@ -5140,7 +5147,7 @@ fn what_is_in_a_box_stays_there_when_another_floppy_is_gone() {
     let place = world.room.place.unwrap();
 
     let design = Design { what: What::Box525, text: "Games".into(), ..Design::default() };
-    world.app.ui.designed = Some((None, design));
+    ask(&mut world, UiRequest::Design(None, design));
     world.frame(&shot.view, PERIOD).unwrap();
     for name in ["Second.d64", "Third.d64"] {
         std::fs::write(desk.join(name), "data").unwrap();

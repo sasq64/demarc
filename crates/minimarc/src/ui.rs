@@ -176,6 +176,24 @@ const WEBPAGE: &str = "\u{f059f} Goto Webpage";
 const DELETE: &str = "\u{f1f8} Delete";
 const CREATE: &str = "\u{f0c7} Create";
 const CANCEL: &str = "\u{f073a} Cancel";
+
+/// What the app is to do.
+pub enum UiRequest {
+    Play(EmuFile),
+    /// Play the first of the list, shuffled by [`Ui::shuffle`].
+    Shuffle,
+    UpdateDbs,
+    /// Download what Open... needs, for [`Ui::fetched`].
+    Fetch(&'static str),
+    /// Make floppies of it in the VR room.
+    Create(EmuFile),
+    #[cfg(feature = "quest")]
+    Ssh(SshRequest),
+    /// Make this, or change the one in the directory to it.
+    #[cfg(feature = "quest")]
+    Design(Option<std::path::PathBuf>, crate::documents::library::Design),
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum MenuAction {
     Open,
@@ -257,8 +275,8 @@ pub struct Ui {
     pub paused: bool,
     /// Of what is running.
     pub platform: Platform,
-    /// Shuffle was chosen in the picker; see [`Ui::shuffle`].
-    pub shuffle_requested: bool,
+    /// What `draw` returns next.
+    requests: Vec<UiRequest>,
     info_text: String,
     info_shown: bool,
     favorites: Option<Playlists>,
@@ -269,14 +287,8 @@ pub struct Ui {
     /// The entry `menu` is for, its item and the list it is in.
     menu_target: Option<(String, usize, EmuFile)>,
     menu_actions: Vec<MenuAction>,
-    /// The entry to make a floppy of in the VR room.
-    pub created: Option<EmuFile>,
-    /// Where Open... goes once [`Ui::fetch_request`] is downloaded.
+    /// Where Open... goes once what it needs is downloaded.
     pending_open: Option<Vec<String>>,
-    /// A download Open... needs.
-    pub fetch_request: Option<&'static str>,
-    /// What Open... found to start.
-    launch: Option<EmuFile>,
     /// What the message's button imports.
     import_kind: RomKind,
     /// The emulator's page shows why a load failed.
@@ -292,23 +304,17 @@ pub struct Ui {
     /// not downloaded, which hides Update databases.
     pub db_updated: Option<Option<String>>,
     pub db_updating: bool,
-    pub db_update_requested: bool,
     /// What the setup picker shows, while that is open. In VR it has the room.
     pub setup: Option<Setup>,
     /// The page that connects a terminal, while that is open.
     #[cfg(feature = "quest")]
     ssh: Option<ssh::Form>,
-    #[cfg(feature = "quest")]
-    pub ssh_request: Option<SshRequest>,
     /// There is a terminal.
     #[cfg(feature = "quest")]
     pub ssh_open: bool,
     /// The page that makes or changes a box or a holder, while that is open.
     #[cfg(feature = "quest")]
     create: Option<create::Form>,
-    /// What it was left with, and the directory of the one to change.
-    #[cfg(feature = "quest")]
-    pub designed: Option<(Option<std::path::PathBuf>, crate::documents::library::Design)>,
 }
 
 /// The pages of [`Ui::lists`].
@@ -493,33 +499,25 @@ impl Ui {
             key_rects: Vec::new(),
             paused: false,
             platform: Platform::C64,
-            shuffle_requested: false,
+            requests: Vec::new(),
             info_text: String::new(),
             info_shown: false,
             favorites: None,
-            created: None,
             playing: None,
             message: MessageBox::default(),
             menu: PopupMenu::default(),
             menu_target: None,
             menu_actions: vec![],
             pending_open: None,
-            fetch_request: None,
             db_updated: None,
             db_updating: false,
-            db_update_requested: false,
             setup: None,
             #[cfg(feature = "quest")]
             ssh: None,
             #[cfg(feature = "quest")]
-            ssh_request: None,
-            #[cfg(feature = "quest")]
             ssh_open: false,
             #[cfg(feature = "quest")]
             create: None,
-            #[cfg(feature = "quest")]
-            designed: None,
-            launch: None,
             import_kind: RomKind::Kickstart,
             load_failed: false,
             error_on_page: false,
@@ -771,7 +769,7 @@ impl Ui {
                             #[cfg(feature = "quest")]
                             if self.ssh_open {
                                 if button_row(ui, "Disconnect", "Close the terminal", true) {
-                                    self.ssh_request = Some(SshRequest::Disconnect);
+                                    self.request(UiRequest::Ssh(SshRequest::Disconnect));
                                 }
                             } else if button_row(ui, "Connect", "Open an ssh terminal", true) {
                                 self.open_ssh();
@@ -783,7 +781,7 @@ impl Ui {
                                     None => "Not downloaded".to_owned(),
                                 };
                                 if button_row(ui, "Update databases", &sub, !self.db_updating) {
-                                    self.db_update_requested = true;
+                                    self.request(UiRequest::UpdateDbs);
                                 }
                             }
                         });
@@ -886,11 +884,11 @@ impl Ui {
             OpenStep::Shown => self.show_changed(),
             OpenStep::Fetch(url) => {
                 self.pending_open = Some(path);
-                self.fetch_request = Some(url);
+                self.request(UiRequest::Fetch(url));
             }
             OpenStep::Launch(file) => {
                 self.soft_keyboard = false;
-                self.launch = Some(file);
+                self.request(UiRequest::Play(file));
             }
             OpenStep::Nothing => {}
         }
@@ -1363,10 +1361,17 @@ impl Ui {
         }
     }
 
-    /// Draw one frame, and return the release the user picked.
-    pub fn draw(&mut self, ctx: &egui::Context) -> Option<EmuFile> {
-        let picked = self.draw_frame(ctx);
-        picked.or_else(|| self.launch.take())
+    /// Have `draw` return `request`.
+    pub fn request(&mut self, request: UiRequest) {
+        self.requests.push(request);
+    }
+
+    /// Draw one frame, and return what the user asked for.
+    pub fn draw(&mut self, ctx: &egui::Context) -> Vec<UiRequest> {
+        if let Some(file) = self.draw_frame(ctx) {
+            self.request(UiRequest::Play(file));
+        }
+        std::mem::take(&mut self.requests)
     }
 
     fn draw_frame(&mut self, ctx: &egui::Context) -> Option<EmuFile> {
@@ -1425,7 +1430,7 @@ impl Ui {
                     file.get_meta("release_css"),
                 ),
                 Some(MenuAction::Delete) => self.delete(&list, &file),
-                Some(MenuAction::Create) => self.created = Some(file),
+                Some(MenuAction::Create) => self.request(UiRequest::Create(file)),
                 _ => {}
             }
         }
@@ -1511,7 +1516,7 @@ impl Ui {
             && open
         {
             if order == SortOrder::Shuffle {
-                self.shuffle_requested = true;
+                self.request(UiRequest::Shuffle);
             } else {
                 self.navigator.sort(order);
                 self.refresh();

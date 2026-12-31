@@ -30,7 +30,7 @@ mod settings;
 mod ssh;
 mod stars;
 mod tos;
-mod ui;
+pub mod ui;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod web;
 

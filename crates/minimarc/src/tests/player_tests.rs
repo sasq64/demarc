@@ -51,7 +51,7 @@ fn the_picker_draws_and_enters_a_list() {
     let ctx = ui.ctx.clone();
     for _ in 0..3 {
         let mut output = ctx.run_ui(egui::RawInput::default(), |egui_ui| {
-            assert!(ui.draw(egui_ui.ctx()).is_none());
+            assert!(ui.draw(egui_ui.ctx()).is_empty());
         });
         output.textures_delta.clear();
     }

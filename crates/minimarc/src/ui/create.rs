@@ -159,7 +159,7 @@ impl Ui {
             });
         self.soft_keyboard = typing;
         if done {
-            self.designed = Some((form.dir.take(), form.design.clone()));
+            self.request(UiRequest::Design(form.dir.take(), form.design.clone()));
         }
         self.create = Some(form);
         if close || done {

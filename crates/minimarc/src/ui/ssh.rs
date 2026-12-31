@@ -58,7 +58,7 @@ impl Ui {
         };
         self.soft_keyboard = false;
         if !matches!(form.state, State::Edit { .. }) {
-            self.ssh_request = Some(SshRequest::Cancel);
+            self.request(UiRequest::Ssh(SshRequest::Cancel));
         }
         true
     }
@@ -143,7 +143,8 @@ impl Ui {
                                     Ok(target) => {
                                         let _ = std::fs::write(target_file(), form.target.trim());
                                         let password = std::mem::take(&mut form.password);
-                                        self.ssh_request = Some(SshRequest::Connect { target, password, floats });
+                                        let connect = SshRequest::Connect { target, password, floats };
+                                        self.request(UiRequest::Ssh(connect));
                                         State::Connecting
                                     }
                                     Err(e) => State::Edit { error: format!("{e:#}") },
@@ -162,7 +163,7 @@ impl Ui {
                             ui.label(sub("This host is not known. Its key is"));
                             ui.label(row(fingerprint));
                             if ui.add(boxed(row("Trust"), tall)).clicked() {
-                                self.ssh_request = Some(SshRequest::Trust);
+                                self.request(UiRequest::Ssh(SshRequest::Trust));
                                 form.state = State::Connecting;
                             }
                         }

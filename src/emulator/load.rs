@@ -8,7 +8,7 @@ use bevy::prelude::*;
 
 use super::{EmuState, Emulator, InputMode};
 use crate::config::GlobalSettings;
-use crate::emu_file::{DOWNLOAD_COUNTER, EmuFile, FileSource, Override};
+use crate::emu_file::{DOWNLOAD_COUNTER, EmuFile, Override};
 use crate::jobs::{Job, JobError, JobProgress, drop_on_pool};
 use crate::newsys::{self, LoadResult, NewSys};
 use crate::workfile::WorkFile;

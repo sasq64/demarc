@@ -176,7 +176,7 @@ impl App {
         gfx.safe_area = window.safe_area();
         gfx.set_ui_scale(&self.ui.ctx);
         let input = window.egui_input();
-        let Some((frame, output, picked)) = self.run_ui(input) else {
+        let Some((frame, output, requests)) = self.run_ui(input) else {
             return;
         };
         let (Some(gfx), Some(window)) = (self.gfx.as_mut(), self.window.as_mut()) else {
@@ -192,7 +192,9 @@ impl App {
         if let Some(perf) = self.perf.as_mut() {
             perf.render.add(drawn.elapsed());
         }
-        self.ui_requests(picked);
+        for request in requests {
+            self.ui_request(request);
+        }
     }
 
     fn request_redraw(&mut self) {
