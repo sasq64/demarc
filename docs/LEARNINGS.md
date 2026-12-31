@@ -275,6 +275,8 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - The document tests (`opens_in_the_hand`) with real PDFs (`MINIMARC_LOCAL`) take minutes and miss their waits in a debug build, as `hayro` is slow
   there: use `--cargo-profile release-fast`, about a minute each.
 - `image::imageops::resize` takes 120 ms for one page even in release: use `fast_image_resize` for large pictures (15 ms).
+- The debug build of the three app crates' tests links for up to 5 minutes, nearly all of it debug info. With
+  `--config 'profile.dev.debug=0'` on `cargo nextest run` the assertions stay and that goes.
 - Black captures: the compositor's fade-in just after launch (check `LCnt` and `FPS` in `logcat -s VrApi`, shoot later), or
   `secure layer detected`, a system panel. A `screencap` can hold parts of two frames, so judge tearing by `Tear` in VrApi's log.
 - A gamepad over adb: `input gamepad keyevent BUTTON_A` and `input joystick motionevent MOVE 1 0` reach the VR app; `sendevent` is refused.
@@ -317,7 +319,7 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - `Passthrough::start` in `openxr` 0.23 pauses it: pause and resume the layer. The camera cannot give the room's light, as
   its exposure follows the head.
 - Check light without the headset: dump the lit vertices from a temporary test in `scene_tests.rs` and draw them in Blender as emission.
-- A field added to `Uniforms` in `scene.wgsl` needs `UNIFORMS` in `render.rs` raised.
+- A field added to `Uniforms` in `scene.wgsl` needs `UNIFORMS` in `render/uniforms.rs` raised.
 - The lamp's direct light is not what a surface mirrors: a Fresnel term on all of a vertex's light greys everything (`shine`).
   Nor is the screen's. What plastic mirrors is a fixed share of its light (`ROOM`): a cap on bright light alone left dim rooms the greyest.
 - A highlight in `lit_object` needs the shadow and the distance of its light, as the light of the vertices has: without them the screen's

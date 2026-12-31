@@ -22,8 +22,8 @@ crates/mini-player/src/player.rs   Player: loading, stepping the core, the UI; t
 crates/mini-player/src/player/  gfx.rs (wgpu 30, CRT pass, egui pass), keys.rs, touch.rs
                                 (`TouchInput`: gestures), timing.rs (A/V delay, perf), startup.rs
                                 (`run_android`, iOS setup, asset unpacking)
-crates/demarc-vr/src/           the VR app: app.rs (`VrApp`), pages.rs (its pages and settings rows), xr.rs (the room and what is
-                                done in it), terminal.rs, scene.rs, room.rs, and more
+crates/demarc-vr/src/           the VR app: app.rs (`VrApp`), pages.rs (its pages and settings rows), xr.rs and xr/ (the room, `xr/room/`, and what is
+                                done in it, `xr/interact.rs`), terminal.rs, scene.rs, room.rs, and more
 crates/demarc-vr/src/documents.rs, book.rs   the PDFs and comics of the Local folder in VR (bookcase, magazine holders, desk: `documents/library.rs`, `shelf.rs`, `xr/library.rs`): pages by hayro or `documents/comic.rs`, and the book they are drawn as
 crates/demarc-vr/src/pages/create.rs  the page that makes or changes a disk box or a magazine holder in VR (A on the desk or on one)
 crates/demarc-vr/src/places.rs  the Local folder's directories, each a place in the VR room, and moving files between them
@@ -33,8 +33,9 @@ crates/mini-player/src/pager.rs    scroll position between the picker and the em
 crates/mini-player/src/stars.rs    star field behind the picker, with stars.wgsl; `Camera::advance` steers it
 crates/mini-player/src/settings.rs the settings page's toggles, in SharedPreferences (MiniActivity.getSetting)
 crates/mini-player/src/web.rs      the release page: JNI call to MiniActivity.openWeb, its Open button
-crates/mini-player/src/ui.rs       Ui: picker + HUD + Navigator; draw() returns what is asked for (`UiRequest`), and takes the app's own `Pages`
-crates/mini-player/src/load.rs     Loader threads: db parse (CATEGORIES filter), download + unpack,
+crates/mini-player/src/ui.rs       Ui: picker + HUD + Navigator; draw() returns what is asked for (`UiRequest`), and takes the app's own `Pages`;
+                                ui/ has the settings page, the key bar and the entry's menu
+crates/mini-player/src/load.rs     Loader threads: db parse (CATEGORIES filter), download + unpack (per platform in load/platform.rs),
                                 overrides.toml; `Platform` picks prepare and core
 crates/mini-player/src/roms.rs     user-supplied ROMs: the drop dirs, the Android file picker
 crates/mini-player/src/tos.rs      TOS images: recognising, importing, choosing one

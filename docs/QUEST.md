@@ -60,7 +60,7 @@ place of OpenXR (`xr/headset.rs`). Mixed Reality shows grey for the real room.
 | Tab | the keyboard types, in the emulator or a text field, or flies again |
 
 Keys that do not fly always go to the app.
-The settings are not kept. The ignored test in `desktop_tests.rs` runs it without a window, and saves
+The settings are not kept. The ignored test in `tests/desktop/controls.rs` runs it without a window, and saves
 what it sees in `$MINIMARC_SHOTS`.
 
 ## Roadmap to full VR
@@ -102,6 +102,8 @@ the tests and the 2D panel; not looked at on a phone, iOS or the desktop.
 
 - `app.rs`: `VrApp`, a `Player` (which plays, and has the UI, as in the phone's `App`) and what VR has besides.
   `xr/session.rs` has what the headset and the desktop's window share.
+- `xr/interact.rs`: what the hands do (`VrApp::point`, over `Room::pick`), and `xr/controls.rs` what they carry. `xr/room.rs`: the things, and in `xr/room/`
+  what is pointed at (`hit.rs`), where things lie (`place.rs`), what is kept (`save.rs`) and the documents (`books.rs`).
 - `xr.rs`: the session, the frame loop and the layers: the emulator,
   the UI, the pointer's beam and dot. `panel.rs` has the
   geometry, `xr/input.rs` touches and keys without winit.
@@ -176,7 +178,7 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   - What bounces onto it is evened out along the mesh (`Room::smooth`), or the few rays show as blotches on the walls.
   - It gets fewer rays than the rest (`ROOM_POINTS`, `ROOM_RAY_STEP`): the bake takes about 40% longer with it.
 - **Light:** the lightmap, plus the screen's light. How much of each part of the screen gets to every vertex, with shadows
-  and two bounces, is baked at launch. The things that can be moved are lit by the same lamp (`lamp` in `scene.rs`, as
+  and two bounces, is baked at launch. The things that can be moved are lit by the same lamp (`lamp` in `scene/light.rs`, as
   `build_room.py` has it), and their shadow takes from the lightmap (`Scene::lamp_left`): in a texture on the desk's top, by the vertex elsewhere.
 - **The desk's shadows** (`Scene::bake_desk`, 2026-12-30, not tried in the headset) are baked in a thread of their own, before the rest. With Fine Shadows
   in the settings only the edges get more rays (`EDGE_POINTS`): 0.10 s on 3 threads of the desktop, 0.04 s without, 0.84 s for the rest.
@@ -188,12 +190,12 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
 - `room::SHAPES` are its boxes, for shadows and bounces, and where things fall, from `models/room/plan.py` by
   way of the pack's header.
 - **What is not baked into it** is in `models/objects.json`, which `models/objects.py` writes (`objects.rs`): the
-  boxes, where each starts and how it is carried. `Room::things` in `xr.rs` has them in that order, and code that wants a
+  boxes, where each starts and how it is carried. `Room::things` in `xr/room.rs` has them in that order, and code that wants a
   particular one asks for its `Role`.
   - Its model is `models/packs/<model>.pack`, which `models/pack_objects.py` writes from the `.glb` and `pack.rs` reads:
     ASTC 4x4 textures with all their levels, deflated. They have half the size of the `.glb`'s:
     on the headset there was no difference to see, and the APK is 134 MB smaller. A set of 2048 is 7 MB on the GPU.
-  - Each is drawn by the matrix of its pose (`Shown` in `render.rs`; one uniform buffer an eye, a slot of `STRIDE` for each).
+  - Each is drawn by the matrix of its pose (`Shown` in `xr/render/shown.rs`; one uniform buffer an eye, a slot of `STRIDE` for each).
   - One with `blocks` is a body of the `Scene`: it throws shadows, and its light is baked again once it lies still. One
     without is lit when it or the monitor moves (`scene::light_alone`), without bounces, and all of it as
     much in the shadow of the bodies and the furniture as `Scene::shade` has it.
@@ -215,7 +217,7 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
     - **To check in the headset:** how it lies in the hand (`DISK`, `JOYSTICK` in `hands.rs`), and that a floppy is not destroyed by a hand in the lap.
   - **The grip takes the first thing that the ray hits**, and only when there is none the one it passes by less than 3 cm (`GRIP_MARGIN`,
     `Room::nearest`): with that around everything, things covered those behind them.
-  - In the bookcase things get a quarter of the room's own light (`SHELVED` in `scene.rs`), or they shine against the dark shelves.
+  - In the bookcase things get a quarter of the room's own light (`SHELVED` in `scene/light.rs`), or they shine against the dark shelves.
   - **What the grip would take glows** (`Renderer::pointed`, `w` of `Uniforms::tint`), or the latch alone when the
     trigger would work that (`Renderer::latch`).
 - `xr/render.rs` and `scene.wgsl`: draws it for each eye, 4x MSAA, and
@@ -327,7 +329,7 @@ on the floor. Mixed reality is always the room.
   `Shapes::sky` in place of the lamp's.
 - The screen is the object `bigscreen` in the monitor's slot (`objects::chosen_at`), with a `scale` in its start,
   so the picture, its hole and the speakers are those of a monitor 43.6 times the size.
-- `the_party_from_its_seats` in `desktop_tests.rs` (ignored) saves pictures of it to `MINIMARC_SHOTS`.
+- `the_party_from_its_seats` in `tests/desktop/rendering.rs` (ignored) saves pictures of it to `MINIMARC_SHOTS`.
 - **To check in the headset:** all of it: the frame rate with 69k triangles, the loading time, the picture's size,
   the sound's level, and that the APK, 31 MB larger, still installs.
 
@@ -367,7 +369,7 @@ The setup picker chooses between the C64, an Amiga 1200, `models/a1200/a1200.glb
   They have their real sizes there, and go around flat on a box, seen as if leaning over a desk, under lights of their own
   (`void_vertex` and `stand_vertex` in `scene.wgsl`, `Renderer::draw_void`).
   Its buttons are the top of the UI's target, on a panel of their own. OK sets the keyboard or the monitor, Back leaves it. A demo plays on.
-- `the_setup_picker_shows_a_thing_and_takes_it` in `desktop_tests.rs` (ignored) saves pictures of it to `MINIMARC_SHOTS`.
+- `the_setup_picker_shows_a_thing_and_takes_it` in `tests/desktop/setup.rs` (ignored) saves pictures of it to `MINIMARC_SHOTS`.
 
 - **A monitor stands on a desktop** (built 2026-12-29, only seen in the desktop window): any object with a `top` in `objects.py`
   is one. `Thing::on` is the desktop, and the monitor's place comes from that one's, so they move together. It starts there, unless
@@ -452,7 +454,7 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
 - **The stick moves the pointer too** while the trigger slides it, but not the mouse on the table (`MOUSE_STICK_COUNTS`, 2026-12-30).
 - **The hand goes to it** while it slides, and back after (`hands::Grip::Mouse`, 2026-12-27), and there is no beam then. The
   fingers are bent for their tips to be on the buttons and the sides, whatever their lengths (`hands::curl`).
-  `a_hand_goes_to_the_mouse_and_back` in `desktop_tests.rs` saves pictures of it. Only seen with `Mesh::plain`.
+  `a_hand_goes_to_the_mouse_and_back` in `tests/desktop/controls.rs` saves pictures of it. Only seen with `Mesh::plain`.
 - **A and B are its buttons**, left and right, on the controller that slides or carries it; X and Y on the left one. B and Y
   are not Back then (`Controls::has_mouse`). Tracked hands have no buttons.
 - **The grip carries it** as it does the monitor, upright, and in the dark room too. It does not go through the drawn
@@ -679,10 +681,10 @@ a document goes back to where it was taken.
   each, and the leaf that is turned, with 18. `Book::at` is how many leaves are turned, with the turn itself as its fraction.
 - `hayro` renders the pages, 1448 pixels high, in a thread for each open document (`Reader`): what is seen and the turns next to it, about 8, of
   8 MB each and not compressed. One is uploaded in a frame. They go when it is closed. A turn begins when the pages it shows are there (`Book::next`).
-- One in the hand gets some light of its own (`READING` in `render.rs`), or it is too dim to read away from the lamp. With the lamp off it is dark. Where one sits to read it is lit by the wall lamp
+- One in the hand gets some light of its own (`READING` in `xr/render/shown.rs`), or it is too dim to read away from the lamp. With the lamp off it is dark. Where one sits to read it is lit by the wall lamp
   instead, in that one's colour (`READING_BY_WALL`, `Renderer::seated`).
 - Documents stack on each other. They count among the 192 of `SPARE`.
-- The ignored tests `a_book_opens...`, `a_magazine_...` and `a_leaflet_...` in `desktop_tests.rs` save pictures in `$MINIMARC_SHOTS`, of the PDFs in `$MINIMARC_LOCAL` if that is set.
+- The ignored tests `a_book_opens...`, `a_magazine_...` and `a_leaflet_...` in `tests/desktop/books.rs` save pictures in `$MINIMARC_SHOTS`, of the PDFs in `$MINIMARC_LOCAL` if that is set.
 - **To check in the headset:** how it lies in the hand (`BOOK_TILT` in `hands.rs`), whether the text is sharp enough, and whether a page's upload
   drops a frame. `posters::block` could make them ASTC then.
 
@@ -704,7 +706,7 @@ On the monitor it takes the demo's place: starting a demo or stop closes it. Dis
   then the password, which is not kept. An unknown host's fingerprint has to be trusted, and one whose key has changed is refused.
 - The keyboard is the terminal's after a click on the monitor, Escape too; a click on the phone takes it back. Shift with Page Up and Down
   scrolls. The keyboard in the room types as a US one, whatever is printed on its keys.
-- `a_terminal_on_the_monitor` and `a_terminal_in_a_window_beside_a_demo` in `desktop_tests.rs` (ignored) need a server in `$MINIMARC_SSH`: an `sshd -D -f` of one's own on 127.0.0.1 will do.
+- `a_terminal_on_the_monitor` and `a_terminal_in_a_window_beside_a_demo` in `tests/desktop/terminal.rs` (ignored) need a server in `$MINIMARC_SSH`: an `sshd -D -f` of one's own on 127.0.0.1 will do.
 - **To check in the headset:** whether it can be read, Ctrl, AltGr and dead keys on a Bluetooth keyboard, the system's keyboard in the two fields, and
   what happens to the connection when the headset is taken off,
   where the window starts, and what its layer costs.
@@ -748,7 +750,7 @@ A setting, on.
   what the fingers touch, as if there was no controller (`XR_EXT_hand_joints_motion_range`). Without that `hands::idle` does by the
   trigger and the grip, and without a mesh `Mesh::plain` is drawn, as in the desktop window.
   - Around a floppy or the joystick they are bent by `hands::Grip`, from the lengths of the headset's bones, and get there in
-    `GRIP_TIME` (`Controls::move_hands`). `a_hand_closes_around_what_is_in_it` in `desktop_tests.rs` saves pictures of it.
+    `GRIP_TIME` (`Controls::move_hands`). `a_hand_closes_around_what_is_in_it` in `tests/desktop/controls.rs` saves pictures of it.
   - Looked at with the Quest 3's own mesh in that test. **To check in the headset:** the joints around a controller.
 - **The hands are drawn** (`xr/hands.rs`), see-through with a bright outline: the phone covers the real ones in mixed reality,
   and the dark room has none. The shape is the headset's (`XR_FB_hand_tracking_mesh`), bent by the joints of `XR_EXT_hand_tracking`.
