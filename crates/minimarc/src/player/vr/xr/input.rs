@@ -74,7 +74,7 @@ impl Input {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn press(
         &mut self,
-        app: &mut App,
+        app: &mut VrApp,
         code: Option<KeyCode>,
         logical: &Key,
         text: Option<char>,
@@ -86,14 +86,14 @@ impl Input {
             PhysicalKey::Unidentified(winit::keyboard::NativeKeyCode::Unidentified),
             PhysicalKey::Code,
         );
-        app.redraw();
+        app.player.redraw();
         if app.terminal_key(code, logical, text, modifiers, down) {
             return true;
         }
         if app.ui_key(physical, logical, down, repeat) {
             return true;
         }
-        if app.ui.takes_input() {
+        if app.player.ui.takes_input() {
             self.egui_key(code, text, modifiers, down, repeat);
         } else if let Some(code) = code
             && !repeat

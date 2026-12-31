@@ -597,7 +597,7 @@ fn projections<'a>(
 }
 
 /// Run `app` in the headset until it is closed.
-pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> {
+pub(in crate::player) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()> {
     let mut xr = device::open(android)?;
     crate::places::create(&crate::paths::local_dir());
     let mut room = Room::new(&xr)?;
@@ -619,15 +619,14 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
     draw_dot(&xr, &mut dot_target)?;
     let mut controls = Controls::default();
     let mut input = Input::new();
-    app.gfx = Some(Gfx::new(
+    app.player.gfx = Some(Gfx::new(
         xr.device.clone(),
         xr.queue.clone(),
         FORMAT,
         UI_PIXELS,
         UI_SCALE,
     ));
-    app.ui.one_page = true;
-    let crt = match &app.gfx {
+    let crt = match &app.player.gfx {
         Some(gfx) => Crt::new(&xr, gfx),
         None => return Ok(()),
     };
@@ -694,11 +693,11 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
                     rate = 0.0;
                     // Those pressed while hidden were for something else.
                     media::take();
-                    app.audio.activate();
+                    app.player.audio.activate();
                 }
                 // The keyboard, which had the focus, was closed.
                 xr::SessionState::FOCUSED => {
-                    app.ui.soft_keyboard = false;
+                    app.player.ui.soft_keyboard = false;
                     keyboard = false;
                 }
                 // Another app or panel gets what is let go of now.
@@ -712,9 +711,9 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
                         controls.put_back(&mut room);
                         room.save_places();
                     }
-                    app.cancel_touch();
-                    app.audio.deactivate();
-                    if let Some(core) = &app.core {
+                    app.touch.cancel(&mut app.player);
+                    app.player.audio.deactivate();
+                    if let Some(core) = &app.player.core {
                         core.keep_alive(true);
                     }
                 }
@@ -725,8 +724,8 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
         if closed {
             return Ok(());
         }
-        app.visible = running;
-        if app.quit {
+        app.player.visible = running;
+        if app.touch.quit {
             crate::web::quit();
             return Ok(());
         }
@@ -735,8 +734,8 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
             continue;
         }
 
-        let playing = app.core.is_some() || app.picture.is_some();
-        let wanted = pick_rate(&rates, 1.0 / app.frame_time.as_secs_f64())
+        let playing = app.player.core.is_some() || app.player.picture.is_some();
+        let wanted = pick_rate(&rates, 1.0 / app.player.frame_time.as_secs_f64())
             .filter(|_| playing)
             .unwrap_or(0.0);
         let chosen = crate::settings::get().refresh_rate as f32;
@@ -765,9 +764,9 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
             room.first_place(head);
         }
         let pointers = app.controls(&mut room, &mut controls, &mut input, &actions);
-        sound.update(&app.audio, room.heard(actions.head), room.shapes.is_hall());
+        sound.update(&app.player.audio, room.heard(actions.head), room.shapes.is_hall());
         if let Some(head) = &actions.head {
-            app.redraw |= room.pick_level(head);
+            app.player.redraw |= room.pick_level(head);
         }
 
         let (flags, views) = xr.session.locate_views(
@@ -875,7 +874,7 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
             spaces.settle(&xr, &mut room)?;
             xr.run_passthrough(room.mixed);
         }
-        if app.ui.has_settings() && stats_shown.elapsed() > STATS_TIME {
+        if app.player.ui.has_settings() && stats_shown.elapsed() > STATS_TIME {
             stats_shown = Instant::now();
             if let (Some(gpu), Some(eye)) = (xr.gpu_time(), room.renderer.targets().next()) {
                 let (width, height) = eye.size;
@@ -883,12 +882,12 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
                 // It is lowered when there is little to do, and the time is then longer.
                 let clock = std::fs::read_to_string("/sys/class/kgsl/kgsl-3d0/clock_mhz");
                 let clock = clock.map_or(String::new(), |mhz| format!(" at {} MHz", mhz.trim()));
-                app.ui.render_stats = format!("{width}x{height}, GPU {gpu:.1} ms of {all:.1}{clock}");
-                app.redraw();
+                app.pages.render_stats = format!("{width}x{height}, GPU {gpu:.1} ms of {all:.1}{clock}");
+                app.player.redraw();
             }
         }
-        if app.ui.soft_keyboard != keyboard {
-            keyboard = app.ui.soft_keyboard;
+        if app.player.ui.soft_keyboard != keyboard {
+            keyboard = app.player.ui.soft_keyboard;
             keyboard::show(keyboard);
         }
     }

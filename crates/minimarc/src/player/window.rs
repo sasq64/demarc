@@ -167,19 +167,200 @@ impl AppWindow {
     }
 }
 
+/// The app in a window, or on a phone.
+pub struct App {
+    pub(super) player: Player,
+    pub(super) touch: TouchInput,
+    pub(super) window: Option<AppWindow>,
+    pub(super) cursor: (f64, f64),
+    /// The mouse button went down on the emulator.
+    pub(super) mouse_touch: bool,
+    /// Whether each touch device seen is a touchpad, see [`is_touchpad`].
+    pub(super) touchpads: HashMap<DeviceId, bool>,
+}
+
 impl App {
+    /// An app browsing the databases at `dbs`, see [`Player::new`].
+    pub fn new(dbs: Vec<PathBuf>, db_dir: Option<PathBuf>) -> Self {
+        Self {
+            player: Player::new(dbs, db_dir, Delays::PHONE),
+            touch: TouchInput::default(),
+            window: None,
+            cursor: (0.0, 0.0),
+            mouse_touch: false,
+            touchpads: HashMap::new(),
+        }
+    }
+
+    pub(super) fn sync(&mut self) {
+        self.touch.sync(&mut self.player, [false; 2]);
+    }
+
+    /// Step the core if it is time to, and return when it next is.
+    pub(super) fn tick(&mut self) -> Instant {
+        if self.player.is_due() {
+            self.step();
+        }
+        self.player.next_frame
+    }
+
+    pub(super) fn step(&mut self) {
+        if self.player.visible {
+            self.touch.check_long_press(&mut self.player);
+        }
+        self.player.step();
+        self.sync();
+        self.reveal();
+    }
+
+    /// Scroll to a picked release once it has something to show.
+    pub(super) fn reveal(&mut self) {
+        if self.player.take_reveal() {
+            self.player.ui.close_menu();
+            self.touch.cancel(&mut self.player);
+            self.player.ui.close();
+        }
+    }
+
+    /// Whether a key was for the app itself.
+    fn ui_key(&mut self, physical: PhysicalKey, logical: &Key, down: bool, repeat: bool) -> bool {
+        let was_open = self.player.ui.is_open();
+        let taken = self.player.ui_key(physical, logical, down, repeat);
+        if self.player.ui.is_open() != was_open {
+            self.touch.cancel(&mut self.player);
+        }
+        taken
+    }
+
+    pub(super) fn key(&mut self, code: KeyCode, text: Option<char>, down: bool) {
+        // The touchpad is over the keyboard, so typing drags fingers across it
+        // and the lift of such a finger may never arrive. Drop the gesture and
+        // everything it was waiting for rather than leave a cursor key down.
+        self.touch.cancel(&mut self.player);
+        self.player.key(code, text, down);
+    }
+
+    /// The left mouse button is a finger on the emulator. Whether `event` was
+    /// that finger's.
+    pub(super) fn mouse_event(&mut self, event: &WindowEvent) -> bool {
+        let (device_id, phase) = match event {
+            WindowEvent::CursorMoved {
+                device_id,
+                position,
+            } => {
+                self.cursor = (position.x, position.y);
+                (*device_id, TouchPhase::Moved)
+            }
+            WindowEvent::MouseInput {
+                device_id,
+                state,
+                button: MouseButton::Left,
+            } => match state {
+                ElementState::Pressed => {
+                    self.mouse_touch = !self.player.ui.takes_input();
+                    (*device_id, TouchPhase::Started)
+                }
+                ElementState::Released => (*device_id, TouchPhase::Ended),
+            },
+            _ => return false,
+        };
+        if !self.mouse_touch {
+            return false;
+        }
+        self.mouse_touch = phase != TouchPhase::Ended;
+        self.touch.touch(&mut self.player, Touch {
+            device_id,
+            phase,
+            location: self.cursor.into(),
+            force: None,
+            id: MOUSE_FINGER,
+        });
+        // A move still goes on to egui, which has to know where the mouse is.
+        phase != TouchPhase::Moved
+    }
+
+    /// Whether `event` was for the picker rather than the emulator.
+    pub(super) fn ui_event(&mut self, event: &WindowEvent) -> bool {
+        if let WindowEvent::KeyboardInput {
+            event:
+                KeyEvent {
+                    physical_key,
+                    logical_key,
+                    state,
+                    repeat,
+                    ..
+                },
+            ..
+        } = event
+        {
+            let down = *state == ElementState::Pressed;
+            if self.ui_key(*physical_key, logical_key, down, *repeat) {
+                return true;
+            }
+        }
+        if let WindowEvent::Touch(t) = event {
+            let Some(t) = self.touch.ui_touch(&mut self.player, t) else {
+                return false;
+            };
+            if let Some(window) = self.window.as_mut() {
+                window.egui_event(&WindowEvent::Touch(t));
+            }
+            return true;
+        }
+        // egui follows the mouse, and sees every release, whichever page it is on.
+        let follow = matches!(
+            event,
+            WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseInput {
+                    state: ElementState::Released,
+                    ..
+                }
+        );
+        if !self.player.ui.takes_input() && !follow {
+            return false;
+        }
+        let input = matches!(
+            event,
+            WindowEvent::KeyboardInput { .. }
+                | WindowEvent::CursorMoved { .. }
+                | WindowEvent::CursorLeft { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::ModifiersChanged(_)
+                | WindowEvent::Ime(_)
+        );
+        let mut event = event.clone();
+        if let WindowEvent::KeyboardInput {
+            device_id,
+            event: key,
+            ..
+        } = &mut event
+            && *device_id == DeviceId::dummy()
+            && self.player.input.meta != 0
+            && let Some(code) = letter_keycode(&key.logical_key)
+            && let Some(c) = builtin_char(code, full_meta(self.player.input.meta))
+        {
+            key.logical_key = Key::Character(c.to_string().into());
+            key.text = key.text.take().map(|_| c.to_string().into());
+        }
+        if let Some(window) = self.window.as_mut() {
+            window.egui_event(&event);
+        }
+        input
+    }
+
     fn draw_window(&mut self) {
-        let (Some(gfx), Some(window)) = (self.gfx.as_mut(), self.window.as_mut()) else {
+        let (Some(gfx), Some(window)) = (self.player.gfx.as_mut(), self.window.as_mut()) else {
             return;
         };
         gfx.scale = window.window.scale_factor();
         gfx.safe_area = window.safe_area();
-        gfx.set_ui_scale(&self.ui.ctx);
+        gfx.set_ui_scale(&self.player.ui.ctx);
         let input = window.egui_input();
-        let Some((frame, output, requests)) = self.run_ui(input) else {
+        let Some((frame, output, requests)) = self.player.run_ui(input, &mut ()) else {
             return;
         };
-        let (Some(gfx), Some(window)) = (self.gfx.as_mut(), self.window.as_mut()) else {
+        let (Some(gfx), Some(window)) = (self.player.gfx.as_mut(), self.window.as_mut()) else {
             return;
         };
         window
@@ -188,18 +369,18 @@ impl App {
         let stars = frame.stars > 0.0;
         let drawn = Instant::now();
         // Paced by the display; `step` starts it again if not shown.
-        self.redraw |= window.render(gfx, frame) && stars;
-        if let Some(perf) = self.perf.as_mut() {
+        self.player.redraw |= window.render(gfx, frame) && stars;
+        if let Some(perf) = self.player.perf.as_mut() {
             perf.render.add(drawn.elapsed());
         }
         for request in requests {
-            self.ui_request(request);
+            self.player.ui_request(request);
         }
     }
 
     fn request_redraw(&mut self) {
         if let Some(window) = self.window.as_ref()
-            && std::mem::take(&mut self.redraw)
+            && std::mem::take(&mut self.player.redraw)
         {
             window.window.request_redraw();
         }
@@ -218,12 +399,12 @@ fn quit(event_loop: &ActiveEventLoop) {
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        self.visible = true;
-        if let (Some(gfx), Some(window)) = (self.gfx.as_mut(), self.window.as_mut()) {
+        self.player.visible = true;
+        if let (Some(gfx), Some(window)) = (self.player.gfx.as_mut(), self.window.as_mut()) {
             match window.resume(gfx) {
-                Ok(()) if self.audio.failed() => {
-                    self.audio.deactivate();
-                    self.audio.activate();
+                Ok(()) if self.player.audio.failed() => {
+                    self.player.audio.deactivate();
+                    self.player.audio.activate();
                 }
                 Ok(()) => {}
                 Err(e) => {
@@ -241,12 +422,12 @@ impl ApplicationHandler for App {
         match event_loop
             .create_window(attrs)
             .map_err(anyhow::Error::from)
-            .and_then(|window| AppWindow::new(Arc::new(window), &self.ui.ctx))
+            .and_then(|window| AppWindow::new(Arc::new(window), &self.player.ui.ctx))
         {
             Ok((window, gfx)) => {
                 self.window = Some(window);
-                self.gfx = Some(gfx);
-                self.audio.activate();
+                self.player.gfx = Some(gfx);
+                self.player.audio.activate();
                 #[cfg(target_os = "ios")]
                 startup::keep_screen_on();
             }
@@ -258,8 +439,8 @@ impl ApplicationHandler for App {
     }
 
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
-        self.cancel_touch();
-        self.visible = false;
+        self.touch.cancel(&mut self.player);
+        self.player.visible = false;
         if let Some(window) = self.window.as_mut() {
             window.surface = None;
         }
@@ -275,17 +456,18 @@ impl ApplicationHandler for App {
             return;
         }
         if self.mouse_event(&event) || self.ui_event(&event) {
-            if std::mem::take(&mut self.quit) {
+            self.sync();
+            if std::mem::take(&mut self.touch.quit) {
                 quit(event_loop);
             }
-            self.redraw();
+            self.player.redraw();
             self.request_redraw();
             return;
         }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
-                if let (Some(gfx), Some(window)) = (self.gfx.as_mut(), self.window.as_mut()) {
+                if let (Some(gfx), Some(window)) = (self.player.gfx.as_mut(), self.window.as_mut()) {
                     window.resize(size, gfx);
                 }
             }
@@ -323,13 +505,21 @@ impl ApplicationHandler for App {
                 };
                 self.key(code, Some(c), state == ElementState::Pressed);
             }
-            WindowEvent::Touch(touch) => self.touch(touch),
+            WindowEvent::Touch(touch) => self.touch.touch(&mut self.player, touch),
             WindowEvent::Focused(false) => {
-                self.meta = 0;
-                self.cancel_touch();
+                self.player.input.meta = 0;
+                self.touch.cancel(&mut self.player);
             }
             WindowEvent::RedrawRequested => self.draw_window(),
             _ => {}
+        }
+        self.sync();
+        // The system may have hidden it meanwhile.
+        if std::mem::take(&mut self.touch.ask_ime)
+            && MOBILE
+            && let Some(window) = self.window.as_ref()
+        {
+            window.window.set_ime_allowed(true);
         }
         self.request_redraw();
     }

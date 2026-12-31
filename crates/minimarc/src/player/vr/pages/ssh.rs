@@ -1,11 +1,10 @@
 //! The page that connects a terminal in VR.
 
 use super::*;
-use crate::paths::ssh_dir;
 use crate::ssh::{Target, public_key};
 
-/// What the page asks of the app.
-pub enum SshRequest {
+/// What the page asks of the base.
+pub(in crate::player::vr) enum SshRequest {
     /// In a window that `floats`, or on the monitor.
     Connect { target: Target, password: String, floats: bool },
     Trust,
@@ -30,16 +29,16 @@ enum State {
 
 /// The last target that was connected to.
 fn target_file() -> std::path::PathBuf {
-    ssh_dir().join("target")
+    crate::ssh::dir().join("target")
 }
 
-impl Ui {
-    pub fn has_ssh(&self) -> bool {
+impl VrPages {
+    pub(in crate::player::vr) fn has_ssh(&self) -> bool {
         self.ssh.is_some()
     }
 
-    pub fn open_ssh(&mut self) {
-        let (key, error) = match public_key(&ssh_dir()) {
+    pub(in crate::player::vr) fn open_ssh(&mut self) {
+        let (key, error) = match public_key(&crate::ssh::dir()) {
             Ok(key) => (key, String::new()),
             Err(e) => (String::new(), format!("{e:#}")),
         };
@@ -52,42 +51,41 @@ impl Ui {
     }
 
     /// Whether the page was there.
-    pub fn close_ssh(&mut self) -> bool {
+    pub(in crate::player::vr) fn close_ssh(&mut self, ui: &mut Ui) -> bool {
         let Some(form) = self.ssh.take() else {
             return false;
         };
-        self.soft_keyboard = false;
+        ui.soft_keyboard = false;
         if !matches!(form.state, State::Edit { .. }) {
-            self.request(UiRequest::Ssh(SshRequest::Cancel));
+            self.requests.push(PageRequest::Ssh(SshRequest::Cancel));
         }
         true
     }
 
-    pub fn ssh_unknown(&mut self, fingerprint: String) {
+    pub(in crate::player::vr) fn ssh_unknown(&mut self, fingerprint: String) {
         if let Some(form) = &mut self.ssh {
             form.state = State::Unknown(fingerprint);
         }
     }
 
-    pub fn ssh_failed(&mut self, error: String) {
+    pub(in crate::player::vr) fn ssh_failed(&mut self, error: String) {
         if let Some(form) = &mut self.ssh {
             form.state = State::Edit { error };
         }
     }
 
     /// The terminal is there.
-    pub fn ssh_opened(&mut self) {
+    pub(in crate::player::vr) fn ssh_opened(&mut self, ui: &mut Ui) {
         self.ssh_open = true;
         self.ssh = None;
-        self.soft_keyboard = false;
-        self.close_settings();
+        ui.soft_keyboard = false;
+        ui.close_settings();
     }
 
-    pub(super) fn draw_ssh(&mut self, ctx: &egui::Context) {
+    pub(super) fn draw_ssh(&mut self, base: &mut Ui, ctx: &egui::Context) {
         let Some(mut form) = self.ssh.take() else {
             return;
         };
-        self.key_rects.clear();
         let theme = retro_ui::theme::theme(ctx);
         let rect = ctx.viewport_rect();
         let text = |text: &str, size: f32, color: egui::Color32| {
@@ -144,7 +142,7 @@ impl Ui {
                                         let _ = std::fs::write(target_file(), form.target.trim());
                                         let password = std::mem::take(&mut form.password);
                                         let connect = SshRequest::Connect { target, password, floats };
-                                        self.request(UiRequest::Ssh(connect));
+                                        self.requests.push(PageRequest::Ssh(connect));
                                         State::Connecting
                                     }
                                     Err(e) => State::Edit { error: format!("{e:#}") },
@@ -163,17 +161,17 @@ impl Ui {
                             ui.label(sub("This host is not known. Its key is"));
                             ui.label(row(fingerprint));
                             if ui.add(boxed(row("Trust"), tall)).clicked() {
-                                self.request(UiRequest::Ssh(SshRequest::Trust));
+                                self.requests.push(PageRequest::Ssh(SshRequest::Trust));
                                 form.state = State::Connecting;
                             }
                         }
                     }
                 });
             });
-        self.soft_keyboard = typing;
+        base.soft_keyboard = typing;
         self.ssh = Some(form);
         if close {
-            self.close_ssh();
+            self.close_ssh(base);
         }
     }
 }

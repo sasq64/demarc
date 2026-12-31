@@ -99,8 +99,9 @@ pub(super) fn screen_dpi(scale: f32) -> f32 {
 }
 
 /// What the finger that counts is doing.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) enum Gesture {
+    #[default]
     None,
     /// Down and still: a swipe, a tap or a long press to be.
     Swipe {
@@ -131,7 +132,7 @@ pub(super) enum Gesture {
         id: u64,
         start: (f64, f64),
     },
-    /// Going up or down the emulator, see [`App::vertical_swipe`].
+    /// Going up or down the emulator, see [`TouchInput::vertical_swipe`].
     Vertical {
         id: u64,
         start: (f64, f64),
@@ -194,223 +195,7 @@ pub(super) fn swipe_key(dx: f64, dy: f64) -> Option<libretro::retro_key> {
     })
 }
 
-impl App {
-    /// With `touch_input` a swipe is a cursor key, otherwise a sideways one
-    /// scrolls to the picker. A tap or a long press opens or closes the key
-    /// bar; keys are held for as long as the finger is on them. A second
-    /// finger cancels a swipe and blocks another until the screen is clear:
-    /// the touchpad sits on the keyboard, so typing drags fingers across it.
-    pub(super) fn touch(&mut self, t: Touch) {
-        let pos = (t.location.x, t.location.y);
-        let mine = self.gesture.id() == Some(t.id);
-        match self.touches.iter_mut().find(|(id, _)| *id == t.id) {
-            Some(touch) => {
-                let (dx, dy) = (pos.0 - touch.1.0, pos.1 - touch.1.1);
-                touch.1 = pos;
-                if mine
-                    && self.fingers() == 1
-                    && let Gesture::Pointer { .. } = self.gesture
-                {
-                    self.move_mouse(dx, dy);
-                }
-            }
-            None if t.phase == TouchPhase::Started => {
-                self.touches.push((t.id, pos));
-            }
-            None => {}
-        }
-        if let Some(start) = self.pinch {
-            let gap = self.finger_gap();
-            if gap > start * PINCH || gap * PINCH < start {
-                self.pinch = None;
-                if let Some(gfx) = self.gfx.as_mut() {
-                    gfx.zoomed = if gfx.picture {
-                        !gfx.zoomed
-                    } else {
-                        gap > start
-                    };
-                }
-            }
-        }
-        match t.phase {
-            TouchPhase::Started if matches!(self.gesture, Gesture::Pan { .. }) => {}
-            TouchPhase::Started => {
-                let id = t.id;
-                if let Some(button) = self.ui.key_at(pos.0, pos.1)
-                    && matches!(button, Button::MouseLeft | Button::MouseRight)
-                {
-                    self.mouse = Some((id, button));
-                    self.update_mouse_buttons();
-                } else if let Some(button) = self.ui.key_at(pos.0, pos.1) {
-                    let gesture = match button.key() {
-                        Some(key) => {
-                            self.press(key, true, self.mods());
-                            Gesture::Key {
-                                id,
-                                key,
-                                button: Some(button),
-                            }
-                        }
-                        None => Gesture::Button {
-                            id,
-                            button,
-                            over: true,
-                        },
-                    };
-                    self.set_gesture(gesture);
-                } else if self.ui.platform.info().tap.is_none() && self.ui.touch_input {
-                    match self.gesture {
-                        Gesture::None if self.fingers() == 1 => {
-                            self.gesture = Gesture::Pointer {
-                                id,
-                                start: pos,
-                                began: Instant::now(),
-                            };
-                        }
-                        _ => {
-                            // A pinch ends the pointer drag until all fingers lift.
-                            if let Gesture::Pointer { .. } = self.gesture {
-                                self.gesture = Gesture::None;
-                            }
-                            self.pinch = (self.fingers() == 2).then(|| self.finger_gap());
-                        }
-                    }
-                } else if self.fingers() == 1 {
-                    let began = Instant::now();
-                    self.set_gesture(Gesture::Swipe {
-                        id,
-                        start: pos,
-                        began,
-                    });
-                } else {
-                    if let Gesture::Swipe { .. } | Gesture::Vertical { .. } = self.gesture {
-                        self.gesture = Gesture::None;
-                    }
-                    self.pinch = (self.fingers() == 2).then(|| self.finger_gap());
-                }
-            }
-            TouchPhase::Moved if mine => match self.gesture {
-                Gesture::Button { id, button, .. } => {
-                    let over = self.ui.key_at(pos.0, pos.1) == Some(button);
-                    self.gesture = Gesture::Button { id, button, over };
-                }
-                Gesture::Pan { id, last_x, y } => self.pan(id, pos.0, last_x, y),
-                Gesture::Swipe { id, start, .. } if !self.ui.touch_input => {
-                    self.try_pan(id, start, pos);
-                    if matches!(self.gesture, Gesture::None)
-                        && (pos.1 - start.1).abs() >= (pos.0 - start.0).abs()
-                    {
-                        self.gesture = Gesture::Vertical { id, start };
-                    }
-                }
-                Gesture::Swipe { id, start, began } if began.elapsed() <= SWIPE_TIME => {
-                    if let Some(key) = swipe_key(pos.0 - start.0, pos.1 - start.1) {
-                        self.press(key, true, self.mods());
-                        self.gesture = Gesture::Key {
-                            id,
-                            key,
-                            button: None,
-                        };
-                    }
-                }
-                _ => {}
-            },
-            TouchPhase::Moved => {}
-            TouchPhase::Ended | TouchPhase::Cancelled => {
-                self.touches.retain(|&(id, _)| id != t.id);
-                self.pinch = None;
-                if self.mouse.is_some_and(|(id, _)| id == t.id) {
-                    self.release_mouse();
-                }
-                if !mine {
-                    return;
-                }
-                let gesture = self.gesture;
-                let next = self.ui.next_armed();
-                self.set_gesture(Gesture::None);
-                if t.phase == TouchPhase::Cancelled {
-                    return;
-                }
-                match gesture {
-                    Gesture::Button {
-                        button, over: true, ..
-                    } => {
-                        self.bar_button(button);
-                        if button.closes_bar() && !self.ui.touch_input {
-                            self.ui.keys_open = false;
-                        }
-                    }
-                    Gesture::Pan { .. } if next => self.skip(1),
-                    Gesture::Swipe { .. } => self.tap(),
-                    Gesture::Vertical { start, .. } => self.vertical_swipe(start, pos),
-                    Gesture::Pointer { start, began, .. }
-                        if began.elapsed() <= SWIPE_TIME
-                            && (pos.0 - start.0).hypot(pos.1 - start.1) < SWIPE_DIST =>
-                    {
-                        self.tap()
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    /// Distance between the first two fingers down.
-    pub(super) fn finger_gap(&self) -> f64 {
-        let mouse = self.mouse.map(|(id, _)| id);
-        let mut it = self.touches.iter().filter(|(id, _)| Some(*id) != mouse);
-        match (it.next(), it.next()) {
-            (Some((_, a)), Some((_, b))) => (a.0 - b.0).hypot(a.1 - b.1),
-            _ => 0.0,
-        }
-    }
-
-    /// Replace the gesture, letting go of the key the old one held.
-    pub(super) fn set_gesture(&mut self, gesture: Gesture) {
-        match std::mem::replace(&mut self.gesture, gesture) {
-            Gesture::Key { key, .. } => self.press(key, false, self.mods()),
-            Gesture::Pan { .. } => {
-                self.ui.pan_end();
-                self.redraw();
-            }
-            _ => {}
-        }
-    }
-
-    pub(super) fn release_mouse(&mut self) {
-        if self.mouse.take().is_some() {
-            self.update_mouse_buttons();
-        }
-    }
-
-    /// Fingers down, not counting one holding a mouse button.
-    pub(super) fn fingers(&self) -> usize {
-        let mouse = self.mouse.map(|(id, _)| id);
-        self.touches
-            .iter()
-            .filter(|(id, _)| Some(*id) != mouse)
-            .count()
-    }
-
-    pub(super) fn update_mouse_buttons(&mut self) {
-        let held = self.mouse.map(|(_, b)| b);
-        let left = self.click.is_some() || held == Some(Button::MouseLeft) || self.clicks[0];
-        let right = held == Some(Button::MouseRight) || self.clicks[1];
-        if let Some(core) = self.core.as_mut() {
-            Backend::set_mouse_buttons(core, left, right, false);
-        }
-    }
-
-    pub(super) fn move_mouse(&mut self, dx: f64, dy: f64) {
-        let Some(core) = self.core.as_mut() else {
-            return;
-        };
-        let x = self.mouse_rest.0 + dx * MOUSE_SPEED;
-        let y = self.mouse_rest.1 + dy * MOUSE_SPEED;
-        self.mouse_rest = (x.fract(), y.fract());
-        Backend::add_mouse_motion(core, x.trunc() as f32, y.trunc() as f32);
-    }
-
+impl Player {
     pub(super) fn bar_locked(&self) -> bool {
         self.ui.touch_input && self.ui.keys_open
     }
@@ -423,51 +208,13 @@ impl App {
             self.press(key, true, self.mods());
             self.press(key, false, self.mods());
         } else {
-            self.click = Some(self.core_frames + MIN_KEY_FRAMES);
-            self.update_mouse_buttons();
-        }
-    }
-
-    /// Let go of the button a tap pressed.
-    pub(super) fn end_click(&mut self) {
-        if self.click.is_some_and(|until| self.core_frames >= until) {
-            self.click = None;
-            self.update_mouse_buttons();
+            self.click();
         }
     }
 
     pub(super) fn toggle_keys(&mut self) {
         self.ui.keys_open = !self.ui.keys_open && !self.ui.one_page;
         self.ui.soft_keyboard = false;
-    }
-
-    /// A swipe up shows the soft keyboard, one down hides it.
-    pub(super) fn vertical_swipe(&mut self, start: (f64, f64), pos: (f64, f64)) {
-        let dy = pos.1 - start.1;
-        if dy.abs() < SWIPE_DIST || dy.abs() < (pos.0 - start.0).abs() {
-            return;
-        }
-        self.ui.soft_keyboard = dy < 0.0;
-        // Asked for again, as the system may have hidden it meanwhile.
-        if MOBILE
-            && self.ui.soft_keyboard
-            && let Some(window) = self.window.as_ref()
-        {
-            window.window.set_ime_allowed(true);
-        }
-        self.redraw();
-    }
-
-    /// A finger held still past `SWIPE_TIME` is a long press.
-    pub(super) fn check_long_press(&mut self) {
-        if let Gesture::Swipe { began, .. } = self.gesture
-            && began.elapsed() >= SWIPE_TIME
-        {
-            self.gesture = Gesture::None;
-            if !self.bar_locked() {
-                self.toggle_keys();
-            }
-        }
     }
 
     pub(super) fn show_disk(&mut self) {
@@ -506,9 +253,277 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// The fingers on the screen, and what they are doing to a [`Player`].
+#[derive(Default)]
+pub(super) struct TouchInput {
+    /// Every finger currently down and where, so a second one can veto the
+    /// swipe.
+    pub(super) touches: Vec<(u64, (f64, f64))>,
+    /// Fingers that came down on the picker, which are egui's until lifted.
+    pub(super) ui_touches: Vec<u64>,
+    /// How far apart two fingers started, while they may still pinch.
+    pub(super) pinch: Option<f64>,
+    pub(super) gesture: Gesture,
+    /// The finger holding a mouse button on the key bar, apart from `gesture`
+    /// so another finger can move the mouse meanwhile.
+    pub(super) mouse: Option<(u64, Button)>,
+    /// Letting go of the quit strip asked for it.
+    pub(super) quit: bool,
+    /// The soft keyboard was asked for again.
+    pub(super) ask_ime: bool,
+}
+
+impl TouchInput {
+    /// `t` as egui is to see it, if it is the picker's.
+    pub(super) fn ui_touch(&mut self, player: &mut Player, t: &Touch) -> Option<Touch> {
+        if t.phase == TouchPhase::Started {
+            self.ui_touches.retain(|id| *id != t.id);
+            // In VR the key bar is below the picker.
+            let to_egui = if player.ui.one_page {
+                player.ui.key_at(t.location.x, t.location.y).is_none()
+            } else {
+                player.ui.takes_input()
+            };
+            if !to_egui {
+                return None;
+            }
+            self.ui_touches.push(t.id);
+        } else if !self.ui_touches.contains(&t.id) {
+            return None;
+        }
+        let was = self.gesture;
+        self.nav_touch(player, t);
+        let mut t = *t;
+        if let Gesture::Pan { id, y, .. } = match self.gesture {
+            Gesture::Pan { .. } => self.gesture,
+            _ => was,
+        } && id == t.id
+        {
+            t.location.y = y;
+        }
+        if matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.ui_touches.retain(|id| *id != t.id);
+        }
+        Some(t)
+    }
+
+    /// With `touch_input` a swipe is a cursor key, otherwise a sideways one
+    /// scrolls to the picker. A tap or a long press opens or closes the key
+    /// bar; keys are held for as long as the finger is on them. A second
+    /// finger cancels a swipe and blocks another until the screen is clear:
+    /// the touchpad sits on the keyboard, so typing drags fingers across it.
+    pub(super) fn touch(&mut self, player: &mut Player, t: Touch) {
+        let pos = (t.location.x, t.location.y);
+        let mine = self.gesture.id() == Some(t.id);
+        match self.touches.iter_mut().find(|(id, _)| *id == t.id) {
+            Some(touch) => {
+                let (dx, dy) = (pos.0 - touch.1.0, pos.1 - touch.1.1);
+                touch.1 = pos;
+                if mine
+                    && self.fingers() == 1
+                    && let Gesture::Pointer { .. } = self.gesture
+                {
+                    player.move_mouse(dx, dy);
+                }
+            }
+            None if t.phase == TouchPhase::Started => {
+                self.touches.push((t.id, pos));
+            }
+            None => {}
+        }
+        if let Some(start) = self.pinch {
+            let gap = self.finger_gap();
+            if gap > start * PINCH || gap * PINCH < start {
+                self.pinch = None;
+                if let Some(gfx) = player.gfx.as_mut() {
+                    gfx.zoomed = if gfx.picture {
+                        !gfx.zoomed
+                    } else {
+                        gap > start
+                    };
+                }
+            }
+        }
+        match t.phase {
+            TouchPhase::Started if matches!(self.gesture, Gesture::Pan { .. }) => {}
+            TouchPhase::Started => {
+                let id = t.id;
+                if let Some(button) = player.ui.key_at(pos.0, pos.1)
+                    && matches!(button, Button::MouseLeft | Button::MouseRight)
+                {
+                    self.mouse = Some((id, button));
+                } else if let Some(button) = player.ui.key_at(pos.0, pos.1) {
+                    let gesture = match button.key() {
+                        Some(key) => {
+                            player.press(key, true, player.mods());
+                            Gesture::Key {
+                                id,
+                                key,
+                                button: Some(button),
+                            }
+                        }
+                        None => Gesture::Button {
+                            id,
+                            button,
+                            over: true,
+                        },
+                    };
+                    self.set_gesture(player, gesture);
+                } else if player.ui.platform.info().tap.is_none() && player.ui.touch_input {
+                    match self.gesture {
+                        Gesture::None if self.fingers() == 1 => {
+                            self.gesture = Gesture::Pointer {
+                                id,
+                                start: pos,
+                                began: Instant::now(),
+                            };
+                        }
+                        _ => {
+                            // A pinch ends the pointer drag until all fingers lift.
+                            if let Gesture::Pointer { .. } = self.gesture {
+                                self.gesture = Gesture::None;
+                            }
+                            self.pinch = (self.fingers() == 2).then(|| self.finger_gap());
+                        }
+                    }
+                } else if self.fingers() == 1 {
+                    let began = Instant::now();
+                    self.set_gesture(player, Gesture::Swipe {
+                        id,
+                        start: pos,
+                        began,
+                    });
+                } else {
+                    if let Gesture::Swipe { .. } | Gesture::Vertical { .. } = self.gesture {
+                        self.gesture = Gesture::None;
+                    }
+                    self.pinch = (self.fingers() == 2).then(|| self.finger_gap());
+                }
+            }
+            TouchPhase::Moved if mine => match self.gesture {
+                Gesture::Button { id, button, .. } => {
+                    let over = player.ui.key_at(pos.0, pos.1) == Some(button);
+                    self.gesture = Gesture::Button { id, button, over };
+                }
+                Gesture::Pan { id, last_x, y } => self.pan(player, id, pos.0, last_x, y),
+                Gesture::Swipe { id, start, .. } if !player.ui.touch_input => {
+                    self.try_pan(player, id, start, pos);
+                    if matches!(self.gesture, Gesture::None)
+                        && (pos.1 - start.1).abs() >= (pos.0 - start.0).abs()
+                    {
+                        self.gesture = Gesture::Vertical { id, start };
+                    }
+                }
+                Gesture::Swipe { id, start, began } if began.elapsed() <= SWIPE_TIME => {
+                    if let Some(key) = swipe_key(pos.0 - start.0, pos.1 - start.1) {
+                        player.press(key, true, player.mods());
+                        self.gesture = Gesture::Key {
+                            id,
+                            key,
+                            button: None,
+                        };
+                    }
+                }
+                _ => {}
+            },
+            TouchPhase::Moved => {}
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                self.touches.retain(|&(id, _)| id != t.id);
+                self.pinch = None;
+                if self.mouse.is_some_and(|(id, _)| id == t.id) {
+                    self.mouse = None;
+                }
+                if !mine {
+                    return;
+                }
+                let gesture = self.gesture;
+                let next = player.ui.next_armed();
+                self.set_gesture(player, Gesture::None);
+                if t.phase == TouchPhase::Cancelled {
+                    return;
+                }
+                match gesture {
+                    Gesture::Button {
+                        button, over: true, ..
+                    } => {
+                        player.bar_button(button);
+                        if button.closes_bar() && !player.ui.touch_input {
+                            player.ui.keys_open = false;
+                        }
+                    }
+                    Gesture::Pan { .. } if next => player.skip(1),
+                    Gesture::Swipe { .. } => player.tap(),
+                    Gesture::Vertical { start, .. } => self.vertical_swipe(player, start, pos),
+                    Gesture::Pointer { start, began, .. }
+                        if began.elapsed() <= SWIPE_TIME
+                            && (pos.0 - start.0).hypot(pos.1 - start.1) < SWIPE_DIST =>
+                    {
+                        player.tap()
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Distance between the first two fingers down.
+    pub(super) fn finger_gap(&self) -> f64 {
+        let mouse = self.mouse.map(|(id, _)| id);
+        let mut it = self.touches.iter().filter(|(id, _)| Some(*id) != mouse);
+        match (it.next(), it.next()) {
+            (Some((_, a)), Some((_, b))) => (a.0 - b.0).hypot(a.1 - b.1),
+            _ => 0.0,
+        }
+    }
+
+    /// Replace the gesture, letting go of the key the old one held.
+    pub(super) fn set_gesture(&mut self, player: &mut Player, gesture: Gesture) {
+        match std::mem::replace(&mut self.gesture, gesture) {
+            Gesture::Key { key, .. } => player.press(key, false, player.mods()),
+            Gesture::Pan { .. } => {
+                player.ui.pan_end();
+                player.redraw();
+            }
+            _ => {}
+        }
+    }
+
+    /// Fingers down, not counting one holding a mouse button.
+    pub(super) fn fingers(&self) -> usize {
+        let mouse = self.mouse.map(|(id, _)| id);
+        self.touches
+            .iter()
+            .filter(|(id, _)| Some(*id) != mouse)
+            .count()
+    }
+
+    /// A swipe up shows the soft keyboard, one down hides it.
+    pub(super) fn vertical_swipe(&mut self, player: &mut Player, start: (f64, f64), pos: (f64, f64)) {
+        let dy = pos.1 - start.1;
+        if dy.abs() < SWIPE_DIST || dy.abs() < (pos.0 - start.0).abs() {
+            return;
+        }
+        player.ui.soft_keyboard = dy < 0.0;
+        self.ask_ime = player.ui.soft_keyboard;
+        player.redraw();
+    }
+
+    /// A finger held still past `SWIPE_TIME` is a long press.
+    pub(super) fn check_long_press(&mut self, player: &mut Player) {
+        if let Gesture::Swipe { began, .. } = self.gesture
+            && began.elapsed() >= SWIPE_TIME
+        {
+            self.gesture = Gesture::None;
+            if !player.bar_locked() {
+                player.toggle_keys();
+            }
+        }
+    }
 
     /// A sideways drag over the picker scrolls to a folder or the emulator.
-    pub(super) fn nav_touch(&mut self, t: &Touch) {
+    pub(super) fn nav_touch(&mut self, player: &mut Player, t: &Touch) {
         let pos = (t.location.x, t.location.y);
         match t.phase {
             TouchPhase::Started => {
@@ -516,7 +531,7 @@ impl App {
                     return;
                 }
                 // Whatever the fingers did before the picker opened is over.
-                self.cancel_touch();
+                self.cancel(player);
                 self.gesture = Gesture::Nav {
                     id: t.id,
                     start: pos,
@@ -524,35 +539,35 @@ impl App {
             }
             _ if self.gesture.id() != Some(t.id) => {}
             TouchPhase::Moved => match self.gesture {
-                Gesture::Nav { id, start } => self.try_pan(id, start, pos),
-                Gesture::Pan { id, last_x, y } => self.pan(id, pos.0, last_x, y),
+                Gesture::Nav { id, start } => self.try_pan(player, id, start, pos),
+                Gesture::Pan { id, last_x, y } => self.pan(player, id, pos.0, last_x, y),
                 _ => {}
             },
             TouchPhase::Ended | TouchPhase::Cancelled => {
                 let panned = matches!(self.gesture, Gesture::Pan { .. });
-                self.quit = panned && t.phase == TouchPhase::Ended && self.ui.quit_armed();
-                self.set_gesture(Gesture::None);
+                self.quit = panned && t.phase == TouchPhase::Ended && player.ui.quit_armed();
+                self.set_gesture(player, Gesture::None);
             }
         }
     }
 
-    pub(super) fn can_pan(&self) -> bool {
-        self.ui.has_list() && !self.ui.has_message() && !self.ui.has_menu()
+    pub(super) fn can_pan(player: &Player) -> bool {
+        player.ui.has_list() && !player.ui.has_message() && !player.ui.has_menu()
     }
 
     /// Turn a finger that has moved far enough into a pan, or out of the way
     /// if it went up or down.
-    pub(super) fn try_pan(&mut self, id: u64, start: (f64, f64), pos: (f64, f64)) {
-        let scale = self.gfx.as_ref().map_or(1.0, |g| g.scale);
+    pub(super) fn try_pan(&mut self, player: &mut Player, id: u64, start: (f64, f64), pos: (f64, f64)) {
+        let scale = player.gfx.as_ref().map_or(1.0, |g| g.scale);
         let (dx, dy) = (pos.0 - start.0, pos.1 - start.1);
         if dx.hypot(dy) < PAN_SLOP * slop() as f64 * scale {
             return;
         }
-        let running = self.has_page();
+        let running = player.has_page();
         // The emulator's own screen does not scroll the UI.
-        let apart = self.ui.one_page && matches!(self.gesture, Gesture::Swipe { .. });
-        if apart || dx.abs() <= dy.abs() || !self.can_pan() || !self.ui.pan_start(dx, running) {
-            self.set_gesture(Gesture::None);
+        let apart = player.ui.one_page && matches!(self.gesture, Gesture::Swipe { .. });
+        if apart || dx.abs() <= dy.abs() || !Self::can_pan(player) || !player.ui.pan_start(dx, running) {
+            self.set_gesture(player, Gesture::None);
             return;
         }
         self.gesture = Gesture::Pan {
@@ -560,59 +575,37 @@ impl App {
             last_x: pos.0,
             y: pos.1,
         };
-        self.redraw();
+        player.redraw();
     }
 
-    pub(super) fn pan(&mut self, id: u64, x: f64, last_x: f64, y: f64) {
-        let width = self.gfx.as_ref().map_or(WINDOW_SIZE.0, |g| g.size.0);
-        self.ui.pan(x - last_x, width as f64);
+    pub(super) fn pan(&mut self, player: &mut Player, id: u64, x: f64, last_x: f64, y: f64) {
+        let width = player.gfx.as_ref().map_or(WINDOW_SIZE.0, |g| g.size.0);
+        player.ui.pan(x - last_x, width as f64);
         self.gesture = Gesture::Pan { id, last_x: x, y };
-        self.redraw();
+        player.redraw();
     }
 
-    /// The left mouse button is a finger on the emulator. Whether `event` was
-    /// that finger's.
-    pub(super) fn mouse_event(&mut self, event: &WindowEvent) -> bool {
-        let (device_id, phase) = match event {
-            WindowEvent::CursorMoved {
-                device_id,
-                position,
-            } => {
-                self.cursor = (position.x, position.y);
-                (*device_id, TouchPhase::Moved)
-            }
-            WindowEvent::MouseInput {
-                device_id,
-                state,
-                button: MouseButton::Left,
-            } => match state {
-                ElementState::Pressed => {
-                    self.mouse_touch = !self.ui.takes_input();
-                    (*device_id, TouchPhase::Started)
-                }
-                ElementState::Released => (*device_id, TouchPhase::Ended),
-            },
-            _ => return false,
-        };
-        if !self.mouse_touch {
-            return false;
-        }
-        self.mouse_touch = phase != TouchPhase::Ended;
-        self.touch(Touch {
-            device_id,
-            phase,
-            location: self.cursor.into(),
-            force: None,
-            id: MOUSE_FINGER,
-        });
-        // A move still goes on to egui, which has to know where the mouse is.
-        phase != TouchPhase::Moved
-    }
-
-    pub(super) fn cancel_touch(&mut self) {
+    pub(super) fn cancel(&mut self, player: &mut Player) {
         self.touches.clear();
         self.pinch = None;
-        self.set_gesture(Gesture::None);
-        self.release_mouse();
+        self.set_gesture(player, Gesture::None);
+        self.mouse = None;
+    }
+    /// Tell `player` what is held. `clicks` are the mouse buttons held some other way.
+    pub(super) fn sync(&mut self, player: &mut Player, clicks: [bool; 2]) {
+        if std::mem::take(&mut player.unloaded) {
+            // The key it held went with the core.
+            if let Gesture::Key { .. } = self.gesture {
+                self.gesture = Gesture::None;
+            }
+            self.cancel(player);
+        }
+        let held = self.mouse.map(|(_, b)| b);
+        player.warp = self.gesture.warp();
+        player.ui.key_held = held.or(self.gesture.held());
+        player.set_mouse_buttons([
+            held == Some(Button::MouseLeft) || clicks[0],
+            held == Some(Button::MouseRight) || clicks[1],
+        ]);
     }
 }

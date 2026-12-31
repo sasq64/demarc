@@ -17,12 +17,6 @@ pub fn local_dir() -> PathBuf {
         .unwrap_or_else(database::playlists::local_dir)
 }
 
-/// Where the terminal's key and known hosts are.
-#[cfg(feature = "quest")]
-pub fn ssh_dir() -> PathBuf {
-    playlist_dir().with_file_name("ssh")
-}
-
 /// Where the favorites are kept: the app's data dir on a phone, demarc's
 /// playlists elsewhere.
 pub fn playlist_dir() -> PathBuf {

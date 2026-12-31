@@ -2,7 +2,6 @@
 //! app in a window.
 
 use anyhow::Result;
-use minimarc::player::App;
 
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -22,10 +21,9 @@ fn main() -> Result<()> {
     };
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     minimarc::player::use_local_dir();
-    let mut app = App::new(dbs);
     #[cfg(all(feature = "quest", not(target_os = "android")))]
-    minimarc::player::run_vr(&mut app)?;
+    minimarc::player::run_vr(&mut minimarc::player::VrApp::new(dbs, None))?;
     #[cfg(any(not(feature = "quest"), target_os = "android"))]
-    winit::event_loop::EventLoop::new()?.run_app(&mut app)?;
+    winit::event_loop::EventLoop::new()?.run_app(&mut minimarc::player::App::new(dbs, None))?;
     Ok(())
 }

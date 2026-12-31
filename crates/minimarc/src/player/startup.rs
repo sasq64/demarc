@@ -74,17 +74,6 @@ pub(super) fn read_asset(
     Ok(bytes)
 }
 
-/// A model's file. It is not compressed in the APK, so this is mapped, not read.
-#[cfg(all(target_os = "android", feature = "quest"))]
-pub(super) fn pack(name: &str) -> &'static [u8] {
-    let open = || {
-        let file = std::ffi::CString::new(format!("packs/{name}.pack")).ok()?;
-        let asset = crate::android::app()?.asset_manager().open(&file)?;
-        Box::leak(Box::new(asset)).buffer().ok()
-    };
-    open().unwrap_or_else(|| panic!("no {name}.pack in the APK"))
-}
-
 /// The drive skeletons out of the APK, and the Kickstarts out of
 /// Amiga Forever when it is installed.
 #[cfg(target_os = "android")]
@@ -168,15 +157,14 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
         }
 
         let dbs = crate::dbsync::DBS.map(|(_, name)| data.join(name)).to_vec();
-        let mut minimarc = App::with_db_dir(dbs, Some(data.clone()));
         #[cfg(feature = "quest")]
-        vr::run(&app, &mut minimarc)?;
+        vr::run(&app, &mut VrApp::new(dbs, Some(data.clone())))?;
         #[cfg(not(feature = "quest"))]
         {
             use winit::event_loop::EventLoop;
             use winit::platform::android::EventLoopBuilderExtAndroid;
             let event_loop = EventLoop::builder().with_android_app(app).build()?;
-            event_loop.run_app(&mut minimarc)?;
+            event_loop.run_app(&mut App::new(dbs, Some(data.clone())))?;
         }
         Ok(())
     };

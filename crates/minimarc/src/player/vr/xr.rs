@@ -11,6 +11,7 @@ use super::made::Made;
 use super::model_keys::unshifted;
 use super::objects::{self, Bounds, Hold, Object, Role};
 use super::pace::Pace;
+use super::pages::PageRequest;
 use super::panel::{Grab, Panel, Pose, Ray, in_front, inside};
 use super::room::Shapes;
 use super::things::{ThingId, Things};
@@ -115,7 +116,6 @@ const THROWN: f32 = 0.3;
 /// How long a hand takes to close around something, and to open.
 const GRIP_TIME: f32 = 0.15;
 /// The port of the core that the joystick is in.
-const JOYSTICK_PORT: u32 = 0;
 /// Up, down, left, right and fire.
 const JOYSTICK_IDS: [u32; 5] = [
     libretro::RETRO_DEVICE_ID_JOYPAD_UP,
@@ -2922,15 +2922,15 @@ impl Room {
     }
 }
 
-impl App {
+impl VrApp {
     /// Step the core if the display frame after the one at `time` is to show
     /// a new one. False when that is to be black, see `Settings::black_frames`.
     fn advance(&mut self, pace: &mut Pace, time: i64, period: i64) -> bool {
         let next = time + period;
-        let lit = pace.lit(period, self.frame_time, crate::settings::get().black_frames);
-        match pace.step(next, period, self.frame_time) {
+        let lit = pace.lit(period, self.player.frame_time, crate::settings::get().black_frames);
+        match pace.step(next, period, self.player.frame_time) {
             Some(true) => {
-                self.next_frame = Instant::now() + self.frame_time;
+                self.player.next_frame = Instant::now() + self.player.frame_time;
                 self.step();
             }
             Some(false) => {}
@@ -2942,33 +2942,28 @@ impl App {
     }
 
     /// Do what the UI asked for.
-    fn room_request(&mut self, xr: &Device, room: &mut Room, request: UiRequest) {
+    fn room_request(&mut self, room: &mut Room, request: UiRequest) {
         match request {
-            UiRequest::Design(dir, design) => {
-                if let Err(e) = room.design(xr, dir, &design, room.create_at) {
-                    self.ui.error(&format!("{e:#}"));
-                }
-            }
             UiRequest::Create(file) => {
                 if !room.bring_back(&disks::id(&file)) {
-                    self.loader.create(file);
+                    self.floppies.create(file);
                 }
             }
-            request => self.ui_request(request),
+            request => self.player.ui_request(request),
         }
     }
 
     /// Draw the UI and the emulator, each on its own target.
     fn draw_room(&mut self, xr: &Device, room: &mut Room, crt: &Crt, input: &mut Input) -> Result<()> {
-        let Some(gfx) = self.gfx.as_ref() else {
+        let Some(gfx) = self.player.gfx.as_ref() else {
             return Ok(());
         };
-        self.ui.ctx.set_pixels_per_point(UI_POINT);
-        let raw = input.take(&self.ui.ctx, gfx);
-        let Some((frame, _, requests)) = self.run_ui(raw) else {
+        self.player.ui.ctx.set_pixels_per_point(UI_POINT);
+        let raw = input.take(&self.player.ui.ctx, gfx);
+        let Some((frame, _, requests)) = self.player.run_ui(raw, &mut self.pages) else {
             return Ok(());
         };
-        let Some(gfx) = self.gfx.as_mut() else {
+        let Some(gfx) = self.player.gfx.as_mut() else {
             return Ok(());
         };
         let drawn = Instant::now();
@@ -2996,7 +2991,7 @@ impl App {
                 let part = Vec2::new(rect.2 / size.0 as f32, rect.3 / size.1 as f32);
                 room.emulator.size = scene::SCREEN_SIZE * OVERSCAN * part;
                 room.picture = true;
-                if let Some(colors) = &gfx.colors {
+                if let Some(colors) = &self.colors {
                     patches = colors.patches(size, rect, crop);
                 }
             }
@@ -3013,21 +3008,32 @@ impl App {
             room.renderer.seated = room.seated;
             Ok(())
         })?;
-        if let Some(perf) = self.perf.as_mut() {
+        if let Some(perf) = self.player.perf.as_mut() {
             perf.render.add(drawn.elapsed());
         }
         for request in requests {
-            self.room_request(xr, room, request);
+            self.room_request(room, request);
         }
+        for request in std::mem::take(&mut self.pages.requests) {
+            match request {
+                PageRequest::Ssh(request) => self.ssh_request(request),
+                PageRequest::Design(dir, design) => {
+                    if let Err(e) = room.design(xr, dir, &design, room.create_at) {
+                        self.player.ui.error(&format!("{e:#}"));
+                    }
+                }
+            }
+        }
+        self.sync();
         Ok(())
     }
 
     /// Back, as the keyboard's Escape.
     fn xr_back(&mut self) {
-        self.ui.emulator_keys = false;
+        self.player.ui.emulator_keys = false;
         let escape = PhysicalKey::Code(KeyCode::Escape);
         self.ui_key(escape, &Key::Named(NamedKey::Escape), true, false);
-        self.redraw();
+        self.player.redraw();
     }
 
     fn xr_touch(&mut self, input: &mut Input, screen: Screen, phase: TouchPhase, pos: (f64, f64)) {
@@ -3039,18 +3045,19 @@ impl App {
             id: 0,
         };
         // The keyboard follows the last click, but not one on the key bar.
-        if phase == TouchPhase::Started && self.ui.key_at(pos.0, pos.1).is_none() {
-            self.ui.emulator_keys = screen == Screen::Emulator;
+        if phase == TouchPhase::Started && self.player.ui.key_at(pos.0, pos.1).is_none() {
+            self.player.ui.emulator_keys = screen == Screen::Emulator;
         }
         let for_ui = match screen {
-            Screen::Ui => self.ui_touch(&touch),
+            Screen::Ui => self.touch.ui_touch(&mut self.player, &touch),
             Screen::Emulator | Screen::Window => None,
         };
         match for_ui {
-            Some(touch) => input.touch(&self.ui.ctx, &touch),
-            None => self.touch(touch),
+            Some(touch) => input.touch(&self.player.ui.ctx, &touch),
+            None => self.touch.touch(&mut self.player, touch),
         }
-        self.redraw();
+        self.sync();
+        self.player.redraw();
     }
 
     /// Press a key of the keyboard, or let it go.
@@ -3063,13 +3070,13 @@ impl App {
 
     fn xr_press(&mut self, code: libretro::retro_key, down: bool) {
         if down {
-            self.ui.emulator_keys = true;
+            self.player.ui.emulator_keys = true;
         }
         if self.terminal_room_key(code, down) {
             return;
         }
-        if self.core.is_some() {
-            self.press(code, down, self.mods());
+        if self.player.core.is_some() {
+            self.player.press(code, down, self.player.mods());
         }
     }
 
@@ -3082,16 +3089,12 @@ impl App {
             .fold(0, |bits, (id, on)| bits | (on as u16) << id);
         let joypad = held | self.gamepad.state();
         let changed = joypad ^ std::mem::replace(&mut self.joypad, joypad);
-        if let Some(core) = self.core.as_mut() {
-            for id in (0..16).filter(|id| changed >> id & 1 != 0) {
-                Backend::set_joypad(core, JOYSTICK_PORT, id, joypad >> id & 1 != 0);
-            }
-        }
+        self.player.set_pad(joypad, changed);
     }
 
     /// Show which of the keyboard's keys are down, whoever pressed them.
     fn move_keys(&self, room: &mut Room, controls: &Controls, seconds: f32) {
-        let Some(gfx) = self.gfx.as_ref() else {
+        let Some(gfx) = self.player.gfx.as_ref() else {
             return;
         };
         let keys = room.renderer.keys();
@@ -3102,11 +3105,11 @@ impl App {
                 unshifted(code)
             }
         };
-        let typed: Vec<_> = self.keys_down.keys().map(|key| own(*key)).collect();
+        let typed: Vec<_> = self.player.input.keys_down.keys().map(|key| own(*key)).collect();
         room.renderer.move_keys(&gfx.queue, seconds, |i, key| {
             if controls.keys.contains(&Some(i)) || typed.contains(&key.code) {
                 key.travel
-            } else if key.code == libretro::RETROK_CAPSLOCK && self.shift_lock {
+            } else if key.code == libretro::RETROK_CAPSLOCK && self.player.input.shift_lock {
                 key.travel / 2.0
             } else {
                 0.0
@@ -3142,11 +3145,9 @@ impl App {
         } else {
             [false; 2]
         };
-        if clicks != self.clicks {
-            self.clicks = clicks;
-            self.update_mouse_buttons();
-        }
-        self.gaming = controls.has_joystick(room);
+        self.clicks = clicks;
+        self.sync();
+        self.player.live = controls.has_joystick(room);
         let players = || controls.players(room).map(|hand| &actions.hands[hand]);
         let (stick, fire) = if controls.plays {
             let Hand { stick, clicks, .. } = actions.hands[controls.active];
@@ -3171,12 +3172,12 @@ impl App {
             controls.space = space;
             self.xr_press(libretro::RETROK_SPACE, space);
         }
-        if let Some(gfx) = self.gfx.as_ref() {
+        if let Some(gfx) = self.player.gfx.as_ref() {
             room.renderer.press_mouse(&gfx.queue, clicks);
             let pad = JOYSTICK_IDS.map(|id| self.joypad >> id & 1 != 0);
             room.renderer
                 .move_joystick(&gfx.queue, actions.seconds, pad);
-            let leds = self
+            let leds = self.player
                 .core
                 .as_ref()
                 .map_or(0, |core| retro_core::backend::leds(Backend::state(core)).1);
@@ -3186,7 +3187,7 @@ impl App {
         room.advance_books(actions.seconds);
         room.advance_racks(actions.seconds);
         let drawers = room.advance_drawers(actions.seconds);
-        if let Some(gfx) = self.gfx.as_ref() {
+        if let Some(gfx) = self.player.gfx.as_ref() {
             room.renderer.slide_drawers(&gfx.queue, &drawers);
         }
         let (turned, loaded) = room.advance_slots(actions.seconds);
@@ -3194,7 +3195,7 @@ impl App {
             let Thing { object, slot, .. } = &room.things[owner];
             if let Some(lock) = object.zone.as_ref().and_then(|zone| zone.lock.as_ref())
                 && let Some(node) = &lock.node
-                && let Some(gfx) = self.gfx.as_ref()
+                && let Some(gfx) = self.player.gfx.as_ref()
             {
                 room.renderer
                     .turn_part(&gfx.queue, owner, node, lock.turn(slot.shut));
@@ -3228,7 +3229,7 @@ impl App {
         let sizes = pushed[active] && free && (controls.sizes || begins());
         if sizes {
             room.stretch_picture(now.stick * actions.seconds * SIZE_SPEED);
-            self.redraw();
+            self.player.redraw();
         } else if controls.sizes {
             room.save_sizes();
         }
@@ -3239,19 +3240,19 @@ impl App {
     /// starts with that, or changes to it when it is the one running.
     fn insert_disk(&mut self, file: EmuFile, image: PathBuf, flipped: bool) {
         let index = |file: &EmuFile| disks::index(file, &image, flipped);
-        if let Some(index) = self.ui.playing.as_ref().and_then(index)
-            && let Some(core) = self.core.as_mut()
+        if let Some(index) = self.player.ui.playing.as_ref().and_then(index)
+            && let Some(core) = self.player.core.as_mut()
         {
             if index < core.get_number_of_disks() {
                 core.set_disk(index);
-                self.disk = index;
-                self.show_disk();
+                self.player.disk = index;
+                self.player.show_disk();
             }
             return;
         }
-        self.side = index(&file).unwrap_or(0);
-        self.picked = true;
-        self.load(file);
+        self.player.side = index(&file).unwrap_or(0);
+        self.player.picked = true;
+        self.player.load(file);
     }
 
     fn point(
@@ -3415,7 +3416,7 @@ impl App {
         let lamp = room.hit_lamp(&place, ray);
         if pulled && lamp.is_some() {
             room.lamp ^= true;
-            self.redraw();
+            self.player.redraw();
             pulled = false;
         }
         let switch = room
@@ -3423,7 +3424,7 @@ impl App {
             .filter(|_| lamp.is_none());
         if pulled && let Some((light, _)) = switch {
             room.lights[light - 1] ^= true;
-            self.redraw();
+            self.player.redraw();
             pulled = false;
         }
         let light = lamp.map(|_| room.lamp);
@@ -3473,7 +3474,7 @@ impl App {
         if let Some(slide) = &controls.slide {
             self.slide_mouse(room, &place, slide.follow(&aim).position);
             let by = Vec2::new(push(now.stick.x, actions), -push(now.stick.y, actions)) * MOUSE_STICK_COUNTS;
-            self.move_mouse(by.x as f64, by.y as f64);
+            self.player.move_mouse(by.x as f64, by.y as f64);
             return None;
         }
         let mut taken = None;
@@ -3560,14 +3561,14 @@ impl App {
         }
         let setup = room.setup(&place, ray).filter(|_| lamp.is_none());
         if pulled && setup.is_some() {
-            self.ui.setup = setup;
-            self.redraw();
+            self.player.ui.setup = setup;
+            self.player.redraw();
             return None;
         }
         let seat = room.hit_seat(&place, ray);
         if pulled && seat.is_some() {
             controls.seat = Some(room.change_seat());
-            self.redraw();
+            self.player.redraw();
             return None;
         }
         let door = room.hit_door(&place, ray);
@@ -3686,8 +3687,8 @@ impl App {
         if creates[controls.active] && on_nothing && !controls.has_mouse(room) {
             let thing = nearest.map(|(thing, _)| thing);
             if let Some((dir, design)) = room.create(&place, thing, ray) {
-                self.ui.open_create(dir, design);
-                self.redraw();
+                self.pages.open_create(dir, design);
+                self.player.redraw();
             }
         }
         let mut pos = on.map_or(controls.pos, |(screen, _, uv)| room.pixel(screen, uv));
@@ -3789,7 +3790,7 @@ impl App {
                 && window.find(last).1 > 0.0
                 && inside(uv)
             {
-                self.ui.emulator_keys = true;
+                self.player.ui.emulator_keys = true;
             }
             let (uv, height) = phone.find(tip);
             if let Some(mut finger) = controls.finger.take_if(|finger| finger.hand == i) {
@@ -3868,19 +3869,19 @@ impl App {
         let at = room.shapes.slide(place.find(mouse.position), place.find(to), room.mixed);
         let position = place.at(at);
         let moved = mouse.find(position) * MOUSE_COUNTS;
-        self.move_mouse(moved.x as f64, moved.z as f64);
+        self.player.move_mouse(moved.x as f64, moved.z as f64);
         room.things[index].pose = Some(Pose { position, ..mouse });
     }
 
     /// Go to the setup picker's place or back, or have it show another thing.
     fn update_void(&mut self, xr: &Device, room: &mut Room, controls: &mut Controls) -> Result<()> {
         let last = room.void.as_ref().map(|void| (void.place, void.shown));
-        if self.ui.setup == last.map(|(_, shown)| shown) {
+        if self.player.ui.setup == last.map(|(_, shown)| shown) {
             return Ok(());
         }
         room.void = None;
-        self.redraw();
-        let Some(setup) = self.ui.setup else {
+        self.player.redraw();
+        let Some(setup) = self.player.ui.setup else {
             room.renderer.clear_shown();
             return Ok(());
         };
@@ -3920,10 +3921,17 @@ impl App {
             self.release_keys(room, controls);
         }
         self.update_void(xr, room, controls)?;
-        for disk in std::mem::take(&mut self.created) {
-            if let Err(e) = room.add_disk(xr, &disk) {
-                disks::remove(&disk);
-                self.ui.error(&format!("{e:#}"));
+        while let Some(made) = self.floppies.poll() {
+            self.player.redraw();
+            let made = made.map_err(|e| {
+                tracing::error!("{e:#}");
+                self.player.ui.error(&format!("{e:#}"));
+            });
+            for disk in made.into_iter().flatten() {
+                if let Err(e) = room.add_disk(xr, &disk) {
+                    disks::remove(&disk);
+                    self.player.ui.error(&format!("{e:#}"));
+                }
             }
         }
         if let Ok(document) = room.documents.try_recv() {
@@ -3932,11 +3940,11 @@ impl App {
                 tracing::warn!("{}: {e:#}", path.display());
             }
         }
-        room.running = self.ui.playing.clone();
+        room.running = self.player.ui.playing.clone();
         room.update_library(xr);
         room.update_books(xr);
         if let Some(error) = room.failed.take() {
-            self.ui.error(&error);
+            self.player.ui.error(&error);
         }
         self.update_window(xr, room)?;
         let seat = room.seat();
@@ -3950,15 +3958,15 @@ impl App {
             room.tidy();
             controls.slide = None;
             controls.plays = false;
-            self.redraw();
+            self.player.redraw();
         }
         room.renderer.update_quality(xr)?;
         let brightness = crate::settings::get().room_brightness;
         if brightness != room.brightness {
             room.brightness = brightness;
-            self.redraw();
+            self.player.redraw();
         }
-        if std::mem::take(&mut self.redraw) {
+        if std::mem::take(&mut self.player.redraw) {
             self.draw_room(xr, room, crt, input)?;
         }
         Ok(())

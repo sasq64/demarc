@@ -88,8 +88,6 @@ pub(super) struct Gfx {
     pub(super) aspect: f32,
     /// Whether `texture` holds a frame of the core that is running.
     pub(super) has_frame: bool,
-    #[cfg(feature = "quest")]
-    pub(super) colors: Option<vr::scene::Colors>,
     pub(super) egui_renderer: egui_wgpu::Renderer,
     pub(super) stars: Stars,
 }
@@ -211,8 +209,6 @@ impl Gfx {
             plain_zoom: false,
             aspect: 0.0,
             has_frame: false,
-            #[cfg(feature = "quest")]
-            colors: None,
             egui_renderer,
             stars,
         }
@@ -220,10 +216,6 @@ impl Gfx {
 
     pub(super) fn upload(&mut self, width: u32, height: u32, pixels: &[u32]) {
         self.has_frame = true;
-        #[cfg(feature = "quest")]
-        {
-            self.colors = Some(vr::scene::Colors::new(width as usize, height as usize, pixels));
-        }
         if self.texture.width() != width || self.texture.height() != height {
             self.texture = create_frame_texture(&self.device, width, height);
             self.bind_group = create_bind_group(
@@ -263,6 +255,7 @@ impl Gfx {
         &mut self,
         ui: &mut Ui,
         mut input: egui::RawInput,
+        pages: &mut dyn Pages,
     ) -> (UiFrame, egui::PlatformOutput, Vec<UiRequest>) {
         let scale = self.scale as f32;
         let mut insets = self.safe_area / ui.ctx.pixels_per_point();
@@ -280,7 +273,7 @@ impl Gfx {
         let mut requests = Vec::new();
         let mut output = ctx.run_ui(input, |egui_ui| {
             // egui may run this twice.
-            requests.extend(ui.draw(egui_ui.ctx()));
+            requests.extend(ui.draw(egui_ui.ctx(), pages));
         });
         let next = NEXT_DIST / 25.4 * screen_dpi(scale) - PAN_SLOP as f32 * slop() * scale;
         ui.set_next_width((next / self.size.0 as f32).min(1.0));
@@ -503,7 +496,7 @@ pub(super) fn begin_pass(
 }
 
 /// What one egui frame left to draw.
-pub(super) struct UiFrame {
+pub struct UiFrame {
     /// egui wants the next frame at once, e.g. a list still scrolling.
     pub(super) repaint: bool,
     /// How bright the stars are.

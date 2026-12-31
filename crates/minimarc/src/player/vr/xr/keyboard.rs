@@ -13,7 +13,7 @@ use crate::player::vr::gamepad::Axes;
 pub(super) fn event(
     input: &mut Input,
     android: &AndroidApp,
-    app: &mut App,
+    app: &mut VrApp,
     event: &InputEvent,
 ) -> InputStatus {
     match event {
@@ -26,7 +26,7 @@ pub(super) fn event(
     }
 }
 
-fn move_gamepad(app: &mut App, motion: &MotionEvent) {
+fn move_gamepad(app: &mut VrApp, motion: &MotionEvent) {
     let pointer = motion.pointer_at_index(0);
     let axis = |axis| pointer.axis_value(axis);
     app.gamepad.set_axes(&Axes {
@@ -39,7 +39,7 @@ fn move_gamepad(app: &mut App, motion: &MotionEvent) {
 fn key_event(
     input: &mut Input,
     android: &AndroidApp,
-    app: &mut App,
+    app: &mut VrApp,
     key: &AndroidKey,
 ) -> InputStatus {
     let keycode: u32 = key.key_code().into();
@@ -76,7 +76,7 @@ fn key_event(
 }
 
 /// Press what was typed on the system's keyboard since the last call.
-pub(super) fn typed(input: &mut Input, app: &mut App) {
+pub(super) fn typed(input: &mut Input, app: &mut VrApp) {
     for typed in std::mem::take(&mut *TYPED.lock().unwrap()) {
         let (keycode, text) = match typed {
             Typed::Key(keycode) => (keycode, None),
@@ -95,7 +95,7 @@ pub(super) fn typed(input: &mut Input, app: &mut App) {
 /// Whether the key was of any use.
 fn press(
     input: &mut Input,
-    app: &mut App,
+    app: &mut VrApp,
     keycode: u32,
     text: Option<char>,
     modifiers: egui::Modifiers,
@@ -104,7 +104,7 @@ fn press(
 ) -> bool {
     if let Some(m) = media::from_keycode(keycode as i32) {
         if down && !repeat {
-            app.media(m);
+            app.player.media(m);
         }
         return true;
     }

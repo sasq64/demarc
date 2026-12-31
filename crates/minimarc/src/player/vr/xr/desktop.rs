@@ -368,7 +368,7 @@ impl Flight {
 
 /// All but the window.
 struct World<'a> {
-    app: &'a mut App,
+    app: &'a mut VrApp,
     device: Device,
     room: Room,
     crt: Crt,
@@ -389,7 +389,7 @@ struct World<'a> {
 
 impl<'a> World<'a> {
     /// To draw on views that have `format`.
-    fn new(app: &'a mut App, device: Device, format: wgpu::TextureFormat) -> Result<Self> {
+    fn new(app: &'a mut VrApp, device: Device, format: wgpu::TextureFormat) -> Result<Self> {
         let room = Room::new(&device)?;
         let gfx = Gfx::new(
             device.device.clone(),
@@ -399,9 +399,8 @@ impl<'a> World<'a> {
             UI_SCALE,
         );
         let crt = Crt::new(&device, &gfx);
-        app.gfx = Some(gfx);
-        app.visible = true;
-        app.ui.one_page = true;
+        app.player.gfx = Some(gfx);
+        app.player.visible = true;
         let seat = room.seat();
         let flight = Flight { position: Pose::IDENTITY.within(&seat).position, ..Default::default() };
         Ok(Self {
@@ -440,13 +439,13 @@ impl<'a> World<'a> {
             }
             if code == KeyCode::Tab {
                 if down && !event.repeat {
-                    self.app.ui.soft_keyboard ^= true;
-                    self.app.redraw();
+                    self.app.player.ui.soft_keyboard ^= true;
+                    self.app.player.redraw();
                     self.flight.held.clear();
                 }
                 return;
             }
-            let typing = self.app.ui.soft_keyboard || self.modifiers.ctrl || self.modifiers.alt;
+            let typing = self.app.player.ui.soft_keyboard || self.modifiers.ctrl || self.modifiers.alt;
             if !typing && down {
                 match code {
                     code if FLY_KEYS.contains(&code)
@@ -512,9 +511,9 @@ impl<'a> World<'a> {
             self.flight.yaw += by.rotation.to_euler(glam::EulerRot::YXZ).0;
             self.seat = seat;
         }
-        self.sound.update(&app.audio, room.heard(Some(head)), room.shapes.is_hall());
+        self.sound.update(&app.player.audio, room.heard(Some(head)), room.shapes.is_hall());
         let place = room.place.unwrap_or(Pose::IDENTITY);
-        app.redraw |= room.pick_level(&head);
+        app.player.redraw |= room.pick_level(&head);
 
         let tan = [-TAN_UP * aspect, TAN_UP * aspect, TAN_UP, -TAN_UP];
         let eye = render::View {
@@ -583,7 +582,7 @@ struct Open<'a> {
 }
 
 impl<'a> Open<'a> {
-    fn new(event_loop: &ActiveEventLoop, app: &'a mut App) -> Result<Self> {
+    fn new(event_loop: &ActiveEventLoop, app: &'a mut VrApp) -> Result<Self> {
         let attrs = Window::default_attributes()
             .with_title("demarc VR")
             .with_inner_size(PhysicalSize::new(SIZE.0, SIZE.1));
@@ -614,7 +613,7 @@ impl<'a> Open<'a> {
             size: (config.width, config.height),
         };
         let world = World::new(app, device, config.format)?;
-        world.app.audio.activate();
+        world.app.player.audio.activate();
         window.request_redraw();
         Ok(Self {
             window,
@@ -743,7 +742,7 @@ fn open_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue)> {
 
 struct Desktop<'a> {
     /// Until there is a window.
-    app: Option<&'a mut App>,
+    app: Option<&'a mut VrApp>,
     open: Option<Open<'a>>,
     result: Result<()>,
 }
@@ -770,7 +769,7 @@ impl ApplicationHandler for Desktop<'_> {
         if self.result.is_ok() {
             self.result = open.event(event);
         }
-        if close || self.result.is_err() || open.world.app.quit {
+        if close || self.result.is_err() || open.world.app.touch.quit {
             event_loop.exit();
         }
     }
@@ -786,7 +785,7 @@ impl ApplicationHandler for Desktop<'_> {
 }
 
 /// Run `app` in a window until it is closed.
-pub fn run(app: &mut App) -> Result<()> {
+pub fn run(app: &mut VrApp) -> Result<()> {
     crate::places::create(&crate::paths::local_dir());
     let mut desktop = Desktop {
         app: Some(app),

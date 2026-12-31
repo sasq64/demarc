@@ -10,7 +10,7 @@ fn root(rel: &str) -> PathBuf {
 fn wait_for(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
     let start = Instant::now();
     while !done(app) {
-        app.poll_loader();
+        app.player.poll_loader();
         assert!(
             start.elapsed() < Duration::from_secs(20),
             "{what} never happened"
@@ -22,17 +22,17 @@ fn wait_for(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
 #[test]
 fn picking_an_entry_starts_it_and_a_second_pick_replaces_it() {
     retro_core::set_system_dir(root("system"));
-    let mut app = App::new(vec![root("testdata/demos.txt")]);
-    wait_for(&mut app, "the database", |app| app.ui.is_open());
+    let mut app = App::new(vec![root("testdata/demos.txt")], None);
+    wait_for(&mut app, "the database", |app| app.player.ui.is_open());
 
     for (demo, frames) in [("quantum.prg", 60), ("Skaaneland.zip", 80)] {
-        app.loader.load_demo(EmuFile {
+        app.player.loader.load_demo(EmuFile {
             path: database::emu_file::FileSource::Path(root("testdata/c64").join(demo)),
             ..Default::default()
         });
-        app.core_frames = u64::MAX;
-        wait_for(&mut app, demo, |app| app.core_frames == 0);
-        let core = app.core.as_mut().unwrap();
+        app.player.core_frames = u64::MAX;
+        wait_for(&mut app, demo, |app| app.player.core_frames == 0);
+        let core = app.player.core.as_mut().unwrap();
         let start = Instant::now();
         while core.frames_stepped() < frames {
             assert!(start.elapsed() < Duration::from_secs(20), "{demo} stalled");
@@ -51,7 +51,7 @@ fn the_picker_draws_and_enters_a_list() {
     let ctx = ui.ctx.clone();
     for _ in 0..3 {
         let mut output = ctx.run_ui(egui::RawInput::default(), |egui_ui| {
-            assert!(ui.draw(egui_ui.ctx()).is_empty());
+            assert!(ui.draw(egui_ui.ctx(), &mut ()).is_empty());
         });
         output.textures_delta.clear();
     }
@@ -65,7 +65,7 @@ fn the_key_bar_finds_the_button_under_a_finger() {
     let ctx = ui.ctx.clone();
     for _ in 0..3 {
         let mut output = ctx.run_ui(egui::RawInput::default(), |egui_ui| {
-            ui.draw(egui_ui.ctx());
+            ui.draw(egui_ui.ctx(), &mut ());
         });
         output.textures_delta.clear();
     }
@@ -88,7 +88,7 @@ fn an_amiga_key_bar_has_the_mouse_buttons() {
     let ctx = ui.ctx.clone();
     for _ in 0..3 {
         let mut output = ctx.run_ui(egui::RawInput::default(), |egui_ui| {
-            ui.draw(egui_ui.ctx());
+            ui.draw(egui_ui.ctx(), &mut ());
         });
         output.textures_delta.clear();
     }
@@ -114,14 +114,14 @@ fn the_crt_shader_validates() {
 }
 
 fn app_with_picker() -> App {
-    let mut app = App::new(vec![root("testdata/demos.txt")]);
+    let mut app = App::new(vec![root("testdata/demos.txt")], None);
     let files: &'static [EmuFile] = Box::leak(Box::new([EmuFile::default()]));
-    app.ui.set_db(vec![("CSDb".into(), files)]).unwrap();
+    app.player.ui.set_db(vec![("CSDb".into(), files)]).unwrap();
     app
 }
 
 fn show_picture(app: &mut App) {
-    app.picture = Some(Picture {
+    app.player.picture = Some(Picture {
         width: 1,
         height: 1,
         pixels: vec![0],
@@ -141,7 +141,8 @@ fn finger(app: &mut App, id: u64, phase: TouchPhase, x: f64, y: f64) -> bool {
     let event = WindowEvent::Touch(touch);
     let ours = app.ui_event(&event);
     if !ours {
-        app.touch(touch);
+        app.touch.touch(&mut app.player, touch);
+        app.sync();
     }
     ours
 }
@@ -169,150 +170,150 @@ fn dragging_scrolls_the_picker_out_and_in() {
     let mut app = app_with_picker();
     show_picture(&mut app);
     drag(&mut app, RIGHT, LEFT);
-    assert!(!app.ui.is_open());
-    assert!(!app.ui.keys_open);
+    assert!(!app.player.ui.is_open());
+    assert!(!app.player.ui.keys_open);
     drag(&mut app, LEFT, RIGHT);
-    assert!(app.ui.is_open());
-    assert!(app.picture.is_some());
+    assert!(app.player.ui.is_open());
+    assert!(app.player.picture.is_some());
 }
 
 #[test]
 fn there_is_no_page_to_drag_to_without_a_demo() {
     let mut app = app_with_picker();
     drag(&mut app, RIGHT, LEFT);
-    assert!(app.ui.is_open());
-    assert_eq!(app.ui.scroll_pos(), 0.0);
+    assert!(app.player.ui.is_open());
+    assert_eq!(app.player.ui.scroll_pos(), 0.0);
 }
 
 #[test]
 fn only_a_tap_opens_the_key_bar() {
     let mut app = app_with_picker();
-    app.ui.close();
+    app.player.ui.close();
     for platform in [Platform::C64, Platform::Amiga] {
-        app.ui.platform = platform;
+        app.player.ui.platform = platform;
         for to in [(50.0, 310.0 + SWIPE_DIST), (50.0, 250.0)] {
             drag(&mut app, LEFT, to);
-            assert!(!app.ui.keys_open && !app.ui.is_open());
-            assert!(app.key_queue.is_empty());
+            assert!(!app.player.ui.keys_open && !app.player.ui.is_open());
+            assert!(app.player.input.key_queue.is_empty());
         }
         drag(&mut app, LEFT, LEFT);
-        assert!(app.ui.keys_open);
-        app.ui.keys_open = false;
+        assert!(app.player.ui.keys_open);
+        app.player.ui.keys_open = false;
     }
 }
 
 #[test]
 fn the_input_lock_keeps_the_key_bar_open() {
     let mut app = app_with_picker();
-    app.ui.close();
-    app.ui.keys_open = true;
-    app.bar_button(Button::InputLock);
+    app.player.ui.close();
+    app.player.ui.keys_open = true;
+    app.player.bar_button(Button::InputLock);
     for (platform, key) in [
         (Platform::C64, libretro::RETROK_SPACE),
         (Platform::Dos, libretro::RETROK_RETURN),
         (Platform::Spectrum, libretro::RETROK_SPACE),
     ] {
-        app.ui.platform = platform;
+        app.player.ui.platform = platform;
         drag(&mut app, LEFT, LEFT);
-        let keys: Vec<_> = app.key_queue.drain(..).map(|k| (k.0, k.1)).collect();
+        let keys: Vec<_> = app.player.input.key_queue.drain(..).map(|k| (k.0, k.1)).collect();
         assert_eq!(keys, [(key, true), (key, false)]);
-        assert!(app.ui.keys_open);
+        assert!(app.player.ui.keys_open);
     }
-    app.ui.platform = Platform::Amiga;
+    app.player.ui.platform = Platform::Amiga;
     drag(&mut app, LEFT, LEFT);
-    assert!(app.click.is_some() && app.key_queue.is_empty());
-    app.end_click();
-    assert!(app.click.is_some());
-    app.core_frames += MIN_KEY_FRAMES;
-    app.end_click();
-    assert!(app.click.is_none());
-    assert!(app.ui.keys_open);
+    assert!(app.player.input.click.is_some() && app.player.input.key_queue.is_empty());
+    app.player.end_click();
+    assert!(app.player.input.click.is_some());
+    app.player.core_frames += MIN_KEY_FRAMES;
+    app.player.end_click();
+    assert!(app.player.input.click.is_none());
+    assert!(app.player.ui.keys_open);
 }
 
 #[test]
 fn touch_input_gives_swipes_to_the_core() {
     let mut app = app_with_picker();
-    app.ui.close();
-    app.bar_button(Button::InputLock);
-    assert!(app.ui.touch_input);
+    app.player.ui.close();
+    app.player.bar_button(Button::InputLock);
+    assert!(app.player.ui.touch_input);
     drag(&mut app, LEFT, RIGHT);
-    assert!(!app.ui.is_open());
-    let keys: Vec<_> = app.key_queue.iter().map(|k| (k.0, k.1)).collect();
+    assert!(!app.player.ui.is_open());
+    let keys: Vec<_> = app.player.input.key_queue.iter().map(|k| (k.0, k.1)).collect();
     let right = libretro::RETROK_RIGHT;
     assert_eq!(keys, [(right, true), (right, false)]);
     drag(&mut app, (50.0, 400.0), (50.0, 200.0));
-    assert!(!app.ui.soft_keyboard);
+    assert!(!app.player.ui.soft_keyboard);
 }
 
 #[test]
 fn a_swipe_up_shows_the_soft_keyboard_and_one_down_hides_it() {
     let mut app = app_with_picker();
-    app.ui.close();
+    app.player.ui.close();
     let (low, high) = ((50.0, 400.0), (60.0, 200.0));
     drag(&mut app, low, (50.0, 400.0 - SWIPE_DIST / 2.0));
-    assert!(!app.ui.soft_keyboard);
+    assert!(!app.player.ui.soft_keyboard);
     drag(&mut app, low, high);
-    assert!(app.ui.soft_keyboard && !app.ui.keys_open);
+    assert!(app.player.ui.soft_keyboard && !app.player.ui.keys_open);
     drag(&mut app, high, low);
-    assert!(!app.ui.soft_keyboard);
+    assert!(!app.player.ui.soft_keyboard);
 }
 
 #[test]
 fn a_second_finger_cancels_a_swipe_up() {
     let mut app = app_with_picker();
-    app.ui.close();
+    app.player.ui.close();
     finger(&mut app, 0, TouchPhase::Started, 50.0, 400.0);
     finger(&mut app, 0, TouchPhase::Moved, 50.0, 300.0);
     finger(&mut app, 1, TouchPhase::Started, 400.0, 300.0);
     finger(&mut app, 0, TouchPhase::Ended, 50.0, 200.0);
-    assert!(!app.ui.soft_keyboard);
+    assert!(!app.player.ui.soft_keyboard);
 }
 
 #[test]
 fn a_cancelled_pan_still_snaps() {
     let mut app = app_with_picker();
-    app.ui.close();
+    app.player.ui.close();
     finger(&mut app, 0, TouchPhase::Started, 50.0, 300.0);
     finger(&mut app, 0, TouchPhase::Moved, 100.0, 300.0);
     finger(&mut app, 0, TouchPhase::Moved, 300.0, 300.0);
-    assert!(matches!(app.gesture, Gesture::Pan { .. }));
+    assert!(matches!(app.touch.gesture, Gesture::Pan { .. }));
     // Another finger does not take over.
     finger(&mut app, 1, TouchPhase::Started, 400.0, 300.0);
-    assert!(matches!(app.gesture, Gesture::Pan { .. }));
-    assert!(app.pinch.is_none());
-    app.cancel_touch();
-    assert!(matches!(app.gesture, Gesture::None));
-    assert!(app.ui.scrolling());
+    assert!(matches!(app.touch.gesture, Gesture::Pan { .. }));
+    assert!(app.touch.pinch.is_none());
+    app.touch.cancel(&mut app.player);
+    assert!(matches!(app.touch.gesture, Gesture::None));
+    assert!(app.player.ui.scrolling());
 }
 
 #[test]
 fn a_finger_stays_with_the_page_it_came_down_on() {
     let mut app = app_with_picker();
     assert!(finger(&mut app, 0, TouchPhase::Started, 50.0, 300.0));
-    app.ui.close();
+    app.player.ui.close();
     assert!(finger(&mut app, 0, TouchPhase::Ended, 50.0, 300.0));
-    assert!(!app.ui.keys_open);
+    assert!(!app.player.ui.keys_open);
     assert!(!finger(&mut app, 0, TouchPhase::Started, 50.0, 300.0));
-    app.ui.open();
+    app.player.ui.open();
     assert!(!finger(&mut app, 0, TouchPhase::Ended, 50.0, 300.0));
 }
 
 #[test]
 fn the_picker_waits_for_a_picked_release() {
     let mut app = app_with_picker();
-    app.picked = true;
+    app.player.picked = true;
     app.reveal();
-    assert!(app.ui.is_open());
-    app.loader.load_demo(EmuFile {
+    assert!(app.player.ui.is_open());
+    app.player.loader.load_demo(EmuFile {
         path: database::emu_file::FileSource::Path(root("testdata/c64/quantum.prg")),
         ..Default::default()
     });
     retro_core::set_system_dir(root("system"));
-    wait_for(&mut app, "the demo", |app| app.core.is_some());
-    assert!(app.reveal && !app.picked);
+    wait_for(&mut app, "the demo", |app| app.player.core.is_some());
+    assert!(app.player.reveal && !app.player.picked);
     // No frame on screen yet.
     app.reveal();
-    assert!(app.ui.is_open());
+    assert!(app.player.ui.is_open());
 }
 
 fn mouse(app: &mut App, event: WindowEvent) {
@@ -349,27 +350,27 @@ fn mouse_button(app: &mut App, state: ElementState) {
 fn the_mouse_is_a_finger_on_the_emulator() {
     let mut app = app_with_picker();
     show_picture(&mut app);
-    app.ui.close();
+    app.player.ui.close();
     mouse_to(&mut app, LEFT);
     mouse_button(&mut app, ElementState::Pressed);
     mouse_button(&mut app, ElementState::Released);
-    assert!(app.ui.keys_open);
+    assert!(app.player.ui.keys_open);
     // Moving without the button does nothing.
     mouse_to(&mut app, RIGHT);
-    assert!(!app.ui.is_open() && matches!(app.gesture, Gesture::None));
+    assert!(!app.player.ui.is_open() && matches!(app.touch.gesture, Gesture::None));
 
     mouse_to(&mut app, LEFT);
     mouse_button(&mut app, ElementState::Pressed);
     for x in [100.0, 300.0, 600.0] {
         mouse_to(&mut app, (x, 300.0));
     }
-    assert!(matches!(app.gesture, Gesture::Pan { .. }));
+    assert!(matches!(app.touch.gesture, Gesture::Pan { .. }));
     mouse_button(&mut app, ElementState::Released);
-    assert!(app.ui.is_open());
+    assert!(app.player.ui.is_open());
 
     // On the picker it is egui's.
     mouse_button(&mut app, ElementState::Pressed);
-    assert!(!app.mouse_touch && app.touches.is_empty());
+    assert!(!app.mouse_touch && app.touch.touches.is_empty());
 }
 
 #[test]
@@ -395,48 +396,48 @@ fn a_zoomed_frame_stays_on_its_page() {
 
 #[test]
 fn a_failed_load_shows_its_error_on_the_emulators_page() {
-    let mut app = App::new(vec![root("testdata/demos.txt")]);
-    wait_for(&mut app, "the database", |app| app.ui.is_open());
+    let mut app = App::new(vec![root("testdata/demos.txt")], None);
+    wait_for(&mut app, "the database", |app| app.player.ui.is_open());
     show_picture(&mut app);
     let missing = EmuFile {
         path: database::emu_file::FileSource::Path(root("testdata/no-such-file.prg")),
         ..Default::default()
     };
-    app.picked = true;
-    app.load(missing.clone());
-    wait_for(&mut app, "the failure", |app| app.ui.load_failed);
-    assert!(!app.ui.is_open());
-    assert!(app.picture.is_none() && app.has_page());
+    app.player.picked = true;
+    app.player.load(missing.clone());
+    wait_for(&mut app, "the failure", |app| app.player.ui.load_failed);
+    assert!(!app.player.ui.is_open());
+    assert!(app.player.picture.is_none() && app.player.has_page());
 
     // A skip that fails leaves the picker up.
-    app.ui.open();
-    app.load(missing);
-    assert!(!app.ui.load_failed);
-    wait_for(&mut app, "the failure", |app| app.ui.load_failed);
-    assert!(app.ui.is_open());
+    app.player.ui.open();
+    app.player.load(missing);
+    assert!(!app.player.ui.load_failed);
+    wait_for(&mut app, "the failure", |app| app.player.ui.load_failed);
+    assert!(app.player.ui.is_open());
 
-    app.stop();
-    assert!(!app.has_page());
+    app.player.stop();
+    assert!(!app.player.has_page());
 }
 
 #[test]
 fn a_message_on_the_emulators_page_gets_the_touches() {
     let mut app = app_with_picker();
-    app.ui.close();
+    app.player.ui.close();
     assert!(!finger(&mut app, 0, TouchPhase::Started, 10.0, 10.0));
     finger(&mut app, 0, TouchPhase::Ended, 10.0, 10.0);
-    app.ui.message("hello");
+    app.player.ui.message("hello");
     assert!(finger(&mut app, 1, TouchPhase::Started, 10.0, 10.0));
 }
 
 #[test]
 fn an_atari_xl_gets_the_right_hand_modifiers() {
     let mut app = app_with_picker();
-    app.ui.close();
-    app.ui.platform = Platform::AtariXl;
+    app.player.ui.close();
+    app.player.ui.platform = Platform::AtariXl;
     app.key(KeyCode::KeyA, Some('!'), true);
     app.key(KeyCode::KeyA, None, false);
-    let keys: Vec<_> = app.key_queue.drain(..).map(|k| (k.0, k.1)).collect();
+    let keys: Vec<_> = app.player.input.key_queue.drain(..).map(|k| (k.0, k.1)).collect();
     assert_eq!(
         keys,
         [
@@ -460,10 +461,10 @@ fn letter_keys_and_modifiers_map_to_android_values() {
 
 #[test]
 fn video_delay_follows_the_output_latency() {
-    let delay = |latency| delay_frames(Duration::from_millis(20), latency);
+    let delay = |latency| Delays::PHONE.frames(Duration::from_millis(20), latency);
     assert_eq!(delay(Duration::ZERO), 12);
-    assert_eq!(delay(SPEAKER_LATENCY), 12);
-    assert_eq!(delay(SPEAKER_LATENCY + Duration::from_millis(200)), 22);
+    assert_eq!(delay(Delays::PHONE.latency), 12);
+    assert_eq!(delay(Delays::PHONE.latency + Duration::from_millis(200)), 22);
     assert_eq!(delay(Duration::from_secs(9)), 62);
 }
 

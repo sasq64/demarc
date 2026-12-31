@@ -1,5 +1,6 @@
 use database::emu_file::FileSource;
 use super::*;
+use crate::player::vr::pages::SshRequest;
 use std::path::Path;
 
 use crate::documents::library::LabelType;
@@ -9,9 +10,14 @@ const SIZE: (u32, u32) = (960, 600);
 const PERIOD: Duration = Duration::from_millis(20);
 
 /// Have the UI ask for something in the next frame.
+fn ask_page(world: &mut World, request: PageRequest) {
+    world.app.pages.requests.push(request);
+    world.app.player.redraw();
+}
+
 fn ask(world: &mut World, request: UiRequest) {
-    world.app.ui.request(request);
-    world.app.redraw();
+    world.app.player.ui.request(request);
+    world.app.player.redraw();
 }
 
 struct Shot {
@@ -176,9 +182,9 @@ fn the_keys_fly_and_the_mouse_looks() {
 fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     let (device, shot) = device().expect("no GPU");
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
-    let mut app = App::new(vec![
+    let mut app = VrApp::new(vec![
         Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt"),
-    ]);
+    ], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
@@ -215,8 +221,8 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     run(&mut world, 30);
     assert!(save(&world, "clicked") != before);
 
-    world.app.picked = true;
-    world.app.load(EmuFile {
+    world.app.player.picked = true;
+    world.app.player.load(EmuFile {
         path: database::emu_file::FileSource::Path(
             Path::new(env!("DEMARC_ROOT")).join("testdata/c64/quantum.prg"),
         ),
@@ -232,7 +238,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     look_at(&mut world.flight, scene::SCREEN_CENTER);
     run(&mut world, 100);
     save(&world, "playing");
-    assert!(world.app.ui.is_open() && world.app.ui.scroll_pos() == 0.0);
+    assert!(world.app.player.ui.is_open() && world.app.player.ui.scroll_pos() == 0.0);
 
     // A click on the monitor takes the keyboard, and leaves the key bar.
     let click = |world: &mut World| {
@@ -241,11 +247,11 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
         world.flight.select = false;
         run(world, 3);
     };
-    assert!(world.app.ui.takes_input());
-    let bar = world.app.ui.key_bar_height();
+    assert!(world.app.player.ui.takes_input());
+    let bar = world.app.player.ui.key_bar_height();
     click(&mut world);
-    assert!(bar > 0.0 && world.app.ui.key_bar_height() == bar);
-    assert!(!world.app.ui.takes_input());
+    assert!(bar > 0.0 && world.app.player.ui.key_bar_height() == bar);
+    assert!(!world.app.player.ui.takes_input());
     let phone = world.room.pose_of(&world.room.place.unwrap(), Role::Ui);
     let head = std::mem::replace(&mut world.flight.position, phone.at(Vec3::Z * 0.2));
     look_at(&mut world.flight, phone.position);
@@ -253,7 +259,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     save(&world, "key_bar");
     let bar = Vec2::new(0.45, 0.98);
     let pos = world.room.pixel(Screen::Ui, bar);
-    let button = world.app.ui.key_at(pos.0, pos.1).expect("no key bar");
+    let button = world.app.player.ui.key_at(pos.0, pos.1).expect("no key bar");
     let at = world
         .room
         .panel(&world.room.place.unwrap(), Screen::Ui)
@@ -262,15 +268,15 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     run(&mut world, 2);
     world.flight.select = true;
     run(&mut world, 3);
-    assert_eq!(world.app.gesture.held(), Some(button));
+    assert_eq!(world.app.touch.gesture.held(), Some(button));
     // Let go beside it.
     look_at(&mut world.flight, phone.position);
     run(&mut world, 3);
     world.flight.select = false;
     run(&mut world, 3);
-    assert!(!world.app.ui.takes_input());
+    assert!(!world.app.player.ui.takes_input());
     click(&mut world);
-    assert!(world.app.ui.takes_input());
+    assert!(world.app.player.ui.takes_input());
     world.flight.position = phone.at(Vec3::new(0.12, 0.06, -0.2));
     look_at(&mut world.flight, phone.position);
     run(&mut world, 3);
@@ -348,7 +354,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     look_at(&mut world.flight, before.at(Vec3::Y * 0.015));
     run(&mut world, 2);
     save(&world, "mouse");
-    world.app.mouse_rest = (0.0, 0.0);
+    world.app.player.input.mouse_rest = (0.0, 0.0);
     world.flight.select = true;
     run(&mut world, 2);
     world.flight.look(100.0, 30.0);
@@ -357,14 +363,14 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     assert!(slid.position.x > before.position.x + 0.02);
     assert_eq!(slid.position.y, before.position.y);
     assert_eq!(slid.rotation, before.rotation);
-    assert!(world.app.mouse_rest != (0.0, 0.0));
+    assert!(world.app.player.input.mouse_rest != (0.0, 0.0));
     // Its buttons work while it is held, and the right one is not Back then.
     world.flight.held.extend(CLICK_KEYS);
     world.flight.back = true;
-    world.app.ui.emulator_keys = true;
+    world.app.player.ui.emulator_keys = true;
     run(&mut world, 2);
     assert_eq!(world.app.clicks, [true; 2]);
-    assert!(world.app.ui.emulator_keys);
+    assert!(world.app.player.ui.emulator_keys);
     save(&world, "mouse_down");
     world.flight.select = false;
     run(&mut world, 2);
@@ -377,7 +383,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     // The grip carries it, and leaves the emulator's alone.
     world.flight.position = slid.position + Vec3::new(0.3, 0.3, 0.3);
     look_at(&mut world.flight, slid.at(Vec3::Y * 0.015));
-    world.app.mouse_rest = (0.0, 0.0);
+    world.app.player.input.mouse_rest = (0.0, 0.0);
     world.flight.grip = true;
     run(&mut world, 2);
     world.flight.look(200.0, -300.0);
@@ -386,7 +392,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     assert!(mouse(&world).position.y > slid.position.y + 0.01);
     run(&mut world, 25);
     assert!((mouse(&world).position.y - slid.position.y).abs() < 1e-4);
-    assert!(world.controls.grab.is_none() && world.app.mouse_rest == (0.0, 0.0));
+    assert!(world.controls.grab.is_none() && world.app.player.input.mouse_rest == (0.0, 0.0));
     save(&world, "mouse_carried");
     *left(&mut world, Role::Mouse) = None;
 
@@ -516,7 +522,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
         i
     };
     press(&mut world, libretro::RETROK_h, "moved_key");
-    assert!(world.app.keys_down.contains_key(&libretro::RETROK_h));
+    assert!(world.app.player.input.keys_down.contains_key(&libretro::RETROK_h));
 
     // Another keyboard comes to the same place, and nothing stays down.
     let mut settings = crate::settings::get();
@@ -526,7 +532,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     assert_eq!(world.controls.keys, [None; 2]);
     world.flight.select = false;
     run(&mut world, 10);
-    assert!(world.app.keys_down.is_empty());
+    assert!(world.app.player.input.keys_down.is_empty());
     wait(&mut world);
     *left(&mut world, Role::Keys) = None;
     wait(&mut world);
@@ -545,7 +551,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     assert_eq!(world.room.renderer.depth(up), 0.004);
     world.flight.select = false;
     run(&mut world, 10);
-    world.app.shift_lock = false;
+    world.app.player.input.shift_lock = false;
     carry(&mut world);
     save(&world, "a1200_moved");
     *left(&mut world, Role::Keys) = None;
@@ -639,8 +645,8 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     world.flight.select = true;
     run(&mut world, 15);
     assert_eq!(world.controls.keys, [Some(space), None]);
-    assert!(world.app.keys_down.contains_key(&libretro::RETROK_SPACE));
-    assert!(world.app.ui.emulator_keys);
+    assert!(world.app.player.input.keys_down.contains_key(&libretro::RETROK_SPACE));
+    assert!(world.app.player.ui.emulator_keys);
     assert_eq!(world.room.renderer.depth(space), 0.004);
     save(&world, "key_down");
     // It stays with the hand that pressed it.
@@ -650,7 +656,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     assert_eq!(world.controls.keys, [Some(space), None]);
     world.flight.select = false;
     run(&mut world, 30);
-    assert!(world.app.keys_down.is_empty());
+    assert!(world.app.player.input.keys_down.is_empty());
     assert_eq!(world.room.renderer.depth(space), 0.0);
     // Shift lock stays halfway.
     click(&mut world);
@@ -674,9 +680,9 @@ fn a_finger_touches_the_phone_and_the_keys_only() {
     let mut settings = crate::settings::get();
     settings.mixed_reality = false;
     crate::settings::set(settings);
-    let mut app = App::new(vec![
+    let mut app = VrApp::new(vec![
         Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt"),
-    ]);
+    ], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     for _ in 0..5 {
         world.frame(&shot.view, PERIOD).unwrap();
@@ -1146,7 +1152,7 @@ fn a_click_slides_a_drawer_out_and_in() {
     let mut settings = crate::settings::get();
     settings.mixed_reality = false;
     crate::settings::set(settings);
-    let mut app = App::new(Vec::new());
+    let mut app = VrApp::new(Vec::new(), None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
@@ -1172,7 +1178,7 @@ fn a_click_slides_a_drawer_out_and_in() {
     let drawers = &world.room.shapes.drawers;
     assert_eq!(drawers.len(), 6);
     world.room.lights[1] = true;
-    world.app.redraw();
+    world.app.player.redraw();
     for (i, drawer) in drawers.iter().enumerate() {
         let front = drawer.hit.middle();
         let before = front + drawer.slide.normalize() * 0.8 + Vec3::Y * 0.5;
@@ -1212,7 +1218,7 @@ fn things_lie_in_the_drawers() {
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
     let dir = tempfile::tempdir().unwrap();
     crate::paths::set_local_dir(dir.path().join("local"));
-    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     world.room.place_file = Some(dir.path().join("monitor.json"));
     let run = |world: &mut World, frames: u32| {
@@ -1460,7 +1466,7 @@ fn files_are_where_their_things_are() {
     }
     std::fs::write(Place::Desk.dir(&local).join("a.toml"), "[release]\ntitle = \"A\"").unwrap();
     crate::paths::set_local_dir(local.clone());
-    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     world.room.place_file = Some(dir.path().join("monitor.json"));
     let run = |world: &mut World, frames: u32| {
@@ -1575,7 +1581,7 @@ fn things_lie_on_the_nightstand() {
     crate::settings::set(settings);
     let dir = tempfile::tempdir().unwrap();
     crate::paths::set_local_dir(dir.path().join("local"));
-    let mut app = App::new(Vec::new());
+    let mut app = VrApp::new(Vec::new(), None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
@@ -1635,7 +1641,7 @@ fn things_lie_on_the_nightstand() {
     run(&mut world, 5);
     let off = save(&world, "off");
     world.room.lights[1] = true;
-    world.app.redraw();
+    world.app.player.redraw();
     run(&mut world, 5);
     assert!(bright(&save(&world, "on")) > bright(&off));
 
@@ -1648,7 +1654,7 @@ fn things_lie_on_the_nightstand() {
     run(&mut world, 60);
     save(&world, "keys");
     world.room.lamp = false;
-    world.app.redraw();
+    world.app.player.redraw();
     run(&mut world, 5);
     save(&world, "keys_alone");
 }
@@ -1806,9 +1812,9 @@ fn a_floppy_goes_into_the_drive_and_the_latch_gives_it_back() {
     settings.mixed_reality = false;
     crate::settings::set(settings);
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
-    let mut app = App::new(vec![
+    let mut app = VrApp::new(vec![
         Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt"),
-    ]);
+    ], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
@@ -1906,9 +1912,9 @@ fn a_floppy_put_in_upside_down_starts_its_release_with_the_disk_on_that_side() {
     settings.keyboard = Keyboard::C64;
     crate::settings::set(settings);
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
-    let mut app = App::new(vec![
+    let mut app = VrApp::new(vec![
         Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt"),
-    ]);
+    ], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
@@ -1958,19 +1964,19 @@ fn a_floppy_put_in_upside_down_starts_its_release_with_the_disk_on_that_side() {
             image.save(Path::new(&dir).join(format!("flipped_{owner}.png"))).unwrap();
         }
         drop_it(&mut world, &shot);
-        world.app.ui.playing = None;
+        world.app.player.ui.playing = None;
         for _ in 0..60 {
             run(&mut world, 1);
             if world.room.things[drive].slot.shut == 1.0 {
                 break;
             }
-            assert!(world.app.ui.playing.is_none());
+            assert!(world.app.player.ui.playing.is_none());
         }
         if owner != "rq2102" {
             assert!(at(&world, floppy).is_near(&inside), "{owner}");
         }
-        let playing = world.app.ui.playing.as_ref().map(|file| file.game_info.title);
-        assert_eq!((playing, world.app.side), (Some(release.game_info.title), side));
+        let playing = world.app.player.ui.playing.as_ref().map(|file| file.game_info.title);
+        assert_eq!((playing, world.app.player.side), (Some(release.game_info.title), side));
     }
 }
 
@@ -1984,7 +1990,7 @@ fn the_spectrum_comes_without_the_drive_and_the_mouse() {
     settings.keyboard = Keyboard::C64;
     crate::settings::set(settings);
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
-    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
@@ -2117,7 +2123,7 @@ fn the_setup_picker_shows_a_thing_and_takes_it() {
     settings.monitor = Monitor::Commodore;
     crate::settings::set(settings);
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
-    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
@@ -2136,7 +2142,7 @@ fn the_setup_picker_shows_a_thing_and_takes_it() {
     };
     let (next, ok) = ((0.915, 0.25), (0.5, 0.7));
     run(&mut world, 5);
-    world.app.ui.setup = Some(Setup::Keyboard(Keyboard::C64));
+    world.app.player.ui.setup = Some(Setup::Keyboard(Keyboard::C64));
     run(&mut world, 4);
     for keyboard in Keyboard::ALL {
         let void = world.room.void.as_ref().unwrap();
@@ -2167,10 +2173,10 @@ fn the_setup_picker_shows_a_thing_and_takes_it() {
         }
     }
     click(&mut world, ok.0, ok.1);
-    assert!(world.room.void.is_none() && world.app.ui.setup.is_none());
+    assert!(world.room.void.is_none() && world.app.player.ui.setup.is_none());
     assert_eq!(world.room.keyboard_model, Keyboard::Pc);
 
-    world.app.ui.setup = Some(Setup::Monitor(Monitor::Commodore));
+    world.app.player.ui.setup = Some(Setup::Monitor(Monitor::Commodore));
     run(&mut world, 4);
     for monitor in Monitor::ALL {
         let void = world.room.void.as_ref().unwrap();
@@ -2190,12 +2196,12 @@ fn the_setup_picker_shows_a_thing_and_takes_it() {
         }
     }
     click(&mut world, ok.0, ok.1);
-    assert!(world.room.void.is_none() && world.app.ui.setup.is_none());
+    assert!(world.room.void.is_none() && world.app.player.ui.setup.is_none());
     assert_eq!(world.room.monitor_model, Monitor::Sc1224);
     assert_eq!(world.room.keyboard_model, Keyboard::Pc);
 
     // Back changes nothing.
-    world.app.ui.setup = Some(Setup::Keyboard(Keyboard::C64));
+    world.app.player.ui.setup = Some(Setup::Keyboard(Keyboard::C64));
     run(&mut world, 2);
     world.flight.back = true;
     run(&mut world, 3);
@@ -2227,7 +2233,7 @@ fn created_floppies_are_there_at_the_next_start() {
     let mut ids = Vec::new();
     for start in 0..2 {
         let (device, shot) = device().expect("no GPU");
-        let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+        let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
         let mut world = World::new(&mut app, device, FORMAT).unwrap();
         assert_eq!(made(&world), start * 3);
         if start == 0 {
@@ -2292,7 +2298,7 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     };
     let made = crate::disks::save(&release, &download, &images).unwrap();
     let all = || crate::disks::all(&Place::Desk.dir(&local));
-    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
@@ -2733,7 +2739,7 @@ fn a_hand_closes_around_what_is_in_it() {
     settings.mixed_reality = false;
     crate::settings::set(settings);
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
-    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
@@ -2824,7 +2830,7 @@ fn a_gamepad_puts_the_joystick_in_the_hands() {
     settings.mixed_reality = false;
     crate::settings::set(settings);
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
-    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     world.frame(&shot.view, PERIOD).unwrap();
     let place = world.room.place.unwrap();
@@ -2847,10 +2853,10 @@ fn a_gamepad_puts_the_joystick_in_the_hands() {
         ..Hand::default()
     });
     step(&mut world, bare, 3);
-    assert!(!holds(&world, Role::Joystick) && !world.app.gaming);
+    assert!(!holds(&world, Role::Joystick) && !world.app.player.live);
     world.app.gamepad.button(96, true);
     step(&mut world, bare, 30);
-    assert!(holds(&world, Role::Joystick) && world.app.gaming);
+    assert!(holds(&world, Role::Joystick) && world.app.player.live);
     assert_eq!(world.app.joypad, 1);
     let at = |world: &World| world.room.pose_of(&place, Role::Joystick).position;
     let held = at(&world);
@@ -2871,7 +2877,7 @@ fn a_gamepad_puts_the_joystick_in_the_hands() {
     assert!(holds(&world, Role::Joystick));
     step(&mut world, taken(true), 3);
     step(&mut world, taken(false), 3);
-    assert!(!holds(&world, Role::Joystick) && !world.app.gaming);
+    assert!(!holds(&world, Role::Joystick) && !world.app.player.live);
 }
 
 /// Needs a GPU. `MINIMARC_LOCAL` is a Local folder, whose floppies are shot into `MINIMARC_SHOTS`.
@@ -2885,7 +2891,7 @@ fn the_floppies_of_a_local_folder() {
     settings.mixed_reality = false;
     crate::settings::set(settings);
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
-    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let is_made = |thing: &ThingId| world.room.things[*thing].media.is_some();
     let floppies: Vec<_> = world.room.things.ids().filter(is_made).collect();
@@ -2943,7 +2949,7 @@ fn a_hand_goes_to_the_mouse_and_back() {
     settings.mixed_reality = false;
     crate::settings::set(settings);
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
-    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     world.room.renderer.set_hand(&world.device, 0, hands::Mesh::plain(0));
     let run = |world: &mut World, frames: u32| {
@@ -3069,7 +3075,7 @@ fn read_document(n: usize) {
     settings.mixed_reality = false;
     crate::settings::set(settings);
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
-    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
@@ -3216,7 +3222,7 @@ fn read_document(n: usize) {
     sit(&mut world);
     let mut bright = |lamp: bool, wall: bool, name: &str| {
         (world.room.lamp, world.room.lights[1]) = (lamp, wall);
-        world.app.redraw();
+        world.app.player.redraw();
         run(&mut world, 3);
         save(&world, &format!("document{n}_read_{name}"));
         let image = shot.read(&world.device);
@@ -3346,7 +3352,7 @@ fn a_terminal_on_the_monitor() {
     let mut settings = crate::settings::get();
     settings.mixed_reality = false;
     crate::settings::set(settings);
-    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
@@ -3366,20 +3372,20 @@ fn a_terminal_on_the_monitor() {
         world.flight.position = panel.center + panel.rotation * Vec3::Z * away;
         look_at(&mut world.flight, panel.center);
     };
-    world.app.ui.open_ssh();
+    world.app.pages.open_ssh();
     close_to(&mut world, Screen::Ui, 0.14);
     run(&mut world, 5);
     save(&world, "ssh_page");
-    world.app.ssh_request(crate::ui::SshRequest::Connect {
+    world.app.ssh_request(SshRequest::Connect {
         target: target.parse().unwrap(),
         password: String::new(),
         floats: false,
     });
     run(&mut world, 60);
     save(&world, "ssh_unknown");
-    world.app.ssh_request(crate::ui::SshRequest::Trust);
+    world.app.ssh_request(SshRequest::Trust);
     run(&mut world, 60);
-    assert!(world.app.terminal.is_some() && world.app.ui.ssh_open && !world.app.ui.has_ssh());
+    assert!(world.app.terminal.is_some() && world.app.pages.ssh_open && !world.app.pages.has_ssh());
     for c in "ls --color=always /; tput setaf 3; echo åäö ┌─┐ '~|' ➜ ❯ ✗; printf '\\ue0a0 \\ue0b0 \\uf303 \\uf120'\n".chars() {
         let (code, text) = if c == '\n' { (Some(KeyCode::Enter), None) } else { (None, Some(c)) };
         let key = Key::Unidentified(winit::keyboard::NativeKey::Unidentified);
@@ -3397,7 +3403,7 @@ fn a_terminal_on_the_monitor() {
     let World { app, input, .. } = &mut world;
     input.press(app, Some(KeyCode::KeyD), &key, None, egui::Modifiers::CTRL, true, false);
     run(&mut world, 40);
-    assert!(world.app.terminal.is_none() && !world.app.ui.ssh_open);
+    assert!(world.app.terminal.is_none() && !world.app.pages.ssh_open);
 }
 
 /// As `a_terminal_on_the_monitor`.
@@ -3410,7 +3416,7 @@ fn a_terminal_in_a_window_beside_a_demo() {
     let mut settings = crate::settings::get();
     settings.mixed_reality = false;
     crate::settings::set(settings);
-    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
@@ -3429,32 +3435,32 @@ fn a_terminal_in_a_window_beside_a_demo() {
         input.press(app, Some(code), &key, text, Default::default(), down, false);
     };
     run(&mut world, 10);
-    world.app.load(EmuFile {
+    world.app.player.load(EmuFile {
         path: FileSource::Path(Path::new(env!("DEMARC_ROOT")).join("testdata/c64/quantum.prg")),
         ..Default::default()
     });
     run(&mut world, 150);
-    assert!(world.app.core.is_some());
-    world.app.ui.emulator_keys = true;
+    assert!(world.app.player.core.is_some());
+    world.app.player.ui.emulator_keys = true;
     // Still down when the window opens.
     press(&mut world, KeyCode::KeyA, Some('a'), true);
-    assert!(!world.app.pressed.is_empty());
-    world.app.ssh_request(crate::ui::SshRequest::Connect {
+    assert!(!world.app.player.input.pressed.is_empty());
+    world.app.ssh_request(SshRequest::Connect {
         target: target.parse().unwrap(),
         password: String::new(),
         floats: true,
     });
     run(&mut world, 40);
-    world.app.ssh_request(crate::ui::SshRequest::Trust);
+    world.app.ssh_request(SshRequest::Trust);
     run(&mut world, 60);
     assert!(world.app.terminal.is_some(), "no terminal");
-    assert!(world.app.core.is_some(), "no demo");
-    assert!(world.app.pressed.is_empty());
+    assert!(world.app.player.core.is_some(), "no demo");
+    assert!(world.app.player.input.pressed.is_empty());
 
     for c in "ls --color=always -la /\n".chars() {
         let (code, text) = if c == '\n' { (KeyCode::Enter, None) } else { (KeyCode::KeyA, Some(c)) };
         press(&mut world, code, text, true);
-        assert!(world.app.pressed.is_empty(), "the emulator got {c}");
+        assert!(world.app.player.input.pressed.is_empty(), "the emulator got {c}");
         press(&mut world, code, text, false);
     }
     run(&mut world, 40);
@@ -3468,12 +3474,12 @@ fn a_terminal_in_a_window_beside_a_demo() {
     save(&world, "window_near");
 
     // A click on the phone has the keys go there, and one on the window back.
-    world.app.ui.emulator_keys = false;
+    world.app.player.ui.emulator_keys = false;
     world.flight.select = true;
     run(&mut world, 2);
     world.flight.select = false;
     run(&mut world, 2);
-    assert!(world.app.ui.emulator_keys && !world.app.ui.soft_keyboard);
+    assert!(world.app.player.ui.emulator_keys && !world.app.player.ui.soft_keyboard);
     // The trigger pulled up it asks for the system's keyboard.
     world.flight.select = true;
     run(&mut world, 2);
@@ -3481,7 +3487,7 @@ fn a_terminal_in_a_window_beside_a_demo() {
     run(&mut world, 2);
     world.flight.select = false;
     run(&mut world, 2);
-    assert!(world.app.ui.soft_keyboard);
+    assert!(world.app.player.ui.soft_keyboard);
 
     // One grip takes it, and the next one leaves it there.
     let grip = |world: &mut World| {
@@ -3512,9 +3518,9 @@ fn a_terminal_in_a_window_beside_a_demo() {
     assert!(world.controls.window.is_none());
 
     // Another demo does not close it.
-    world.app.stop();
+    world.app.player.stop();
     assert!(world.app.terminal.is_some());
-    world.app.ssh_request(crate::ui::SshRequest::Disconnect);
+    world.app.ssh_request(SshRequest::Disconnect);
     run(&mut world, 3);
     assert!(world.app.terminal.is_none() && world.room.window().is_none());
 }
@@ -3544,7 +3550,7 @@ fn a_magazine_goes_from_its_holder_to_the_desk_and_back() {
     settings.mixed_reality = false;
     crate::settings::set(settings);
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
-    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
@@ -3925,7 +3931,7 @@ fn a_disk_box_is_opened_and_browsed_and_its_floppies_go_to_the_desk_and_back() {
     settings.keyboard = Keyboard::A1200;
     crate::settings::set(settings);
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
-    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
@@ -4152,7 +4158,7 @@ fn a_disk_box_is_opened_and_browsed_and_its_floppies_go_to_the_desk_and_back() {
 
     // And back in, by letting go over it. While it runs its files stay.
     let mut playing = world.room.things[one].media.as_ref().unwrap().file.clone();
-    world.app.ui.playing = Some(playing.clone());
+    world.app.player.ui.playing = Some(playing.clone());
     let to = middle(&world, one);
     world.flight.position = to + Vec3::new(0.0, 0.4, 0.2);
     look_at(&mut world.flight, to);
@@ -4167,10 +4173,10 @@ fn a_disk_box_is_opened_and_browsed_and_its_floppies_go_to_the_desk_and_back() {
     assert_eq!(inside(&world, own), order);
     assert_eq!((has(&was), has(&desk)), ([false; 3], [true; 3]));
     playing.path = FileSource::Path("other".into());
-    world.app.ui.playing = Some(playing);
+    world.app.player.ui.playing = Some(playing);
     run(&mut world, 3);
     assert_eq!((has(&was), has(&desk)), ([true; 3], [false; 3]));
-    world.app.ui.playing = None;
+    world.app.player.ui.playing = None;
 
     // When its files cannot go there it goes back.
     use std::os::unix::fs::PermissionsExt;
@@ -4256,7 +4262,7 @@ fn the_grip_moves_things_and_the_stick_projects_them() {
     settings.mixed_reality = false;
     crate::settings::set(settings);
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
-    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let save = |world: &World, name: &str| {
         if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
@@ -4523,7 +4529,7 @@ fn a_box_of_c64_disks_is_the_bigger_one() {
     settings.keyboard = Keyboard::C64;
     crate::settings::set(settings);
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
-    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
@@ -4625,7 +4631,7 @@ fn the_monitor_stands_on_the_desktop_and_goes_with_it() {
     let dir = tempfile::tempdir().unwrap();
     crate::paths::set_local_dir(dir.path().join("local"));
     let (device, shot) = device().expect("no GPU");
-    let mut app = App::new(vec![]);
+    let mut app = VrApp::new(vec![], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
@@ -4767,7 +4773,7 @@ fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
     settings.keyboard = Keyboard::C64;
     crate::settings::set(settings);
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
-    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
@@ -4800,12 +4806,12 @@ fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
     world.flight.position = place.at(Vec3::new(-0.3, 0.12, 0.05));
     look_at(&mut world.flight, world.room.pose_of(&place, Role::Keys).position);
     press_a(&mut world);
-    assert!(!world.app.ui.has_create());
+    assert!(!world.app.pages.has_create());
 
     let spot = Vec3::new(-0.35, scene::DESK, -0.5);
     look_at(&mut world.flight, place.at(spot));
     press_a(&mut world);
-    assert!(world.app.ui.has_create() && world.room.create_at.distance(spot) < 0.01);
+    assert!(world.app.pages.has_create() && world.room.create_at.distance(spot) < 0.01);
     let design = Design {
         what: What::Box525,
         color: [170, 35, 35],
@@ -4815,8 +4821,8 @@ fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
         text: "Games".into(),
         font: 1,
     };
-    assert!(world.app.ui.close_create());
-    ask(&mut world, UiRequest::Design(None, design.clone()));
+    assert!(world.app.pages.close_create(&mut world.app.player.ui));
+    ask_page(&mut world, PageRequest::Design(None, design.clone()));
     run(&mut world, 3);
     assert_eq!(world.room.things.len(), count + 1);
     let own = named(&world, "Shelf/Games");
@@ -4833,12 +4839,12 @@ fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
     run(&mut world, 1);
     assert_eq!(world.room.renderer.pointed, Some(own));
     press_a(&mut world);
-    assert!(world.app.ui.has_create());
+    assert!(world.app.pages.has_create());
     let dir = local.join("Shelf/Games");
     assert_eq!(world.room.design_of(own), Some((dir.clone(), design.clone())));
-    assert!(world.app.ui.close_create());
+    assert!(world.app.pages.close_create(&mut world.app.player.ui));
     let changed = Design { color: [40, 70, 150], text: "Other".into(), label_type: LabelType::Horizontal, ..design };
-    ask(&mut world, UiRequest::Design(Some(dir.clone()), changed.clone()));
+    ask_page(&mut world, PageRequest::Design(Some(dir.clone()), changed.clone()));
     run(&mut world, 3);
     assert_eq!(world.room.things.len(), count + 1);
     assert_eq!(world.room.design_of(own), Some((dir, changed.clone())));
@@ -4855,8 +4861,8 @@ fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
     world.flight.position = place.at(Vec3::new(0.3, 0.2, 0.1));
     look_at(&mut world.flight, place.at(spot));
     press_a(&mut world);
-    assert!(world.app.ui.close_create());
-    ask(&mut world, UiRequest::Design(None, Design { what: What::Holder, text: "Zzap 1986".into(), ..changed }));
+    assert!(world.app.pages.close_create(&mut world.app.player.ui));
+    ask_page(&mut world, PageRequest::Design(None, Design { what: What::Holder, text: "Zzap 1986".into(), ..changed }));
     run(&mut world, 3);
     let holder = named(&world, "BookCase/Zzap 1986");
     assert!(world.room.things[holder].object.is_holder() && world.room.things[holder].pose.is_some());
@@ -4879,7 +4885,7 @@ fn the_stick_sizes_the_picture_of_each_monitor() {
     let dir = tempfile::tempdir().unwrap();
     crate::paths::set_local_dir(dir.path().join("local"));
     let (device, shot) = device().expect("no GPU");
-    let mut app = App::new(vec![]);
+    let mut app = VrApp::new(vec![], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     world.room.place_file = Some(dir.path().join("monitor.json"));
     let run = |world: &mut World, frames: u32| {
@@ -4898,8 +4904,8 @@ fn the_stick_sizes_the_picture_of_each_monitor() {
         run(world, 1);
         run(world, 2);
     };
-    world.app.picked = true;
-    world.app.load(EmuFile {
+    world.app.player.picked = true;
+    world.app.player.load(EmuFile {
         path: FileSource::Path(Path::new(env!("DEMARC_ROOT")).join("testdata/c64/quantum.prg")),
         ..Default::default()
     });
@@ -4966,7 +4972,7 @@ fn the_beam_shows_what_a_click_does() {
     crate::settings::set(settings);
     let dir = tempfile::tempdir().unwrap();
     crate::paths::set_local_dir(dir.path().join("local"));
-    let mut app = App::new(Vec::new());
+    let mut app = VrApp::new(Vec::new(), None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     for _ in 0..5 {
         world.frame(&shot.view, PERIOD).unwrap();
@@ -5016,7 +5022,7 @@ fn a_click_on_the_monitor_or_the_keyboard_changes_it() {
     crate::settings::set(settings);
     let dir = tempfile::tempdir().unwrap();
     crate::paths::set_local_dir(dir.path().join("local"));
-    let mut app = App::new(Vec::new());
+    let mut app = VrApp::new(Vec::new(), None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
@@ -5062,9 +5068,9 @@ fn a_click_on_the_monitor_or_the_keyboard_changes_it() {
             }
             assert_eq!(icon(&mut world), wanted.map(|(icon, _)| icon), "{keyboard:?} {name}");
             click(&mut world);
-            assert_eq!(world.app.ui.setup, wanted.map(|(_, setup)| setup), "{keyboard:?} {name}");
+            assert_eq!(world.app.player.ui.setup, wanted.map(|(_, setup)| setup), "{keyboard:?} {name}");
             assert_eq!(world.room.void.is_some(), wanted.is_some());
-            world.app.ui.setup = None;
+            world.app.player.ui.setup = None;
             run(&mut world, 3);
         }
     }
@@ -5080,7 +5086,7 @@ fn the_doors_go_to_the_party_and_back() {
     crate::settings::set(settings);
     let dir = tempfile::tempdir().unwrap();
     crate::paths::set_local_dir(dir.path().join("local"));
-    let mut app = App::new(Vec::new());
+    let mut app = VrApp::new(Vec::new(), None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     let run = |world: &mut World, frames: u32| {
         for _ in 0..frames {
@@ -5139,13 +5145,13 @@ fn what_is_in_a_box_stays_there_when_another_floppy_is_gone() {
     settings.keyboard = Keyboard::C64;
     crate::settings::set(settings);
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
-    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
     world.frame(&shot.view, PERIOD).unwrap();
     let place = world.room.place.unwrap();
 
     let design = Design { what: What::Box525, text: "Games".into(), ..Design::default() };
-    ask(&mut world, UiRequest::Design(None, design));
+    ask_page(&mut world, PageRequest::Design(None, design));
     world.frame(&shot.view, PERIOD).unwrap();
     for name in ["Second.d64", "Third.d64"] {
         std::fs::write(desk.join(name), "data").unwrap();

@@ -1,9 +1,7 @@
 //! The page that makes a disk box or a magazine holder in VR, or changes one.
 
-use std::path::PathBuf;
-
 use super::*;
-use crate::documents::library::{Design, FONTS, LabelType, TextDirection, What};
+use crate::documents::library::{FONTS, LabelType, TextDirection, What};
 
 /// What a thing can be made of, sRGB: the first is a box's own colour.
 const COLORS: [[u8; 3]; 7] =
@@ -52,27 +50,26 @@ fn swatches(ui: &mut egui::Ui, all: &[[u8; 3]], chosen: &mut [u8; 3]) {
     });
 }
 
-impl Ui {
-    pub fn has_create(&self) -> bool {
+impl VrPages {
+    pub(in crate::player::vr) fn has_create(&self) -> bool {
         self.create.is_some()
     }
 
     /// Ask what to make, or how the one in `dir` is to be.
-    pub fn open_create(&mut self, dir: Option<PathBuf>, design: Design) {
+    pub(in crate::player::vr) fn open_create(&mut self, dir: Option<PathBuf>, design: Design) {
         self.create = Some(Form { dir, design });
     }
 
     /// Whether the page was there.
-    pub fn close_create(&mut self) -> bool {
-        self.soft_keyboard &= self.create.is_none();
+    pub(in crate::player::vr) fn close_create(&mut self, ui: &mut Ui) -> bool {
+        ui.soft_keyboard &= self.create.is_none();
         self.create.take().is_some()
     }
 
-    pub(super) fn draw_create(&mut self, ctx: &egui::Context) {
+    pub(super) fn draw_create(&mut self, base: &mut Ui, ctx: &egui::Context) {
         let Some(mut form) = self.create.take() else {
             return;
         };
-        self.key_rects.clear();
         let theme = retro_ui::theme::theme(ctx);
         let rect = ctx.viewport_rect();
         let text = |text: &str, size: f32, color: egui::Color32| {
@@ -157,13 +154,13 @@ impl Ui {
                     done = ui.add(boxed(row(if is_new { "Create" } else { "Change" }), tall)).clicked();
                 });
             });
-        self.soft_keyboard = typing;
+        base.soft_keyboard = typing;
         if done {
-            self.request(UiRequest::Design(form.dir.take(), form.design.clone()));
+            self.requests.push(PageRequest::Design(form.dir.take(), form.design.clone()));
         }
         self.create = Some(form);
         if close || done {
-            self.close_create();
+            self.close_create(base);
         }
     }
 }

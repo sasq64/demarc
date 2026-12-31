@@ -27,7 +27,7 @@ use crate::media::{self, Media};
 use crate::platform::Platform;
 use crate::roms::{MissingRoms, Pick, RomKind};
 use crate::stars::Stars;
-use crate::ui::{Button, Ui, UiRequest};
+use crate::ui::{Button, Pages, Ui, UiRequest};
 use database::emu_file::EmuFile;
 use release_io::workfile::WorkFile;
 
@@ -47,11 +47,13 @@ use keys::*;
 pub use startup::android_main;
 #[cfg(target_os = "ios")]
 pub use startup::ios_setup;
-#[cfg(all(feature = "quest", not(target_os = "android")))]
-pub use vr::run as run_vr;
 use timing::*;
 use touch::*;
-use window::AppWindow;
+#[cfg(feature = "quest")]
+pub use vr::VrApp;
+#[cfg(all(feature = "quest", not(target_os = "android")))]
+pub use vr::run as run_vr;
+pub use window::App;
 
 const WINDOW_SIZE: (u32, u32) = (720, 576);
 
@@ -75,23 +77,17 @@ const DOUBLE_TAP: Duration = Duration::from_millis(400);
 /// Autoplay moves on after this long without sound.
 const AUTOPLAY_SILENCE: Duration = Duration::from_secs(10);
 
-pub struct App {
+/// What plays a release and has the UI to pick one, for an app that has the screen and the input.
+pub struct Player {
     core: Option<RetroCoreThreaded>,
     /// What is shown in place of a core.
     picture: Option<Picture>,
-    /// Shown in place of a core too.
-    #[cfg(feature = "quest")]
-    terminal: Option<vr::terminal::Terminal>,
-    /// Not a terminal yet.
-    #[cfg(feature = "quest")]
-    connecting: Option<(crate::ssh::Connection, &'static vr::terminal::Layout)>,
     /// The release `core` is running, kept for the temp dir it may sit in.
     work: Option<WorkFile>,
     core_frames: u64,
     ui: Ui,
     loader: Loader,
     gfx: Option<Gfx>,
-    window: Option<AppWindow>,
     /// There is something to draw on, which there is not in the background on
     /// Android.
     visible: bool,
@@ -109,61 +105,18 @@ pub struct App {
     /// What `settle` found of the queue.
     waiting: usize,
     queue_avg: f64,
-    alt: bool,
-    shift: bool,
-    /// The C64's, which stays down.
-    shift_lock: bool,
-    ctrl: bool,
-    /// Android's meta state, which winit does not pass on.
-    meta: i32,
-    /// What each held physical key sent, so its release cancels that key even
-    /// if the modifiers changed in between, and the shift it forced on the C64.
-    pressed: HashMap<KeyCode, (libretro::retro_key, Option<bool>)>,
-    /// Key changes not yet given to the core, see `flush_keys`.
-    key_queue: VecDeque<(libretro::retro_key, bool, u16)>,
-    /// The core frame each key the core has down went down on.
-    keys_down: HashMap<libretro::retro_key, u64>,
-    last_key_frame: Option<u64>,
-    /// Every finger currently down and where, so a second one can veto the
-    /// swipe.
-    touches: Vec<(u64, (f64, f64))>,
-    /// Fingers that came down on the picker, which are egui's until lifted.
-    ui_touches: Vec<u64>,
-    cursor: (f64, f64),
-    /// The mouse button went down on the emulator.
-    mouse_touch: bool,
     /// The release being loaded was picked, so scroll to it once it shows.
     picked: bool,
-    /// Letting go of the quit strip asked for it.
-    quit: bool,
-    /// Scroll to the emulator at its first frame.
+    /// The app is to scroll to the emulator at its first frame.
     reveal: bool,
-    /// Whether each touch device seen is a touchpad, see [`is_touchpad`].
-    touchpads: HashMap<DeviceId, bool>,
-    /// How far apart two fingers started, while they may still pinch.
-    pinch: Option<f64>,
-    gesture: Gesture,
-    /// The finger holding a mouse button on the key bar, apart from `gesture`
-    /// so another finger can move the mouse meanwhile.
-    mouse: Option<(u64, Button)>,
-    /// The left and the right button of the mouse in the VR room are down.
-    #[cfg_attr(not(feature = "quest"), allow(dead_code))]
-    clicks: [bool; 2],
-    /// What the joystick in the VR room has: up, down, left, right and fire.
-    #[cfg_attr(not(feature = "quest"), allow(dead_code))]
-    pad: [bool; 5],
-    /// The joystick is in a hand: the picture is not held back.
-    #[cfg_attr(not(feature = "quest"), allow(dead_code))]
-    gaming: bool,
-    #[cfg(feature = "quest")]
-    gamepad: vr::gamepad::Gamepad,
-    /// What the core's joypad has, as bits.
-    #[cfg(feature = "quest")]
-    joypad: u16,
-    /// The core frame a tap's left click ends on.
-    click: Option<u64>,
-    /// Mouse movement not yet a whole mouse unit.
-    mouse_rest: (f64, f64),
+    input: InputState,
+    /// Run the core as fast as it goes.
+    warp: bool,
+    /// What is done has to show at once: the picture is not held back.
+    live: bool,
+    /// Set as the core goes, for the app to drop what it kept for that.
+    unloaded: bool,
+    delays: Delays,
     /// Frames since the picture was last undelayed, see `DELAY_RAMP`.
     idle_frames: usize,
     frame_time: Duration,
@@ -179,19 +132,12 @@ pub struct App {
     /// Where the databases are downloaded to, when they are.
     db_dir: Option<PathBuf>,
     db_paths: Vec<PathBuf>,
-    /// Floppies to put in the room.
-    #[cfg(feature = "quest")]
-    created: Vec<crate::disks::Disk>,
 }
 
-impl App {
-    /// An app browsing the databases at `dbs`; only the first must exist.
-    pub fn new(dbs: Vec<PathBuf>) -> Self {
-        Self::with_db_dir(dbs, None)
-    }
-
-    /// [`App::new`], first downloading newer databases into `db_dir`.
-    pub fn with_db_dir(dbs: Vec<PathBuf>, db_dir: Option<PathBuf>) -> Self {
+impl Player {
+    /// One browsing the databases at `dbs`; only the first must exist. With a `db_dir` it first
+    /// downloads newer ones into that.
+    pub fn new(dbs: Vec<PathBuf>, db_dir: Option<PathBuf>, delays: Delays) -> Self {
         let mut ui = Ui::new();
         ui.ctx
             .options_mut(|o| o.input_options.max_click_dist *= slop());
@@ -206,16 +152,11 @@ impl App {
         Self {
             core: None,
             picture: None,
-            #[cfg(feature = "quest")]
-            terminal: None,
-            #[cfg(feature = "quest")]
-            connecting: None,
             work: None,
             core_frames: 0,
             ui,
             loader,
             gfx: None,
-            window: None,
             visible: false,
             redraw: true,
             audio: AudioSink::default(),
@@ -225,35 +166,13 @@ impl App {
             queue: 0,
             waiting: QUEUE,
             queue_avg: QUEUE as f64,
-            alt: false,
-            shift: false,
-            shift_lock: false,
-            ctrl: false,
-            pressed: HashMap::new(),
-            key_queue: VecDeque::new(),
-            keys_down: HashMap::new(),
-            last_key_frame: None,
-            touches: Vec::new(),
-            ui_touches: Vec::new(),
-            cursor: (0.0, 0.0),
-            mouse_touch: false,
             picked: false,
-            quit: false,
             reveal: false,
-            meta: 0,
-            touchpads: HashMap::new(),
-            mouse: None,
-            clicks: [false; 2],
-            pad: [false; 5],
-            gaming: false,
-            #[cfg(feature = "quest")]
-            gamepad: Default::default(),
-            #[cfg(feature = "quest")]
-            joypad: 0,
-            click: None,
-            pinch: None,
-            gesture: Gesture::None,
-            mouse_rest: (0.0, 0.0),
+            input: InputState::default(),
+            warp: false,
+            live: false,
+            unloaded: false,
+            delays,
             idle_frames: usize::MAX,
             frame_time: Duration::from_secs_f64(1.0 / 50.0),
             next_frame: Instant::now(),
@@ -264,8 +183,6 @@ impl App {
             perf: std::env::var_os("MINIMARC_PERF").map(|_| Perf::default()),
             db_dir,
             db_paths: dbs,
-            #[cfg(feature = "quest")]
-            created: Vec::new(),
         }
     }
 
@@ -307,18 +224,6 @@ impl App {
                     continue;
                 }
                 Loaded::Demo(_, demo) => (true, demo.and_then(|demo| self.start(*demo))),
-                #[cfg(feature = "quest")]
-                Loaded::Created(result) => {
-                    match result {
-                        Ok(disks) => self.created.extend(disks),
-                        Err(e) => {
-                            tracing::error!("{e:#}");
-                            self.ui.error(&format!("{e:#}"));
-                        }
-                    }
-                    self.redraw();
-                    continue;
-                }
                 Loaded::Fetched(result) => {
                     self.ui.fetched(result);
                     self.redraw();
@@ -354,23 +259,13 @@ impl App {
         }
     }
 
-    /// Drop the running core and the key and touch state that went with it.
+    /// Drop the running core and the key state that went with it.
     fn unload(&mut self) {
-        self.cancel_touch();
-        self.pressed.clear();
-        self.key_queue.clear();
-        self.keys_down.clear();
-        self.shift_lock = false;
-        self.last_key_frame = None;
+        self.input.release_all();
+        self.unloaded = true;
         self.reveal = false;
-        self.click = None;
         self.core = None;
         self.picture = None;
-        #[cfg(feature = "quest")]
-        if !self.terminal.as_ref().is_some_and(vr::terminal::Terminal::floats) {
-            self.terminal = None;
-            self.ui.ssh_open = false;
-        }
         self.work = None;
         self.autoplayed = false;
         self.audio.reset_silence();
@@ -486,7 +381,7 @@ impl App {
         }
     }
 
-    fn load(&mut self, file: EmuFile) {
+    pub fn load(&mut self, file: EmuFile) {
         self.ui.playing = Some(file.clone());
         self.ui.clear_load_error();
         self.loader.load_demo(file);
@@ -513,22 +408,35 @@ impl App {
         self.redraw = true;
     }
 
-    /// Scroll to a picked release once it has something to show.
-    fn reveal(&mut self) {
-        if self.reveal && self.gfx.as_ref().is_some_and(|g| g.has_frame) {
-            self.reveal = false;
-            if self.ui.one_page {
-                return;
-            }
-            self.ui.close_menu();
-            self.cancel_touch();
-            self.ui.close();
+    /// Whether a picked release has something to show at last.
+    fn take_reveal(&mut self) -> bool {
+        let shows = self.gfx.as_ref().is_some_and(|gfx| gfx.has_frame);
+        shows && std::mem::take(&mut self.reveal)
+    }
+
+    /// Show pixels that are not a core's. It has to be unloaded.
+    pub fn show(&mut self, (width, height): (u32, u32), aspect: f32, pixels: &[u32]) {
+        if let Some(gfx) = self.gfx.as_mut() {
+            gfx.zoomed &= gfx.has_frame;
+            gfx.picture = true;
+            gfx.aspect = aspect;
+            gfx.upload(width, height, pixels);
         }
+    }
+
+    /// What `step` last had to show.
+    pub fn pixels(&self) -> Option<(u32, u32, &[u32])> {
+        if let Some(picture) = &self.picture {
+            return Some((picture.width, picture.height, &picture.pixels));
+        }
+        let frame = self.frames.front().filter(|_| self.core.is_some())?;
+        Some((frame.width as u32, frame.height as u32, &frame.pixels))
     }
 
     /// Step the core one frame and hand the result to the GPU. Without a
     /// surface (on Android, in the background) the core only plays its sound.
-    fn step(&mut self) {
+    /// Whether there is something new to show.
+    pub fn step(&mut self) -> bool {
         if let Some(perf) = self.perf.as_mut() {
             let core = self.core.as_ref();
             perf.tick(
@@ -537,12 +445,11 @@ impl App {
             );
         }
         if self.gfx.is_none() {
-            return;
+            return false;
         }
         let visible = self.visible;
         if visible {
             self.redraw();
-            self.check_long_press();
         }
         // On Android every change of output can close the stream.
         if cfg!(target_os = "android") && self.audio.failed() {
@@ -550,8 +457,6 @@ impl App {
             self.audio.activate();
         }
         self.poll_loader();
-        #[cfg(feature = "quest")]
-        self.step_terminal();
         for m in media::take() {
             self.media(m);
         }
@@ -571,6 +476,7 @@ impl App {
             self.tap_at = None;
             self.toggle_pause();
         }
+        let mut new = false;
         if let (Some(p), Some(gfx)) = (self.picture.as_mut(), self.gfx.as_mut())
             && visible
             && ((!self.ui.paused && p.advance()) || !gfx.has_frame)
@@ -578,14 +484,14 @@ impl App {
             gfx.picture = true;
             gfx.aspect = p.width as f32 / p.height as f32;
             gfx.upload(p.width, p.height, &p.pixels);
+            new = true;
         }
-        self.reveal();
         if let Some(core) = self.core.as_ref() {
             core.keep_alive(self.ui.paused);
-            core.set_warp(self.gesture.warp());
+            core.set_warp(self.warp);
         }
         if self.core.is_none() || self.ui.paused {
-            return;
+            return new;
         }
         self.audio_fill = smooth_fill(self.audio_fill, self.audio.occupied_len());
         if let Some(perf) = self.perf.as_mut() {
@@ -596,27 +502,28 @@ impl App {
         let adjust = rate_adjust(self.audio_fill, AUDIO_BUF.0, AUDIO_BUF.1);
         self.audio.set_adjust(adjust);
 
-        self.idle_frames = if self.ui.touch_input || self.ui.soft_keyboard || self.gaming {
+        self.idle_frames = if self.ui.touch_input || self.ui.soft_keyboard || self.live {
             0
         } else {
             self.idle_frames
                 .saturating_add(1)
-                .min(delay_frames(self.frame_time, self.audio.latency()) * DELAY_RAMP)
+                .min(self.delays.frames(self.frame_time, self.audio.latency()) * DELAY_RAMP)
         };
         let delay = self.idle_frames / DELAY_RAMP;
         self.pull(delay);
         let (Some(core), Some(gfx)) = (self.core.as_ref(), self.gfx.as_mut()) else {
-            return;
+            return new;
         };
         if !visible {
             self.frames.clear();
-            return;
+            return new;
         }
         if let Some(frame) = self.frames.front() {
             gfx.aspect = core.aspect_ratio();
             gfx.upload(frame.width as u32, frame.height as u32, &frame.pixels);
+            new = true;
         }
-        self.reveal();
+        new
     }
 
     /// Take the next frame off the core's thread, leaving the one to show at
@@ -664,26 +571,26 @@ impl App {
         self.end_click();
     }
 
-    /// Step the core if it is time to, and return when it next is.
-    fn tick(&mut self) -> Instant {
+    /// Whether it is time to `step`, which this takes as done.
+    fn is_due(&mut self) -> bool {
         let now = Instant::now();
-        if now >= self.next_frame {
+        let due = now >= self.next_frame;
+        if due {
             // Skip missed frames rather than trying to catch up on them.
             self.next_frame = (self.next_frame + self.frame_time).max(now);
-            self.step();
         }
-        self.next_frame
+        due
     }
 
     /// Run the UI over `input`. What it asks for goes to `ui_request`.
-    fn run_ui(
+    pub fn run_ui(
         &mut self,
         input: egui::RawInput,
+        pages: &mut dyn Pages,
     ) -> Option<(UiFrame, egui::PlatformOutput, Vec<UiRequest>)> {
         let gfx = self.gfx.as_mut()?;
-        self.ui.key_held = self.mouse.map(|(_, b)| b).or(self.gesture.held());
         let began = Instant::now();
-        let out = gfx.run_ui(&mut self.ui, input);
+        let out = gfx.run_ui(&mut self.ui, input, pages);
         self.redraw |= out.0.repaint;
         if let Some(perf) = self.perf.as_mut() {
             perf.ui.add(began.elapsed());
@@ -714,31 +621,9 @@ impl App {
                     self.loader.sync_db(dir.clone(), self.db_paths.clone(), true);
                 }
             }
-            #[cfg(feature = "quest")]
-            UiRequest::Ssh(request) => self.ssh_request(request),
-            // These need the room.
-            #[cfg(feature = "quest")]
-            UiRequest::Design(..) => {}
+            // That needs the VR room.
             UiRequest::Create(_) => {}
         }
-    }
-
-    #[cfg(feature = "quest")]
-    fn has_ssh(&self) -> bool {
-        self.ui.has_ssh() || self.ui.has_create()
-    }
-
-    #[cfg(not(feature = "quest"))]
-    fn has_ssh(&self) -> bool {
-        false
-    }
-
-    /// Whether the page that connects a terminal, or the create page, was there.
-    fn close_ssh(&mut self) -> bool {
-        #[cfg(feature = "quest")]
-        return self.ui.close_ssh() || self.ui.close_create();
-        #[cfg(not(feature = "quest"))]
-        false
     }
 
     /// Whether a key was for the app itself.
@@ -750,12 +635,7 @@ impl App {
         repeat: bool,
     ) -> bool {
         if let PhysicalKey::Code(code) = physical_key {
-            let bit = meta_bit(code);
-            self.meta = if down {
-                self.meta | bit
-            } else {
-                self.meta & !bit
-            };
+            self.input.hold_meta(code, down);
         }
         if let Some(m) = media::from_key(logical_key) {
             if down && !repeat {
@@ -763,17 +643,12 @@ impl App {
             }
             return true;
         }
-        // Android's Back has a logical key only.
-        if *logical_key == Key::Named(NamedKey::BrowserBack)
-            || physical_key == PhysicalKey::Code(KeyCode::Escape)
-        {
+        if is_back(physical_key, logical_key) {
             if down && !repeat {
                 if self.ui.has_menu() {
                     self.ui.close_menu();
                     self.redraw();
                 } else if self.ui.setup.take().is_some() {
-                    self.redraw();
-                } else if self.close_ssh() {
                     self.redraw();
                 } else if self.ui.has_settings() {
                     self.ui.close_settings();
@@ -784,17 +659,14 @@ impl App {
                     }
                     self.redraw();
                 } else if !self.ui.is_open() {
-                    self.cancel_touch();
                     self.ui.open();
                 } else if self.has_page() {
-                    self.cancel_touch();
                     self.ui.close();
                 }
             }
             return true;
         }
         if self.ui.is_open()
-            && !self.has_ssh()
             && self.ui.takes_input()
             && !self.ui.has_menu()
             && self.ui.setup.is_none()
@@ -810,109 +682,11 @@ impl App {
         }
         false
     }
+}
 
-    /// `t` as egui is to see it, if it is the picker's.
-    fn ui_touch(&mut self, t: &Touch) -> Option<Touch> {
-        if t.phase == TouchPhase::Started {
-            self.ui_touches.retain(|id| *id != t.id);
-            // In VR the key bar is below the picker.
-            let to_egui = if self.ui.one_page {
-                self.ui.key_at(t.location.x, t.location.y).is_none()
-            } else {
-                self.ui.takes_input()
-            };
-            if !to_egui {
-                return None;
-            }
-            self.ui_touches.push(t.id);
-        } else if !self.ui_touches.contains(&t.id) {
-            return None;
-        }
-        let was = self.gesture;
-        self.nav_touch(t);
-        let mut t = *t;
-        if let Gesture::Pan { id, y, .. } = match self.gesture {
-            Gesture::Pan { .. } => self.gesture,
-            _ => was,
-        } && id == t.id
-        {
-            t.location.y = y;
-        }
-        if matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-            self.ui_touches.retain(|id| *id != t.id);
-        }
-        Some(t)
-    }
-
-    /// Whether `event` was for the picker rather than the emulator.
-    fn ui_event(&mut self, event: &WindowEvent) -> bool {
-        if let WindowEvent::KeyboardInput {
-            event:
-                KeyEvent {
-                    physical_key,
-                    logical_key,
-                    state,
-                    repeat,
-                    ..
-                },
-            ..
-        } = event
-        {
-            let down = *state == ElementState::Pressed;
-            if self.ui_key(*physical_key, logical_key, down, *repeat) {
-                return true;
-            }
-        }
-        if let WindowEvent::Touch(t) = event {
-            let Some(t) = self.ui_touch(t) else {
-                return false;
-            };
-            if let Some(window) = self.window.as_mut() {
-                window.egui_event(&WindowEvent::Touch(t));
-            }
-            return true;
-        }
-        // egui follows the mouse, and sees every release, whichever page it is on.
-        let follow = matches!(
-            event,
-            WindowEvent::CursorMoved { .. }
-                | WindowEvent::MouseInput {
-                    state: ElementState::Released,
-                    ..
-                }
-        );
-        if !self.ui.takes_input() && !follow {
-            return false;
-        }
-        let input = matches!(
-            event,
-            WindowEvent::KeyboardInput { .. }
-                | WindowEvent::CursorMoved { .. }
-                | WindowEvent::CursorLeft { .. }
-                | WindowEvent::MouseInput { .. }
-                | WindowEvent::MouseWheel { .. }
-                | WindowEvent::ModifiersChanged(_)
-                | WindowEvent::Ime(_)
-        );
-        let mut event = event.clone();
-        if let WindowEvent::KeyboardInput {
-            device_id,
-            event: key,
-            ..
-        } = &mut event
-            && *device_id == DeviceId::dummy()
-            && self.meta != 0
-            && let Some(code) = letter_keycode(&key.logical_key)
-            && let Some(c) = builtin_char(code, full_meta(self.meta))
-        {
-            key.logical_key = Key::Character(c.to_string().into());
-            key.text = key.text.take().map(|_| c.to_string().into());
-        }
-        if let Some(window) = self.window.as_mut() {
-            window.egui_event(&event);
-        }
-        input
-    }
+/// Android's Back has a logical key only.
+fn is_back(physical: PhysicalKey, logical: &Key) -> bool {
+    *logical == Key::Named(NamedKey::BrowserBack) || physical == PhysicalKey::Code(KeyCode::Escape)
 }
 
 fn load_core(platform: Platform, work: &WorkFile) -> Result<RetroCoreThreaded> {

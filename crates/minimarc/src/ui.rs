@@ -7,7 +7,7 @@ use crate::pager::{Page, Pager};
 use crate::paths::{local_dir, playlist_dir};
 use crate::platform::{KeyBar, Platform};
 use crate::roms::RomKind;
-use crate::settings::Setup;
+use crate::settings::{Settings, Setup};
 use database::emu_file::{EmuFile, FileSource, bytes_in_progress};
 use database::playlists::Playlists;
 use indexmap::IndexMap;
@@ -17,13 +17,6 @@ use retro_ui::fuzzy_list::SortOrder;
 use retro_ui::message_box::MessageBox;
 use retro_ui::popup_menu::PopupMenu;
 use retro_ui::{Hud, HudLocation, Picker, TitleClick};
-
-#[cfg(feature = "quest")]
-mod create;
-#[cfg(feature = "quest")]
-mod ssh;
-#[cfg(feature = "quest")]
-pub use ssh::SshRequest;
 
 /// What a key bar button does.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -187,12 +180,27 @@ pub enum UiRequest {
     Fetch(&'static str),
     /// Make floppies of it in the VR room.
     Create(EmuFile),
-    #[cfg(feature = "quest")]
-    Ssh(SshRequest),
-    /// Make this, or change the one in the directory to it.
-    #[cfg(feature = "quest")]
-    Design(Option<std::path::PathBuf>, crate::documents::library::Design),
 }
+
+/// A switch in the settings, its name and what it does.
+pub type Toggle<'a> = (&'a mut bool, &'static str, &'static str);
+
+/// Pages and settings that the app adds.
+pub trait Pages {
+    /// Draw the one that is open, in place of all else. Whether there is one.
+    fn draw(&mut self, _ui: &mut Ui, _ctx: &egui::Context) -> bool {
+        false
+    }
+
+    fn toggles<'a>(&self, _settings: &'a mut Settings) -> Vec<Toggle<'a>> {
+        Vec::new()
+    }
+
+    /// Other rows of the settings, in `list`.
+    fn rows(&mut self, _ui: &mut Ui, _list: &mut egui::Ui, _settings: &mut Settings) {}
+}
+
+impl Pages for () {}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum MenuAction {
@@ -227,17 +235,17 @@ const STRIP_ICON_SIZE: f32 = 40.0;
 const QUIT_COLOR: egui::Color32 = egui::Color32::RED;
 const KEY_SIZE: f32 = 26.0;
 const HUD_SCALE: f32 = 0.35;
-const ERROR_COLOR: egui::Color32 = egui::Color32::from_rgb(0xff, 0x80, 0x80);
+pub(crate) const ERROR_COLOR: egui::Color32 = egui::Color32::from_rgb(0xff, 0x80, 0x80);
 /// Physical pixels from the top and right edges to the info text.
 const INFO_MARGIN: f32 = 50.0;
 const INFO_TIME: Duration = Duration::from_secs(5);
 const FOREVER: Duration = Duration::from_secs(3600 * 24 * 365);
-const BACK_ARROW: &str = "\u{f060}";
-const SETTINGS_TEXT_SIZE: f32 = 36.0;
-const SETTINGS_ROW_SIZE: f32 = 28.0;
-const SETTINGS_SUB_SIZE: f32 = 20.0;
-const SETTINGS_ROW_HEIGHT: f32 = (SETTINGS_ROW_SIZE + SETTINGS_SUB_SIZE) * 1.3 + 16.0;
-const SETTINGS_FILL: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(28, 23, 34, 242);
+pub(crate) const BACK_ARROW: &str = "\u{f060}";
+pub(crate) const SETTINGS_TEXT_SIZE: f32 = 36.0;
+pub(crate) const SETTINGS_ROW_SIZE: f32 = 28.0;
+pub(crate) const SETTINGS_SUB_SIZE: f32 = 20.0;
+pub(crate) const SETTINGS_ROW_HEIGHT: f32 = (SETTINGS_ROW_SIZE + SETTINGS_SUB_SIZE) * 1.3 + 16.0;
+pub(crate) const SETTINGS_FILL: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(28, 23, 34, 242);
 
 pub struct Ui {
     pub ctx: egui::Context,
@@ -262,8 +270,6 @@ pub struct Ui {
     /// Set by a tap on the search box, until a tap elsewhere, or a swipe up
     /// on the emulator.
     pub soft_keyboard: bool,
-    /// How long the GPU takes in VR, for the settings.
-    pub render_stats: String,
     /// Fingers on the emulator are cursor keys, or the mouse on an Amiga or ST.
     pub touch_input: bool,
     pub keys_open: bool,
@@ -306,15 +312,6 @@ pub struct Ui {
     pub db_updating: bool,
     /// What the setup picker shows, while that is open. In VR it has the room.
     pub setup: Option<Setup>,
-    /// The page that connects a terminal, while that is open.
-    #[cfg(feature = "quest")]
-    ssh: Option<ssh::Form>,
-    /// There is a terminal.
-    #[cfg(feature = "quest")]
-    pub ssh_open: bool,
-    /// The page that makes or changes a box or a holder, while that is open.
-    #[cfg(feature = "quest")]
-    create: Option<create::Form>,
 }
 
 /// The pages of [`Ui::lists`].
@@ -326,10 +323,7 @@ const SETTINGS: Page = Page::Emulator;
 /// How much of the UI the setup picker takes, from the top, in points.
 pub const SETUP_HEIGHT: f32 = 160.0;
 
-const BRIGHTNESS_STEP: i32 = 10;
-const MAX_BRIGHTNESS: i32 = 150;
-
-fn boxed(text: egui::RichText, min_size: egui::Vec2) -> egui::Button<'static> {
+pub(crate) fn boxed(text: egui::RichText, min_size: egui::Vec2) -> egui::Button<'static> {
     egui::Button::new(text)
         .fill(egui::Color32::BLACK)
         .stroke(egui::Stroke::new(2.0, egui::Color32::WHITE))
@@ -338,7 +332,7 @@ fn boxed(text: egui::RichText, min_size: egui::Vec2) -> egui::Button<'static> {
 }
 
 /// A settings row with a button. Whether it was clicked.
-fn button_row(ui: &mut egui::Ui, title: &str, sub: &str, enabled: bool) -> bool {
+pub(crate) fn button_row(ui: &mut egui::Ui, title: &str, sub: &str, enabled: bool) -> bool {
     let theme = retro_ui::theme::theme(ui.ctx());
     let colors = &theme.picker;
     let size = egui::vec2(ui.available_width(), SETTINGS_ROW_HEIGHT);
@@ -358,87 +352,6 @@ fn button_row(ui: &mut egui::Ui, title: &str, sub: &str, enabled: bool) -> bool 
         clicked
     })
     .inner
-}
-
-/// A settings row with a button for each way to step the value: -1, 0 or 1.
-#[cfg_attr(not(feature = "quest"), allow(dead_code))]
-fn step_row(
-    ui: &mut egui::Ui,
-    signs: [&str; 2],
-    title: String,
-    sub: &str,
-    text: egui::Color32,
-    info: egui::Color32,
-) -> i32 {
-    let mut stepped = 0;
-    let size = egui::vec2(ui.available_width(), SETTINGS_ROW_HEIGHT);
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let layout = egui::Layout::left_to_right(egui::Align::Center);
-    let font = retro_ui::picker_font(ui.ctx(), SETTINGS_ROW_SIZE);
-    let sub_font = retro_ui::picker_font(ui.ctx(), SETTINGS_SUB_SIZE);
-    let label = |s: String| egui::RichText::new(s).font(font.clone()).color(text);
-    ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(layout), |ui| {
-        let button = egui::Vec2::splat(SETTINGS_ROW_SIZE * 1.8);
-        let mut step = |ui: &mut egui::Ui, sign: &str, by: i32| {
-            if ui.add(boxed(label(sign.into()), button)).clicked() {
-                stepped = by;
-            }
-        };
-        step(ui, signs[0], -1);
-        step(ui, signs[1], 1);
-        ui.add_space(12.0);
-        ui.vertical(|ui| {
-            ui.label(label(title));
-            ui.label(egui::RichText::new(sub).font(sub_font).color(info));
-        });
-    });
-    stepped
-}
-
-#[cfg_attr(not(feature = "quest"), allow(dead_code))]
-fn brightness_row(
-    ui: &mut egui::Ui,
-    value: &mut i32,
-    text: egui::Color32,
-    info: egui::Color32,
-) {
-    let title = format!("Room Brightness {value}%");
-    let sub = "Light on the monitor in mixed reality";
-    let by = step_row(ui, ["-", "+"], title, sub, text, info);
-    *value = (*value + by * BRIGHTNESS_STEP).clamp(0, MAX_BRIGHTNESS);
-}
-
-/// How VR is drawn, and what that costs.
-#[cfg_attr(not(feature = "quest"), allow(dead_code))]
-fn render_rows(
-    ui: &mut egui::Ui,
-    stats: &str,
-    resolution: &mut i32,
-    msaa: &mut i32,
-    shader: &mut crate::settings::Shader,
-    refresh_rate: &mut i32,
-) {
-    use crate::settings::{MSAA, REFRESH_RATES, RESOLUTIONS, Shader, step};
-    let theme = retro_ui::theme::theme(ui.ctx());
-    let (text, info) = (theme.picker.text, theme.picker.info);
-    let mut row = |title: String, sub: &str| step_row(ui, ["<", ">"], title, sub, text, info);
-    let title = format!("Resolution {resolution}%");
-    let by = row(title, if stats.is_empty() { "Of what the headset recommends" } else { stats });
-    *resolution = step(&RESOLUTIONS, *resolution, by);
-    let title = match *msaa {
-        1 => "MSAA Off".to_owned(),
-        samples => format!("MSAA {samples}x"),
-    };
-    let by = row(title, "Smooth edges");
-    *msaa = step(&MSAA, *msaa, by);
-    let by = row(format!("Shader {}", shader.name()), "Cheap has no highlights and no relief");
-    *shader = step(&Shader::ALL, *shader, by);
-    let title = match *refresh_rate {
-        0 => "Refresh Rate Auto".to_owned(),
-        rate => format!("Refresh Rate {rate} Hz"),
-    };
-    let by = row(title, "Auto fits what is running");
-    *refresh_rate = step(&REFRESH_RATES, *refresh_rate, by);
 }
 
 fn open_list(picker: &mut Picker<EmuFile>, list: navigator::ShowList) {
@@ -491,7 +404,6 @@ impl Ui {
             navigator: Navigator::new(),
             start: Instant::now(),
             soft_keyboard: false,
-            render_stats: String::new(),
             touch_input: false,
             keys_open: false,
             bar_top: None,
@@ -512,12 +424,6 @@ impl Ui {
             db_updated: None,
             db_updating: false,
             setup: None,
-            #[cfg(feature = "quest")]
-            ssh: None,
-            #[cfg(feature = "quest")]
-            ssh_open: false,
-            #[cfg(feature = "quest")]
-            create: None,
             import_kind: RomKind::Kickstart,
             load_failed: false,
             error_on_page: false,
@@ -610,7 +516,11 @@ impl Ui {
         self.settings.go(Page::Picker, Instant::now());
     }
 
-    fn draw_settings(&mut self, ctx: &egui::Context, dx: f32) {
+    pub fn open_settings(&mut self) {
+        self.settings.go(SETTINGS, Instant::now());
+    }
+
+    fn draw_settings(&mut self, ctx: &egui::Context, dx: f32, pages: &mut dyn Pages) {
         let id = egui::Id::new("settings");
         ctx.set_transform_layer(
             egui::LayerId::new(egui::Order::Foreground, id),
@@ -664,58 +574,26 @@ impl Ui {
                         if back {
                             self.close_settings();
                         }
-                        let mut rows = vec![
-                            (
-                                &mut new.hide_ai,
-                                "Hide AI",
-                                "New releases with AI content will not be shown",
-                            ),
-                            (
-                                &mut new.autoplay,
-                                "Autoplay",
-                                "Go to next demo on song end or silence",
-                            ),
-                            (&mut new.crt, "CRT Filter", "Use Lottes CRT shader"),
-                            (&mut new.fast_load, "Fast Load", "Use Retro Replay for loading"),
-                            (&mut new.disk_sound, "Disk Sound", "Emulate disk loading sounds"),
-                        ];
-                        if cfg!(feature = "quest") {
-                            rows.push((
-                                &mut new.black_frames,
-                                "Black Frame Insertion",
-                                "Sharper motion at 100 and 120 Hz, but darker",
-                            ));
-                            rows.push((
-                                &mut new.bright,
-                                "Brighter Picture",
-                                "Makes up for black frames, needs the CRT Filter",
-                            ));
-                            rows.push((
-                                &mut new.mixed_reality,
-                                "Mixed Reality",
-                                "Show the monitor in your own room",
-                            ));
-                            rows.push((
-                                &mut new.hand_tracking,
-                                "Hand Tracking",
-                                "Touch the phone and the keyboard with a finger",
-                            ));
-                            rows.push((
-                                &mut new.spatial_audio,
-                                "3D Audio",
-                                "The sound comes from the monitor",
-                            ));
-                            rows.push((
-                                &mut new.fine_shadows,
-                                "Fine Shadows",
-                                "Smoother edges of the shadows on the desk",
-                            ));
-                        }
                         let list = egui::ScrollArea::vertical()
                             .max_height(rect.height() - 32.0 - SETTINGS_ROW_HEIGHT)
                             .auto_shrink(false);
                         list.show(ui, |ui| {
-                            for (value, label, sub) in rows {
+                            let rows = vec![
+                                (
+                                    &mut new.hide_ai,
+                                    "Hide AI",
+                                    "New releases with AI content will not be shown",
+                                ),
+                                (
+                                    &mut new.autoplay,
+                                    "Autoplay",
+                                    "Go to next demo on song end or silence",
+                                ),
+                                (&mut new.crt, "CRT Filter", "Use Lottes CRT shader"),
+                                (&mut new.fast_load, "Fast Load", "Use Retro Replay for loading"),
+                                (&mut new.disk_sound, "Disk Sound", "Emulate disk loading sounds"),
+                            ];
+                            let switch = |ui: &mut egui::Ui, (value, label, sub): Toggle| {
                                 let mut shown = *value;
                                 if row(ui, label, &mut |ui| {
                                     ui.checkbox(&mut shown, "");
@@ -734,46 +612,10 @@ impl Ui {
                                 }) {
                                     *value = !*value;
                                 }
-                            }
-                            if cfg!(feature = "quest") {
-                                brightness_row(
-                                    ui,
-                                    &mut new.room_brightness,
-                                    theme.picker.text,
-                                    theme.picker.info,
-                                );
-                                if button_row(ui, "Change monitor", new.monitor.name(), true) {
-                                    self.setup = Some(Setup::Monitor(new.monitor));
-                                }
-                                if button_row(ui, "Change setup", new.keyboard.name(), true) {
-                                    self.setup = Some(Setup::Keyboard(new.keyboard));
-                                }
-                                let by = step_row(
-                                    ui,
-                                    ["<", ">"],
-                                    new.location.name().into(),
-                                    "Where you sit without Mixed Reality",
-                                    theme.picker.text,
-                                    theme.picker.info,
-                                );
-                                new.location = new.location.step(by);
-                                render_rows(
-                                    ui,
-                                    &self.render_stats,
-                                    &mut new.resolution,
-                                    &mut new.msaa,
-                                    &mut new.shader,
-                                    &mut new.refresh_rate,
-                                );
-                            }
-                            #[cfg(feature = "quest")]
-                            if self.ssh_open {
-                                if button_row(ui, "Disconnect", "Close the terminal", true) {
-                                    self.request(UiRequest::Ssh(SshRequest::Disconnect));
-                                }
-                            } else if button_row(ui, "Connect", "Open an ssh terminal", true) {
-                                self.open_ssh();
-                            }
+                            };
+                            rows.into_iter().for_each(|toggle| switch(ui, toggle));
+                            pages.toggles(&mut new).into_iter().for_each(|toggle| switch(ui, toggle));
+                            pages.rows(self, ui, &mut new);
                             if let Some(updated) = &self.db_updated {
                                 let sub = match updated {
                                     _ if self.db_updating => "Updating...".to_owned(),
@@ -1367,14 +1209,14 @@ impl Ui {
     }
 
     /// Draw one frame, and return what the user asked for.
-    pub fn draw(&mut self, ctx: &egui::Context) -> Vec<UiRequest> {
-        if let Some(file) = self.draw_frame(ctx) {
+    pub fn draw(&mut self, ctx: &egui::Context, pages: &mut dyn Pages) -> Vec<UiRequest> {
+        if let Some(file) = self.draw_frame(ctx, pages) {
             self.request(UiRequest::Play(file));
         }
         std::mem::take(&mut self.requests)
     }
 
-    fn draw_frame(&mut self, ctx: &egui::Context) -> Option<EmuFile> {
+    fn draw_frame(&mut self, ctx: &egui::Context, pages: &mut dyn Pages) -> Option<EmuFile> {
         let pos = self.pager.tick(Instant::now());
         let lists_pos = self.lists.tick(Instant::now());
         let settings_pos = self.settings.tick(Instant::now());
@@ -1389,14 +1231,8 @@ impl Ui {
             self.draw_setup(ctx, shown);
             return None;
         }
-        #[cfg(feature = "quest")]
-        if self.has_ssh() {
-            self.draw_ssh(ctx);
-            return None;
-        }
-        #[cfg(feature = "quest")]
-        if self.has_create() {
-            self.draw_create(ctx);
+        if pages.draw(self, ctx) {
+            self.key_rects.clear();
             return None;
         }
         let margin = INFO_MARGIN / ctx.pixels_per_point();
@@ -1496,14 +1332,14 @@ impl Ui {
                 TitleClick::Back => self.navigator.back(),
                 TitleClick::Forward => self.navigator.forward(),
                 TitleClick::Settings => {
-                    self.settings.go(SETTINGS, Instant::now());
+                    self.open_settings();
                     return None;
                 }
             };
             self.show_changed();
         }
         if settings_pos > 0.0 {
-            self.draw_settings(ctx, pixels(1.0 - settings_pos - pos));
+            self.draw_settings(ctx, pixels(1.0 - settings_pos - pos), pages);
             if settings_pos >= 1.0 {
                 return None;
             }

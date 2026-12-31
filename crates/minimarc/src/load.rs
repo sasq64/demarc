@@ -26,9 +26,6 @@ pub enum Loaded {
     Demo(u32, Result<Box<Demo>>),
     /// A download asked for with [`Loader::fetch`] is in the cache.
     Fetched(Result<()>),
-    /// What [`Loader::create`] made.
-    #[cfg(feature = "quest")]
-    Created(Result<Vec<crate::disks::Disk>>),
     /// Whether [`Loader::sync_db`] downloaded anything.
     DbSynced(Result<bool>),
 }
@@ -226,15 +223,6 @@ impl Loader {
         });
     }
 
-    /// Download `file` and keep it on floppies.
-    #[cfg(feature = "quest")]
-    pub fn create(&self, file: EmuFile) {
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(Loaded::Created(create(file)));
-        });
-    }
-
     pub fn poll(&mut self) -> Option<Loaded> {
         loop {
             match self.rx.try_recv().ok()? {
@@ -279,7 +267,7 @@ fn read_db(path: &std::path::Path) -> Result<(String, &'static [EmuFile])> {
 
 /// The csdb and demozoo entries of `overrides.toml`, read when the first
 /// release is loaded.
-fn db_overrides() -> &'static HashMap<DemoId, Override> {
+pub(crate) fn db_overrides() -> &'static HashMap<DemoId, Override> {
     static OVERRIDES: OnceLock<HashMap<DemoId, Override>> = OnceLock::new();
     OVERRIDES.get_or_init(|| {
         let mut all = HashMap::new();
@@ -298,28 +286,7 @@ fn prepare(file: EmuFile) -> Result<Demo> {
     prepare_with(file, over)
 }
 
-#[cfg(feature = "quest")]
-fn create(file: EmuFile) -> Result<Vec<crate::disks::Disk>> {
-    let over = file.demo_id().and_then(|id| db_overrides().get(&id));
-    let meta = release_meta(&file, over);
-    let (work, _, path) = download(file.path.clone(), Platform::of(&file), &meta, over)?;
-    // What is done to the files in it is done again when it is loaded.
-    let changed = over.is_some_and(|o| o.boot_file.is_some() || !o.patches.is_empty());
-    let images = if changed { Vec::new() } else { disk_images(&work)? };
-    crate::disks::save(&file, &path, &images)
-}
-
-/// The disk images an emulator gets with `work`.
-#[cfg(feature = "quest")]
-fn disk_images(work: &WorkFile) -> Result<Vec<PathBuf>> {
-    if work.path.extension().is_some_and(|e| e == "m3u") {
-        let files = release_io::m3u::M3u::from_file(&work.path)?.files;
-        return Ok(files.iter().map(|file| work.path.with_file_name(file)).collect());
-    }
-    Ok(Some(work.path.clone()).filter(|path| crate::files::is_image(path)).into_iter().collect())
-}
-
-fn release_meta(file: &EmuFile, over: Option<&Override>) -> HashMap<String, String> {
+pub(crate) fn release_meta(file: &EmuFile, over: Option<&Override>) -> HashMap<String, String> {
     let mut meta: HashMap<String, String> = file
         .meta_strings()
         .map(|(k, v)| (k.to_owned(), v.into_owned()))
@@ -331,7 +298,7 @@ fn release_meta(file: &EmuFile, over: Option<&Override>) -> HashMap<String, Stri
 }
 
 /// Download and unpack what `source` has. Also the download itself.
-fn download(
+pub(crate) fn download(
     mut source: FileSource,
     platform: Platform,
     meta: &HashMap<String, String>,

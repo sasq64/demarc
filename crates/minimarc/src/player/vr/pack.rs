@@ -123,11 +123,22 @@ pub(super) struct Mesh {
     pub(super) indices: Vec<u16>,
 }
 
+/// A model's file. It is not compressed in the APK, so this is mapped, not read.
+#[cfg(target_os = "android")]
+pub(super) fn asset(name: &str) -> &'static [u8] {
+    let open = || {
+        let file = std::ffi::CString::new(format!("packs/{name}.pack")).ok()?;
+        let asset = crate::android::app()?.asset_manager().open(&file)?;
+        Box::leak(Box::new(asset)).buffer().ok()
+    };
+    open().unwrap_or_else(|| panic!("no {name}.pack in the APK"))
+}
+
 /// A file of `models/`: an asset of the APK, or built in on the desktop.
 macro_rules! packed {
     ($dir:literal, $name:literal) => {{
         #[cfg(target_os = "android")]
-        let file: &'static [u8] = crate::player::startup::pack($name);
+        let file: &'static [u8] = crate::player::vr::pack::asset($name);
         #[cfg(not(target_os = "android"))]
         let file: &'static [u8] =
             include_bytes!(concat!("../../../../../models/", $dir, "/", $name, ".pack"));

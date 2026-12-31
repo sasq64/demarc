@@ -22,6 +22,11 @@ const KEEPALIVE: Duration = Duration::from_secs(30);
 const EVENTS: usize = 16;
 const TERM: &str = "xterm-256color";
 
+/// Where the key and the known hosts are.
+pub fn dir() -> PathBuf {
+    crate::paths::playlist_dir().with_file_name("ssh")
+}
+
 /// `user@host` or `user@host:port`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {

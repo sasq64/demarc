@@ -1,7 +1,7 @@
 use super::*;
 use crate::key_table::retro_key;
 
-/// Core frames a key is held at least, see `App::flush_keys`; also what makes
+/// Core frames a key is held at least, see `Player::flush_keys`; also what makes
 /// a tap shorter than a frame land.
 pub(super) const MIN_KEY_FRAMES: u64 = 4;
 
@@ -116,8 +116,53 @@ pub(super) fn alt_symbol(key: KeyCode) -> Option<(libretro::retro_key, bool)> {
     })
 }
 
-impl App {
-    pub(super) fn press(&mut self, key: libretro::retro_key, down: bool, mods: u16) {
+const JOYSTICK_PORT: u32 = 0;
+
+/// The keys and the mouse, between what the app says is down and what the core was told.
+#[derive(Default)]
+pub(super) struct InputState {
+    pub(super) alt: bool,
+    pub(super) shift: bool,
+    /// The C64's, which stays down.
+    pub(super) shift_lock: bool,
+    pub(super) ctrl: bool,
+    /// Android's meta state, which winit does not pass on.
+    pub(super) meta: i32,
+    /// What each held physical key sent, so its release cancels that key even
+    /// if the modifiers changed in between, and the shift it forced on the C64.
+    pub(super) pressed: HashMap<KeyCode, (libretro::retro_key, Option<bool>)>,
+    /// Key changes not yet given to the core, see `flush_keys`.
+    pub(super) key_queue: VecDeque<(libretro::retro_key, bool, u16)>,
+    /// The core frame each key the core has down went down on.
+    pub(super) keys_down: HashMap<libretro::retro_key, u64>,
+    pub(super) last_key_frame: Option<u64>,
+    /// The left and the right button of the mouse are held.
+    buttons: [bool; 2],
+    /// The core frame a tap's left click ends on.
+    pub(super) click: Option<u64>,
+    /// Mouse movement not yet a whole mouse unit.
+    pub(super) mouse_rest: (f64, f64),
+}
+
+impl InputState {
+    /// The core they were for is gone.
+    pub(super) fn release_all(&mut self) {
+        self.pressed.clear();
+        self.key_queue.clear();
+        self.keys_down.clear();
+        self.shift_lock = false;
+        self.last_key_frame = None;
+        self.click = None;
+    }
+
+    pub(super) fn hold_meta(&mut self, code: KeyCode, down: bool) {
+        let bit = meta_bit(code);
+        self.meta = if down { self.meta | bit } else { self.meta & !bit };
+    }
+}
+
+impl Player {
+    pub fn press(&mut self, key: libretro::retro_key, down: bool, mods: u16) {
         // atari800 only looks at the right hand ones.
         let key = match key {
             libretro::RETROK_LSHIFT if self.ui.platform == Platform::AtariXl => {
@@ -127,8 +172,8 @@ impl App {
             key => key,
         };
         // The core latches it.
-        self.shift_lock ^= down && key == libretro::RETROK_CAPSLOCK;
-        self.key_queue.push_back((key, down, mods));
+        self.input.shift_lock ^= down && key == libretro::RETROK_CAPSLOCK;
+        self.input.key_queue.push_back((key, down, mods));
         self.flush_keys();
     }
 
@@ -137,10 +182,10 @@ impl App {
         let mut out = RETROKMOD_NONE;
         // Alt only selects a key here, and a shift held with it picks a
         // function key, so neither reaches the core as a modifier.
-        if self.shift && !self.alt {
+        if self.input.shift && !self.input.alt {
             out |= RETROKMOD_SHIFT;
         }
-        if self.ctrl {
+        if self.input.ctrl {
             out |= RETROKMOD_CTRL;
         }
         out as u16
@@ -161,8 +206,8 @@ impl App {
         code: KeyCode,
         text: Option<char>,
     ) -> Option<(libretro::retro_key, Option<bool>)> {
-        if self.alt {
-            return alt_key(code, self.shift)
+        if self.input.alt {
+            return alt_key(code, self.input.shift)
                 .map(|key| (key, None))
                 .or_else(|| alt_symbol(code).map(|(key, shifted)| (key, shifted.then_some(true))));
         }
@@ -170,7 +215,7 @@ impl App {
         if code == KeyCode::ShiftRight {
             return Some((libretro::RETROK_LCTRL, None));
         }
-        if !self.ctrl
+        if !self.input.ctrl
             && let Some((key, shifted)) = text.and_then(self.ui.platform.info().typing)
         {
             return Some((key, Some(shifted)));
@@ -181,25 +226,21 @@ impl App {
     /// Modifiers are tracked here rather than taken from `ModifiersChanged`,
     /// which never arrives.
     pub(super) fn key(&mut self, code: KeyCode, text: Option<char>, down: bool) {
-        // The touchpad is over the keyboard, so typing drags fingers across it
-        // and the lift of such a finger may never arrive. Drop the gesture and
-        // everything it was waiting for rather than leave a cursor key down.
-        self.cancel_touch();
         match code {
             KeyCode::AltLeft | KeyCode::AltRight => {
-                self.alt = down;
+                self.input.alt = down;
                 // Alt is a prefix, not a key, so a shift held across it has to
                 // be lifted and put back.
                 if down {
                     self.send(KeyCode::ShiftLeft, None, false);
-                } else if self.shift {
+                } else if self.input.shift {
                     self.send(KeyCode::ShiftLeft, None, true);
                 }
                 return;
             }
-            KeyCode::ShiftLeft => self.shift = down,
-            KeyCode::ShiftRight => self.ctrl = down,
-            KeyCode::Backspace if down && self.alt && self.shift => {
+            KeyCode::ShiftLeft => self.input.shift = down,
+            KeyCode::ShiftRight => self.input.ctrl = down,
+            KeyCode::Backspace if down && self.input.alt && self.input.shift => {
                 if let Some(core) = self.core.as_mut() {
                     core.reset();
                 }
@@ -211,19 +252,19 @@ impl App {
     }
 
     pub(super) fn send(&mut self, code: KeyCode, text: Option<char>, down: bool) {
-        let held = self.shift && !self.alt;
+        let held = self.input.shift && !self.input.alt;
         if !down {
-            if let Some((key, shift)) = self.pressed.remove(&code) {
+            if let Some((key, shift)) = self.input.pressed.remove(&code) {
                 self.press(key, false, self.mods_with(shift));
                 if shift.is_some_and(|want| want != held) {
                     self.press(libretro::RETROK_LSHIFT, held, self.mods());
                 }
             }
-        } else if !self.pressed.contains_key(&code)
+        } else if !self.input.pressed.contains_key(&code)
             && let Some((key, shift)) = self.key_for(code, text)
         {
             let shift = shift.filter(|&want| want != held);
-            self.pressed.insert(code, (key, shift));
+            self.input.pressed.insert(code, (key, shift));
             let mods = self.mods_with(shift);
             if let Some(want) = shift {
                 self.press(libretro::RETROK_LSHIFT, want, mods);
@@ -241,22 +282,69 @@ impl App {
             return;
         };
         let now = self.core_frames;
-        while let Some(&(key, down, mods)) = self.key_queue.front() {
+        while let Some(&(key, down, mods)) = self.input.key_queue.front() {
             // The core may be in the middle of the frame counted.
-            if self.last_key_frame.is_some_and(|at| now < at + 2) {
+            if self.input.last_key_frame.is_some_and(|at| now < at + 2) {
                 break;
             }
             if down {
-                self.keys_down.insert(key, now);
-            } else if let Some(&at) = self.keys_down.get(&key) {
+                self.input.keys_down.insert(key, now);
+            } else if let Some(&at) = self.input.keys_down.get(&key) {
                 if at + MIN_KEY_FRAMES > now {
                     break;
                 }
-                self.keys_down.remove(&key);
+                self.input.keys_down.remove(&key);
             }
-            self.key_queue.pop_front();
+            self.input.key_queue.pop_front();
             core.press_key(key, down, mods);
-            self.last_key_frame = Some(now);
+            self.input.last_key_frame = Some(now);
+        }
+    }
+    /// Hold the left and the right button of the mouse, or let them go.
+    pub(super) fn set_mouse_buttons(&mut self, buttons: [bool; 2]) {
+        if buttons != std::mem::replace(&mut self.input.buttons, buttons) {
+            self.update_mouse_buttons();
+        }
+    }
+
+    fn update_mouse_buttons(&mut self) {
+        let [left, right] = self.input.buttons;
+        let left = left || self.input.click.is_some();
+        if let Some(core) = self.core.as_mut() {
+            Backend::set_mouse_buttons(core, left, right, false);
+        }
+    }
+
+    /// Tell the core which of the joypad's bits in `changed` are now in `held`.
+    pub fn set_pad(&mut self, held: u16, changed: u16) {
+        if let Some(core) = self.core.as_mut() {
+            for id in (0..16).filter(|id| changed >> id & 1 != 0) {
+                Backend::set_joypad(core, JOYSTICK_PORT, id, held >> id & 1 != 0);
+            }
+        }
+    }
+
+    pub fn move_mouse(&mut self, dx: f64, dy: f64) {
+        let Some(core) = self.core.as_mut() else {
+            return;
+        };
+        let rest = &mut self.input.mouse_rest;
+        let (x, y) = (rest.0 + dx * MOUSE_SPEED, rest.1 + dy * MOUSE_SPEED);
+        *rest = (x.fract(), y.fract());
+        Backend::add_mouse_motion(core, x.trunc() as f32, y.trunc() as f32);
+    }
+
+    /// Click the left button.
+    pub(super) fn click(&mut self) {
+        self.input.click = Some(self.core_frames + MIN_KEY_FRAMES);
+        self.update_mouse_buttons();
+    }
+
+    /// Let go of the button `click` pressed.
+    pub(super) fn end_click(&mut self) {
+        if self.input.click.is_some_and(|until| self.core_frames >= until) {
+            self.input.click = None;
+            self.update_mouse_buttons();
         }
     }
 }

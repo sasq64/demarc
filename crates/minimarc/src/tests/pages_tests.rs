@@ -1,0 +1,248 @@
+use std::time::Duration;
+
+use super::*;
+
+fn vr_ui() -> Ui {
+    let mut ui = Ui::new();
+    let mut files = vec![];
+    let text = "id:1\ttitle:Demo\tauthor:G\tcategory:Demo\tdownload:http://x/1.zip\n";
+    database::files::collect_db_text(text, &Default::default(), &mut files);
+    ui.set_db(vec![("CSDb".into(), files.leak())]).unwrap();
+    ui.one_page = true;
+    ui
+}
+
+#[test]
+fn the_brightness_steps_and_stops_at_its_ends() {
+    let ctx = Ui::new().ctx.clone();
+    let mut value = 100;
+    let mut frame = |events| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(538.0, 400.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            brightness_row(ui, &mut value);
+        });
+        out.textures_delta.clear();
+        let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect())),
+            _ => None,
+        });
+        (value, texts.collect::<Vec<_>>())
+    };
+    frame(vec![]);
+    let (_, texts) = frame(vec![]);
+    let mut click = |sign: &str| {
+        let pos = texts.iter().find(|t| t.0 == sign).unwrap().1.center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(vec![egui::Event::PointerMoved(pos), press(true)]);
+        frame(vec![press(false)]).0
+    };
+    assert_eq!(click("-"), 90);
+    assert_eq!(click("+"), 100);
+    assert_eq!((0..12).map(|_| click("-")).last(), Some(0));
+    assert_eq!((0..20).map(|_| click("+")).last(), Some(MAX_BRIGHTNESS));
+}
+
+#[test]
+fn the_settings_open_the_setup_picker() {
+    let settings = crate::settings::get();
+    opens("Change setup", Setup::Keyboard(settings.keyboard));
+    opens("Change monitor", Setup::Monitor(settings.monitor));
+}
+
+fn opens(label: &str, setup: Setup) {
+    let mut ui = vr_ui();
+    ui.open_settings();
+    std::thread::sleep(Duration::from_millis(250));
+    let mut draw = |events| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 1600.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ui.ctx.clone().run_ui(input, |egui_ui| {
+            ui.draw(egui_ui.ctx(), &mut VrPages::default());
+        });
+        out.textures_delta.clear();
+        let at = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        });
+        (at, ui.setup)
+    };
+    draw(vec![]);
+    let pos = draw(vec![]).0.expect("no button");
+    let press = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    draw(vec![egui::Event::PointerMoved(pos), press(true)]);
+    assert_eq!(draw(vec![press(false)]).1, Some(setup));
+}
+
+#[test]
+fn the_connect_page_asks_for_a_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    // SAFETY: nextest has a process for each test.
+    unsafe { std::env::set_var("XDG_CONFIG_HOME", dir.path()) };
+    std::fs::create_dir_all(crate::ssh::dir()).unwrap();
+    let mut ui = vr_ui();
+    let pages = std::cell::RefCell::new(VrPages::default());
+    ui.open_settings();
+    std::thread::sleep(Duration::from_millis(250));
+    let draw = |ui: &mut Ui, events| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 1800.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ui.ctx.clone().run_ui(input, |egui_ui| {
+            ui.draw(egui_ui.ctx(), &mut *pages.borrow_mut());
+        });
+        out.textures_delta.clear();
+        out.shapes
+    };
+    let click = |ui: &mut Ui, label: &str| {
+        draw(ui, vec![]);
+        let pos = draw(ui, vec![]).iter().rev().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect().center()),
+            _ => None,
+        });
+        let pos = pos.unwrap_or_else(|| panic!("no {label}"));
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        draw(ui, vec![egui::Event::PointerMoved(pos), press(true)]);
+        draw(ui, vec![press(false)]);
+        draw(ui, vec![]);
+    };
+    click(&mut ui, "Connect");
+    assert!(pages.borrow().has_ssh() && !ui.soft_keyboard);
+    click(&mut ui, "In a window");
+    assert!(pages.borrow().requests.is_empty());
+    click(&mut ui, "user@host");
+    assert!(ui.soft_keyboard);
+    draw(&mut ui, vec![egui::Event::Text("me@pc".into())]);
+    click(&mut ui, "password");
+    draw(&mut ui, vec![egui::Event::Text("secret".into())]);
+    click(&mut ui, "On the monitor");
+    let request = pages.borrow_mut().requests.pop();
+    let Some(PageRequest::Ssh(SshRequest::Connect { target, password, floats: false })) = request else {
+        panic!("not asked for");
+    };
+    assert_eq!((target, password.as_str()), ("me@pc".parse().unwrap(), "secret"));
+    pages.borrow_mut().ssh_unknown("SHA256:abc".into());
+    click(&mut ui, "Trust");
+    assert!(matches!(pages.borrow_mut().requests.pop(), Some(PageRequest::Ssh(SshRequest::Trust))));
+    assert!(pages.borrow_mut().close_ssh(&mut ui) && !pages.borrow_mut().close_ssh(&mut ui));
+    assert!(matches!(pages.borrow_mut().requests.pop(), Some(PageRequest::Ssh(SshRequest::Cancel))));
+    // The target is kept, and the password is not.
+    pages.borrow_mut().open_ssh();
+    let shapes = draw(&mut ui, vec![]);
+    let has = |text: &str| shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == text));
+    assert!(has("me@pc") && has("password"));
+}
+
+#[test]
+fn the_create_page_makes_and_changes() {
+    use crate::documents::library::{Design, LabelType, TextDirection, What};
+    let mut ui = vr_ui();
+    let pages = std::cell::RefCell::new(VrPages::default());
+    let draw = |ui: &mut Ui, events| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 1040.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ui.ctx.clone().run_ui(input, |egui_ui| {
+            ui.draw(egui_ui.ctx(), &mut *pages.borrow_mut());
+        });
+        out.textures_delta.clear();
+        out.shapes
+    };
+    let place = |ui: &mut Ui, label: &str| {
+        draw(ui, vec![]);
+        let pos = draw(ui, vec![]).iter().rev().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect()),
+            _ => None,
+        });
+        pos.unwrap_or_else(|| panic!("no {label}"))
+    };
+    let click_at = |ui: &mut Ui, pos: egui::Pos2| {
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        draw(ui, vec![egui::Event::PointerMoved(pos), press(true)]);
+        draw(ui, vec![press(false)]);
+        draw(ui, vec![]);
+    };
+    let click = |ui: &mut Ui, label: &str| {
+        let pos = place(ui, label).center();
+        click_at(ui, pos);
+    };
+    pages.borrow_mut().open_create(None, Design::default());
+    // All of it is on the page.
+    let all = ["What", "Color", "Label Type", "Label Color", "Label Text", "Font", "Create"];
+    assert!(all.iter().all(|label| place(&mut ui, label).max.y < 1040.0 && place(&mut ui, label).max.x < 480.0));
+    click(&mut ui, "Magazine Holder");
+    assert!(place(&mut ui, "Create").max.y < 1040.0);
+    click(&mut ui, "Horizontal");
+    click(&mut ui, "Across");
+    // The second colour, and the third ink.
+    let swatch = |ui: &mut Ui, label: &str, n: f32| place(ui, label).left_bottom() + egui::vec2(22.0 + n * 52.0, 32.0);
+    let pos = swatch(&mut ui, "Color", 1.0);
+    click_at(&mut ui, pos);
+    let pos = swatch(&mut ui, "Label Color", 2.0);
+    click_at(&mut ui, pos);
+    let pos = place(&mut ui, "Label Text").left_bottom() + egui::vec2(40.0, 30.0);
+    click_at(&mut ui, pos);
+    assert!(ui.soft_keyboard);
+    draw(&mut ui, vec![egui::Event::Text("Zzap 1986".into())]);
+    click(&mut ui, "Plain");
+    click(&mut ui, "Mononoki");
+    assert!(pages.borrow().requests.is_empty());
+    click(&mut ui, "Create");
+    let design = Design {
+        what: What::Holder,
+        color: [40, 70, 150],
+        label_type: LabelType::Horizontal,
+        label_color: [45, 85, 180],
+        text_direction: TextDirection::Across,
+        text: "Zzap 1986".into(),
+        font: 2,
+    };
+    assert!(matches!(pages.borrow_mut().requests.pop(), Some(PageRequest::Design(None, own)) if own == design));
+    assert!(!pages.borrow().has_create() && !ui.soft_keyboard);
+
+    // One that is there keeps what it is, and a colour of its own.
+    let dir = std::path::PathBuf::from("Books/Zzap");
+    pages.borrow_mut().open_create(Some(dir.clone()), Design { color: [1, 2, 3], ..design.clone() });
+    click(&mut ui, "3.5\" Box");
+    click(&mut ui, "Blank");
+    click(&mut ui, "Change");
+    let changed = Design { color: [1, 2, 3], label_type: LabelType::Blank, ..design };
+    assert!(matches!(pages.borrow_mut().requests.pop(), Some(PageRequest::Design(Some(own), own_design)) if (&own, &own_design) == (&dir, &changed)));
+    pages.borrow_mut().open_create(None, Design::default());
+    assert!(pages.borrow_mut().close_create(&mut ui) && !pages.borrow_mut().close_create(&mut ui) && pages.borrow().requests.is_empty());
+}

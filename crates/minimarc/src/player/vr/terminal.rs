@@ -12,12 +12,13 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::*;
 use crate::ssh::{Connection, Event};
-use crate::ui::SshRequest;
+use super::pages::SshRequest;
+use super::scene::Colors;
 
 const FONT: &[u8] = include_bytes!("../../../fonts/JetBrainsMonoNerdFontMono-Regular.ttf");
 
 /// How the text lies in the picture.
-pub(in crate::player) struct Layout {
+pub(super) struct Layout {
     columns: usize,
     lines: usize,
     /// Of a character, in pixels.
@@ -159,7 +160,7 @@ struct Look {
     struck: bool,
 }
 
-pub(in crate::player) struct Terminal {
+pub(super) struct Terminal {
     pub(super) layout: &'static Layout,
     connection: Connection,
     input: UnboundedSender<Vec<u8>>,
@@ -202,7 +203,7 @@ impl Terminal {
         self.dirty = true;
     }
 
-    pub(in crate::player) fn floats(&self) -> bool {
+    pub(super) fn floats(&self) -> bool {
         self.layout.floats
     }
 
@@ -447,14 +448,14 @@ fn bytes(
     Some(out)
 }
 
-impl App {
+impl VrApp {
     /// What the phone asked for.
-    pub(in crate::player) fn ssh_request(&mut self, request: SshRequest) {
+    pub(super) fn ssh_request(&mut self, request: SshRequest) {
         match request {
             SshRequest::Connect { target, password, floats } => {
                 let layout = if floats { &WINDOW } else { &MONITOR };
                 let size = (layout.columns as u32, layout.lines as u32);
-                let dir = crate::paths::ssh_dir();
+                let dir = crate::ssh::dir();
                 self.connecting = Some((Connection::open(target, password, size, dir), layout));
             }
             SshRequest::Trust => {
@@ -467,10 +468,10 @@ impl App {
         }
     }
 
-    pub(in crate::player) fn step_terminal(&mut self) {
+    pub(super) fn step_terminal(&mut self) {
         while let Some(event) = self.connecting.as_mut().and_then(|(c, _)| c.poll()) {
             match event {
-                Event::Unknown(fingerprint) => self.ui.ssh_unknown(fingerprint),
+                Event::Unknown(fingerprint) => self.pages.ssh_unknown(fingerprint),
                 Event::Open => {
                     if let Some((connection, layout)) = self.connecting.take() {
                         self.start_terminal(connection, layout);
@@ -479,7 +480,7 @@ impl App {
                 Event::Output(_) => {}
                 Event::Closed(error) => {
                     self.connecting = None;
-                    self.ui.ssh_failed(error.unwrap_or_default());
+                    self.pages.ssh_failed(error.unwrap_or_default());
                 }
             }
         }
@@ -492,30 +493,29 @@ impl App {
                 Event::Closed(error) => {
                     self.close_terminal();
                     if let Some(error) = error {
-                        self.ui.error(&error);
+                        self.player.ui.error(&error);
                     }
                     return;
                 }
                 Event::Unknown(_) | Event::Open => {}
             }
         }
-        if !terminal.floats()
-            && let Some(gfx) = self.gfx.as_mut()
-            && (terminal.draw().is_some() || !gfx.has_frame)
-        {
+        let has_frame = self.player.gfx.as_ref().is_some_and(|gfx| gfx.has_frame);
+        if !terminal.floats() && (terminal.draw().is_some() || !has_frame) {
             let (width, height) = terminal.layout.pixels();
-            gfx.aspect = ASPECT;
-            gfx.upload(width as u32, height as u32, &terminal.pixels);
+            self.player.show((width as u32, height as u32), ASPECT, &terminal.pixels);
+            self.colors = Some(Colors::new(width, height, &terminal.pixels));
         }
     }
 
     fn close_terminal(&mut self) {
         if self.terminal.as_ref().is_some_and(Terminal::floats) {
             self.terminal = None;
-            self.ui.ssh_open = false;
-            self.ui.emulator_keys = self.core.is_some();
+            self.pages.ssh_open = false;
+            self.player.ui.emulator_keys = self.player.core.is_some();
         } else {
-            self.stop();
+            self.player.stop();
+            self.sync();
         }
     }
 
@@ -523,25 +523,23 @@ impl App {
         let terminal = Terminal::new(connection, layout);
         if terminal.floats() {
             // Their releases go to the terminal.
-            for code in self.pressed.keys().copied().collect::<Vec<_>>() {
-                self.key(code, None, false);
+            for code in self.player.input.pressed.keys().copied().collect::<Vec<_>>() {
+                self.player.key(code, None, false);
             }
-            (self.shift, self.ctrl, self.alt) = (false, false, false);
-            self.ui.ssh_opened();
-            self.ui.emulator_keys = true;
+            let input = &mut self.player.input;
+            (input.shift, input.ctrl, input.alt) = (false, false, false);
+            self.pages.ssh_opened(&mut self.player.ui);
+            self.player.ui.emulator_keys = true;
             self.terminal = Some(terminal);
             return;
         }
-        self.unload();
-        self.ui.playing = None;
-        self.ui.info("");
-        self.ui.ssh_opened();
-        self.ui.emulator_keys = true;
-        self.frame_time = Duration::from_secs_f64(1.0 / FRAME_RATE);
-        if let Some(gfx) = self.gfx.as_mut() {
-            gfx.zoomed = false;
-            gfx.picture = true;
-        }
+        self.player.unload();
+        self.sync();
+        self.player.ui.playing = None;
+        self.player.ui.info("");
+        self.pages.ssh_opened(&mut self.player.ui);
+        self.player.ui.emulator_keys = true;
+        self.player.frame_time = Duration::from_secs_f64(1.0 / FRAME_RATE);
         self.terminal = Some(terminal);
     }
 
@@ -555,7 +553,7 @@ impl App {
         down: bool,
     ) -> bool {
         let back = *logical == Key::Named(NamedKey::BrowserBack);
-        if back || media::from_key(logical).is_some() || self.ui.takes_input() {
+        if back || media::from_key(logical).is_some() || self.player.ui.takes_input() {
             return false;
         }
         let Some(terminal) = self.terminal.as_mut() else {
@@ -574,7 +572,7 @@ impl App {
     /// Whether a key of the keyboard in the room was for the terminal. With that in a window it
     /// is still the emulator's own.
     pub(super) fn terminal_room_key(&mut self, key: libretro::retro_key, down: bool) -> bool {
-        let emulates = self.core.is_some();
+        let emulates = self.player.core.is_some();
         let terminal = self.terminal.as_mut().filter(|terminal| !terminal.floats() || !emulates);
         terminal.map(|terminal| terminal.room_key(key, down)).is_some()
     }

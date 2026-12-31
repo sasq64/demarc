@@ -4,32 +4,36 @@ use super::*;
 /// one the core runs ahead rather than let the ring run dry.
 pub(super) const AUDIO_BUF: (usize, usize) = (3000, 18000);
 
-/// How long the picture is held back, to meet the sound from a speaker.
-#[cfg(not(all(target_os = "android", feature = "quest")))]
-pub(super) const VIDEO_DELAY: Duration = Duration::from_millis(240);
-/// The ring's usual fill and the speaker, less the 40 ms until a frame is seen.
-#[cfg(all(target_os = "android", feature = "quest"))]
-pub(super) const VIDEO_DELAY: Duration = Duration::from_millis(100);
-/// The frames of `VIDEO_DELAY` the core's thread may run ahead, its slack for
+/// How long the picture is held back, to meet the sound.
+#[derive(Clone, Copy)]
+pub struct Delays {
+    pub(super) video: Duration,
+    /// The output latency that is tuned for.
+    pub(super) latency: Duration,
+}
+
+impl Delays {
+    /// For a phone's speaker.
+    pub(super) const PHONE: Self = Self {
+        video: Duration::from_millis(240),
+        latency: Duration::from_millis(220),
+    };
+
+    /// In frames of `frame_time`, with the output this late.
+    pub(super) fn frames(&self, frame_time: Duration, latency: Duration) -> usize {
+        let extra = latency.saturating_sub(self.latency).min(MAX_EXTRA_DELAY);
+        ((self.video + extra).as_secs_f64() / frame_time.as_secs_f64()).round() as usize
+    }
+}
+
+/// The frames of `Delays::video` the core's thread may run ahead, its slack for
 /// frames that take too long.
 pub(super) const QUEUE: usize = 4;
 
 /// Frames per frame of delay added back once there is no input to show.
 pub(super) const DELAY_RAMP: usize = 5;
 
-/// The output latency `VIDEO_DELAY` was tuned with: the phone's speaker.
-#[cfg(not(all(target_os = "android", feature = "quest")))]
-pub(super) const SPEAKER_LATENCY: Duration = Duration::from_millis(220);
-/// The headset's.
-#[cfg(all(target_os = "android", feature = "quest"))]
-pub(super) const SPEAKER_LATENCY: Duration = Duration::from_millis(25);
 pub(super) const MAX_EXTRA_DELAY: Duration = Duration::from_secs(1);
-
-/// The video delay in frames of `frame_time`, with the output this late.
-pub(super) fn delay_frames(frame_time: Duration, latency: Duration) -> usize {
-    let extra = latency.saturating_sub(SPEAKER_LATENCY).min(MAX_EXTRA_DELAY);
-    ((VIDEO_DELAY + extra).as_secs_f64() / frame_time.as_secs_f64()).round() as usize
-}
 
 /// How many frames are usually `queued` when one is taken: a slow core leaves
 /// fewer than it may. Stays at `waiting` until the average is clear of it.

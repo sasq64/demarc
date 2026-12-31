@@ -145,11 +145,11 @@ impl Room {
     }
 }
 
-impl App {
+impl VrApp {
     /// Have the window show the terminal, if that is to be in one.
     pub(super) fn update_window(&mut self, xr: &Device, room: &mut Room) -> Result<()> {
         let terminal = self.terminal.as_mut().filter(|terminal| terminal.floats());
-        let (Some(terminal), Some(gfx)) = (terminal, self.gfx.as_ref()) else {
+        let (Some(terminal), Some(gfx)) = (terminal, self.player.gfx.as_ref()) else {
             if let Some(window) = &mut room.floating {
                 window.shown = false;
             }
@@ -213,7 +213,7 @@ impl App {
                 if !controls.hands[controls.active].down {
                     let down = hit.map_or(0.0, |(_, uv)| uv.y - *start);
                     if down.abs() > SWIPE {
-                        self.ui.soft_keyboard = down < 0.0;
+                        self.player.ui.soft_keyboard = down < 0.0;
                     }
                     controls.window = None;
                 }
@@ -225,7 +225,7 @@ impl App {
         if gripped && let Some(window) = &room.floating {
             controls.window = Some(Hold::Carry(Grab::new(aim, &window.pose, Vec3::ZERO), Press::TAKES));
         } else if pulled {
-            self.ui.emulator_keys = true;
+            self.player.ui.emulator_keys = true;
             controls.window = Some(Hold::Press(hit.1.y));
         }
         if let (Some(window), Some(terminal)) = (&mut room.floating, &mut self.terminal) {

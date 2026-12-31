@@ -1153,7 +1153,7 @@ impl Scene {
 }
 
 /// A frame scaled down to its colours, linear.
-pub(in crate::player) struct Colors([Vec3; Colors::CELLS.0 * Colors::CELLS.1]);
+pub(super) struct Colors([Vec3; Colors::CELLS.0 * Colors::CELLS.1]);
 
 static LINEAR: LazyLock<[f32; 256]> =
     LazyLock::new(|| std::array::from_fn(|i| (i as f32 / 255.0).powf(2.2)));
@@ -1163,7 +1163,7 @@ impl Colors {
     /// Pixels looked at in each cell, squared.
     const POINTS: usize = 4;
 
-    pub(in crate::player) fn new(width: usize, height: usize, pixels: &[u32]) -> Self {
+    pub(super) fn new(width: usize, height: usize, pixels: &[u32]) -> Self {
         let columns = Self::CELLS.0 * Self::POINTS;
         let rows = Self::CELLS.1 * Self::POINTS;
         let mut cells = [Vec3::ZERO; Self::CELLS.0 * Self::CELLS.1];
