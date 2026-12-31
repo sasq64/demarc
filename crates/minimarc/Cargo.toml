@@ -73,9 +73,6 @@ libc = { workspace = true, optional = true }
 # For the VR room's ASTC on a desktop GPU.
 texture2ddecoder = { version = "0.1", optional = true }
 
-[dev-dependencies]
-glam = { version = "0.32", features = ["serde"] }
-
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
 

@@ -263,6 +263,7 @@ impl Player {
     fn unload(&mut self) {
         self.input.release_all();
         self.unloaded = true;
+        self.warp = false;
         self.reveal = false;
         self.core = None;
         self.picture = None;

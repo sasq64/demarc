@@ -218,18 +218,20 @@ impl App {
         if self.player.take_reveal() {
             self.player.ui.close_menu();
             self.touch.cancel(&mut self.player);
+            self.sync();
             self.player.ui.close();
         }
     }
 
     /// Whether a key was for the app itself.
     fn ui_key(&mut self, physical: PhysicalKey, logical: &Key, down: bool, repeat: bool) -> bool {
-        let was_open = self.player.ui.is_open();
-        let taken = self.player.ui_key(physical, logical, down, repeat);
-        if self.player.ui.is_open() != was_open {
+        let ui = &self.player.ui;
+        let is_covered = ui.has_menu() || ui.setup.is_some() || ui.has_settings();
+        let turns_page = !is_covered && (!ui.is_open() || self.player.has_page());
+        if is_back(physical, logical) && down && !repeat && turns_page {
             self.touch.cancel(&mut self.player);
         }
-        taken
+        self.player.ui_key(physical, logical, down, repeat)
     }
 
     pub(super) fn key(&mut self, code: KeyCode, text: Option<char>, down: bool) {
