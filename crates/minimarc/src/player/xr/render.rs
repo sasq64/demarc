@@ -5,7 +5,8 @@ use std::thread::JoinHandle;
 
 use wgpu::util::DeviceExt;
 
-use glam::Mat4;
+use bytemuck::{Pod, Zeroable};
+use glam::{Mat4, Vec4};
 
 use super::scene::{self, Baked, Lamp, Placed, Scene};
 use super::*;
@@ -17,8 +18,27 @@ use crate::settings::Shader;
 use objects::{Object, Role};
 
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-/// Bytes of the shader's `Uniforms`.
-const UNIFORMS: u64 = 512;
+/// As `scene.wgsl` has it.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Pod, Zeroable)]
+struct Uniforms {
+    view_projection: Mat4,
+    screen: Vec4,
+    eye: Vec4,
+    dirt_light: Vec4,
+    patches: [Vec4; 12],
+    desk: [Vec4; 2],
+    night: Vec4,
+    towards: Vec4,
+    tint: Vec4,
+    bulb: Vec4,
+    screen_at: Vec4,
+    picture: Vec4,
+    hall: Vec4,
+    lamps: [Vec4; 4],
+}
+
+const UNIFORMS: u64 = size_of::<Uniforms>() as u64;
 /// How many things can be made after the start.
 const SPARE: u64 = 320;
 /// How many things are lit again in a frame: a full box that moves, or a monitor among many, has too many.
@@ -1941,7 +1961,7 @@ impl Renderer {
         let raw = self.patches.iter().sum::<Vec3>() / self.patches.len() as f32;
         let hall = (raw * shapes.big).extend(shapes.is_hall() as u32 as f32);
         let levels = std::iter::once(self.level).chain(self.lights.map(|on| on as u32 as f32));
-        let mut lamps = [glam::Vec4::ZERO; 4];
+        let mut lamps = [Vec4::ZERO; 4];
         for ((lamp, light), level) in lamps.iter_mut().zip(&shapes.lights).zip(levels) {
             *lamp = (light.color * level).extend(0.0);
         }
@@ -1968,7 +1988,7 @@ impl Renderer {
         for (eye, view) in self.eyes.iter_mut().zip(views) {
             let matrix = scene::view_projection(view.position, view.rotation, view.tan, NEAR);
             let size = scene::SCREEN_SIZE;
-            let shown = [size.x, size.y, picture as u32 as f32, off as u32 as f32];
+            let shown = Vec4::new(size.x, size.y, picture as u32 as f32, off as u32 as f32);
             let mut uniforms = Vec::with_capacity(STRIDE as usize * (poses.len() + 4));
             let tints = self.things.values().iter().enumerate().map(|(i, thing)| {
                 thing.tint.extend((pointed == Some(i)) as u32 as f32)
@@ -2005,25 +2025,23 @@ impl Renderer {
                 };
                 let level = if by_wall { 1.0 } else { read };
                 let level = self.level + (wall_level - self.level) * level;
-                let dirt_light = self.dirt_light.extend(level).to_array();
                 let screen_at = pose.find(screen_middle);
-                uniforms.extend(floats(
-                    (matrix * own)
-                        .to_cols_array()
-                        .into_iter()
-                        .chain(shown)
-                        .chain(eye_at.to_array())
-                        .chain(dirt_light)
-                        .chain(patches.iter().chain(&desk).flat_map(|p| p.to_array()))
-                        .chain(night.extend(0.0).to_array())
-                        .chain(from.extend(0.0).to_array())
-                        .chain(tint.to_array())
-                        .chain(bulb.extend(highlight + (1.0 - highlight) * read).to_array())
-                        .chain(screen_at.extend(screen_highlight).to_array())
-                        .chain(mean.extend(0.0).to_array())
-                        .chain(hall.to_array())
-                        .chain(lamps.iter().flat_map(|l| l.to_array())),
-                ));
+                uniforms.extend_from_slice(bytemuck::bytes_of(&Uniforms {
+                    view_projection: matrix * own,
+                    screen: shown,
+                    eye: eye_at,
+                    dirt_light: self.dirt_light.extend(level),
+                    patches,
+                    desk,
+                    night: night.extend(0.0),
+                    towards: from.extend(0.0),
+                    tint,
+                    bulb: bulb.extend(highlight + (1.0 - highlight) * read),
+                    screen_at: screen_at.extend(screen_highlight),
+                    picture: mean.extend(0.0),
+                    hall,
+                    lamps,
+                }));
                 uniforms.resize(uniforms.len().next_multiple_of(STRIDE as usize), 0);
             }
             queue.write_buffer(&eye.uniforms, 0, &uniforms);
@@ -2192,7 +2210,6 @@ impl Renderer {
         for (eye, view) in self.eyes.iter_mut().zip(views) {
             let matrix = scene::view_projection(view.position, view.rotation, view.tan, NEAR);
             let size = scene::SCREEN_SIZE;
-            let off = [size.x, size.y, 0.0, 1.0];
             let mut uniforms = Vec::with_capacity(STRIDE as usize * (3 + things.len()));
             let (stand, own) = (void.stand(), things.iter().map(|(thing, _)| at.put(&thing.object.start())));
             let poses: Vec<_> = [void.place, panel, stand].into_iter().chain(own).collect();
@@ -2204,20 +2221,18 @@ impl Renderer {
                 );
                 let [key, fill] = [VOID_KEY, VOID_FILL].map(|light| pose.find(void.place.at(light)));
                 let towards = (key - pose.find(at.position)).normalize() * VOID_RELIEF;
-                let vectors = [pose.find(view.position), Vec3::ZERO]
-                    .into_iter()
-                    // The screen's patches and the desk.
-                    .chain([Vec3::ZERO; 14])
-                    .chain([VOID_NIGHT, towards, Vec3::ONE, key])
-                    .map(|v| v.extend(0.0))
-                    .chain([fill.extend(1.0), VOID_FILL_COLOR.extend(0.0), glam::Vec4::ZERO]);
-                uniforms.extend(floats(
-                    (matrix * own)
-                        .to_cols_array()
-                        .into_iter()
-                        .chain(off)
-                        .chain(vectors.flat_map(|v| v.to_array())),
-                ));
+                uniforms.extend_from_slice(bytemuck::bytes_of(&Uniforms {
+                    view_projection: matrix * own,
+                    screen: Vec4::new(size.x, size.y, 0.0, 1.0),
+                    eye: pose.find(view.position).extend(0.0),
+                    night: VOID_NIGHT.extend(0.0),
+                    towards: towards.extend(0.0),
+                    tint: Vec3::ONE.extend(0.0),
+                    bulb: key.extend(0.0),
+                    screen_at: fill.extend(1.0),
+                    picture: VOID_FILL_COLOR.extend(0.0),
+                    ..Default::default()
+                }));
                 uniforms.resize(uniforms.len().next_multiple_of(STRIDE as usize), 0);
             }
             xr.queue.write_buffer(&eye.uniforms, 0, &uniforms);

@@ -44,7 +44,7 @@ tempfile.workspace = true
 image.workspace = true
 wgpu = "30"
 glam = { version = "0.32", features = ["bytemuck", "serde"], optional = true }
-bytemuck = { version = "1", optional = true }
+bytemuck = { version = "1", features = ["derive"], optional = true }
 hrtf = { version = "0.10", optional = true }
 # The text on what is made in the VR room.
 ab_glyph = { version = "0.2", optional = true }
