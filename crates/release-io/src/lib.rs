@@ -15,6 +15,7 @@ pub mod d64;
 pub mod dms;
 pub mod dos;
 pub mod fetch;
+pub mod libloader;
 pub mod m3u;
 pub mod release;
 pub mod release_override;

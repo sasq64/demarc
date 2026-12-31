@@ -45,7 +45,9 @@ pub fn find_core(name: &str) -> Option<PathBuf> {
             .into_iter()
             .flatten()
             .flatten()
-            .map(|e| e.path()),
+            .map(|e| e.path())
+            // Still being unpacked.
+            .filter(|path| path.extension().is_none_or(|ext| ext != "part")),
     );
     dirs.into_iter()
         .map(|dir| dir.join(&file))

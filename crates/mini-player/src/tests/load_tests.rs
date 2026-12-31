@@ -418,3 +418,18 @@ fn a_slow_fixed_dos_speed_is_kept() {
     assert_eq!(work.get_meta_or("dosbox_pure_cycles", ""), "14000");
     assert!(!work.has_meta("dosbox_pure_cycles_max"));
 }
+
+/// `XDG_CACHE_HOME=<empty dir> cargo nextest run -p mini-player --run-ignored only downloads_a_missing_core`
+#[test]
+#[ignore = "downloads a core"]
+fn downloads_a_missing_core() {
+    let demo = Demo {
+        platform: Platform::Spectrum,
+        work: WorkFile::new_with_meta("", HashMap::new()),
+        events: vec![],
+        info: String::new(),
+        picture: None,
+    };
+    let demo = with_core(demo).unwrap();
+    assert!(retro_core::find_core(demo.platform.info().core).is_some());
+}

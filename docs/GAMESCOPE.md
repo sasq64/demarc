@@ -445,7 +445,7 @@ Open:
 
 `external/gamescope/.github/workflows/libretro.yml` builds the compositor and the core on
 every push to the `demarc` branch and publishes them to a rolling `latest` release, the
-same shape amiberry's workflow uses. `src/libloader.rs` fetches it from there:
+same shape amiberry's workflow uses. `crates/release-io/src/libloader.rs` fetches it from there:
 
 ```
 https://github.com/sasq64/gamescope/releases/download/latest/gamescope_libretro-linux-x86_64.zip

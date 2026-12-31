@@ -9,7 +9,9 @@
 // `crate::backend` / `crate::retro_emu` paths.
 pub use retro_core::{backend, libretro, pixels, retro_emu};
 // Likewise for the release plumbing, which lives where Android can build it.
-pub use release_io::{c64, cache, cbmconvert, fetch, m3u, release_override, utils, workfile};
+pub use release_io::{
+    c64, cache, cbmconvert, fetch, libloader, m3u, release_override, utils, workfile,
+};
 
 pub mod boxedapp;
 pub mod com_dropper;
@@ -20,7 +22,6 @@ pub mod health;
 pub use ilbm;
 pub mod gpu;
 pub mod image_emu;
-pub mod libloader;
 pub mod music_emu;
 pub mod music_vis;
 pub mod newsys;

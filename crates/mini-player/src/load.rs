@@ -124,7 +124,7 @@ impl Loader {
         self.current += 1;
         let (tx, id) = (self.tx.clone(), self.current);
         std::thread::spawn(move || {
-            let _ = tx.send(Loaded::Demo(id, prepare(file).map(Box::new)));
+            let _ = tx.send(Loaded::Demo(id, prepare(file).and_then(with_core)));
         });
     }
 
@@ -192,6 +192,19 @@ pub fn db_overrides() -> &'static HashMap<DemoId, Override> {
         }
         all
     })
+}
+
+/// Download the core `demo` needs, if it is not here. A phone has them in the app.
+fn with_core(demo: Demo) -> Result<Box<Demo>> {
+    let name = demo.platform.info().core;
+    if !cfg!(any(target_os = "android", target_os = "ios"))
+        && demo.picture.is_none()
+        && retro_core::find_core(name).is_none()
+    {
+        release_io::libloader::get_libretro(name)
+            .with_context(|| format!("Could not download the {name} core"))?;
+    }
+    Ok(Box::new(demo))
 }
 
 fn prepare(file: EmuFile) -> Result<Demo> {

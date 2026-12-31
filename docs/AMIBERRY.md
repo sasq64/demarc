@@ -37,7 +37,7 @@ Two gotchas:
 
 ## Testing it in demarc
 
-`$DEMARC_CORE_DIR` (re-added to `src/libloader.rs`) is a colon-separated list of
+`$DEMARC_CORE_DIR` (re-added to `crates/release-io/src/libloader.rs`) is a colon-separated list of
 directories searched for `<name>_libretro.<ext>` before the buildbot cache. A
 hit short-circuits the whole download/cache path, so a local build is never
 written to — or evicted from — the user's cache.
@@ -141,7 +141,7 @@ The case-sensitivity itself is worth fixing upstream (`_tcscmp` → `_tcsicmp` o
 `main.cpp:1516`, `:1534`, `:1542` — `.uss` and the CD extensions have it too),
 but that is `src/`, which we do not patch.
 
-On the demarc side: `$DEMARC_CORE_DIR` in `src/libloader.rs` (`local_core()`),
+On the demarc side: `$DEMARC_CORE_DIR` in `crates/release-io/src/libloader.rs` (`local_core()`),
 `cap_malloc_arenas()` in `src/main.rs` (see [the JIT cache
 section](#rendering-speed-the-jit-cache-was-8-kb)), and `tbl/demo.m3u` now
 carries the full A4040 config.
