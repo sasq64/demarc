@@ -720,6 +720,13 @@ impl Room {
         }
     }
 
+    /// The disk image in the emulated machine's second drive.
+    pub(in crate::xr) fn second_disk(&self) -> Option<&PathBuf> {
+        let second = |thing: &&Thing| thing.object.zone.as_ref().is_some_and(|zone| zone.unit == 1);
+        let thing = self.things.values().iter().find(second)?.slot.locked()?;
+        Some(&self.things[thing].media.as_ref()?.image)
+    }
+
     /// Move what slides and the latches on by `seconds`. The things whose latch has turned, and
     /// the releases that one has just shut on, with the disk image to read and whether its back is up.
     pub(in crate::xr) fn advance_slots(&mut self, seconds: f32) -> (Vec<ThingId>, Vec<(EmuFile, PathBuf, bool)>) {
@@ -730,8 +737,10 @@ impl Room {
             let slot = &self.things[owner].slot;
             if slot.shut != shut {
                 turned.push(owner);
+                let first = self.things[owner].object.zone.as_ref().is_some_and(|zone| zone.unit == 0);
                 loaded.extend(
                     slot.locked()
+                        .filter(|_| first)
                         .and_then(|thing| self.inserted(thing))
                         .map(|(file, image)| (file, image, slot.flipped)),
                 );

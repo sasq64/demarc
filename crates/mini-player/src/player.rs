@@ -111,6 +111,8 @@ pub struct Player {
     pub disk: u32,
     /// The disk the next release starts with.
     pub side: u32,
+    /// The disk image in the second floppy drive, for every release that has one.
+    pub second: Option<PathBuf>,
     /// A headset tap waiting to see if a second one follows.
     pub tap_at: Option<Instant>,
     /// Autoplay already asked for the next release.
@@ -166,6 +168,7 @@ impl Player {
             next_frame: Instant::now(),
             disk: 0,
             side: 0,
+            second: None,
             tap_at: None,
             autoplayed: false,
             perf: std::env::var_os("MINIMARC_PERF").map(|_| Perf::default()),
@@ -322,11 +325,24 @@ impl Player {
             core.set_disk(side);
             self.disk = side;
         }
+        if self.second.is_some() {
+            core.set_floppy(1, self.second.clone());
+        }
         self.core = Some(core);
         self.work = Some(work);
         self.reveal = std::mem::take(&mut self.picked);
         self.ui.info(&info);
         Ok(())
+    }
+
+    /// Have `image` in the second floppy drive.
+    pub fn set_second(&mut self, image: Option<PathBuf>) {
+        if self.second != image {
+            self.second = image;
+            if let Some(core) = self.core.as_mut() {
+                core.set_floppy(1, self.second.clone());
+            }
+        }
     }
 
     fn toggle_pause(&mut self) {

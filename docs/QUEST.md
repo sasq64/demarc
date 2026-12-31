@@ -478,6 +478,9 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
 - The drive takes a made 5.25" floppy, label last. Its red light is off (`DARK` in `pack_objects.py`).
 - **The A1200 takes a 3.5" floppy** in its own drive, from the right, shutter first. Its latch is the
   eject button (`Button_Eject`), which does not turn; the box is the corner of the case around it, also from above.
+- **The Amiga 1010** (`models/a1010`, 2026-12-31, only seen in a test's screenshot) stands where the 1541 does, with the A1200, and takes a 3.5" floppy
+  as that does. It is DF1: (`unit` of the zone): shut on a floppy it starts nothing, but the running release and those started later have that disk
+  in their second drive until it is ejected (`Player::second`, amiberry's own `amiberry_set_floppy`). Its light is off.
 - **A floppy has two sides** (`flip` of the zone, how thick the disk is): it snaps with the face up that is nearest
   to up as it is held (`Zone::flipped`), and goes in so.
 - **Shut on a floppy, the release on it starts** (`VrApp::insert_disk`) with the disk image that is on the side up

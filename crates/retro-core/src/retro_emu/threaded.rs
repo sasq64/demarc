@@ -2,7 +2,7 @@
 //! emulation. Commands go out over a channel, finished frames come back.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -109,6 +109,10 @@ pub(super) enum RetroCmd {
     },
     SetDisk {
         no: u32,
+    },
+    SetFloppy {
+        drive: u32,
+        image: Option<PathBuf>,
     },
     Unload,
     Skip {
@@ -588,6 +592,7 @@ pub(super) fn apply_cmd(
         RetroCmd::SetDisk { no } => {
             core.set_disk(no);
         }
+        RetroCmd::SetFloppy { drive, image } => core.set_floppy(drive, image.as_deref()),
         RetroCmd::SetFocus { focus } => {
             core.focus(focus);
         }
@@ -645,6 +650,13 @@ pub(super) fn set_led_bits(state: &AtomicU64, bits: u64) {
         let new = (old & low) | bits;
         (new != old).then_some(new)
     });
+}
+
+impl RetroCoreThreaded {
+    /// As [`RetroCoreDirect::set_floppy`].
+    pub fn set_floppy(&mut self, drive: u32, image: Option<PathBuf>) {
+        let _ = self.cmd_tx.send(RetroCmd::SetFloppy { drive, image });
+    }
 }
 
 impl Backend for RetroCoreThreaded {

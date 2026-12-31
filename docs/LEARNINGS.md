@@ -33,6 +33,7 @@ Windows demo's findings go in the `wine-demo-debug` skill.
 - The shell is zsh: `$var` is not split into words (`${=var}`), arrays start at 1, an unmatched glob aborts the
   command (quote `--include='*.rs'`), and `find $U/` with `U` empty searches `/`.
 - `cat > /dev/null` in a tool call waits on stdin until the timeout.
+- Do not search from `/` for a file: it runs into the timeout. The databases are in `demodb/`, downloads in `~/.cache/demarc`.
 - `ptrace_scope` is 1 and `perf_event_paranoid` 2 here: gdb cannot attach to a running demarc, and perf may be refused.
   `/proc/<pid>/task/*/{stat,status,wchan,syscall,io}` and `top -H` found every stuck thread so far.
 - Nerd Font glyphs are lost when source goes through a heredoc. Copy them from the file, in Python.
@@ -527,6 +528,16 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
   photos was a flush base under a 3 mm reveal: the close-up from above showed its roundover right under the body's edge.
 - Near-black paint on faces seen through a 2 mm gap draws a hard outline at any distance: a darkened body colour plus the bake's occlusion is enough.
 - A drawer's front is not found by the mean of its vertices: a handle and beads put most of them at the front. Go by the node's origin.
+- `objects.py` reads `books/books.glb` although the books are left out, and a fresh checkout has no `.glb`: build `books` first, or
+  write `objects.json` with `*books(),` taken out for the run. `pack_objects.py <name>` packs one model and needs no other.
+- The agent for the 1010 was done in 52 of 100 minutes with ten comparisons and no true side photo: Bing's "<model> disk drive side view"
+  gave AmiBay, eBay and museum photos in one query, Commons has no category for it. oldcomputr.com's "A1010" pictures are the A1011.
+- A size in archive.org's OCR text can lose its decimal point ("612" for 6.12 inches): read the page image.
+- A maker's brochure photo at scan size showed relief that listing photos did not. Two grooves at different heights in an oblique
+  photo were one line after a four-corner homography: make it straight before believing a step.
+- Two closed shells stacked put their touching faces on the texels of the top and the underside, and the hidden one baked the top
+  black; a floor plane in the occlusion bake blackens an underside on 1 mm feet.
+- The glTF exporter writes a texture entry per material: compare materials by image, not by texture index.
 
 **Lightmaps** (`models/room`, `models/party`)
 

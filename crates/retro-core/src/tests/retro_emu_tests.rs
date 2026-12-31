@@ -378,3 +378,43 @@ fn led_bits_keep_state_bits() {
     );
     assert_eq!(crate::backend::leds(s), (3, 0b101));
 }
+
+#[test]
+fn an_amiga_reads_a_floppy_in_its_second_drive() {
+    let drive = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(drive.path().join("s")).unwrap();
+    std::fs::create_dir_all(drive.path().join("c")).unwrap();
+    for name in ["Info", "Wait"] {
+        std::fs::copy(root("system/amihdd/C").join(name), drive.path().join("c").join(name)).unwrap();
+    }
+    let script = "C:Wait 3\nC:Info >DH0:first\nC:Wait 8\nC:Info >DH0:second\nC:Wait 1\nEcho >DH0:done ok\n";
+    std::fs::write(drive.path().join("s/startup-sequence"), script).unwrap();
+    let settings = HashMap::from([("amiberry_model".to_string(), "A1200".to_string())]);
+    let mut emu =
+        RetroCoreDirect::new(&core("amiberry"), &root("system/amiga"), Some(drive.path()), settings).unwrap();
+    if emu.set_floppy_fn.is_none() {
+        eprintln!("this amiberry has no amiberry_set_floppy");
+        return;
+    }
+    let image = root("testdata/amiga/desert/disk2.adf");
+    emu.set_floppy(1, Some(&image));
+    let mut ejected = false;
+    for _ in 0..3000 {
+        emu.run();
+        if !ejected && std::fs::metadata(drive.path().join("first")).is_ok_and(|file| file.len() > 0) {
+            // Info has written all of it by then.
+            (0..50).for_each(|_| emu.run());
+            emu.set_floppy(1, None);
+            ejected = true;
+        }
+        if drive.path().join("done").exists() {
+            break;
+        }
+    }
+    let unit = |name: &str| {
+        let text = String::from_utf8_lossy(&std::fs::read(drive.path().join(name)).unwrap()).into_owned();
+        text.lines().find(|line| line.starts_with("DF1:")).unwrap_or_else(|| panic!("{text}")).to_owned()
+    };
+    let (first, second) = (unit("first"), unit("second"));
+    assert!(!first.contains("No disk") && second.contains("No disk"), "{first}\n{second}");
+}

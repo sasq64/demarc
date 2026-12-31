@@ -68,6 +68,7 @@ fn the_drive_and_the_mouse_come_with_their_computers() {
         assert_eq!(there("1541", false), keyboard == Keyboard::C64);
         assert!(!there("1541", true));
         assert_eq!(there("atari1050", false), keyboard == Keyboard::AtariXl);
+        assert_eq!(there("a1010", false), keyboard == Keyboard::A1200);
         assert_eq!(there("rq2102", false), keyboard == Keyboard::Spectrum);
         for mixed in [false, true] {
             assert_eq!(there("mouse", mixed), matches!(keyboard, Keyboard::C64 | Keyboard::A1200 | Keyboard::AtariSt | Keyboard::Pc));

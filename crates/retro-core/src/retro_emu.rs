@@ -140,6 +140,8 @@ pub struct RetroCoreDirect {
     retro_unload_game_fn: unsafe extern "C" fn(),
     retro_reset_fn: unsafe extern "C" fn(),
     retro_set_keyboard: Option<unsafe extern "C" fn(bool, c_uint, c_uint, c_ushort)>,
+    /// Amiberry's own, for the drives that disk control does not reach.
+    set_floppy_fn: Option<unsafe extern "C" fn(c_uint, *const c_char)>,
     disk_callback: retro_disk_control_callback,
     state: RetroState,
     mouse: MouseState,
@@ -296,6 +298,17 @@ impl RetroCoreDirect {
             cb.set_image_index.map(|f| f(no));
             cb.set_eject_state.map(|f| f(false));
         };
+    }
+
+    /// Put `image` in floppy drive `drive`, or empty that, in a core that can.
+    pub fn set_floppy(&mut self, drive: u32, image: Option<&Path>) {
+        let Some(set_floppy) = self.set_floppy_fn else {
+            return;
+        };
+        let path = image.map(|path| CString::new(path.to_string_lossy().as_bytes()));
+        let Ok(path) = path.transpose() else { return };
+        let _guard = CurrentEmuGuard::enter(self);
+        unsafe { set_floppy(drive, path.as_ref().map_or(std::ptr::null(), |path| path.as_ptr())) }
     }
 
     pub fn with_frame(&self, f: impl FnOnce(usize, usize, &[u32])) {
@@ -793,6 +806,10 @@ impl RetroCoreDirect {
                 unsafe extern "C" fn(c_uint, c_uint),
             > = lib.get(b"retro_set_controller_port_device")?;
 
+            let set_floppy_fn = lib
+                .get::<unsafe extern "C" fn(c_uint, *const c_char)>(b"amiberry_set_floppy")
+                .ok()
+                .map(|f| *f);
             let retro_run_fn: unsafe extern "C" fn() = *retro_run_sym;
             let retro_deinit_fn: unsafe extern "C" fn() = *retro_deinit_sym;
             let retro_unload_game_fn: unsafe extern "C" fn() = *retro_unload_game_sym;
@@ -810,6 +827,7 @@ impl RetroCoreDirect {
                 retro_unload_game_fn,
                 retro_reset_fn,
                 retro_set_keyboard: None,
+                set_floppy_fn,
                 disk_callback: retro_disk_control_callback::default(),
                 state: Default::default(),
                 mouse: Default::default(),

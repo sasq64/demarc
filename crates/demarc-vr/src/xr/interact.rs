@@ -208,6 +208,9 @@ impl VrApp {
         for (file, image, flipped) in loaded {
             self.insert_disk(file, image, flipped);
         }
+        if room.second_disk() != self.player.second.as_ref() {
+            self.player.set_second(room.second_disk().cloned());
+        }
         self.move_keys(room, controls, actions.seconds);
         pointers
     }

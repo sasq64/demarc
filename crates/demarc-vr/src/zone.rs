@@ -27,6 +27,9 @@ pub(super) struct Zone {
     #[serde(default)]
     flip: Option<f32>,
     pub(super) lock: Option<Lock>,
+    /// Which of the emulated machine's drives it is. Only the first starts what is put in it.
+    #[serde(default)]
+    pub(super) unit: u32,
 }
 
 #[derive(Debug, Deserialize)]

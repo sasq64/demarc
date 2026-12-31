@@ -139,6 +139,14 @@ OBJECTS = [
      "zone": {"takes": "floppy525", "at": (0.0, 0.0566, 0.213075), "turn": (0, 1, 0, 0), "reach": 0.06, "flip": 0.0016,
               "lock": {"at": (0.0, 0.0566, 0.077725), "node": "Latch", "shut": (0, 0, -0.7071068, 0.7071068),
                        "hit": {"min": (-0.044, 0.035, 0.1524), "max": (-0.004, 0.075, 0.161)}}}},
+    # The same, with the A1200, as its DF1: ("unit"); places from a1010/README.md, the box is around the eject button.
+    {"id": "a1010", "role": "plain", "start": {"at": P.scene(P.DRIVE[0][0], P.DRIVE[0][1] - 0.0854, P.DRIVE[0][2])},
+     "hits": [[(-0.0777, 0.0, -0.1266), (0.0777, 0.06985, 0.1051)]],
+     "blocks": [((-0.0697, 0.009, -0.0936), (0.0697, 0.0366, 0.0846), BEIGE), ((-0.0697, 0.0366, -0.0936), (0.0697, 0.06185, -0.0224), BEIGE)],
+     "foot": (0, 0, 0), "grab": "upright", "rests": True, "mixed": False, "party": True, "computers": ("a1200",),
+     "zone": {"takes": "floppy35", "unit": 1, "at": (0.0, 0.04515, 0.1406), "turn": (0, 0, 0, 1), "reach": 0.06, "flip": 0.0033,
+              "lock": {"at": (0.0, 0.04515, 0.0391), "node": "Button_Eject", "shut": (0, 0, 0, 1),
+                       "hit": {"min": (0.0288, 0.02835, 0.1016), "max": (0.0493, 0.03835, 0.1071)}}}},
     # Where the drives are, with its keys where their fronts are.
     {"id": "rq2102", "role": "plain", "start": {"at": P.scene(P.DRIVE[0][0], P.DRIVE[0][1] - 0.0525, P.DRIVE[0][2])},
      "hits": [[(-0.07, 0.0, -0.1255), (0.07, 0.052, 0.1345)]],

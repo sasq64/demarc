@@ -230,6 +230,52 @@ fn a_floppy_put_in_upside_down_starts_its_release_with_the_disk_on_that_side() {
 /// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
 #[test]
 #[ignore]
+fn a_floppy_in_the_second_drive_starts_nothing() {
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    settings.keyboard = Keyboard::A1200;
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    run(&mut world, 5);
+    let release = EmuFile {
+        platforms: Box::new(["Amiga AGA"]),
+        ..EmuFile::new("Second Reality", "nowhere".into())
+    };
+    world.vr.room.add_disk(&world.device, &disk("a1010", release, "nowhere")).unwrap();
+    let floppy = last(&world);
+    let drive = world.vr.room.things.find(|thing| thing.object.id == "a1010").unwrap();
+    assert!(world.vr.room.is_there(drive));
+    world.vr.room.insert(drive, floppy, false);
+    run(&mut world, 60);
+    assert_eq!(world.vr.room.things[drive].slot.shut, 1.0);
+    assert!(world.app.player.ui.playing.is_none());
+    assert_eq!(world.app.player.second.as_deref(), Some(Path::new("nowhere")));
+    let place = world.vr.room.place.unwrap();
+    let at = world.vr.room.pose(&place, drive).position;
+    world.flight.position = at + Vec3::new(-0.1, 0.25, 0.45);
+    look_at(&mut world.flight, at);
+    run(&mut world, 3);
+    if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+        let image = shot.read(&world.device);
+        image.save(Path::new(&dir).join("second_drive.png")).unwrap();
+    }
+    world.vr.room.things[drive].slot.toggle();
+    run(&mut world, 60);
+    assert_eq!(world.app.player.second, None);
+}
+
+/// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
+#[test]
+#[ignore]
 fn created_floppies_are_there_at_the_next_start() {
     let mut settings = crate::settings::get();
     settings.mixed_reality = false;
