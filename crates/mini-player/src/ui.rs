@@ -18,157 +18,13 @@ use retro_ui::message_box::MessageBox;
 use retro_ui::popup_menu::PopupMenu;
 use retro_ui::{Hud, HudLocation, Picker, TitleClick};
 
-/// What a key bar button does.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Button {
-    Option,
-    Select,
-    Start,
-    F1,
-    F3,
-    F5,
-    F7,
-    Digit1,
-    Digit2,
-    Digit3,
-    Digit4,
-    MouseLeft,
-    MouseRight,
-    Tab,
-    Esc,
-    Space,
-    Return,
-    /// Toggles [`Ui::touch_input`].
-    InputLock,
-    /// The release's web page.
-    Csdb,
-    Disk,
-    Reset,
-    Pause,
-    Warp,
-    Prev,
-    Next,
-    Back,
-    Stop,
-    /// The heart left of the info text.
-    Favorite,
-}
+mod key_bar;
+mod menu;
+mod settings;
 
-/// The key bar's buttons.
-const ROWS: [&[Button]; 2] = {
-    use Button::*;
-    [
-        &[F1, F3, F5, F7, Space, Return, InputLock, Csdb],
-        &[Disk, Stop, Reset, Pause, Warp, Prev, Next, Back],
-    ]
-};
-
-const AMIGA_ROWS: [&[Button]; 2] = {
-    use Button::*;
-    [
-        &[
-            MouseLeft, MouseRight, Tab, Esc, Space, Return, InputLock, Csdb,
-        ],
-        ROWS[1],
-    ]
-};
-
-const DOS_ROWS: [&[Button]; 2] = {
-    use Button::*;
-    [&[Esc, Tab, F1, F3, Space, Return, InputLock, Csdb], ROWS[1]]
-};
-
-const ATARI_XL_ROWS: [&[Button]; 2] = {
-    use Button::*;
-    [
-        &[Option, Select, Start, Esc, Space, Return, InputLock, Csdb],
-        ROWS[1],
-    ]
-};
-
-const SPECTRUM_ROWS: [&[Button]; 2] = {
-    use Button::*;
-    [
-        &[
-            Digit1, Digit2, Digit3, Digit4, Space, Return, InputLock, Csdb,
-        ],
-        ROWS[1],
-    ]
-};
-
-const BACK_COLOR: egui::Color32 = egui::Color32::from_rgb(0xff, 0xb8, 0x6c);
-const WEB_COLOR: egui::Color32 = egui::Color32::from_rgb(0xa0, 0x80, 0xfc);
-
-impl Button {
-    /// Whether pressing it closes the key bar.
-    pub fn closes_bar(self) -> bool {
-        self == Button::Csdb || ROWS[1].contains(&self)
-    }
-
-    /// The key it holds down, if it is a key.
-    pub fn key(self) -> Option<libretro::retro_key> {
-        use libretro::*;
-        Some(match self {
-            Button::Option => RETROK_F2,
-            Button::Select => RETROK_F3,
-            Button::Start => RETROK_F4,
-            Button::F1 => RETROK_F1,
-            Button::F3 => RETROK_F3,
-            Button::F5 => RETROK_F5,
-            Button::F7 => RETROK_F7,
-            Button::Digit1 => RETROK_1,
-            Button::Digit2 => RETROK_2,
-            Button::Digit3 => RETROK_3,
-            Button::Digit4 => RETROK_4,
-            Button::Space => RETROK_SPACE,
-            Button::Return => RETROK_RETURN,
-            Button::Esc => RETROK_ESCAPE,
-            Button::Tab => RETROK_TAB,
-            _ => return None,
-        })
-    }
-
-    fn label(self, paused: bool, mouse: bool) -> &'static str {
-        match self {
-            Button::Option => "Op",
-            Button::Select => "Se",
-            Button::Start => "St",
-            Button::F1 => "F1",
-            Button::F3 => "F3",
-            Button::F5 => "F5",
-            Button::F7 => "F7",
-            Button::Digit1 => "1",
-            Button::Digit2 => "2",
-            Button::Digit3 => "3",
-            Button::Digit4 => "4",
-            Button::MouseLeft => "\u{f037d}L",
-            Button::MouseRight => "\u{f037d}R",
-            Button::Tab => "\u{f0312}",
-            Button::Esc => "󱊷",
-            Button::Space => "󱁐",
-            Button::Return => "󰌑",
-            Button::InputLock if mouse => "",
-            Button::InputLock => "󰁁",
-            Button::Csdb => "󰖟",
-            Button::Back => "",
-            Button::Stop => "",
-            Button::Disk => "󰉉",
-            Button::Reset => "󰜉",
-            Button::Pause if paused => "",
-            Button::Pause => "",
-            Button::Warp => "",
-            Button::Next => "",
-            Button::Prev => "",
-            Button::Favorite => HEART_OUTLINE,
-        }
-    }
-}
-const OPEN: &str = "\u{f0770} Open...";
-const ADD_FAVORITE: &str = "\u{f02d1} Add Favorite";
-const WEBPAGE: &str = "\u{f059f} Goto Webpage";
-const DELETE: &str = "\u{f1f8} Delete";
-const CREATE: &str = "\u{f0c7} Create";
-const CANCEL: &str = "\u{f073a} Cancel";
+pub use key_bar::*;
+use menu::*;
+pub use settings::*;
 
 /// What the app is to do.
 pub enum UiRequest {
@@ -181,9 +37,6 @@ pub enum UiRequest {
     /// Make floppies of it in the VR room.
     Create(EmuFile),
 }
-
-/// A switch in the settings, its name and what it does.
-pub type Toggle<'a> = (&'a mut bool, &'static str, &'static str);
 
 /// Pages and settings that the app adds.
 pub trait Pages {
@@ -202,29 +55,6 @@ pub trait Pages {
 
 impl Pages for () {}
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum MenuAction {
-    Open,
-    AddFavorite,
-    Webpage,
-    Delete,
-    Create,
-    Cancel,
-}
-
-impl MenuAction {
-    fn label(self) -> &'static str {
-        match self {
-            MenuAction::Open => OPEN,
-            MenuAction::AddFavorite => ADD_FAVORITE,
-            MenuAction::Webpage => WEBPAGE,
-            MenuAction::Delete => DELETE,
-            MenuAction::Create => CREATE,
-            MenuAction::Cancel => CANCEL,
-        }
-    }
-}
-
 const HEART: &str = "\u{f02d1}";
 const HEART_OUTLINE: &str = "\u{f02d5}";
 /// The heart's size over the info text's.
@@ -233,7 +63,6 @@ const ARROW: &str = "\u{f061}";
 const POWER: &str = "󰈆";
 const STRIP_ICON_SIZE: f32 = 40.0;
 const QUIT_COLOR: egui::Color32 = egui::Color32::RED;
-const KEY_SIZE: f32 = 26.0;
 const HUD_SCALE: f32 = 0.35;
 pub const ERROR_COLOR: egui::Color32 = egui::Color32::from_rgb(0xff, 0x80, 0x80);
 /// Physical pixels from the top and right edges to the info text.
@@ -241,12 +70,6 @@ const INFO_MARGIN: f32 = 50.0;
 const INFO_TIME: Duration = Duration::from_secs(5);
 const FOREVER: Duration = Duration::from_secs(3600 * 24 * 365);
 pub const BACK_ARROW: &str = "\u{f060}";
-pub const SETTINGS_TEXT_SIZE: f32 = 36.0;
-pub const SETTINGS_ROW_SIZE: f32 = 28.0;
-pub const SETTINGS_SUB_SIZE: f32 = 20.0;
-pub const SETTINGS_ROW_HEIGHT: f32 = (SETTINGS_ROW_SIZE + SETTINGS_SUB_SIZE) * 1.3 + 16.0;
-pub const SETTINGS_FILL: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(28, 23, 34, 242);
-
 pub struct Ui {
     pub ctx: egui::Context,
     picker: Picker<EmuFile>,
@@ -319,40 +142,6 @@ const LEFT: Page = Page::Picker;
 const RIGHT: Page = Page::Emulator;
 /// The page of [`Ui::settings`] with the settings in view.
 const SETTINGS: Page = Page::Emulator;
-
-/// How much of the UI the setup picker takes, from the top, in points.
-pub const SETUP_HEIGHT: f32 = 160.0;
-
-pub fn boxed(text: egui::RichText, min_size: egui::Vec2) -> egui::Button<'static> {
-    egui::Button::new(text)
-        .fill(egui::Color32::BLACK)
-        .stroke(egui::Stroke::new(2.0, egui::Color32::WHITE))
-        .corner_radius(6.0)
-        .min_size(min_size)
-}
-
-/// A settings row with a button. Whether it was clicked.
-pub fn button_row(ui: &mut egui::Ui, title: &str, sub: &str, enabled: bool) -> bool {
-    let theme = retro_ui::theme::theme(ui.ctx());
-    let colors = &theme.picker;
-    let size = egui::vec2(ui.available_width(), SETTINGS_ROW_HEIGHT);
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let layout = egui::Layout::left_to_right(egui::Align::Center);
-    let row = egui::UiBuilder::new().max_rect(rect).layout(layout);
-    ui.scope_builder(row, |ui| {
-        let text = |text: &str, size: f32| {
-            egui::RichText::new(text).font(retro_ui::picker_font(ui.ctx(), size))
-        };
-        let title = text(title, SETTINGS_ROW_SIZE).color(colors.text);
-        let sub = text(sub, SETTINGS_SUB_SIZE).color(colors.info);
-        let button = boxed(title, egui::vec2(0.0, SETTINGS_ROW_SIZE * 1.8));
-        let clicked = ui.add_enabled(enabled, button).clicked();
-        ui.add_space(12.0);
-        ui.label(sub);
-        clicked
-    })
-    .inner
-}
 
 fn open_list(picker: &mut Picker<EmuFile>, list: navigator::ShowList) {
     picker.open(
@@ -498,284 +287,6 @@ impl Ui {
 
     pub fn has_message(&self) -> bool {
         self.message.is_open()
-    }
-
-    pub fn has_menu(&self) -> bool {
-        self.menu.is_open()
-    }
-
-    pub fn close_menu(&mut self) {
-        self.menu.close();
-    }
-
-    pub fn has_settings(&self) -> bool {
-        self.settings.page() == SETTINGS
-    }
-
-    pub fn close_settings(&mut self) {
-        self.settings.go(Page::Picker, Instant::now());
-    }
-
-    pub fn open_settings(&mut self) {
-        self.settings.go(SETTINGS, Instant::now());
-    }
-
-    fn draw_settings(&mut self, ctx: &egui::Context, dx: f32, pages: &mut dyn Pages) {
-        let id = egui::Id::new("settings");
-        ctx.set_transform_layer(
-            egui::LayerId::new(egui::Order::Foreground, id),
-            egui::emath::TSTransform::from_translation(egui::vec2(dx, 0.0)),
-        );
-        let font = retro_ui::picker_font(ctx, SETTINGS_TEXT_SIZE);
-        let theme = retro_ui::theme::theme(ctx);
-        let rect = ctx.content_rect();
-        let old = crate::settings::get();
-        let mut new = old;
-        egui::Area::new(id)
-            .order(egui::Order::Foreground)
-            .fixed_pos(rect.min)
-            .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(SETTINGS_FILL)
-                    .inner_margin(16.0)
-                    .show(ui, |ui| {
-                        ui.set_width(rect.width() - 32.0);
-                        ui.set_min_height(rect.height() - 32.0);
-                        let widgets = &mut ui.visuals_mut().widgets;
-                        for w in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active]
-                        {
-                            w.bg_fill = egui::Color32::BLACK;
-                            w.bg_stroke = egui::Stroke::new(2.0, egui::Color32::WHITE);
-                            w.fg_stroke = egui::Stroke::new(3.0, egui::Color32::WHITE);
-                        }
-                        let spacing = ui.spacing_mut();
-                        spacing.icon_width = SETTINGS_ROW_SIZE;
-                        spacing.icon_width_inner = SETTINGS_ROW_SIZE * 0.6;
-                        spacing.item_spacing.y = 0.0;
-                        // The whole row is the target, drawn widgets included.
-                        let row =
-                            |ui: &mut egui::Ui, id: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
-                                let size = egui::vec2(ui.available_width(), SETTINGS_ROW_HEIGHT);
-                                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                                let layout = egui::Layout::left_to_right(egui::Align::Center);
-                                ui.scope_builder(
-                                    egui::UiBuilder::new().max_rect(rect).layout(layout),
-                                    add,
-                                );
-                                ui.interact(rect, ui.id().with(id), egui::Sense::click())
-                                    .clicked()
-                            };
-                        let back = row(ui, "back", &mut |ui| {
-                            ui.label(
-                                egui::RichText::new(format!("{BACK_ARROW}  Settings"))
-                                    .font(font.clone()),
-                            );
-                        });
-                        if back {
-                            self.close_settings();
-                        }
-                        let list = egui::ScrollArea::vertical()
-                            .max_height(rect.height() - 32.0 - SETTINGS_ROW_HEIGHT)
-                            .auto_shrink(false);
-                        list.show(ui, |ui| {
-                            let rows = vec![
-                                (
-                                    &mut new.hide_ai,
-                                    "Hide AI",
-                                    "New releases with AI content will not be shown",
-                                ),
-                                (
-                                    &mut new.autoplay,
-                                    "Autoplay",
-                                    "Go to next demo on song end or silence",
-                                ),
-                                (&mut new.crt, "CRT Filter", "Use Lottes CRT shader"),
-                                (&mut new.fast_load, "Fast Load", "Use Retro Replay for loading"),
-                                (&mut new.disk_sound, "Disk Sound", "Emulate disk loading sounds"),
-                            ];
-                            let switch = |ui: &mut egui::Ui, (value, label, sub): Toggle| {
-                                let mut shown = *value;
-                                if row(ui, label, &mut |ui| {
-                                    ui.checkbox(&mut shown, "");
-                                    ui.vertical(|ui| {
-                                        ui.label(
-                                            egui::RichText::new(label)
-                                                .font(retro_ui::picker_font(ui.ctx(), SETTINGS_ROW_SIZE))
-                                                .color(theme.picker.text),
-                                        );
-                                        ui.label(
-                                            egui::RichText::new(sub)
-                                                .font(retro_ui::picker_font(ui.ctx(), SETTINGS_SUB_SIZE))
-                                                .color(theme.picker.info),
-                                        );
-                                    });
-                                }) {
-                                    *value = !*value;
-                                }
-                            };
-                            rows.into_iter().for_each(|toggle| switch(ui, toggle));
-                            pages.toggles(&mut new).into_iter().for_each(|toggle| switch(ui, toggle));
-                            pages.rows(self, ui, &mut new);
-                            if let Some(updated) = &self.db_updated {
-                                let sub = match updated {
-                                    _ if self.db_updating => "Updating...".to_owned(),
-                                    Some(day) => format!("Last updated {day}"),
-                                    None => "Not downloaded".to_owned(),
-                                };
-                                if button_row(ui, "Update databases", &sub, !self.db_updating) {
-                                    self.request(UiRequest::UpdateDbs);
-                                }
-                            }
-                        });
-                    });
-            });
-        if new != old {
-            crate::settings::set(new);
-        }
-        if new.hide_ai != old.hide_ai {
-            self.new_releases_dirty = true;
-        }
-    }
-
-    /// The name of what is shown, the arrows to the others, and OK to have that one.
-    fn draw_setup(&mut self, ctx: &egui::Context, shown: Setup) {
-        self.key_rects.clear();
-        let area = egui::Rect::from_min_size(
-            ctx.content_rect().min,
-            egui::vec2(ctx.content_rect().width(), SETUP_HEIGHT),
-        );
-        let text = |text: &str| {
-            egui::RichText::new(text)
-                .font(retro_ui::picker_font(ctx, SETTINGS_TEXT_SIZE))
-                .color(egui::Color32::WHITE)
-        };
-        let side = egui::Vec2::splat(64.0);
-        let row = area.shrink(8.0).with_max_y(area.min.y + 8.0 + side.y);
-        let left = egui::Rect::from_min_size(row.min, side);
-        let right = egui::Rect::from_min_size(row.right_top() - egui::vec2(side.x, 0.0), side);
-        let ok = egui::vec2(140.0, side.y);
-        let ok = egui::Rect::from_min_size(egui::pos2(row.center().x - ok.x / 2.0, row.max.y + 8.0), ok);
-        egui::Area::new(egui::Id::new("setup"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(area.min)
-            .fade_in(false)
-            .show(ctx, |ui| {
-                ui.allocate_rect(area, egui::Sense::hover());
-                let place = row.shrink2(egui::vec2(side.x + 8.0, 0.0));
-                let name = |size| {
-                    let font = retro_ui::picker_font(ctx, size);
-                    ui.painter().layout_no_wrap(shown.name().into(), font, egui::Color32::WHITE)
-                };
-                let width = name(SETTINGS_TEXT_SIZE).size().x;
-                let name = name(SETTINGS_TEXT_SIZE * (place.width() / width).min(1.0));
-                ui.put(place, egui::Label::new(name).selectable(false));
-                for (rect, sign, by) in [(left, "<", -1), (right, ">", 1)] {
-                    if ui.put(rect, boxed(text(sign), side)).clicked() {
-                        self.setup = Some(shown.step(by));
-                    }
-                }
-                if ui.put(ok, boxed(text("OK"), ok.size())).clicked() {
-                    let mut settings = crate::settings::get();
-                    match shown {
-                        Setup::Monitor(monitor) => settings.monitor = monitor,
-                        Setup::Keyboard(keyboard) => settings.keyboard = keyboard,
-                    }
-                    crate::settings::set(settings);
-                    self.setup = None;
-                }
-            });
-    }
-
-    /// Open the menu of a long pressed row, if there is anything to do with it.
-    fn open_menu(&mut self, ctx: &egui::Context, item: usize, file: EmuFile) {
-        let list = match self.navigator.current_path() {
-            [list] => list.clone(),
-            _ => String::new(),
-        };
-        let mut actions = vec![MenuAction::Open];
-        if self
-            .favorites
-            .as_ref()
-            .is_some_and(|f| !f.is_favorite(&file))
-        {
-            actions.push(MenuAction::AddFavorite);
-        }
-        if !file.get_meta("release_url").is_empty() {
-            actions.push(MenuAction::Webpage);
-        }
-        if list == FAVORITES || list == LOCAL {
-            actions.push(MenuAction::Delete);
-        }
-        if self.one_page {
-            actions.push(MenuAction::Create);
-        }
-        if actions.is_empty() {
-            return;
-        }
-        actions.push(MenuAction::Cancel);
-        let rows = actions.iter().map(|a| a.label().into()).collect();
-        self.menu_target = Some((list, item, file));
-        self.menu_actions = actions;
-        let pos = ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default();
-        self.menu.open(pos, rows);
-    }
-
-    /// Go to `path`, or start what is there, through [`Navigator::open`].
-    fn open_path(&mut self, path: Vec<String>) {
-        match self.navigator.open(path.clone()) {
-            OpenStep::Shown => self.show_changed(),
-            OpenStep::Fetch(url) => {
-                self.pending_open = Some(path);
-                self.request(UiRequest::Fetch(url));
-            }
-            OpenStep::Launch(file) => {
-                self.soft_keyboard = false;
-                self.request(UiRequest::Play(file));
-            }
-            OpenStep::Nothing => {}
-        }
-    }
-
-    /// The download Open... asked for is in, or failed.
-    pub fn fetched(&mut self, result: anyhow::Result<()>) {
-        let Some(path) = self.pending_open.take() else {
-            return;
-        };
-        match result {
-            Ok(()) => self.open_path(path),
-            Err(e) => self.error(&format!("{e:#}")),
-        }
-    }
-
-    fn add_favorite(&mut self, file: &EmuFile) {
-        let Some(favorites) = self.favorites.as_mut() else {
-            return;
-        };
-        if !favorites.is_favorite(file) {
-            favorites.toggle(0, file, "");
-            self.navigator
-                .add_playlist(FAVORITES, favorites.lists[0].files);
-        }
-    }
-
-    /// Take `file` out of the favorites, or delete it from the Local folder.
-    fn delete(&mut self, list: &str, file: &EmuFile) {
-        if list == LOCAL {
-            let FileSource::Path(path) = &file.path else {
-                return;
-            };
-            if let Err(e) = std::fs::remove_file(path) {
-                self.error(&format!("Could not delete {}: {e}", path.display()));
-            }
-            self.reload_local();
-        } else if let Some(favorites) = self.favorites.as_mut()
-            && favorites.is_favorite(file)
-        {
-            favorites.toggle(0, file, "");
-            self.navigator
-                .add_playlist(FAVORITES, favorites.lists[0].files);
-            self.refresh();
-        }
     }
 
     /// 0 with the picker scrolled in, 1 with it scrolled out.
@@ -1027,10 +538,6 @@ impl Ui {
         self.hud.set_text(loc, text, now, Duration::ZERO, time);
     }
 
-    fn bar_visible(&self) -> bool {
-        self.one_page || (self.keys_open && !self.is_open())
-    }
-
     fn show(&mut self, list: navigator::ShowList) {
         self.soft_keyboard = false;
         self.shown_pos = self.navigator.pos;
@@ -1058,74 +565,6 @@ impl Ui {
             }
             self.pager.go(Page::Picker, Instant::now());
         }
-    }
-
-    /// The key bar button at a physical position.
-    pub fn key_at(&self, x: f64, y: f64) -> Option<Button> {
-        if !self.bar_visible() || self.setup.is_some() {
-            return None;
-        }
-        let scale = self.ctx.pixels_per_point();
-        let pos = egui::pos2(x as f32 / scale, y as f32 / scale);
-        let gap = self.ctx.global_style().spacing.item_spacing.x / 2.0;
-        self.key_rects
-            .iter()
-            .find(|(_, r)| r.expand(gap).contains(pos))
-            .map(|&(b, _)| b)
-    }
-
-    fn draw_keys(&mut self, ctx: &egui::Context) {
-        self.key_rects.clear();
-        let gap = ctx.global_style().spacing.item_spacing.x;
-        let order = if self.one_page {
-            egui::Order::Tooltip
-        } else {
-            egui::Order::Middle
-        };
-        let area = egui::Area::new(egui::Id::new("key_bar")).order(order);
-        let area = match self.bar_top {
-            _ if self.one_page => area
-                .pivot(egui::Align2::CENTER_BOTTOM)
-                .constrain_to(ctx.viewport_rect())
-                .fixed_pos(ctx.viewport_rect().center_bottom() - egui::vec2(0.0, gap)),
-            Some(top) => area
-                .pivot(egui::Align2::CENTER_TOP)
-                .fixed_pos(egui::pos2(ctx.content_rect().center().x, top + gap)),
-            None => area.anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -gap)),
-        };
-        area.show(ctx, |ui| {
-            let key_bar = self.platform.info().key_bar;
-            let rows = match key_bar {
-                KeyBar::C64 => ROWS,
-                KeyBar::Mouse => AMIGA_ROWS,
-                KeyBar::Dos => DOS_ROWS,
-                KeyBar::Spectrum => SPECTRUM_ROWS,
-                KeyBar::AtariXl => ATARI_XL_ROWS,
-            };
-            let rows = if self.one_page { &rows[1..] } else { &rows[..] };
-            for row in rows {
-                let width = ctx.content_rect().width() / row.len() as f32 - gap;
-                let size = egui::vec2(width, KEY_SIZE * 2.0);
-                ui.horizontal(|ui| {
-                    for &button in *row {
-                        let mut text = egui::RichText::new(button.label(self.paused, key_bar == KeyBar::Mouse))
-                            .font(retro_ui::picker_font(ctx, KEY_SIZE));
-                        if button == Button::Back {
-                            text = text.color(BACK_COLOR);
-                        } else if button == Button::Csdb {
-                            text = text.color(WEB_COLOR);
-                        }
-                        let widget = egui::Button::new(text)
-                            .selected(
-                                self.key_held == Some(button)
-                                    || (button == Button::InputLock && self.touch_input),
-                            )
-                            .min_size(size);
-                        self.key_rects.push((button, ui.add(widget).rect));
-                    }
-                });
-            }
-        });
     }
 
     /// The favorite toggle, left of the `info` text.
@@ -1183,24 +622,6 @@ impl Ui {
                 let painter = ui.painter().with_clip_rect(screen);
                 painter.text(pos, align, icon, font, color)
             });
-    }
-
-    /// Height of the key bar, in points, while it is open.
-    pub fn key_bar_height(&self) -> f32 {
-        if !self.bar_visible() {
-            return 0.0;
-        }
-        let gap = self.ctx.global_style().spacing.item_spacing.x;
-        let rect = self
-            .key_rects
-            .iter()
-            .filter(|(b, _)| *b != Button::Favorite)
-            .fold(egui::Rect::NOTHING, |a, (_, r)| a.union(*r));
-        if rect.is_positive() {
-            rect.height() + gap
-        } else {
-            0.0
-        }
     }
 
     /// Have `draw` return `request`.
