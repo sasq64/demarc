@@ -942,3 +942,106 @@ fn what_is_in_a_box_stays_there_when_another_floppy_is_gone() {
     assert_eq!(held(&world), Some(floppy(&world, "Third.d64")));
     world.frame(&shot.view, PERIOD).unwrap();
 }
+
+/// Needs a GPU. `MINIMARC_SHOTS` is a directory for a picture of it.
+#[test]
+#[ignore]
+fn things_stack_by_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let desk = Place::Desk.dir(dir.path());
+    std::fs::create_dir_all(&desk).unwrap();
+    for (name, size) in [("large", (595, 842)), ("small", (420, 595))] {
+        std::fs::write(desk.join(format!("{name}.pdf")), crate::documents::tests::pdf(20, size, "")).unwrap();
+    }
+    crate::paths::set_local_dir(dir.path().into());
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    settings.keyboard = Keyboard::C64;
+    crate::settings::set(settings);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let papers = |world: &World| -> Vec<_> {
+        let things = &world.vr.room.things;
+        things.ids().filter(|&i| things[i].paper.is_some()).collect()
+    };
+    let started = Instant::now();
+    while papers(&world).len() < 2 && started.elapsed() < Duration::from_secs(60) {
+        world.frame(&shot.view, PERIOD).unwrap();
+        std::thread::sleep(PERIOD);
+    }
+    let [book, other] = papers(&world)[..] else { panic!("no documents") };
+    let mut add = |kind: made::Kind| {
+        let lines = ["Edge of Disgrace"].map(String::from);
+        let made = Made::new(kind, [0; 3], LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
+        world.vr.room.add(&world.device, &made).unwrap();
+        last(&world)
+    };
+    let [large, small, tape] = [made::Kind::Floppy525, made::Kind::Floppy35, made::Kind::Cassette].map(&mut add);
+    let room = &mut world.vr.room;
+    let place = room.place.unwrap();
+    let [mouse, stick] = [Role::Mouse, Role::Joystick].map(|role| room.index(role));
+
+    let spot = Vec3::new(-0.45, scene::DESK + 0.2, -0.65);
+    let drop = |room: &mut Room, thing: ThingId| {
+        room.lift(&place, thing);
+        room.things[thing].pose = Some(place.put(&Pose { position: spot, ..Pose::IDENTITY }));
+        room.let_go(thing, false);
+    };
+    // What lies there, from the lowest up, each on the one before.
+    let stack = |room: &Room| -> Vec<ThingId> {
+        let center = room.footprint(&place, book).center;
+        let stack = room.stack(&place, center, None, room.index(Role::Screen));
+        let mut height = scene::DESK;
+        for (i, at) in &stack {
+            let bounds = room.things[*i].object.bounds();
+            let thick = room.thickness(*i, at);
+            assert!((at.at(bounds.middle()).y - thick / 2.0 - height).abs() < 2e-4);
+            height += thick;
+        }
+        stack.into_iter().map(|(i, _)| i).collect()
+    };
+    drop(room, book);
+    drop(room, mouse);
+    assert_eq!(stack(room), [book, mouse]);
+    // Nothing goes on the mouse.
+    for thing in [other, large, small, stick] {
+        drop(room, thing);
+        assert_eq!(stack(room), [book, mouse]);
+    }
+    room.reset(mouse);
+    for thing in [other, large, small, tape] {
+        drop(room, thing);
+    }
+    let all = [book, other, large, small, tape];
+    assert_eq!(stack(room), all);
+    for thing in [mouse, stick] {
+        drop(room, thing);
+        assert_eq!(stack(room), all);
+    }
+    room.tidy();
+    assert_eq!(stack(room), all);
+    // A larger one does not get back in, but goes on what is as large.
+    drop(room, large);
+    assert_eq!(stack(room), [book, other, small, tape]);
+    drop(room, small);
+    assert_eq!(stack(room), [book, other, tape, small]);
+    // One that comes after those on it gets under them.
+    room.lift(&place, other);
+    let under = room.rest(&place, book);
+    room.things[other].pose = Some(under);
+    room.slip_in(other);
+    let now = stack(room);
+    assert!(now.len() == 4 && now[2..] == [tape, small], "{now:?}");
+
+    room.advance_falls(1.0);
+    world.flight.position = place.at(Vec3::new(-0.45, 0.0, -0.2));
+    look_at(&mut world.flight, place.at(spot.with_y(scene::DESK)));
+    for _ in 0..3 {
+        world.frame(&shot.view, PERIOD).unwrap();
+        std::thread::sleep(PERIOD);
+    }
+    if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+        shot.read(&world.device).save(Path::new(&dir).join("stack_sizes.png")).unwrap();
+    }
+}

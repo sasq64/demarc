@@ -20,7 +20,7 @@ const OVERHANG_PART: f32 = 0.8;
 /// How far something may be under the floor of a drawer and still not be in the one below.
 const SUNK: f32 = 0.03;
 
-/// How far apart the middles of floppies in one stack may be.
+/// How far apart the middles of what is in one stack may be.
 const STACKED: f32 = 0.005;
 /// How far beside a desktop the middle of a monitor may be, and in the real room how far over or
 /// under its top, to stand on it.
@@ -350,7 +350,7 @@ impl Room {
     }
 
     /// Where on the desk, on the nightstand or in a drawer `thing` lands from `from`, as the scene has it, and the middle of that: on a
-    /// stack if it is a floppy or a document over one, turned as that if it must, else on the nearest free spot.
+    /// stack that takes it if it is over one, turned as that if it must, else on the nearest free spot.
     pub(in crate::xr) fn spot(&self, place: &Pose, thing: ThingId, from: &Pose) -> Option<(Vec2, Pose)> {
         self.spot_near(place, thing, from, None)
     }
@@ -381,21 +381,27 @@ impl Room {
             return self.on_top(place, owner, thing, &at);
         }
 
-        let others = self.things.ids()
-            .filter(|&i| i != thing && self.is_solid(i) && self.drawer_of(i) == ground.drawer);
-        let (stacked, solid): (Vec<_>, Vec<_>) = others.partition(|&i| {
-            let top = || self.rest(place, i).within(place).at(self.things[i].object.bounds().middle()).y + high / 2.0;
-            object.stacks_with(self.things[i].object)
-                && self.mouth_of(place, i).is_none()
-                && (space.is_none() || has_room(top()))
-        });
-        let footprints = |things: Vec<ThingId>| -> Vec<_> {
-            things
-                .into_iter()
-                .map(|i| self.footprint(place, i))
-                .collect()
+        let others: Vec<_> = self.things.ids()
+            .filter(|&i| i != thing && self.is_solid(i) && self.drawer_of(i) == ground.drawer)
+            .map(|i| (i, self.footprint(place, i)))
+            .collect();
+        let takes = |i: ThingId| {
+            let own = self.things[i].object;
+            let at = self.rest(place, i).within(place);
+            let top = at.at(own.bounds().middle()).y + self.thickness(i, &at) / 2.0;
+            own.carries(object) && self.mouth_of(place, i).is_none() && has_room(top)
         };
-        let (stacked, mut solid) = (footprints(stacked), footprints(solid));
+        let (free, full): (Vec<_>, Vec<_>) = others.into_iter().partition(|&(i, _)| takes(i));
+        let is_in = |own: &Footprint, (i, other): &(ThingId, Footprint)| {
+            self.things[*i].object.is_stacked() && own.center.distance(other.center) < STACKED
+        };
+        let mut solid: Vec<_> = full.iter().map(|(_, own)| *own).collect();
+        // All of a stack has to take it.
+        let (closed, stacked): (Vec<_>, Vec<_>) = free
+            .into_iter()
+            .map(|(_, own)| own)
+            .partition(|own| full.iter().any(|other| is_in(own, other)));
+        solid.extend(closed);
         let shapes = self.shapes;
         let size = (bounds.max - bounds.min) * at.scale / 2.0;
         let over = Vec3::splat(OVERHANG.min(size.x.min(size.z) * OVERHANG_PART)).with_y(0.0);
@@ -472,12 +478,13 @@ impl Room {
     pub(in crate::xr) fn stack(&self, place: &Pose, center: Vec2, drawer: Option<usize>, thing: ThingId) -> Vec<(ThingId, Pose)> {
         let mut stack: Vec<_> = self.things.ids()
             .filter(|&i| i != thing && self.is_solid(i) && self.drawer_of(i) == drawer)
-            .filter(|&i| self.things[thing].object.stacks_with(self.things[i].object))
+            .filter(|&i| self.things[i].object.is_stacked())
             .filter(|&i| self.mouth_of(place, i).is_none())
             .filter(|&i| self.footprint(place, i).center.distance(center) < STACKED)
             .map(|i| (i, self.rest(place, i).within(place)))
             .collect();
-        stack.sort_by(|(_, a), (_, b)| a.position.y.total_cmp(&b.position.y));
+        let height = |(i, at): &(ThingId, Pose)| at.at(self.things[*i].object.bounds().middle()).y;
+        stack.sort_by(|a, b| height(a).total_cmp(&height(b)));
         stack
     }
 
@@ -524,21 +531,50 @@ impl Room {
                 }
             }
         }
-        let mut things: Vec<_> = self.things.ids()
+        let things: Vec<_> = self.things.ids()
             .filter(|&i| {
                 let Thing { object, pose, .. } = &self.things[i];
-                object.is_stacked() || (!self.mixed && pose.is_some())
+                let is_put = pose.is_some() && (!self.mixed || object.is_stacked());
+                object.is_medium() || object.is_document() || is_put
             })
             .filter(|&i| self.is_solid(i) && self.mouth_of(&place, i).is_none() && self.drawer_of(i).is_none())
-            .map(|i| (i, place.find(self.rest(&place, i).position).y))
             .collect();
-        // Each floppy goes on top of the rest.
-        things.sort_by(|(_, a), (_, b)| a.total_cmp(b));
-        for (thing, _) in things {
-            self.let_go(thing, false);
-        }
+        self.lay(&place, things);
         for thing in self.things.values_mut() {
             thing.fall = None;
+        }
+    }
+
+    /// Let go of all `things`, those in stacks last and in the order that they may lie in.
+    fn lay(&mut self, place: &Pose, things: Vec<ThingId>) {
+        let mut things: Vec<_> = things
+            .into_iter()
+            .map(|i| {
+                let object = self.things[i].object;
+                let at = self.rest(place, i).at(object.bounds().middle());
+                (i, object.layer(), place.find(at).y)
+            })
+            .collect();
+        things.sort_by(|a, b| a.1.cmp(&b.1).then(a.2.total_cmp(&b.2)));
+        // Those still to come are not in the way.
+        for &(i, ..) in things.iter().filter(|(_, layer, _)| layer.is_some()) {
+            self.things[i].carried = true;
+        }
+        for (i, ..) in things {
+            self.things[i].carried = false;
+            self.let_go(i, false);
+        }
+    }
+
+    /// Have `thing` lie where it was left, under what has come to that place before it.
+    pub(in crate::xr) fn slip_in(&mut self, thing: ThingId) {
+        let Some(place) = self.place else { return };
+        let center = self.footprint(&place, thing).center;
+        let stack = self.stack(&place, center, None, thing);
+        let things: Vec<_> = stack.into_iter().map(|(i, _)| i).chain([thing]).collect();
+        self.lay(&place, things.clone());
+        for i in things {
+            self.things[i].fall = None;
         }
     }
 

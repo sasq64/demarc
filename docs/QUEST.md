@@ -200,8 +200,9 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
     without is lit when it or the monitor moves (`scene::light_alone`), without bounces, and all of it as
     much in the shadow of the bodies and the furniture as `Scene::shade` has it.
   - **Let go over the desk it falls** (`Room::let_go`, `drop.rs`), flat and with its box's underside on the desk.
-    Only boxes count, and none may stand in another: it goes to the nearest free spot. Floppies stack, centred
-    (`Room::restack`), and one that does not fit as it is turned lies along the stack. Things may stick out 5 cm over the
+    Only boxes count, and none may stand in another: it goes to the nearest free spot. Documents, floppies and tapes stack, centred
+    (`Room::restack`), by size from the lowest up (`Layer`): documents of any size, 5.25" floppies, 3.5" ones and tapes. The mouse or
+    joystick can be on documents, with nothing on it (`Object::carries`). One that does not fit as it is turned lies along the stack. Things may stick out 5 cm over the
     edge (`OVERHANG`), not into a wall. Anywhere else a thing goes back to where it was taken. The phone
     (`rests` is false) stays in the air. In mixed reality the desk has no end, and the monitor stays where it is let go.
   - **Floppies and the joystick come into the hand** (`Hold::Hand`, `Controls::carried`, 2026-12-26, only tried in the desktop

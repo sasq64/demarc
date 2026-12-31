@@ -28,6 +28,17 @@ pub(super) enum Role {
     Plain,
 }
 
+/// What can lie in a stack, from the lowest up.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Layer {
+    Document,
+    Floppy525,
+    /// A 3.5" floppy or a tape.
+    Small,
+    /// The mouse or the joystick.
+    Controller,
+}
+
 /// How it is carried.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -239,14 +250,28 @@ impl Object {
         super::shelf::disk_box(&self.model).is_some()
     }
 
-    /// Whether it lies on a stack with others.
-    pub(super) fn is_stacked(&self) -> bool {
-        self.is_medium() || self.is_document()
+    pub(super) fn layer(&self) -> Option<Layer> {
+        match self.role {
+            Role::Mouse | Role::Joystick => Some(Layer::Controller),
+            _ if self.is_document() => Some(Layer::Document),
+            _ if self.model == "floppy525" => Some(Layer::Floppy525),
+            _ if self.is_medium() => Some(Layer::Small),
+            _ => None,
+        }
     }
 
-    /// Whether that stack may have `other` in it.
-    pub(super) fn stacks_with(&self, other: &Self) -> bool {
-        self.is_medium() && other.is_medium() || self.is_document() && other.is_document()
+    /// Whether it lies on a stack with others.
+    pub(super) fn is_stacked(&self) -> bool {
+        self.layer().is_some()
+    }
+
+    /// Whether `other` may be over it in a stack.
+    pub(super) fn carries(&self, other: &Self) -> bool {
+        match (self.layer(), other.layer()) {
+            (Some(own), Some(Layer::Controller)) => own == Layer::Document,
+            (Some(own), Some(other)) => own <= other,
+            _ => false,
+        }
     }
 
     /// What it stands on when it is turned by `rotation`.

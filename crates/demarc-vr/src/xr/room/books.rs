@@ -103,7 +103,7 @@ impl Room {
             if saved.is_some() {
                 self.restore(thing, saved);
                 if self.things[thing].drawer.is_none() {
-                    self.let_go(thing, false);
+                    self.slip_in(thing);
                 }
                 self.things[thing].fall = None;
                 self.settle(thing);
