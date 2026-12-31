@@ -15,7 +15,7 @@ use serde::Deserialize;
 use super::keys::{a1200_key, atari_key, c64_key, pc_key, spectrum_key, st_key};
 use super::objects::{Bounds, Object, Role};
 use super::pack::Mesh;
-use super::panel::Pose;
+use super::panel::{Pose, Ray};
 use super::room::{Bulb, Room, Shapes, shapes};
 use retro_core::libretro;
 
@@ -185,8 +185,8 @@ pub(super) fn dirt_light(patches: &Patches, mixed: bool, level: f32) -> Vec3 {
 }
 
 /// How far along a ray the box is, with `margin` around it.
-pub(super) fn hit_box(min: Vec3, max: Vec3, margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
-    let (near, far, _, _) = cross(min - margin, max + margin, from, inverse(dir));
+pub(super) fn hit_box(min: Vec3, max: Vec3, margin: f32, ray: Ray) -> Option<f32> {
+    let (near, far, _, _) = cross(min - margin, max + margin, ray.from, inverse(ray.dir));
     (near < far && far > 0.0).then_some(near.max(0.0))
 }
 
@@ -221,7 +221,8 @@ pub(super) fn slide(at: Vec3, to: Vec3, mixed: bool) -> Vec3 {
 }
 
 /// How far along a ray a rod from `a` to `b` is.
-fn hit_rod(a: Vec3, b: Vec3, radius: f32, from: Vec3, dir: Vec3) -> Option<f32> {
+fn hit_rod(a: Vec3, b: Vec3, radius: f32, ray: Ray) -> Option<f32> {
+    let Ray { from, dir } = ray;
     let (rod, way) = (b - a, from - a);
     let slant = dir.dot(rod);
     let across = rod.length_squared() - slant * slant;
@@ -236,10 +237,10 @@ fn hit_rod(a: Vec3, b: Vec3, radius: f32, from: Vec3, dir: Vec3) -> Option<f32> 
 }
 
 /// The desk lamp of the drawn room.
-pub(super) fn hit_lamp(from: Vec3, dir: Vec3) -> Option<f32> {
-    let foot = hit_box(shapes().lamp_foot.min, shapes().lamp_foot.max, 0.0, from, dir);
+pub(super) fn hit_lamp(ray: Ray) -> Option<f32> {
+    let foot = hit_box(shapes().lamp_foot.min, shapes().lamp_foot.max, 0.0, ray);
     let rods = shapes().lamp.iter();
-    rods.filter_map(|rod| hit_rod(rod.from, rod.to, rod.radius, from, dir))
+    rods.filter_map(|rod| hit_rod(rod.from, rod.to, rod.radius, ray))
         .chain(foot)
         .min_by(f32::total_cmp)
 }
@@ -266,15 +267,15 @@ pub(super) struct Key {
 }
 
 impl Key {
-    pub(super) fn hit(&self, from: Vec3, dir: Vec3) -> Option<f32> {
-        let (from, dir) = (self.pose.find(from), self.pose.rotation.inverse() * dir);
-        Some(hit_box(self.min, self.max, 0.0, from, dir)? * self.pose.scale)
+    pub(super) fn hit(&self, ray: Ray) -> Option<f32> {
+        let ray = ray.within(&self.pose);
+        Some(hit_box(self.min, self.max, 0.0, ray)? * self.pose.scale)
     }
 
     /// Whether a ray passes by no more than `margin`.
-    pub(super) fn is_near(&self, margin: f32, from: Vec3, dir: Vec3) -> bool {
-        let (from, dir) = (self.pose.find(from), self.pose.rotation.inverse() * dir);
-        hit_box(self.min, self.max, margin / self.pose.scale, from, dir).is_some()
+    pub(super) fn is_near(&self, margin: f32, ray: Ray) -> bool {
+        let ray = ray.within(&self.pose);
+        hit_box(self.min, self.max, margin / self.pose.scale, ray).is_some()
     }
 
     /// Whether `point` is over it, or down in it.

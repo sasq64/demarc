@@ -28,7 +28,7 @@ fn a_ray_finds_its_point_on_the_panel() {
         Vec2::new(1.2, 0.0),
     ] {
         let to = panel.at(uv);
-        let (distance, found) = panel.hit(hand, (to - hand).normalize()).unwrap();
+        let (distance, found) = panel.hit(Ray::new(hand, (to - hand).normalize())).unwrap();
         assert!(found.distance(uv) < 1e-4, "{found} for {uv}");
         assert!((distance - hand.distance(to)).abs() < 1e-4);
         assert_eq!(inside(found), uv.x <= 1.0);
@@ -44,9 +44,9 @@ fn the_top_left_is_up_and_to_the_left() {
 #[test]
 fn a_ray_away_from_the_panel_misses() {
     let panel = Panel::facing_eyes(Vec3::new(0.0, 0.0, -2.0), Vec2::ONE);
-    assert!(panel.hit(Vec3::ZERO, Vec3::Z).is_none());
-    assert!(panel.hit(Vec3::ZERO, Vec3::X).is_none());
-    assert!(panel.hit(Vec3::new(0.0, 0.0, -3.0), Vec3::Z).is_none());
+    assert!(panel.hit(Ray::new(Vec3::ZERO, Vec3::Z)).is_none());
+    assert!(panel.hit(Ray::new(Vec3::ZERO, Vec3::X)).is_none());
+    assert!(panel.hit(Ray::new(Vec3::new(0.0, 0.0, -3.0), Vec3::Z)).is_none());
 }
 
 #[test]

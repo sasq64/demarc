@@ -54,6 +54,11 @@ impl Pose {
             && (self.scale - other.scale).abs() < 1e-4
     }
 
+    /// Where a hand points that is held like this.
+    pub(super) fn ray(&self) -> Ray {
+        Ray::new(self.position, self.rotation * Vec3::NEG_Z)
+    }
+
     pub(super) fn panel(&self, panel: &Panel) -> Panel {
         Panel {
             center: self.at(panel.center),
@@ -100,6 +105,28 @@ impl Pose {
             rotation: upright(self.rotation),
             ..self
         }
+    }
+}
+
+/// `dir` is one long.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Ray {
+    pub(super) from: Vec3,
+    pub(super) dir: Vec3,
+}
+
+impl Ray {
+    pub(super) fn new(from: Vec3, dir: Vec3) -> Self {
+        Self { from, dir }
+    }
+
+    pub(super) fn at(&self, distance: f32) -> Vec3 {
+        self.from + self.dir * distance
+    }
+
+    /// How `around` sees it. Distances along it are as many times larger as that is smaller.
+    pub(super) fn within(&self, around: &Pose) -> Self {
+        Self::new(around.find(self.from), around.rotation.inverse() * self.dir)
     }
 }
 
@@ -208,14 +235,14 @@ impl Panel {
     /// Where a ray goes through the panel's plane from the front: how far
     /// along, and the point, (0, 0) at the top left and (1, 1) at the bottom
     /// right.
-    pub(super) fn hit(&self, from: Vec3, dir: Vec3) -> Option<(f32, Vec2)> {
+    pub(super) fn hit(&self, ray: Ray) -> Option<(f32, Vec2)> {
         let inverse = self.rotation.inverse();
-        let (from, dir) = (inverse * (from - self.center), inverse * dir);
-        if dir.z > -1e-3 || from.z <= 0.0 {
+        let ray = Ray::new(inverse * (ray.from - self.center), inverse * ray.dir);
+        if ray.dir.z > -1e-3 || ray.from.z <= 0.0 {
             return None;
         }
-        let distance = -from.z / dir.z;
-        let p = from + dir * distance;
+        let distance = -ray.from.z / ray.dir.z;
+        let p = ray.at(distance);
         let uv = Vec2::new(p.x / self.size.x + 0.5, 0.5 - p.y / self.size.y);
         Some((distance, uv))
     }

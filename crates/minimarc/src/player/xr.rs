@@ -10,7 +10,7 @@ use super::drop::{Fall, Footprint, flat};
 use super::made::Made;
 use super::objects::{self, Bounds, Hold, Object, Role};
 use super::pace::Pace;
-use super::panel::{Grab, Panel, Pose, in_front, inside};
+use super::panel::{Grab, Panel, Pose, Ray, in_front, inside};
 use super::things::{ThingId, Things};
 use super::zone::Slot;
 use super::*;
@@ -431,10 +431,9 @@ impl Reach {
             self.projected = stick.y > 0.0;
         }
         let shows = zone.is_none() && !press.may_take() && !room.is_over(place, thing, &held);
-        let dir = aim.rotation * Vec3::NEG_Z;
         let aims = self.projected || shows;
         self.target = aims
-            .then(|| room.target(place, thing, &held, *turn, aim.position, dir, self.target))
+            .then(|| room.target(place, thing, &held, *turn, aim.ray(), self.target))
             .flatten();
         let out = self.target.filter(|_| self.projected);
         let to = out.map(|goal| goal.pose).or(zone).unwrap_or(held);
@@ -967,13 +966,13 @@ impl Controls {
                 carried.turn += (push(now.stick.x, actions) + push(other, actions)) * TURN_SPEED;
             }
             let turn = carried.turn;
-            let (from, dir) = (aim.position, aim.rotation * Vec3::NEG_Z);
+            let ray = aim.ray();
             let thing = carried.thing;
             if sticks {
                 held = near.unwrap_or(held);
                 carried.reach.target = aims
                     .then(|| {
-                        room.target(place, thing, &held, turn, from, dir, carried.reach.target)
+                        room.target(place, thing, &held, turn, ray, carried.reach.target)
                     })
                     .flatten();
                 room.renderer
@@ -998,8 +997,8 @@ impl Controls {
             let target = carried.reach.target;
             if aims || target.is_some() {
                 let to = target.map(|target| target.pose.at(object.bounds().middle()));
-                let to = to.unwrap_or(from + dir * BEAM_LENGTH);
-                pointers.push(Pointer { from, to, on: None, icon: None });
+                let to = to.unwrap_or(ray.at(BEAM_LENGTH));
+                pointers.push(Pointer { from: ray.from, to, on: None, icon: None });
             }
             self.carried[i] = Some(carried);
         }
@@ -1411,8 +1410,8 @@ impl Room {
     }
 
     /// The open document that a ray gets to first, whether on its right side, and how far that is.
-    fn hit_page(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<(ThingId, bool, f32)> {
-        let (thing, distance) = self.nearest(place, None, 0.0, from, dir)?;
+    fn hit_page(&self, place: &Pose, ray: Ray) -> Option<(ThingId, bool, f32)> {
+        let (thing, distance) = self.nearest(place, None, 0.0, ray)?;
         if !self.has_open_book(thing) {
             return None;
         }
@@ -1420,7 +1419,7 @@ impl Room {
         let paper = self.things[thing].paper.as_ref()?;
         let (_, right) = paper
             .shape
-            .hit(pose.find(from), pose.rotation.inverse() * dir)?;
+            .hit(ray.within(&pose))?;
         Some((thing, right || paper.book.is_at_cover(), distance))
     }
 
@@ -1656,35 +1655,35 @@ impl Room {
 
     /// The first of the desk, the nightstand and the open drawers that a ray gets to, how far that is and where, as
     /// the scene has it.
-    fn aimed_ground(&self, from: Vec3, dir: Vec3) -> Option<(f32, Vec3, Ground)> {
+    fn aimed_ground(&self, ray: Ray) -> Option<(f32, Vec3, Ground)> {
         let all: Vec<_> = if self.mixed {
             vec![Ground::ENDLESS]
         } else {
             scene::tops().map(Ground::top).chain(self.open_drawers()).collect()
         };
         let hits = all.into_iter().filter_map(|own| {
-            let distance = (from.y - own.height) / -dir.y;
-            let mut at = from + dir * distance;
+            let distance = (ray.from.y - own.height) / -ray.dir.y;
+            let mut at = ray.at(distance);
             if let Some(space) = own.space {
                 let end = at.clamp(space.min, space.max);
-                let is_in = own.drawer.is_some() && scene::hit_box(space.min, space.max, 0.0, from, dir).is_some();
+                let is_in = own.drawer.is_some() && scene::hit_box(space.min, space.max, 0.0, ray).is_some();
                 if !is_in && (at.x, at.z) != (end.x, end.z) {
                     return None;
                 }
                 at = end;
             }
-            (dir.y < 0.0 && distance > 0.0).then_some((distance, at, own))
+            (ray.dir.y < 0.0 && distance > 0.0).then_some((distance, at, own))
         });
         hits.min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
     /// Whether the front or the floor of a drawer that is out hides what a ray gets to at `distance`, as the scene has it.
-    fn behind_drawer(&self, distance: f32, from: Vec3, dir: Vec3) -> bool {
+    fn behind_drawer(&self, distance: f32, ray: Ray) -> bool {
         let drawers = super::room::shapes().drawers.iter().enumerate();
         let mut out = drawers.map(|(i, own)| (own, own.slide * self.way_out(i))).filter(|(_, out)| *out != Vec3::ZERO);
         out.any(|(own, out)| {
             let before = |min: Vec3, max: Vec3| {
-                scene::hit_box(min + out, max + out, 0.0, from, dir).is_some_and(|own| own < distance - 0.001)
+                scene::hit_box(min + out, max + out, 0.0, ray).is_some_and(|own| own < distance - 0.001)
             };
             let floor = own.inside.min.y;
             before(own.hit.min, own.hit.max) || before(own.inside.min.with_y(floor - 0.005), own.inside.max.with_y(floor))
@@ -1832,8 +1831,7 @@ impl Room {
         &mut self,
         place: &Pose,
         thing: Option<ThingId>,
-        from: Vec3,
-        dir: Vec3,
+        ray: Ray,
     ) -> Option<(Option<PathBuf>, Design)> {
         if !self.has_bookcase() || self.void.is_some() {
             return None;
@@ -1843,8 +1841,8 @@ impl Room {
             let (dir, design) = self.design_of(owner)?;
             return Some((Some(dir), design));
         }
-        let (from, dir) = (place.find(from), place.rotation.inverse() * dir);
-        let (distance, at, ground) = self.aimed_ground(from, dir)?;
+        let ray = ray.within(place);
+        let (distance, at, ground) = self.aimed_ground(ray)?;
         (ground.drawer.is_none() && distance * place.scale < PLACE_REACH).then(|| {
             self.create_at = at;
             (None, Design::default())
@@ -2286,7 +2284,7 @@ impl Room {
     }
 
     /// How far along a ray a thing is, with `margin` around it.
-    fn hit(&self, place: &Pose, thing: ThingId, margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
+    fn hit(&self, place: &Pose, thing: ThingId, margin: f32, ray: Ray) -> Option<f32> {
         let owner = self.holder_of(thing);
         if owner.is_some_and(|owner| self.is_box(owner) && !self.is_open_box(owner)) {
             return None;
@@ -2305,42 +2303,42 @@ impl Room {
         } else {
             margin
         };
-        let distance = self.hit_whole(place, thing, margin, from, dir)?;
-        let (at, turned) = (place.find(from), place.rotation.inverse() * dir);
-        let hidden = in_drawer && self.behind_drawer(distance / place.scale, at, turned);
+        let distance = self.hit_whole(place, thing, margin, ray)?;
+        let inner = ray.within(place);
+        let hidden = in_drawer && self.behind_drawer(distance / place.scale, inner);
         (!hidden).then_some(distance)
     }
 
     /// The same, whatever is before it.
-    fn hit_whole(&self, place: &Pose, thing: ThingId, margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
+    fn hit_whole(&self, place: &Pose, thing: ThingId, margin: f32, ray: Ray) -> Option<f32> {
         let object = self.things[thing].object;
         let pose = self.pose(place, thing);
-        let (from, dir) = (pose.find(from), pose.rotation.inverse() * dir);
+        let ray = ray.within(&pose);
         if self.is_box(thing) {
-            return Some(self.hit_box(thing, from, dir)?.0 * pose.scale);
+            return Some(self.hit_box(thing, ray)?.0 * pose.scale);
         }
         if let Some(paper) = self.things[thing]
             .paper
             .as_ref()
             .filter(|paper| paper.book.is_open)
         {
-            return Some(paper.shape.hit(from, dir)?.0 * pose.scale);
+            return Some(paper.shape.hit(ray)?.0 * pose.scale);
         }
         // As far along it when both are squeezed the other way.
         let part = self.things[thing].paper.as_ref().map_or(1.0, Paper::part);
         let thick = Vec3::new(1.0, 1.0 / part, 1.0);
-        Some(object.hit(margin, from * thick, dir * thick)? * pose.scale)
+        Some(object.hit(margin, Ray::new(ray.from * thick, ray.dir * thick))? * pose.scale)
     }
 
     /// Whether a ray gets to a box or a holder, or to what is in it, also between those.
-    fn points_in(&self, place: &Pose, owner: ThingId, from: Vec3, dir: Vec3) -> bool {
+    fn points_in(&self, place: &Pose, owner: ThingId, ray: Ray) -> bool {
         let pose = self.pose(place, owner);
         let around = self.things[owner].object.bounds();
-        let (at, turned) = (pose.find(from), pose.rotation.inverse() * dir);
-        scene::hit_box(around.min, around.max, 0.0, at, turned).is_some()
+        let inner = ray.within(&pose);
+        scene::hit_box(around.min, around.max, 0.0, inner).is_some()
             || self.things.ids()
                 .filter(|&i| i == owner || self.holder_of(i) == Some(owner))
-                .any(|i| self.hit(place, i, 0.0, from, dir).is_some())
+                .any(|i| self.hit(place, i, 0.0, ray).is_some())
     }
 
     /// The first thing along a ray but for `skip`, and how far that is. With none, the first that the
@@ -2350,14 +2348,13 @@ impl Room {
         place: &Pose,
         skip: Option<Role>,
         margin: f32,
-        from: Vec3,
-        dir: Vec3,
+        ray: Ray,
     ) -> Option<(ThingId, f32)> {
         let first = |margin: f32| {
             let things = self.things.iter();
             let things = things.filter(|(_, thing)| Some(thing.object.role) != skip);
             things
-                .filter_map(|(i, _)| Some((i, self.hit(place, i, margin, from, dir)?)))
+                .filter_map(|(i, _)| Some((i, self.hit(place, i, margin, ray)?)))
                 .min_by(|a, b| a.1.total_cmp(&b.1))
         };
         first(0.0).or_else(|| first(margin).filter(|_| margin > 0.0))
@@ -2369,41 +2366,40 @@ impl Room {
         place: &Pose,
         skip: Option<Role>,
         distance: f32,
-        from: Vec3,
-        dir: Vec3,
+        ray: Ray,
     ) -> bool {
-        let nearest = self.nearest(place, skip, 0.0, from, dir);
+        let nearest = self.nearest(place, skip, 0.0, ray);
         nearest.is_some_and(|(_, other)| other <= distance)
             || self
-                .ray_to_window(from, dir)
+                .ray_to_window(ray)
                 .is_some_and(|(window, _)| window < distance)
     }
 
     /// The keyboard's key that a ray gets to, and how far that is.
-    fn hit_key(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<(usize, f32)> {
+    fn hit_key(&self, place: &Pose, ray: Ray) -> Option<(usize, f32)> {
         if self.void.is_some() {
             return None;
         }
         let keyboard = self.pose_of(place, Role::Keys);
-        let (at, turned) = (keyboard.find(from), keyboard.rotation.inverse() * dir);
-        let (key, distance) = self.renderer.hit_key(at, turned)?;
+        let inner = ray.within(&keyboard);
+        let (key, distance) = self.renderer.hit_key(inner)?;
         let distance = distance * keyboard.scale;
-        let hidden = self.hidden(place, Some(Role::Keys), distance, from, dir);
+        let hidden = self.hidden(place, Some(Role::Keys), distance, ray);
         (!hidden).then_some((key, distance))
     }
 
     /// How far along a ray the desk lamp is, if nothing is before it.
-    fn hit_lamp(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<f32> {
+    fn hit_lamp(&self, place: &Pose, ray: Ray) -> Option<f32> {
         if self.mixed || self.void.is_some() {
             return None;
         }
-        let (at, turned) = (place.find(from), place.rotation.inverse() * dir);
-        let distance = scene::hit_lamp(at, turned)? * place.scale;
-        (!self.hidden(place, None, distance, from, dir)).then_some(distance)
+        let inner = ray.within(place);
+        let distance = scene::hit_lamp(inner)? * place.scale;
+        (!self.hidden(place, None, distance, ray)).then_some(distance)
     }
 
     /// How far along a ray the other seat is: the spot to read at, or from there the desk.
-    fn hit_seat(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<f32> {
+    fn hit_seat(&self, place: &Pose, ray: Ray) -> Option<f32> {
         if self.mixed || self.void.is_some() {
             return None;
         }
@@ -2413,25 +2409,25 @@ impl Room {
         } else {
             reading.hit
         };
-        let (at, turned) = (place.find(from), place.rotation.inverse() * dir);
-        let distance = scene::hit_box(hit.min, hit.max, 0.0, at, turned)? * place.scale;
-        (!self.hidden(place, None, distance, from, dir)).then_some(distance)
+        let inner = ray.within(place);
+        let distance = scene::hit_box(hit.min, hit.max, 0.0, inner)? * place.scale;
+        (!self.hidden(place, None, distance, ray)).then_some(distance)
     }
 
     /// How far along a ray a door is: to the party, or from there an exit.
-    fn hit_door(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<f32> {
+    fn hit_door(&self, place: &Pose, ray: Ray) -> Option<f32> {
         if self.mixed || self.void.is_some() {
             return None;
         }
         let shapes = super::room::shapes();
-        let (at, turned) = (place.find(from), place.rotation.inverse() * dir);
-        let hit = |min, max| scene::hit_box(min, max, 0.0, at, turned);
+        let inner = ray.within(place);
+        let hit = |min, max| scene::hit_box(min, max, 0.0, inner);
         let doors = shapes.doors.iter().filter_map(|door| hit(door.min, door.max));
         let distance = doors.min_by(f32::total_cmp)?;
         let mut blocks = shapes.blocks.iter().filter_map(|block| hit(block.min, block.max));
         let is_behind = blocks.any(|other| other < distance);
         let distance = distance * place.scale;
-        (!is_behind && !self.hidden(place, None, distance, from, dir)).then_some(distance)
+        (!is_behind && !self.hidden(place, None, distance, ray)).then_some(distance)
     }
 
     /// `update_scene` does the rest.
@@ -2472,41 +2468,41 @@ impl Room {
     }
 
     /// The light of `Shapes::lights` whose switch a ray gets to, and how far that is.
-    fn hit_switch(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<(usize, f32)> {
+    fn hit_switch(&self, place: &Pose, ray: Ray) -> Option<(usize, f32)> {
         if self.mixed || self.void.is_some() {
             return None;
         }
-        let (at, turned) = (place.find(from), place.rotation.inverse() * dir);
+        let inner = ray.within(place);
         let lights = super::room::shapes().lights.iter().enumerate();
         let hits = lights.filter_map(|(i, light)| {
             let hit = light.hit?;
             Some((
                 i,
-                scene::hit_box(hit.min, hit.max, 0.0, at, turned)? * place.scale,
+                scene::hit_box(hit.min, hit.max, 0.0, inner)? * place.scale,
             ))
         });
         let (light, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
-        (!self.hidden(place, None, distance, from, dir)).then_some((light, distance))
+        (!self.hidden(place, None, distance, ray)).then_some((light, distance))
     }
 
     /// The drawer of the room whose front a ray gets to, and how far that is.
-    fn hit_drawer(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<(usize, f32)> {
+    fn hit_drawer(&self, place: &Pose, ray: Ray) -> Option<(usize, f32)> {
         if self.mixed || self.void.is_some() {
             return None;
         }
-        let (at, turned) = (place.find(from), place.rotation.inverse() * dir);
+        let inner = ray.within(place);
         let shapes = super::room::shapes();
         let hits = shapes.drawers.iter().enumerate().filter_map(|(i, drawer)| {
             let out = drawer.slide * self.way_out(i);
             let (min, max) = (drawer.hit.min + out, drawer.hit.max + out);
-            Some((i, scene::hit_box(min, max, 0.0, at, turned)?))
+            Some((i, scene::hit_box(min, max, 0.0, inner)?))
         });
         let (drawer, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
         let blocks = shapes.blocks.iter();
-        let behind = blocks.filter_map(|block| scene::hit_box(block.min, block.max, 0.0, at, turned));
+        let behind = blocks.filter_map(|block| scene::hit_box(block.min, block.max, 0.0, inner));
         let is_behind = behind.fold(f32::MAX, f32::min) < distance - 0.001;
         let distance = distance * place.scale;
-        (!is_behind && !self.hidden(place, None, distance, from, dir)).then_some((drawer, distance))
+        (!is_behind && !self.hidden(place, None, distance, ray)).then_some((drawer, distance))
     }
 
     /// Move the drawers on, and say how far out each is drawn.
@@ -2548,8 +2544,7 @@ impl Room {
     /// Whether `hand` takes `thing` out of the other one: it points at it, or is there.
     fn takes(&self, place: &Pose, thing: ThingId, hand: &Hand) -> bool {
         let Some(aim) = hand.aim else { return false };
-        let dir = aim.rotation * Vec3::NEG_Z;
-        let nearest = self.nearest(place, None, GRIP_MARGIN, aim.position, dir);
+        let nearest = self.nearest(place, None, GRIP_MARGIN, aim.ray());
         // A magazine of the holder in the other one.
         if nearest.is_some_and(|(i, _)| self.holder_of(i) == Some(thing)) {
             return false;
@@ -2581,12 +2576,11 @@ impl Room {
         thing: ThingId,
         held: &Pose,
         turn: f32,
-        from: Vec3,
-        dir: Vec3,
+        ray: Ray,
         last: Option<Goal>,
     ) -> Option<Goal> {
         let stack = last.and_then(|last| last.stack);
-        let goal = self.aimed(place, thing, held, turn, from, dir, stack);
+        let goal = self.aimed(place, thing, held, turn, ray, stack);
         let Some(last) = last.filter(|last| last.zone.is_some() || last.shelf.is_some()) else {
             return goal;
         };
@@ -2603,7 +2597,7 @@ impl Room {
         } else {
             STICKY
         };
-        self.stays(place, thing, held, &last, margin, from, dir)
+        self.stays(place, thing, held, &last, margin, ray)
             .or(goal)
     }
 
@@ -2616,15 +2610,14 @@ impl Room {
         held: &Pose,
         last: &Goal,
         margin: f32,
-        from: Vec3,
-        dir: Vec3,
+        ray: Ray,
     ) -> Option<Goal> {
         let Some((owner, _)) = last.zone else {
             let own = self.things[thing].shelf.as_ref();
             let case =
                 super::shelf::target(super::room::shapes(), own).filter(|_| self.has_bookcase())?;
-            let (from, dir) = (place.find(from), place.rotation.inverse() * dir);
-            return scene::hit_box(case.min, case.max, margin, from, dir).map(|_| *last);
+            let ray = ray.within(place);
+            return scene::hit_box(case.min, case.max, margin, ray).map(|_| *last);
         };
         let own = self
             .things
@@ -2633,9 +2626,7 @@ impl Room {
         let at = self.pose(place, owner);
         own.object.hit(
             margin / at.scale,
-            at.find(from),
-            at.rotation.inverse() * dir,
-        )?;
+            ray.within(&at))?;
         if own.rack.is_some() {
             self.holder_goal(place, thing, owner)
         } else {
@@ -2673,8 +2664,7 @@ impl Room {
         thing: ThingId,
         held: &Pose,
         turn: f32,
-        from: Vec3,
-        dir: Vec3,
+        ray: Ray,
         last: Option<Vec2>,
     ) -> Option<Goal> {
         let object = self.things[thing].object;
@@ -2682,19 +2672,19 @@ impl Room {
             |i: ThingId| i != thing && self.holder_of(i) != Some(thing) && self.things[i].on != Some(thing);
         let others = self.things.ids().filter(|&i| is_other(i) && self.things[i].object.rests);
         let hit = others
-            .filter_map(|i| Some((i, self.hit(place, i, 0.0, from, dir)?)))
+            .filter_map(|i| Some((i, self.hit(place, i, 0.0, ray)?)))
             .min_by(|a, b| a.1.total_cmp(&b.1));
         if let Some(goal) = hit.and_then(|(owner, _)| self.drive_goal(place, thing, owner, held)) {
             return Some(goal);
         }
-        let ground = self.aimed_ground(place.find(from), place.rotation.inverse() * dir);
+        let ground = self.aimed_ground(ray.within(place));
         let ground = ground.map(|(distance, at, _)| (distance * place.scale, at));
         if let Some(goal) =
-            self.library_target(place, thing, hit, ground.map(|(distance, _)| distance), from, dir)
+            self.library_target(place, thing, hit, ground.map(|(distance, _)| distance), ray)
         {
             return Some(goal);
         }
-        let hit = hit.map(|(_, distance)| (distance, place.find(from + dir * distance)));
+        let hit = hit.map(|(_, distance)| (distance, place.find(ray.at(distance))));
         let (_, point) = hit
             .into_iter()
             .chain(ground)
@@ -2809,7 +2799,7 @@ impl Room {
     }
 
     /// The thing whose latch a ray gets to before anything else, and how far that is.
-    fn hit_latch(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<(ThingId, f32)> {
+    fn hit_latch(&self, place: &Pose, ray: Ray) -> Option<(ThingId, f32)> {
         let things = self.things.iter();
         let hits = things.filter_map(|(i, thing)| {
             let lock = thing.object.zone.as_ref()?.lock.as_ref()?;
@@ -2817,42 +2807,42 @@ impl Room {
                 return None;
             }
             let pose = self.pose(place, i);
-            let (at, turned) = (pose.find(from), pose.rotation.inverse() * dir);
+            let inner = ray.within(&pose);
             let distance =
-                scene::hit_box(lock.hit.min, lock.hit.max, 0.0, at, turned)? * pose.scale;
-            (!self.hidden(place, None, distance, from, dir)).then_some((i, distance))
+                scene::hit_box(lock.hit.min, lock.hit.max, 0.0, inner)? * pose.scale;
+            (!self.hidden(place, None, distance, ray)).then_some((i, distance))
         });
         hits.min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
     /// Whether a ray gets to what has that `role` before anything else.
-    fn hits(&self, place: &Pose, role: Role, from: Vec3, dir: Vec3) -> bool {
-        let Some(distance) = self.hit(place, self.index(role), 0.0, from, dir) else {
+    fn hits(&self, place: &Pose, role: Role, ray: Ray) -> bool {
+        let Some(distance) = self.hit(place, self.index(role), 0.0, ray) else {
             return false;
         };
-        !self.hidden(place, Some(role), distance, from, dir)
-            && self.hit_key(place, from, dir).is_none()
+        !self.hidden(place, Some(role), distance, ray)
+            && self.hit_key(place, ray).is_none()
     }
 
     /// What the setup picker shows for a click on the monitor beside its picture, or on the keyboard
     /// beside its keys.
-    fn setup(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<Setup> {
-        if self.ray_to_window(from, dir).is_some() {
+    fn setup(&self, place: &Pose, ray: Ray) -> Option<Setup> {
+        if self.ray_to_window(ray).is_some() {
             return None;
         }
-        let (thing, _) = self.nearest(place, None, 0.0, from, dir)?;
+        let (thing, _) = self.nearest(place, None, 0.0, ray)?;
         match self.things[thing].object.role {
             Role::Screen if self.location.screen().is_none() => {
                 let on_picture = || {
-                    let hit = self.whole_screen(place).hit(from, dir);
+                    let hit = self.whole_screen(place).hit(ray);
                     hit.is_some_and(|(_, uv)| inside(uv))
                 };
                 (!self.picture || !on_picture()).then_some(Setup::Monitor(self.monitor_model))
             }
             Role::Keys => {
                 let keyboard = self.pose_of(place, Role::Keys);
-                let (at, turned) = (keyboard.find(from), keyboard.rotation.inverse() * dir);
-                let near = |key: &scene::Key| key.is_near(KEY_GAP, at, turned);
+                let inner = ray.within(&keyboard);
+                let near = |key: &scene::Key| key.is_near(KEY_GAP, inner);
                 let on_keys = self.renderer.keys().iter().any(near);
                 (!on_keys).then_some(Setup::Keyboard(self.keyboard_model))
             }
@@ -2861,17 +2851,17 @@ impl Room {
     }
 
     /// For the thing that a ray gets to, if the trigger or the stick does something with that.
-    fn icon(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<Icon> {
-        if self.ray_to_window(from, dir).is_some() {
+    fn icon(&self, place: &Pose, ray: Ray) -> Option<Icon> {
+        if self.ray_to_window(ray).is_some() {
             return None;
         }
-        let (thing, _) = self.nearest(place, None, 0.0, from, dir)?;
+        let (thing, _) = self.nearest(place, None, 0.0, ray)?;
         let own = &self.things[thing];
         match own.object.role {
             Role::Screen if self.picture => Some(Icon::Resize),
             Role::Mouse if self.drawer_of(thing).is_none() => Some(Icon::Mouse),
             Role::Joystick if !own.carried => Some(Icon::Joystick),
-            _ if self.is_box(thing) && !self.on_shelf(thing) && self.hits_lid(place, thing, from, dir) => {
+            _ if self.is_box(thing) && !self.on_shelf(thing) && self.hits_lid(place, thing, ray) => {
                 Some(Icon::turning(self.lid_opens(thing)))
             }
             _ => {
@@ -3209,7 +3199,7 @@ impl App {
             && controls.carried[active].is_none();
         let points = || {
             room.place.zip(now.aim).is_some_and(|(place, aim)| {
-                room.hits(&place, Role::Screen, aim.position, aim.rotation * Vec3::NEG_Z)
+                room.hits(&place, Role::Screen, aim.ray())
             })
         };
         let begins = || !last[active] && room.picture && points();
@@ -3303,7 +3293,7 @@ impl App {
                 && controls.carried[i].is_none()
                 && let Some(aim) = now.aim
                 && let Some((key, _)) =
-                    room.hit_key(&place, aim.position, aim.rotation * Vec3::NEG_Z)
+                    room.hit_key(&place, aim.ray())
             {
                 controls.keys[i] = Some(key);
                 self.xr_key(room, key, true);
@@ -3399,16 +3389,15 @@ impl App {
             position: now.palm.unwrap_or(aim.position),
             ..aim
         };
-        let from = aim.position;
-        let dir = aim.rotation * Vec3::NEG_Z;
-        let lamp = room.hit_lamp(&place, from, dir);
+        let ray = aim.ray();
+        let lamp = room.hit_lamp(&place, ray);
         if pulled && lamp.is_some() {
             room.lamp ^= true;
             self.redraw();
             pulled = false;
         }
         let switch = room
-            .hit_switch(&place, from, dir)
+            .hit_switch(&place, ray)
             .filter(|_| lamp.is_none());
         if pulled && let Some((light, _)) = switch {
             room.lights[light - 1] ^= true;
@@ -3419,20 +3408,20 @@ impl App {
         let light = light.or(switch.map(|(light, _)| room.lights[light - 1]));
         let lamp = lamp.or(switch.map(|(_, distance)| distance));
         let drawer = room
-            .hit_drawer(&place, from, dir)
+            .hit_drawer(&place, ray)
             .filter(|_| lamp.is_none());
         if pulled && let Some((drawer, _)) = drawer {
             room.drawers[drawer].1 ^= true;
             pulled = false;
         }
         let lamp = lamp.or(drawer.map(|(_, distance)| distance));
-        let latch = room.hit_latch(&place, from, dir);
+        let latch = room.hit_latch(&place, ray);
         if pulled && let Some((owner, _)) = latch {
             room.things[owner].slot.toggle();
             pulled = false;
         }
         let ejects = latch.is_some_and(|(owner, _)| room.things[owner].slot.ejects());
-        let page = room.hit_page(&place, from, dir).filter(|_| !busy);
+        let page = room.hit_page(&place, ray).filter(|_| !busy);
         if pulled
             && let Some((thing, right, _)) = page
             && let Some(paper) = &mut room.things[thing].paper
@@ -3444,7 +3433,7 @@ impl App {
         let lamp = lamp
             .or(latch.map(|(_, distance)| distance))
             .or(page.map(|(_, _, distance)| distance));
-        if pulled && room.hits(&place, Role::Joystick, from, dir) {
+        if pulled && room.hits(&place, Role::Joystick, ray) {
             let joystick = room.index(Role::Joystick);
             controls.plays = !room.things[joystick].carried;
         }
@@ -3452,7 +3441,7 @@ impl App {
             return None;
         }
         let mouse = room.index(Role::Mouse);
-        if pulled && room.drawer_of(mouse).is_none() && room.hits(&place, Role::Mouse, from, dir) {
+        if pulled && room.drawer_of(mouse).is_none() && room.hits(&place, Role::Mouse, ray) {
             controls.slide = Some(Grab::new(
                 &aim,
                 &room.pose_of(&place, Role::Mouse),
@@ -3479,7 +3468,7 @@ impl App {
                 let to = room
                     .pose(&place, shown)
                     .at(room.things[shown].object.bounds().middle());
-                return Some(Pointer { from, to, on: None, icon: None });
+                return Some(Pointer { from: ray.from, to, on: None, icon: None });
             } else {
                 room.browse(owner, 0.0, 0.0, 0.0);
                 controls.browse = None;
@@ -3490,20 +3479,20 @@ impl App {
         let last = controls.cycles.take();
         let mut cycles = last.filter(|&(owner, was)| {
             let stays = || {
-                room.points_in(&place, owner, from, dir) || was.angle_between(dir) < CYCLE_TURN
+                room.points_in(&place, owner, ray) || was.angle_between(ray.dir) < CYCLE_TURN
             };
             free && room.can_browse(owner) && stays()
         });
         if pushed
             && let Some((owner, was)) = &mut cycles
-            && room.points_in(&place, *owner, from, dir)
+            && room.points_in(&place, *owner, ray)
         {
-            *was = dir;
+            *was = ray.dir;
         } else if pushed {
-            let nearest = room.nearest(&place, None, 0.0, from, dir);
+            let nearest = room.nearest(&place, None, 0.0, ray);
             let owner = nearest.map(|(thing, _)| room.holder_of(thing).unwrap_or(thing));
             let owner = owner.filter(|&owner| room.can_browse(owner));
-            cycles = owner.map(|owner| (owner, dir)).or(cycles);
+            cycles = owner.map(|owner| (owner, ray.dir)).or(cycles);
         }
         if let Some((owner, _)) = last.filter(|last| cycles.is_none_or(|own| own.0 != last.0)) {
             // It stops at a whole one.
@@ -3527,11 +3516,11 @@ impl App {
                     let to = room
                         .pose(&place, shown)
                         .at(room.things[shown].object.bounds().middle());
-                    return Some(Pointer { from, to, on: None, icon: None });
+                    return Some(Pointer { from: ray.from, to, on: None, icon: None });
                 }
             }
         }
-        if pulled && let Some((thing, _)) = room.nearest(&place, None, 0.0, from, dir) {
+        if pulled && let Some((thing, _)) = room.nearest(&place, None, 0.0, ray) {
             if let Some(owner) = room
                 .holder_of(thing)
                 .filter(|&owner| room.can_browse(owner))
@@ -3541,25 +3530,25 @@ impl App {
                 return None;
             }
             if room.is_box(thing) && !room.on_shelf(thing) {
-                if room.hits_lid(&place, thing, from, dir) {
+                if room.hits_lid(&place, thing, ray) {
                     room.turn_lid(thing);
                 }
                 pulled = false;
             }
         }
-        let setup = room.setup(&place, from, dir).filter(|_| lamp.is_none());
+        let setup = room.setup(&place, ray).filter(|_| lamp.is_none());
         if pulled && setup.is_some() {
             self.ui.setup = setup;
             self.redraw();
             return None;
         }
-        let seat = room.hit_seat(&place, from, dir);
+        let seat = room.hit_seat(&place, ray);
         if pulled && seat.is_some() {
             controls.seat = Some(room.change_seat());
             self.redraw();
             return None;
         }
-        let door = room.hit_door(&place, from, dir);
+        let door = room.hit_door(&place, ray);
         if pulled && lamp.is_none() && door.is_some() {
             room.go_through_door();
             return None;
@@ -3567,7 +3556,7 @@ impl App {
         let seat = seat.or(door);
         let goes = seat.is_some() && lamp.is_none();
         let lamp = lamp.or(seat);
-        let nearest = room.nearest(&place, None, GRIP_MARGIN, from, dir);
+        let nearest = room.nearest(&place, None, GRIP_MARGIN, ray);
         if let Some(thing) = taken.or(nearest.map(|(thing, _)| thing).filter(|_| gripped)) {
             let home = room.take_up(&place, thing);
             let object = room.things[thing].object;
@@ -3635,9 +3624,9 @@ impl App {
                 room.things[*thing].pose = Some(held);
             }
             let to = held.at(object.pivot);
-            return Some(Pointer { from, to, on: None, icon: None });
+            return Some(Pointer { from: ray.from, to, on: None, icon: None });
         }
-        let key = room.hit_key(&place, from, dir);
+        let key = room.hit_key(&place, ray);
         let latch = latch.and_then(|(owner, _)| {
             let lock = room.things[owner].object.zone.as_ref()?.lock.as_ref()?;
             Some((owner, render::PointedPart::Node(lock.node.as_deref()?)))
@@ -3653,7 +3642,7 @@ impl App {
             .pointed
             .filter(|&thing| !room.has_open_book(thing));
         let hit = |screen| {
-            let (distance, uv) = room.panel(&place, screen).hit(from, dir)?;
+            let (distance, uv) = room.panel(&place, screen).hit(ray)?;
             Some((screen, distance, uv))
         };
         let on = match controls.held {
@@ -3666,7 +3655,7 @@ impl App {
             .flatten()
             .filter(|(_, _, uv)| lamp.is_none() && inside(*uv))
             .filter(|&(screen, distance, _)| {
-                !room.hidden(&place, screen.role(), distance, from, dir)
+                !room.hidden(&place, screen.role(), distance, ray)
                     && key.is_none_or(|(_, key)| key > distance)
             })
             .min_by(|a, b| a.1.total_cmp(&b.1)),
@@ -3674,7 +3663,7 @@ impl App {
         let on_nothing = on.is_none() && lamp.is_none() && key.is_none();
         if creates[controls.active] && on_nothing && !controls.has_mouse(room) {
             let thing = nearest.map(|(thing, _)| thing);
-            if let Some((dir, design)) = room.create(&place, thing, from, dir) {
+            if let Some((dir, design)) = room.create(&place, thing, ray) {
                 self.ui.open_create(dir, design);
                 self.redraw();
             }
@@ -3706,10 +3695,10 @@ impl App {
         let on = match on {
             Some((screen, distance, _)) => Some((distance, room.panel(&place, screen).rotation)),
             None if lamp.is_some() => lamp.map(|distance| {
-                let towards = Quat::from_rotation_arc(Vec3::Z, -dir);
+                let towards = Quat::from_rotation_arc(Vec3::Z, -ray.dir);
                 (distance, towards)
             }),
-            None => room.hit_key(&place, from, dir).map(|(key, distance)| {
+            None => room.hit_key(&place, ray).map(|(key, distance)| {
                 let key = room.renderer.keys()[key].pose.rotation;
                 let up = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
                 (
@@ -3733,14 +3722,14 @@ impl App {
         } else if let Some(setup) = setup {
             Some(Icon::changing(setup))
         } else {
-            room.icon(&place, from, dir)
+            room.icon(&place, ray)
         };
         let distance = on
             .map(|(distance, _)| distance)
             .or(nearest.map(|(_, distance)| distance));
-        let to = from + dir * distance.unwrap_or(BEAM_LENGTH);
+        let to = ray.at(distance.unwrap_or(BEAM_LENGTH));
         Some(Pointer {
-            from,
+            from: ray.from,
             to,
             on: on.map(|(_, rotation)| (to, rotation)),
             icon,

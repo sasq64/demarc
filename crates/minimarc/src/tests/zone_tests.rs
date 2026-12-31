@@ -1,5 +1,6 @@
 use super::super::objects::chosen;
 use super::super::pack::Mesh;
+use super::super::panel::Ray;
 use super::super::scene::hit_box;
 use super::*;
 use crate::settings::{Keyboard, Monitor};
@@ -65,7 +66,7 @@ fn the_drive_takes_a_floppy_at_its_slot() {
     assert!((out.rotation * Vec3::Z).abs_diff_eq(Vec3::NEG_Z, 1e-5));
     assert!((out.rotation * Vec3::Y).abs_diff_eq(Vec3::Y, 1e-5));
     // The lever is in front of the case, which a ray takes the drive by.
-    assert!(lock.hit.min.z >= 0.187 && drive.hit(0.0, Vec3::new(0.0, 0.05, 1.0), Vec3::NEG_Z).is_some());
+    assert!(lock.hit.min.z >= 0.187 && drive.hit(0.0, Ray::new(Vec3::new(0.0, 0.05, 1.0), Vec3::NEG_Z)).is_some());
 }
 
 #[test]
@@ -106,12 +107,12 @@ fn the_a1200_takes_a_floppy_at_its_right_side() {
     assert!((out.rotation * Vec3::NEG_Z).abs_diff_eq(Vec3::NEG_X, 1e-5));
     assert!((out.rotation * Vec3::Y).y > 0.9);
     let edge = out.at(Vec3::NEG_Z * 0.047);
-    assert!(amiga.hit(0.0, edge + Vec3::Y, Vec3::NEG_Y).is_none());
+    assert!(amiga.hit(0.0, Ray::new(edge + Vec3::Y, Vec3::NEG_Y)).is_none());
     // A ray gets to the button before the case, from the right and from above.
     let button = (lock.hit.min + lock.hit.max) / 2.0;
     for from in [Vec3::X, Vec3::Y] {
-        let box_at = hit_box(lock.hit.min, lock.hit.max, 0.0, button + from, -from).unwrap();
-        assert!(amiga.hit(0.0, button + from, -from).is_some_and(|case| box_at < case), "{from}");
+        let box_at = hit_box(lock.hit.min, lock.hit.max, 0.0, Ray::new(button + from, -from)).unwrap();
+        assert!(amiga.hit(0.0, Ray::new(button + from, -from)).is_some_and(|case| box_at < case), "{from}");
     }
 }
 
@@ -133,8 +134,8 @@ fn the_st_takes_a_floppy_at_its_right_side() {
     assert!(out.at(Vec3::NEG_Z * 0.047).x > side && inside.at(Vec3::Z * 0.047).x < side - 0.002);
     // A ray from the right gets to the button before the case.
     let button = (lock.hit.min + lock.hit.max) / 2.0;
-    let box_at = hit_box(lock.hit.min, lock.hit.max, 0.0, button + Vec3::X, Vec3::NEG_X).unwrap();
-    assert!(st.hit(0.0, button + Vec3::X, Vec3::NEG_X).is_some_and(|case| box_at < case));
+    let box_at = hit_box(lock.hit.min, lock.hit.max, 0.0, Ray::new(button + Vec3::X, Vec3::NEG_X)).unwrap();
+    assert!(st.hit(0.0, Ray::new(button + Vec3::X, Vec3::NEG_X)).is_some_and(|case| box_at < case));
 }
 
 #[test]
@@ -153,8 +154,8 @@ fn the_pc_takes_a_floppy_at_its_front() {
     assert!(inside.at(Vec3::Z * 0.047).z < 0.1985);
     // A ray from the front gets to the button before the case.
     let button = (lock.hit.min + lock.hit.max) / 2.0;
-    let box_at = hit_box(lock.hit.min, lock.hit.max, 0.0, button + Vec3::Z, Vec3::NEG_Z).unwrap();
-    assert!(pc.hit(0.0, button + Vec3::Z, Vec3::NEG_Z).is_some_and(|case| box_at < case));
+    let box_at = hit_box(lock.hit.min, lock.hit.max, 0.0, Ray::new(button + Vec3::Z, Vec3::NEG_Z)).unwrap();
+    assert!(pc.hit(0.0, Ray::new(button + Vec3::Z, Vec3::NEG_Z)).is_some_and(|case| box_at < case));
 }
 
 #[test]

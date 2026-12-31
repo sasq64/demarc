@@ -1324,7 +1324,7 @@ fn things_lie_in_the_drawers() {
     assert!(shut(&world, mouse) && shut(&world, floppies[0]));
     let own = &drawers[0];
     let down = (own.inside.middle() + Vec3::Y, Vec3::NEG_Y);
-    assert!(world.room.hit(&place, mouse, 0.5, place.at(down.0), down.1).is_none());
+    assert!(world.room.hit(&place, mouse, 0.5, Ray::new(place.at(down.0), down.1)).is_none());
     assert!(save(&world, "top_shut") != open);
     slide(&mut world, 0, true);
     lies_in(&world, mouse, 0);
@@ -1601,7 +1601,7 @@ fn things_lie_on_the_nightstand() {
         let from = place.at(point + Vec3::new(-0.2, 0.6, -0.5));
         let dir = (place.at(point) - from).normalize();
         let home = world.room.take_up(&place, thing);
-        let goal = world.room.target(&place, thing, &home, 0.0, from, dir, None).unwrap();
+        let goal = world.room.target(&place, thing, &home, 0.0, Ray::new(from, dir), None).unwrap();
         world.room.put(&place, thing, goal, home);
         run(world, 40);
         let bounds = world.room.things[thing].object.bounds();
@@ -1849,7 +1849,7 @@ fn a_floppy_goes_into_the_drive_and_the_latch_gives_it_back() {
     assert_eq!(world.room.things[drive].slot.shut, 1.0);
     save(&world, "drive_shut");
     // It cannot be taken out by hand.
-    assert!(world.room.hit(&place, floppy, 0.0, world.flight.position, -hand.normalize()).is_none());
+    assert!(world.room.hit(&place, floppy, 0.0, Ray::new(world.flight.position, -hand.normalize())).is_none());
 
     let latch = zone.lock.as_ref().unwrap().hit;
     let latch = at(&world, drive).at((latch.min + latch.max) / 2.0);
@@ -2054,7 +2054,7 @@ fn the_spectrum_comes_without_the_drive_and_the_mouse() {
     let place = world.room.place.unwrap();
     for thing in [drive, mouse] {
         let at = world.room.pose(&place, thing).position;
-        assert!(world.room.hit(&place, thing, 0.0, at + Vec3::Y, Vec3::NEG_Y).is_none());
+        assert!(world.room.hit(&place, thing, 0.0, Ray::new(at + Vec3::Y, Vec3::NEG_Y)).is_none());
     }
     views(&mut world, "with_spectrum");
     let keys = world.room.renderer.keys();
@@ -4379,7 +4379,7 @@ fn the_grip_moves_things_and_the_stick_projects_them() {
     let goal = |world: &World, to: Vec3, last: Option<Goal>| {
         let from = Vec3::new(to.x, 0.3, to.z + 0.02);
         let held = at(world, floppy);
-        world.room.target(&place, floppy, &held, 0.0, from, (to - from).normalize(), last).unwrap()
+        world.room.target(&place, floppy, &held, 0.0, Ray::new(from, (to - from).normalize()), last).unwrap()
     };
     let made = Made::new(made::Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
     world.room.add(&world.device, &made).unwrap();
@@ -4451,7 +4451,7 @@ fn the_grip_moves_things_and_the_stick_projects_them() {
     let over = |x: f32, y: f32| base.at(Vec3::new(x, y, 0.0));
     let nearest = |world: &World, point: Vec3| {
         let from = point + base.rotation * Vec3::new(0.0, 0.0, 0.3);
-        let hit = world.room.nearest(&place, None, GRIP_MARGIN, from, base.rotation * Vec3::NEG_Z);
+        let hit = world.room.nearest(&place, None, GRIP_MARGIN, Ray::new(from, base.rotation * Vec3::NEG_Z));
         hit.map(|(thing, _)| thing)
     };
     let behind = Pose { position: base.at(Vec3::Z * -0.2), ..base };

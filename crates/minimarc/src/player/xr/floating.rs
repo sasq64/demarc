@@ -117,13 +117,13 @@ impl Room {
     }
 
     /// How far along a ray the window is, and where on it, whatever is before it.
-    pub(super) fn ray_to_window(&self, from: Vec3, dir: Vec3) -> Option<(f32, Vec2)> {
-        self.window()?.hit(from, dir).filter(|(_, uv)| inside(*uv))
+    pub(super) fn ray_to_window(&self, ray: Ray) -> Option<(f32, Vec2)> {
+        self.window()?.hit(ray).filter(|(_, uv)| inside(*uv))
     }
 
-    fn hit_window(&self, place: &Pose, from: Vec3, dir: Vec3) -> Option<(f32, Vec2)> {
-        let hit = self.ray_to_window(from, dir)?;
-        let nearest = self.nearest(place, None, 0.0, from, dir);
+    fn hit_window(&self, place: &Pose, ray: Ray) -> Option<(f32, Vec2)> {
+        let hit = self.ray_to_window(ray)?;
+        let nearest = self.nearest(place, None, 0.0, ray);
         nearest.is_none_or(|(_, distance)| distance > hit.0).then_some(hit)
     }
 
@@ -191,11 +191,11 @@ impl App {
             return None;
         };
         let place = room.place?;
-        let (from, dir) = (aim.position, aim.rotation * Vec3::NEG_Z);
+        let ray = aim.ray();
         let stick = push(actions.hands[controls.active].stick.y, actions);
         let on = |(distance, _): (f32, Vec2)| {
-            let to = from + dir * distance;
-            Pointer { from, to, on: Some((to, panel.rotation)), icon: None }
+            let to = ray.at(distance);
+            Pointer { from: ray.from, to, on: Some((to, panel.rotation)), icon: None }
         };
         let busy = controls.is_busy();
         let hit = match &mut controls.window {
@@ -206,10 +206,10 @@ impl App {
                 if let Some(window) = &mut room.floating {
                     window.pose = facing(to, head.position);
                 }
-                return Some(Pointer { from, to, on: None, icon: None });
+                return Some(Pointer { from: ray.from, to, on: None, icon: None });
             }
             Some(Hold::Press(start)) => {
-                let hit = panel.hit(from, dir);
+                let hit = panel.hit(ray);
                 if !controls.hands[controls.active].down {
                     let down = hit.map_or(0.0, |(_, uv)| uv.y - *start);
                     if down.abs() > SWIPE {
@@ -220,7 +220,7 @@ impl App {
                 return hit.map(on);
             }
             None if busy => return None,
-            None => room.hit_window(&place, from, dir)?,
+            None => room.hit_window(&place, ray)?,
         };
         if gripped && let Some(window) = &room.floating {
             controls.window = Some(Hold::Carry(Grab::new(aim, &window.pose, Vec3::ZERO), Press::TAKES));

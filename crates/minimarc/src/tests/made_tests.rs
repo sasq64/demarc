@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use super::*;
+use crate::player::panel::Ray;
 use crate::settings::Keyboard;
 
 fn lines() -> Vec<String> {
@@ -207,9 +208,9 @@ fn a_thing_is_taken_by_its_box_and_stands_on_its_lowest_corner() {
     let made = Made::new(Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], crate::FONT, &lines()).unwrap();
     let (thing, size) = (made.object(0), Kind::Floppy525.size());
     let above = Vec3::Y;
-    let hit = thing.hit(0.0, above, Vec3::NEG_Y).unwrap();
+    let hit = thing.hit(0.0, Ray::new(above, Vec3::NEG_Y)).unwrap();
     assert!((hit - (1.0 - size.y)).abs() < 1e-5);
-    assert!(thing.hit(0.0, above + Vec3::X * (size.x / 2.0 + 0.01), Vec3::NEG_Y).is_none());
+    assert!(thing.hit(0.0, Ray::new(above + Vec3::X * (size.x / 2.0 + 0.01), Vec3::NEG_Y)).is_none());
     assert!(thing.foot(Quat::IDENTITY).y.abs() < 1e-5);
     let foot = thing.foot(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2));
     assert!((foot.x + size.x / 2.0).abs() < 1e-5);

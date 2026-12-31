@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use glam::{BVec3, Quat, Vec3};
 use serde::Deserialize;
 
-use super::panel::Pose;
+use super::panel::{Pose, Ray};
 use super::scene::{Block, hit_box};
 use super::zone::Zone;
 use crate::settings::{Keyboard, Location, Monitor};
@@ -213,9 +213,9 @@ impl Object {
     }
 
     /// How far along a ray it is, with `margin` around it.
-    pub(super) fn hit(&self, margin: f32, from: Vec3, dir: Vec3) -> Option<f32> {
+    pub(super) fn hit(&self, margin: f32, ray: Ray) -> Option<f32> {
         let hits = self.hits.iter();
-        hits.filter_map(|b| hit_box(b.min, b.max, margin, from, dir))
+        hits.filter_map(|b| hit_box(b.min, b.max, margin, ray))
             .min_by(f32::total_cmp)
     }
 

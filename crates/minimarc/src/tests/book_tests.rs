@@ -183,7 +183,7 @@ fn one_page_opens_too() {
 #[test]
 fn a_ray_hits_a_side() {
     let shape = opened(60, false).shape();
-    let hit = |x: f32| shape.hit(Vec3::new(x, 0.5, 0.0), Vec3::NEG_Y);
+    let hit = |x: f32| shape.hit(Ray::new(Vec3::new(x, 0.5, 0.0), Vec3::NEG_Y));
     assert!(!hit(-0.1).unwrap().1);
     assert!(hit(0.1).unwrap().1);
     assert_eq!(hit(0.3), None);

@@ -25,7 +25,7 @@ fn what_is_in_a_slot_starts_where_the_scene_is() {
         assert!((0.0..0.05).contains(&start.position.y), "{}", object.id);
         // Its foot is on the desk, under it.
         let foot = object.foot(Quat::IDENTITY);
-        assert!(object.hit(0.0, foot + Vec3::Y, Vec3::NEG_Y).is_some());
+        assert!(object.hit(0.0, Ray::new(foot + Vec3::Y, Vec3::NEG_Y)).is_some());
         assert!((start.at(foot).y + 0.45).abs() < 1e-5, "{}", object.id);
     }
 }
@@ -44,7 +44,7 @@ fn the_party_has_its_screen_in_the_monitors_place() {
         let screen = objects.iter().find(|o| o.role == Role::Screen).unwrap();
         assert!(screen.party && !screen.mixed && !screen.blocks.is_empty());
         // Not to be taken.
-        assert!(screen.hit(0.1, Vec3::ZERO, Vec3::NEG_Z).is_none());
+        assert!(screen.hit(0.1, Ray::new(Vec3::ZERO, Vec3::NEG_Z)).is_none());
         // 12 m wide, ahead and above.
         let start = screen.start();
         assert!((SCREEN_SIZE.x * start.scale - 12.0).abs() < 1e-3);

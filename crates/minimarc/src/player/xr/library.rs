@@ -211,16 +211,16 @@ impl Room {
     }
 
     /// How far along a ray a disk box is, in its own frame, and whether that is its lid.
-    pub(super) fn hit_box(&self, owner: ThingId, from: Vec3, dir: Vec3) -> Option<(f32, bool)> {
+    pub(super) fn hit_box(&self, owner: ThingId, ray: Ray) -> Option<(f32, bool)> {
         let (tray, lid) = self.box_model(owner)?.hits(self.disk_box(owner)?.lid);
         let all = tray.iter().map(|b| (b, false)).chain(lid.iter().map(|b| (b, true)));
-        all.filter_map(|(b, is_lid)| Some((scene::hit_box(b.min, b.max, 0.0, from, dir)?, is_lid)))
+        all.filter_map(|(b, is_lid)| Some((scene::hit_box(b.min, b.max, 0.0, ray)?, is_lid)))
             .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
-    pub(super) fn hits_lid(&self, place: &Pose, owner: ThingId, from: Vec3, dir: Vec3) -> bool {
+    pub(super) fn hits_lid(&self, place: &Pose, owner: ThingId, ray: Ray) -> bool {
         let pose = self.pose(place, owner);
-        let hit = self.hit_box(owner, pose.find(from), pose.rotation.inverse() * dir);
+        let hit = self.hit_box(owner, ray.within(&pose));
         hit.is_some_and(|(_, is_lid)| is_lid)
     }
 
@@ -536,8 +536,7 @@ impl Room {
         thing: ThingId,
         hit: Option<(ThingId, f32)>,
         desk: Option<f32>,
-        from: Vec3,
-        dir: Vec3,
+        ray: Ray,
     ) -> Option<Goal> {
         let hit = hit.filter(|&(_, distance)| desk.is_none_or(|desk| distance < desk));
         let holder = hit.and_then(|(i, _)| {
@@ -552,8 +551,8 @@ impl Room {
             return None;
         }
         let case = shelf::target(super::super::room::shapes(), self.things[thing].shelf.as_ref())?;
-        let (at, turned) = (place.find(from), place.rotation.inverse() * dir);
-        let distance = scene::hit_box(case.min, case.max, 0.0, at, turned)? * place.scale;
+        let inner = ray.within(place);
+        let distance = scene::hit_box(case.min, case.max, 0.0, inner)? * place.scale;
         // What stands on the shelves is behind its front.
         let hidden = hit.is_some_and(|(i, hit)| hit < distance && !self.on_shelf(i));
         if hidden || desk.is_some_and(|desk| desk < distance) || distance > PLACE_REACH {

@@ -1542,9 +1542,9 @@ impl Renderer {
     }
 
     /// The key along a ray, with the keyboard where it starts.
-    pub(super) fn hit_key(&self, from: Vec3, dir: Vec3) -> Option<(usize, f32)> {
+    pub(super) fn hit_key(&self, ray: Ray) -> Option<(usize, f32)> {
         let keys = self.keys().iter().enumerate();
-        keys.filter_map(|(i, key)| Some((i, key.hit(from, dir)?)))
+        keys.filter_map(|(i, key)| Some((i, key.hit(ray)?)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 

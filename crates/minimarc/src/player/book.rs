@@ -14,6 +14,7 @@ use std::ops::Range;
 use glam::{Quat, Vec2, Vec3};
 
 use super::pack::SURFACE_SIZE;
+use super::panel::Ray;
 use crate::documents::Look;
 
 /// How thick a sheet of two pages is, and one of a book's covers.
@@ -709,7 +710,8 @@ impl Shape {
     }
 
     /// How far along a ray it is, and whether that is on its right side.
-    pub(super) fn hit(&self, from: Vec3, dir: Vec3) -> Option<(f32, bool)> {
+    pub(super) fn hit(&self, ray: Ray) -> Option<(f32, bool)> {
+        let Ray { from, dir } = ray;
         let triangles = self.indices.as_chunks::<3>().0.iter();
         let hits = triangles.filter_map(|corners| {
             let [a, b, c] = corners.map(|i| self.positions[i as usize]);
@@ -727,7 +729,7 @@ impl Shape {
             (x >= 0.0 && y >= 0.0 && x + y <= 1.0 && distance > 0.0).then_some(distance)
         });
         let distance = hits.min_by(f32::total_cmp)?;
-        Some((distance, (from + dir * distance).x > 0.0))
+        Some((distance, ray.at(distance).x > 0.0))
     }
 }
 

@@ -129,8 +129,8 @@ fn mixed_reality_has_only_the_monitor_and_the_keyboard() {
             .flat_map(|body| &scene.positions[body.model.clone()])
         {
             let up = Vec3::new(at.x, 1.0, at.z);
-            let of_screen = screen.hit(0.03, up, Vec3::NEG_Y).is_some();
-            let hit = of_screen || a(Role::Keys).hit(0.0, up, Vec3::NEG_Y).is_some();
+            let of_screen = screen.hit(0.03, Ray::new(up, Vec3::NEG_Y)).is_some();
+            let hit = of_screen || a(Role::Keys).hit(0.0, Ray::new(up, Vec3::NEG_Y)).is_some();
             // A monitor starts as much higher as it reaches below the desk.
             let lift = if of_screen { screen.start().position.y } else { 0.0 };
             assert!(hit && at.y + lift > DESK - 1e-3, "{at}");
@@ -199,12 +199,12 @@ fn each_key_is_hit_from_the_eyes() {
             let near = |p: &Vec3| key.pose.find(*p).abs().max_element() < 0.09;
             assert!(model.iter().all(near));
             let hits = keys.iter().enumerate();
-            let hits = hits.filter_map(|(i, k)| Some((i, k.hit(Vec3::ZERO, top.normalize())?)));
+            let hits = hits.filter_map(|(i, k)| Some((i, k.hit(Ray::new(Vec3::ZERO, top.normalize()))?)));
             let (hit, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
             assert_eq!(hit, i);
             assert!((distance - top.length()).abs() < 5e-3);
             // The case is not in front of it.
-            let case = object.hit(0.0, Vec3::ZERO, top.normalize());
+            let case = object.hit(0.0, Ray::new(Vec3::ZERO, top.normalize()));
             assert!(case.is_none_or(|c| c > distance - 0.02), "{}", key.code);
         }
     }
@@ -247,11 +247,11 @@ fn the_keyboards_shadow_moves_with_it() {
 fn a_ray_finds_the_monitor() {
     let monitor = a(Role::Screen);
     let ahead = SCREEN_CENTER.normalize();
-    let distance = monitor.hit(0.03, Vec3::ZERO, ahead).unwrap();
+    let distance = monitor.hit(0.03, Ray::new(Vec3::ZERO, ahead)).unwrap();
     assert!(distance > 0.6 && distance < SCREEN_CENTER.length());
-    assert!(monitor.hit(0.03, Vec3::ZERO, -ahead).is_none());
-    assert!(monitor.hit(0.03, Vec3::ZERO, Vec3::X).is_none());
-    assert_eq!(monitor.hit(0.03, SCREEN_CENTER, Vec3::X), Some(0.0));
+    assert!(monitor.hit(0.03, Ray::new(Vec3::ZERO, -ahead)).is_none());
+    assert!(monitor.hit(0.03, Ray::new(Vec3::ZERO, Vec3::X)).is_none());
+    assert_eq!(monitor.hit(0.03, Ray::new(SCREEN_CENTER, Vec3::X)), Some(0.0));
 }
 
 #[test]
@@ -355,7 +355,7 @@ fn the_mouse_starts_on_the_table_beside_the_keyboard() {
     let start = a(Role::Mouse).start().position;
     for (at, normal) in mouse.positions.iter().zip(&mouse.normals) {
         assert!(
-            a(Role::Mouse).hit(1e-4, *at + *normal, -*normal).is_some(),
+            a(Role::Mouse).hit(1e-4, Ray::new(*at + *normal, -*normal)).is_some(),
             "{at}"
         );
         let at = *at + start;
@@ -363,12 +363,12 @@ fn the_mouse_starts_on_the_table_beside_the_keyboard() {
         for keyboard in Keyboard::ALL {
             assert!(
                 object(Role::Keys, Monitor::Tv, keyboard)
-                    .hit(0.01, at, Vec3::Y)
+                    .hit(0.01, Ray::new(at, Vec3::Y))
                     .is_none()
             );
         }
     }
-    let eyes = a(Role::Mouse).hit(0.0, -start, start.normalize()).unwrap();
+    let eyes = a(Role::Mouse).hit(0.0, Ray::new(-start, start.normalize())).unwrap();
     assert!((eyes - start.length()).abs() < 0.06);
 }
 
@@ -446,7 +446,7 @@ fn the_phones_screen_is_on_its_front() {
         assert!(at.z < 1e-4, "{at} covers the screen");
         assert!(
             a(Role::Ui)
-                .hit(0.0, Vec3::new(at.x, at.y, 1.0), Vec3::NEG_Z)
+                .hit(0.0, Ray::new(Vec3::new(at.x, at.y, 1.0), Vec3::NEG_Z))
                 .is_some()
         );
     }
@@ -613,7 +613,7 @@ fn the_shadows_on_the_desk() {
 
 #[test]
 fn a_ray_finds_the_lamp() {
-    let hit = |at: Vec3| hit_lamp(Vec3::ZERO, at.normalize());
+    let hit = |at: Vec3| hit_lamp(Ray::new(Vec3::ZERO, at.normalize()));
     for at in [
         shapes().bulb.at,
         Vec3::new(-0.53, -0.43, -1.06),
@@ -622,7 +622,7 @@ fn a_ray_finds_the_lamp() {
     ] {
         let distance = hit(at).unwrap();
         assert!((distance - at.length()).abs() < 0.11, "{at} {distance}");
-        assert!(hit_lamp(Vec3::ZERO, -at.normalize()).is_none());
+        assert!(hit_lamp(Ray::new(Vec3::ZERO, -at.normalize())).is_none());
     }
     // The monitor, and between the arms.
     assert!(hit(SCREEN_CENTER).is_none());
