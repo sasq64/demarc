@@ -438,11 +438,8 @@ fn download(
 ) -> Result<(WorkFile, Platform, PathBuf)> {
     // Open... picked the download already, and one that is kept is here.
     let kept = matches!(&source, FileSource::Path(path) if path.exists());
-    let over_dl = over.filter(|_| !kept && !meta.contains_key(release_io::ARCHIVE_FILE));
-    if let Some(url) = over_dl.and_then(|o| o.download_url) {
-        source = FileSource::Url(UrlList::one(url));
-    } else if let Some(name) = over_dl.and_then(|o| o.download) {
-        source.pick_download(name);
+    if let Some(over) = over.filter(|_| !kept && !meta.contains_key(release_io::ARCHIVE_FILE)) {
+        source.apply_override(over);
     }
     loop {
         let mut attempt = source.clone();

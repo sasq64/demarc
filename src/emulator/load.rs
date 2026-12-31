@@ -8,7 +8,7 @@ use bevy::prelude::*;
 
 use super::{EmuState, Emulator, InputMode};
 use crate::config::GlobalSettings;
-use crate::emu_file::{DOWNLOAD_COUNTER, EmuFile, FileSource, Override, UrlList};
+use crate::emu_file::{DOWNLOAD_COUNTER, EmuFile, FileSource, Override};
 use crate::jobs::{Job, JobError, JobProgress, drop_on_pool};
 use crate::newsys::{self, LoadResult, NewSys};
 use crate::workfile::WorkFile;
@@ -113,10 +113,8 @@ pub fn load_async(
     let mut source = emu_file.path.clone();
     // The one part of an override that has to happen before the transfer:
     // where the release comes from, or which of its downloads is the demo.
-    if let Some(url) = over.and_then(|o| o.download_url) {
-        source = FileSource::Url(UrlList::one(url));
-    } else if let Some(name) = over.and_then(|o| o.download) {
-        source.pick_download(name);
+    if let Some(over) = over {
+        source.apply_override(over);
     }
     let writeback = over.filter(|o| o.cache_writeback).cloned();
     let job = Job::spawn(name, move |progress| {

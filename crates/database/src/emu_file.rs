@@ -468,6 +468,15 @@ pub fn cache_key(url: &str) -> String {
 }
 
 impl FileSource {
+    /// Have the download that `over` names, if it names one.
+    pub fn apply_override(&mut self, over: &Override) {
+        if let Some(url) = over.download_url {
+            *self = FileSource::Url(UrlList::one(url));
+        } else if let Some(name) = over.download {
+            self.pick_download(name);
+        }
+    }
+
     /// Narrow a URL-backed source down to the first URL ending with `name`,
     /// for an [`Override`] that says which of a release's downloads is the
     /// demo.

@@ -367,3 +367,17 @@ fn viable_downloads_drop_extras_and_keep_each_url_once() {
         ["http://x/demo.d64", "http://x/other.d64", "http://x/demo.zip"]
     );
 }
+
+#[test]
+fn an_overrides_url_goes_before_the_download_it_names() {
+    let mut over = Override { download: Some("b.zip"), ..Default::default() };
+    let has = |over: &Override, wanted: &str| {
+        let mut source = FileSource::Url(vec!["https://x.org/a.zip", "https://x.org/b.zip"].into());
+        source.apply_override(over);
+        let FileSource::Url(urls) = &source else { panic!("{source:?}") };
+        assert_eq!(urls.as_slice(), [wanted]);
+    };
+    has(&over, "https://x.org/b.zip");
+    over.download_url = Some("https://y.org/c.zip");
+    has(&over, "https://y.org/c.zip");
+}
