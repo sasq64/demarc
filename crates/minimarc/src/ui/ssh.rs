@@ -1,6 +1,7 @@
 //! The page that connects a terminal in VR.
 
 use super::*;
+use crate::paths::ssh_dir;
 use crate::ssh::{Target, public_key};
 
 /// What the page asks of the app.

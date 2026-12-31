@@ -101,7 +101,7 @@ pub fn use_local_dir() {
     if let Ok(dir) = std::path::Path::new("local").canonicalize()
         && dir.is_dir()
     {
-        crate::ui::set_local_dir(dir);
+        crate::paths::set_local_dir(dir);
     }
 }
 

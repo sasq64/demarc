@@ -164,7 +164,7 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
         if let Some(dir) = app.external_data_path() {
             let dir = dir.join("local");
             let _ = std::fs::create_dir_all(&dir);
-            crate::ui::set_local_dir(dir);
+            crate::paths::set_local_dir(dir);
         }
 
         let dbs = crate::dbsync::DBS.map(|(_, name)| data.join(name)).to_vec();

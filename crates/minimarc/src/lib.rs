@@ -12,6 +12,7 @@ mod documents;
 mod load;
 mod media;
 pub mod pager;
+mod paths;
 #[cfg(feature = "quest")]
 mod places;
 pub mod player;
@@ -24,3 +25,6 @@ mod tos;
 mod ui;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod web;
+
+/// What the UI is written in.
+pub(crate) const FONT: &[u8] = include_bytes!("../../../system/font.ttf");

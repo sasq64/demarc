@@ -324,7 +324,7 @@ fn hand(lines: &[String], pick: usize) -> &'static [u8] {
         lines.iter().flat_map(|line| line.chars()).all(|c| font.glyph_id(c).0 != 0)
     };
     let able: Vec<_> = HANDS.iter().filter(writes).collect();
-    able.get(pick % able.len().max(1)).map_or(crate::ui::FONT, |font| **font)
+    able.get(pick % able.len().max(1)).map_or(crate::FONT, |font| **font)
 }
 
 /// What a 3.5" floppy or a cassette is made of, sRGB.
@@ -347,7 +347,7 @@ fn print(holder: &Holder) -> (LabelType, [u8; 3], &'static [u8]) {
         library::LabelType::Horizontal => LabelType::LinesTop,
     };
     let font = holder.font.checked_sub(1).and_then(|hand| HANDS.get(hand));
-    (style, holder.label_color.unwrap_or(PRINTS[0]), font.map_or(crate::ui::FONT, |font| *font))
+    (style, holder.label_color.unwrap_or(PRINTS[0]), font.map_or(crate::FONT, |font| *font))
 }
 
 /// What `file` comes on.

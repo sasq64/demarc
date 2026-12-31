@@ -599,7 +599,7 @@ fn projections<'a>(
 /// Run `app` in the headset until it is closed.
 pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> {
     let mut xr = device::open(android)?;
-    crate::places::create(&crate::ui::local_dir());
+    crate::places::create(&crate::paths::local_dir());
     let mut room = Room::new(&xr)?;
     let mut spaces = Spaces::new(&xr)?;
     spaces.settle(&xr, &mut room)?;

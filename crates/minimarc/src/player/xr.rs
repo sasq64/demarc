@@ -1190,7 +1190,7 @@ impl Room {
             keyboard_model: keyboard,
             location,
             failed: None,
-            local: crate::ui::local_dir(),
+            local: crate::paths::local_dir(),
             running: None,
             moves: Vec::new(),
             documents: std::sync::mpsc::channel().1,

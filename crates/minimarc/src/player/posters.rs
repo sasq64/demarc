@@ -59,7 +59,7 @@ impl Poster {
 }
 
 pub(super) fn load(slots: &[Slot]) -> Vec<Poster> {
-    load_from(&crate::ui::local_dir().join(DIR), &FileCache::new("posters", CACHE_LIMIT), slots)
+    load_from(&crate::paths::local_dir().join(DIR), &FileCache::new("posters", CACHE_LIMIT), slots)
 }
 
 fn load_from(dir: &Path, cache: &FileCache, slots: &[Slot]) -> Vec<Poster> {

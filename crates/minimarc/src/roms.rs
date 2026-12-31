@@ -156,7 +156,7 @@ pub fn pick(what: Pick) {
     // Zips of ROMs can be well over a ROM's size.
     let (dir, max_size) = match what {
         Pick::Roms(kind) => (kind.user_dir(), 16 << 20),
-        Pick::Local => (crate::ui::local_dir(), i64::MAX),
+        Pick::Local => (crate::paths::local_dir(), i64::MAX),
     };
     *PICKING.lock().unwrap() = Some(what);
     let result = (|| -> jni::errors::Result<()> {

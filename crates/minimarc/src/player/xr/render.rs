@@ -636,7 +636,7 @@ fn note(text: &str) -> Picture {
         let out = (at - size / 2.0 + NOTE_CORNER + 1.0).max(Vec2::ZERO).length() - NOTE_CORNER;
         pixels.extend([0, 0, 0, ((0.5 - out).clamp(0.0, 1.0) * 255.0) as u8]);
     }
-    let font = ab_glyph::FontRef::try_from_slice(crate::ui::FONT).expect("our own font");
+    let font = ab_glyph::FontRef::try_from_slice(crate::FONT).expect("our own font");
     let long = |scale: f32| {
         let font = font.as_scaled(scale);
         text.chars().map(|c| font.h_advance(font.glyph_id(c))).sum::<f32>()

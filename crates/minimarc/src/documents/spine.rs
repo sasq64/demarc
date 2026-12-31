@@ -83,7 +83,7 @@ impl Spine {
             font.inspect_err(|e| tracing::warn!("{name}: {e:#}")).ok()
         };
         let own = self.font.as_ref().and_then(load);
-        own.unwrap_or_else(|| FontArc::try_from_slice(crate::ui::FONT).expect("our own font"))
+        own.unwrap_or_else(|| FontArc::try_from_slice(crate::FONT).expect("our own font"))
     }
 
     fn rows(&self) -> impl Iterator<Item = &[[f32; 4]]> {

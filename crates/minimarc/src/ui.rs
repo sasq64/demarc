@@ -2,7 +2,9 @@
 
 use std::time::{Duration, Instant};
 
+use crate::FONT;
 use crate::pager::{Page, Pager};
+use crate::paths::{local_dir, playlist_dir};
 use crate::roms::RomKind;
 use crate::settings::Setup;
 use database::emu_file::{EmuFile, FileSource, bytes_in_progress};
@@ -21,8 +23,6 @@ mod create;
 mod ssh;
 #[cfg(feature = "quest")]
 pub use ssh::SshRequest;
-
-pub(crate) const FONT: &[u8] = include_bytes!("../../../system/font.ttf");
 
 /// What a key bar button does.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1556,36 +1556,6 @@ impl Ui {
                 None
             }
         }
-    }
-}
-
-/// Where the favorites are kept: the app's data dir on a phone, demarc's
-/// playlists elsewhere.
-static LOCAL_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-
-#[cfg(not(target_os = "ios"))]
-pub fn set_local_dir(dir: std::path::PathBuf) {
-    let _ = LOCAL_DIR.set(dir);
-}
-
-pub fn local_dir() -> std::path::PathBuf {
-    LOCAL_DIR
-        .get()
-        .cloned()
-        .unwrap_or_else(database::playlists::local_dir)
-}
-
-/// Where the terminal's key and known hosts are.
-#[cfg(feature = "quest")]
-pub fn ssh_dir() -> std::path::PathBuf {
-    playlist_dir().with_file_name("ssh")
-}
-
-fn playlist_dir() -> std::path::PathBuf {
-    if cfg!(any(target_os = "android", target_os = "ios")) {
-        retro_core::system_dir().join("playlists")
-    } else {
-        database::playlists::default_dir()
     }
 }
 

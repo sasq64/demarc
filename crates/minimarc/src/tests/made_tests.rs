@@ -9,7 +9,7 @@ fn lines() -> Vec<String> {
 
 #[test]
 fn a_label_has_its_text_and_all_levels() {
-    let made = Made::new(Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], crate::ui::FONT, &lines()).unwrap();
+    let made = Made::new(Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], crate::FONT, &lines()).unwrap();
     let (width, height) = made.label.size;
     assert_eq!((width, height), (512, 192));
     let levels = (0..=height.ilog2()).map(|level| (width >> level) * (height >> level) * 4);
@@ -24,7 +24,7 @@ fn a_label_has_its_text_and_all_levels() {
 #[test]
 fn a_long_title_stays_on_its_label() {
     let long = vec!["A title that goes on and on, far past what a label has room for".to_owned()];
-    let made = Made::new(Kind::Cartridge, [200, 30, 30], LabelType::Blank, [0; 3], crate::ui::FONT, &long).unwrap();
+    let made = Made::new(Kind::Cartridge, [200, 30, 30], LabelType::Blank, [0; 3], crate::FONT, &long).unwrap();
     let (width, height) = made.label.size;
     let dark = |x: u32, y: u32| made.label.pixels[((y * width + x) * 4) as usize] < 100;
     assert!((0..height).all(|y| !dark(width - 1, y)) && (0..width).any(|x| (0..height).any(|y| dark(x, y))));
@@ -41,8 +41,8 @@ fn a_ruled_label_has_its_bar_and_a_rule_under_each_line() {
         made.label.pixels[at..at + 3] == red
     };
     for kind in [Kind::Floppy525, Kind::Floppy35] {
-        let left = Made::new(kind, [0; 3], LabelType::LinesLeft, red, crate::ui::FONT, &lines()).unwrap();
-        let top = Made::new(kind, [0; 3], LabelType::LinesTop, red, crate::ui::FONT, &lines()).unwrap();
+        let left = Made::new(kind, [0; 3], LabelType::LinesLeft, red, crate::FONT, &lines()).unwrap();
+        let top = Made::new(kind, [0; 3], LabelType::LinesTop, red, crate::FONT, &lines()).unwrap();
         let (width, height) = left.label.size;
         assert!((0..height).all(|y| is(&left, 0, y)) && !is(&left, width - 1, 0), "{kind:?}");
         assert!((0..width).all(|x| is(&top, x, 0)) && !is(&top, 0, height - 1), "{kind:?}");
@@ -58,7 +58,7 @@ fn a_ruled_label_has_its_bar_and_a_rule_under_each_line() {
 #[test]
 fn every_kind_has_a_model_with_a_label() {
     for kind in [Kind::Cassette, Kind::Floppy525, Kind::Floppy35, Kind::Cartridge] {
-        let made = Made::new(kind, [0; 3], LabelType::Blank, [0; 3], crate::ui::FONT, &lines()).unwrap();
+        let made = Made::new(kind, [0; 3], LabelType::Blank, [0; 3], crate::FONT, &lines()).unwrap();
         let object = made.object(1);
         let mesh = super::super::pack::Mesh::new(object).unwrap();
         let label = mesh.label().unwrap();
@@ -81,8 +81,8 @@ fn a_hand_has_every_letter_of_what_it_writes() {
         let hands: Vec<_> = (0..HANDS.len()).map(|pick| hand(lines, pick)).collect();
         assert!(HANDS.iter().all(|font| hands.contains(font)));
     }
-    assert!((0..HANDS.len()).all(|pick| hand(&["#0123456789+".to_owned()], pick) != crate::ui::FONT));
-    assert_eq!(hand(&["\u{4e16}\u{754c}".to_owned()], 3), crate::ui::FONT);
+    assert!((0..HANDS.len()).all(|pick| hand(&["#0123456789+".to_owned()], pick) != crate::FONT));
+    assert_eq!(hand(&["\u{4e16}\u{754c}".to_owned()], 3), crate::FONT);
     for (pick, font) in HANDS.iter().enumerate() {
         Made::new(Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], font, &plain).unwrap_or_else(|e| panic!("{pick}: {e}"));
     }
@@ -204,7 +204,7 @@ fn the_two_sizes_of_floppies_have_stacks_of_their_own() {
 
 #[test]
 fn a_thing_is_taken_by_its_box_and_stands_on_its_lowest_corner() {
-    let made = Made::new(Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], crate::ui::FONT, &lines()).unwrap();
+    let made = Made::new(Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], crate::FONT, &lines()).unwrap();
     let (thing, size) = (made.object(0), Kind::Floppy525.size());
     let above = Vec3::Y;
     let hit = thing.hit(0.0, above, Vec3::NEG_Y).unwrap();

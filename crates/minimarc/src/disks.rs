@@ -260,7 +260,7 @@ pub fn remove(disk: &Disk) {
 /// Put `file` on floppies on the desk, which are its `images`, or all of its `download` if there are none.
 /// Those that are not there yet.
 pub fn save(file: &EmuFile, download: &Path, images: &[PathBuf]) -> Result<Vec<Disk>> {
-    save_in(&crate::ui::local_dir(), file, download, images)
+    save_in(&crate::paths::local_dir(), file, download, images)
 }
 
 fn save_in(local: &Path, file: &EmuFile, download: &Path, images: &[PathBuf]) -> Result<Vec<Disk>> {

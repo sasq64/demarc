@@ -454,7 +454,7 @@ impl App {
             SshRequest::Connect { target, password, floats } => {
                 let layout = if floats { &WINDOW } else { &MONITOR };
                 let size = (layout.columns as u32, layout.lines as u32);
-                let dir = crate::ui::ssh_dir();
+                let dir = crate::paths::ssh_dir();
                 self.connecting = Some((Connection::open(target, password, size, dir), layout));
             }
             SshRequest::Trust => {

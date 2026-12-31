@@ -674,7 +674,7 @@ fn the_connect_page_asks_for_a_terminal() {
     let dir = tempfile::tempdir().unwrap();
     // SAFETY: nextest has a process for each test.
     unsafe { std::env::set_var("XDG_CONFIG_HOME", dir.path()) };
-    std::fs::create_dir_all(ssh_dir()).unwrap();
+    std::fs::create_dir_all(crate::paths::ssh_dir()).unwrap();
     let mut ui = browse();
     ui.one_page = true;
     ui.settings.go(SETTINGS, Instant::now());

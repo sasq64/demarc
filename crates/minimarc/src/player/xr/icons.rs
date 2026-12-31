@@ -100,7 +100,7 @@ impl Icon {
 /// `c`, as large as fits, in the middle.
 fn glyph(c: char) -> Vec<f32> {
     let mut cover = vec![0.0; (PIXELS * PIXELS) as usize];
-    let font = FontRef::try_from_slice(crate::ui::FONT).expect("our own font");
+    let font = FontRef::try_from_slice(crate::FONT).expect("our own font");
     let outline = |scale: f32| font.outline_glyph(font.glyph_id(c).with_scale(scale));
     let Some(whole) = outline(GLYPH_PIXELS) else { return cover };
     let bounds = whole.px_bounds();
