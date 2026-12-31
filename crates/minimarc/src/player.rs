@@ -56,7 +56,7 @@ mod things;
 #[cfg_attr(not(feature = "quest"), allow(dead_code))]
 mod room;
 #[cfg(feature = "quest")]
-pub(crate) mod book;
+mod book;
 #[cfg(feature = "quest")]
 pub(crate) mod made;
 #[cfg(feature = "quest")]

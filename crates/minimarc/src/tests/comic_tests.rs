@@ -44,7 +44,7 @@ fn the_pages_are_the_pictures_by_number() {
     assert!(Comic::open(&path).is_err());
     let document = |files: &[(&str, Vec<u8>)]| {
         zip(&path, files);
-        crate::documents::open(&path, &Default::default(), false)
+        crate::documents::open(&path, &Default::default(), false, |_, _, _, _| 0.02)
     };
     let document = document(&[("1.png", grey(9)), ("2.png", grey(8))]).unwrap();
     assert!(document.is_magazine && document.pages == 2);

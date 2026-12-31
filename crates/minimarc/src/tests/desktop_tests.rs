@@ -3320,7 +3320,7 @@ fn read_document(n: usize) {
     world.room.place_file = Some(dir.path().join("monitor.json"));
     world.room.save_places();
     let left = world.room.pose(&place, thing);
-    let again = documents::load(&world.room.local, documents::files(&Place::Desk.dir(&world.room.local)), false).into_iter().nth(n).unwrap();
+    let again = documents::load(&world.room.local, documents::files(&Place::Desk.dir(&world.room.local)), false, book::thickness).into_iter().nth(n).unwrap();
     let World { room, device, .. } = &mut world;
     room.things[thing].pose = Some(Pose { position: Vec3::X * 3.0, ..Pose::IDENTITY });
     room.add_document(device, again).unwrap();

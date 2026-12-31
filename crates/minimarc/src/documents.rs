@@ -22,7 +22,6 @@ use spine::Spine;
 
 use crate::drawing::with_levels;
 use crate::files::is_document;
-use crate::player::book::Book;
 
 /// The longer side of a page's picture, and of the covers of what is in a holder.
 const PIXELS: f32 = 1448.0;
@@ -126,6 +125,9 @@ pub struct Document {
     pub spine: Option<Picture>,
 }
 
+/// How thick a document is, by the size of a page, how many it has, and whether it is a magazine.
+pub type Thickness = fn((f32, f32), usize, bool, &Look) -> f32;
+
 fn thread(name: &str, run: impl FnOnce() + Send + 'static) {
     let thread = std::thread::Builder::new().name(name.to_owned()).stack_size(STACK);
     if let Err(e) = thread.spawn(run) {
@@ -135,13 +137,13 @@ fn thread(name: &str, run: impl FnOnce() + Send + 'static) {
 
 /// Those of `paths` in the Local folder `local`, as they get ready, with small covers and as magazines when
 /// they are `in_holder`.
-pub fn load(local: &Path, paths: Vec<PathBuf>, in_holder: bool) -> Receiver<Document> {
+pub fn load(local: &Path, paths: Vec<PathBuf>, in_holder: bool, thickness: Thickness) -> Receiver<Document> {
     let (sender, receiver) = channel();
     let local = local.to_owned();
     thread("documents", move || {
         let looks = Looks::read(&local);
         for path in paths {
-            match open(&path, &looks, in_holder) {
+            match open(&path, &looks, in_holder, thickness) {
                 Ok(document) => {
                     if sender.send(document).is_err() {
                         return;
@@ -231,7 +233,7 @@ impl Sheet<'_> {
     }
 }
 
-fn open(path: &Path, looks: &Looks, in_holder: bool) -> Result<Document> {
+fn open(path: &Path, looks: &Looks, in_holder: bool, thickness: Thickness) -> Result<Document> {
     guarded(|| {
         let source = Source::open(path)?;
         let pages = source.pages();
@@ -254,7 +256,7 @@ fn open(path: &Path, looks: &Looks, in_holder: bool) -> Result<Document> {
         });
         let longest = if in_holder { SMALL_PIXELS } else { PIXELS };
         let cover = render_at(&first, &cache, size, look.layout, longest)?;
-        let thick = Book::new(size, pages, is_magazine).with(&look).bounds().y;
+        let thick = thickness(size, pages, is_magazine, &look);
         let spine = if is_magazine { None } else { look.spine.picture(&looks.local, &cover, thick / size.1) };
         Ok(Document {
             id: format!("{:08x}", crc32fast::hash(name.as_bytes())),

@@ -45,7 +45,7 @@ fn the_pdfs_of_a_directory_come_and_bad_ones_do_not() {
     std::fs::write(dir.path().join("b.PDF"), pdf(3, (595, 842), "")).unwrap();
     std::fs::write(dir.path().join("c.txt"), "text").unwrap();
     std::fs::write(dir.path().join(".d.pdf"), pdf(1, (595, 842), "")).unwrap();
-    let all: Vec<_> = load(dir.path(), files(dir.path()), false).into_iter().collect();
+    let all: Vec<_> = load(dir.path(), files(dir.path()), false, |_, _, _, _| 0.02).into_iter().collect();
     assert_eq!(all.len(), 1);
     let document = &all[0];
     assert_eq!(document.pages, 3);
@@ -86,7 +86,7 @@ fn the_metadata_is_read() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a.pdf");
     std::fs::write(&path, pdf(2, (595, 842), "/Keywords (a book)")).unwrap();
-    assert!(!open(&path, &Looks::read(dir.path()), false).unwrap().is_magazine);
+    assert!(!open(&path, &Looks::read(dir.path()), false, |_, _, _, _| 0.02).unwrap().is_magazine);
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn only_a_book_has_a_spine() {
     std::fs::write(dir.path().join("layout.toml"), "[a]\npattern = \"a.pdf\"\n[a.spine]\ntext = \"A\"").unwrap();
     for (info, has_spine) in [("/Keywords (book)", true), ("", false)] {
         std::fs::write(&path, pdf(4, (595, 842), info)).unwrap();
-        assert_eq!(open(&path, &Looks::read(dir.path()), false).unwrap().spine.is_some(), has_spine);
+        assert_eq!(open(&path, &Looks::read(dir.path()), false, |_, _, _, _| 0.02).unwrap().spine.is_some(), has_spine);
     }
 }
 
@@ -147,7 +147,7 @@ fn a_folded_one_has_its_wide_pages_turned_to_the_left() {
     let path = dir.path().join("a.pdf");
     std::fs::write(&path, pdf(8, (1176, 797), "")).unwrap();
     std::fs::write(dir.path().join("layout.toml"), "[a]\npattern = \"a.pdf\"\nlayout = \"Datormagazin\"").unwrap();
-    let document = open(&path, &Looks::read(dir.path()), false).unwrap();
+    let document = open(&path, &Looks::read(dir.path()), false, |_, _, _, _| 0.02).unwrap();
     assert!(document.is_magazine);
     assert!((document.size.0 - 0.281).abs() < 0.001 && (document.size.1 - 0.415).abs() < 0.001);
     // What was at the top is to the left.
@@ -164,12 +164,12 @@ fn what_is_in_a_holder_is_a_magazine_with_small_covers() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a.pdf");
     std::fs::write(&path, pdf(120, (595, 842), "")).unwrap();
-    assert!(!open(&path, &Looks::read(dir.path()), false).unwrap().is_magazine);
-    let document = open(&path, &Looks::read(dir.path()), true).unwrap();
+    assert!(!open(&path, &Looks::read(dir.path()), false, |_, _, _, _| 0.02).unwrap().is_magazine);
+    let document = open(&path, &Looks::read(dir.path()), true, |_, _, _, _| 0.02).unwrap();
     assert!(document.is_magazine && document.has_small_covers);
     assert_eq!(document.cover.size.1, SMALL_PIXELS as u32);
     std::fs::write(dir.path().join("layout.toml"), "[a]\npattern = \"a.pdf\"\nmagazine = true").unwrap();
-    assert!(open(&path, &Looks::read(dir.path()), false).unwrap().is_magazine);
+    assert!(open(&path, &Looks::read(dir.path()), false, |_, _, _, _| 0.02).unwrap().is_magazine);
 }
 
 #[test]

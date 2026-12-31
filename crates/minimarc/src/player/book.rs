@@ -82,7 +82,7 @@ impl Part {
     ];
 }
 
-pub(crate) struct Book {
+pub(super) struct Book {
     /// Of a page.
     size: Vec2,
     pages: usize,
@@ -206,8 +206,13 @@ fn towards(v: &mut f32, goal: f32, step: f32) {
     *v = if (goal - *v).abs() <= step { goal } else { *v + step.copysign(goal - *v) };
 }
 
+/// How thick a document is on a shelf.
+pub(super) fn thickness(size: (f32, f32), pages: usize, is_magazine: bool, look: &Look) -> f32 {
+    Book::new(size, pages, is_magazine).with(look).bounds().y
+}
+
 impl Book {
-    pub(crate) fn new(size: (f32, f32), pages: usize, is_magazine: bool) -> Self {
+    pub(super) fn new(size: (f32, f32), pages: usize, is_magazine: bool) -> Self {
         Self {
             size: size.into(),
             pages,
@@ -229,7 +234,7 @@ impl Book {
         }
     }
 
-    pub(crate) fn with(mut self, look: &Look) -> Self {
+    pub(super) fn with(mut self, look: &Look) -> Self {
         self.sheet = look.pages.thickness().unwrap_or(self.sheet);
         if let Some(cover) = look.cover.thickness() {
             // A magazine's is one of its sheets.
@@ -253,7 +258,7 @@ impl Book {
     }
 
     /// How wide, thick and high it is, closed.
-    pub(crate) fn bounds(&self) -> Vec3 {
+    pub(super) fn bounds(&self) -> Vec3 {
         if self.is_folded {
             return Fold::bounds(self.size, self.thickness());
         }

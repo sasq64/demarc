@@ -84,7 +84,7 @@ impl Room {
         }
         let loose = Place::all().map(|place| place.dir(&self.local));
         let files = loose.chain([book_case]).flat_map(|dir| documents::files(&dir)).collect();
-        self.documents = documents::load(&self.local, files, false);
+        self.documents = documents::load(&self.local, files, false, book::thickness);
     }
 
     fn add_holder(&mut self, xr: &Device, holder: &library::Holder) -> Result<ThingId> {
@@ -837,7 +837,7 @@ impl Room {
                 let there: Vec<_> = self.things.values().iter().filter_map(|thing| thing.paper.as_ref()).collect();
                 files.retain(|file| there.iter().all(|paper| paper.path != *file));
                 let waiting = files.len();
-                let coming = Some(documents::load(&self.local, files, true));
+                let coming = Some(documents::load(&self.local, files, true, book::thickness));
                 let rack = self.things[owner].rack.as_mut().expect("as above");
                 (rack.waiting, rack.coming) = (waiting, coming);
             }
