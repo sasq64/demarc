@@ -2,7 +2,6 @@
 
 use super::*;
 
-
 mod books;
 mod hit;
 mod place;
