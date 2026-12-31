@@ -1,6 +1,6 @@
 # iOS
 
-`minimarc` (`crates/minimarc`) as an iOS app: the same picker, navigator and
+`minimarc` (`crates/minimarc`, over `crates/mini-player`) as an iOS app: the same picker, navigator and
 VICE player as on Android. It is the desktop binary target — winit runs `main`
 on iOS — bundled by hand into an `.app`; the only Xcode project is a stub used
 for provisioning.

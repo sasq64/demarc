@@ -1,6 +1,6 @@
 # Android
 
-`minimarc` (`crates/minimarc`) as an Android app: the csdb database, demarc's
+`minimarc` (`crates/minimarc`, over `crates/mini-player`) as an Android app: the csdb database, demarc's
 picker and navigator tree, and VICE playing what is picked. The same crate runs
 on the desktop as `cargo run -p minimarc -- demodb/csdb.txt`.
 
@@ -16,7 +16,7 @@ builds it, fetches the core if needed, packs the database, installs and launches
 |---|---|
 | Play package (`applicationId`) | `se.minnberg.demarc` — permanent once on Play |
 | Java namespace / activity | `com.demarc.c64` / `com.demarc.c64.MiniActivity` |
-| Native lib | `libminimarc.so` (`android.app.lib_name` = `minimarc`) + `libvice_x64sc_libretro.so` |
+| Native lib | `libminimarc.so` (`android.app.lib_name`, `library` of the flavour in `app/build.gradle.kts`; `libdemarc_vr.so` in the VR app) + `libvice_x64sc_libretro.so` |
 | App name | `demarc` (`res/values/strings.xml`) |
 | SDK | `minSdk` 26 (AAudio), `targetSdk`/`compileSdk` 36, arm64-v8a only |
 | Version | `versionName` 0.2.1 in `app/build.gradle.kts`; `versionCode` from `-PversionCode` |

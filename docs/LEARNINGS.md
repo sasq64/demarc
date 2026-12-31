@@ -270,8 +270,8 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 
 ## Quest and the VR room
 
-- The ignored `desktop::` tests need `--features quest` and the GPU. All at once they run out of its 12 GB (`wgpu error: Out of Memory`):
-  `cargo nextest run -p minimarc --features quest --cargo-profile release-fast --run-ignored only -j 4 -E 'test(desktop::)'`.
+- The ignored `desktop::` tests need the GPU. All at once they run out of its 12 GB (`wgpu error: Out of Memory`):
+  `cargo nextest run -p demarc-vr --cargo-profile release-fast --run-ignored only -j 4 -E 'test(desktop::)'`.
 - The document tests (`opens_in_the_hand`) with real PDFs (`MINIMARC_LOCAL`) take minutes and miss their waits in a debug build, as `hayro` is slow
   there: use `--cargo-profile release-fast`, about a minute each.
 - `image::imageops::resize` takes 120 ms for one page even in release: use `fast_image_resize` for large pictures (15 ms).
@@ -313,7 +313,7 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - The PC's USB port does not keep the headset charged: a series takes about 1% in 2 minutes. Start above 50%, or on a charger.
 - `cfg(feature = "quest")` is also the desktop's VR window. What depends on the headset needs `target_os = "android"` too.
 - A field added to `Hand` or `Actions` in `xr.rs` is also needed in `headset.rs`, which only the Android target compiles. Check that in 15 s with
-  `ANDROID_NDK_HOME=~/Android/Sdk/ndk/<version> cargo ndk -t arm64-v8a -P 26 check -p minimarc --lib --profile android --features quest`.
+  `ANDROID_NDK_HOME=~/Android/Sdk/ndk/<version> cargo ndk -t arm64-v8a -P 26 check -p demarc-vr --lib --profile android`.
 - `Passthrough::start` in `openxr` 0.23 pauses it: pause and resume the layer. The camera cannot give the room's light, as
   its exposure follows the head.
 - Check light without the headset: dump the lit vertices from a temporary test in `scene_tests.rs` and draw them in Blender as emission.

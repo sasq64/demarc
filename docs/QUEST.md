@@ -37,7 +37,7 @@ adb shell input -d <id> tap 78 202
 ## Without a headset: the VR app in a window
 
 ```sh
-cargo run --profile release-fast -p minimarc --features quest
+cargo run --profile release-fast -p demarc-vr
 ```
 
 The same room, pointer and settings as in the headset (`xr.rs`), with `xr/desktop.rs` in
@@ -85,7 +85,7 @@ The goal is a big CRT in passthrough or a dark room, with the picker beside it.
 ### M0: Vulkan spike (done 2026-12-19)
 
 wgpu 30 runs on OpenXR's Vulkan device without a fallback: 72/72 fps, no stale
-frames, and the session survives pause and resume. `player/vr/xr/device.rs` is
+frames, and the session survives pause and resume. `xr/device.rs` is
 what came out of it.
 
 ### M1: split the app from the window (done 2026-12-19)
@@ -97,14 +97,14 @@ the tests and the 2D panel; not looked at on a phone, iOS or the desktop.
 ### M2: first demo in VR (built 2026-12-19, not yet tried with a controller)
 
 `scripts/run-android.sh --quest` installs the VR app beside the panel, as
-`se.minnberg.demarc.quest.dev`. It is the `quest` Gradle flavor and the `quest`
-cargo feature.
+`se.minnberg.demarc.quest.dev`. It is the `quest` Gradle flavor and, since 2026-12-31, the crate `demarc-vr`
+(`crates/demarc-vr/src`, which the paths here are in; `mini-player` has what it shares with minimarc).
 
-- `player/vr/app.rs`: `VrApp`, a `Player` (which plays, and has the UI, as in the phone's `App`) and what VR has besides.
-  `player/vr/xr/session.rs` has what the headset and the desktop's window share.
-- `player/vr/xr.rs`: the session, the frame loop and the layers: the emulator,
-  the UI, the pointer's beam and dot. `player/vr/panel.rs` has the
-  geometry, `player/vr/xr/input.rs` touches and keys without winit.
+- `app.rs`: `VrApp`, a `Player` (which plays, and has the UI, as in the phone's `App`) and what VR has besides.
+  `xr/session.rs` has what the headset and the desktop's window share.
+- `xr.rs`: the session, the frame loop and the layers: the emulator,
+  the UI, the pointer's beam and dot. `panel.rs` has the
+  geometry, `xr/input.rs` touches and keys without winit.
 - The trigger is a finger, on the UI and on the emulator. B or Y is Back.
 - **An icon in place of the dot shows what can be done where the beam ends** (`xr/icons.rs`, 2026-12-30, only tried in the desktop window's tests): go to the
   other seat or through a door, open or close a drawer or a disk box, eject a disk, turn a light on or off, go through the disks of a box or the
@@ -163,7 +163,7 @@ Mixed Reality only. It took the place of a table of boxes in an empty room. The 
 size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 0.8 m ahead and 0.28 m below the eyes.
 
 - **`models/room/room.pack`** is what the app has (an asset of the APK, mapped by `startup::pack`; embedded on the desktop), written from `room.glb` by `pack_room.py`: one mesh, already in the
-  scene's coordinates, and ASTC textures. `player/vr/room.rs` reads it; a GPU without ASTC gets them decoded.
+  scene's coordinates, and ASTC textures. `room.rs` reads it; a GPU without ASTC gets them decoded.
 - **What keeps it light:**
   - Textures: 36 MB with their smaller copies, where `room.glb`'s are about 300 uncompressed. Deflated in the pack, 20 MB, and inflated when the room is loaded.
   - Two texture lookups a pixel. The normal maps are left out, as the lightmap has the shape's light in it, and the
@@ -187,17 +187,17 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   vertices are metal comes from the model's metallic texture (`pack_objects.py`, the fourth number of the glow).
 - `room::SHAPES` are its boxes, for shadows and bounces, and where things fall, from `models/room/plan.py` by
   way of the pack's header.
-- **What is not baked into it** is in `models/objects.json`, which `models/objects.py` writes (`player/vr/objects.rs`): the
+- **What is not baked into it** is in `models/objects.json`, which `models/objects.py` writes (`objects.rs`): the
   boxes, where each starts and how it is carried. `Room::things` in `xr.rs` has them in that order, and code that wants a
   particular one asks for its `Role`.
-  - Its model is `models/packs/<model>.pack`, which `models/pack_objects.py` writes from the `.glb` and `player/vr/pack.rs` reads:
+  - Its model is `models/packs/<model>.pack`, which `models/pack_objects.py` writes from the `.glb` and `pack.rs` reads:
     ASTC 4x4 textures with all their levels, deflated. They have half the size of the `.glb`'s:
     on the headset there was no difference to see, and the APK is 134 MB smaller. A set of 2048 is 7 MB on the GPU.
   - Each is drawn by the matrix of its pose (`Shown` in `render.rs`; one uniform buffer an eye, a slot of `STRIDE` for each).
   - One with `blocks` is a body of the `Scene`: it throws shadows, and its light is baked again once it lies still. One
     without is lit when it or the monitor moves (`scene::light_alone`), without bounces, and all of it as
     much in the shadow of the bodies and the furniture as `Scene::shade` has it.
-  - **Let go over the desk it falls** (`Room::let_go`, `player/vr/drop.rs`), flat and with its box's underside on the desk.
+  - **Let go over the desk it falls** (`Room::let_go`, `drop.rs`), flat and with its box's underside on the desk.
     Only boxes count, and none may stand in another: it goes to the nearest free spot. Floppies stack, centred
     (`Room::restack`), and one that does not fit as it is turned lies along the stack. Things may stick out 5 cm over the
     edge (`OVERHANG`), not into a wall. Anywhere else a thing goes back to where it was taken. The phone
@@ -218,7 +218,7 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   - In the bookcase things get a quarter of the room's own light (`SHELVED` in `scene.rs`), or they shine against the dark shelves.
   - **What the grip would take glows** (`Renderer::pointed`, `w` of `Uniforms::tint`), or the latch alone when the
     trigger would work that (`Renderer::latch`).
-- `player/vr/xr/render.rs` and `scene.wgsl`: draws it for each eye, 4x MSAA, and
+- `xr/render.rs` and `scene.wgsl`: draws it for each eye, 4x MSAA, and
   cuts the hole with its round corners. The picture's layer is a little larger
   than the hole (`OVERSCAN`) and has the black bars of a picture that is not 4:3.
 - **The trigger on the desk lamp turns it off and on** (`Room::lamp`, `scene::hit_lamp`), until the next start. The stick
@@ -253,7 +253,7 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   with it; the light and the shadows once it lies still (`Scene::bake` with `scene::Placed`). Clicking the stick puts it back, and
   so does a restart or switching Mixed Reality.
 - **The posters** are the pictures (jpg, png, gif, bmp, tga, tiff) in the Local folder's `Wall`, read when the room is loaded
-  (`player/vr/posters.rs`). The APK has none; `just vr-sync-local` copies those of `local/Wall`.
+  (`posters.rs`). The APK has none; `just vr-sync-local` copies those of `local/Wall`.
   - Each goes to the free slot of `models/room/posters.json` nearest its shape, then nearest the desk, and is cropped to it.
     Wide pictures get the wide slots first, then the rest choose by file name.
     There are ten; one without a picture is blank paper, and a picture without one is left out with a warning in the log.
@@ -271,7 +271,7 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
     plays the same way, and does not point meanwhile; its grip takes the joystick over when it is near. It is free while the joystick is aimed.
   - **The trigger held on it plays it where it lies** (`Controls::plays`): the stick is its stick, and A its fire button. The hand goes to
     it meanwhile, with a finger on the button (`hands::Grip::Buttons`).
-  - **A gamepad** (`player/vr/gamepad.rs`), paired with the headset, is the core's first joypad too, all of its buttons by their place on a RetroPad:
+  - **A gamepad** (`gamepad.rs`), paired with the headset, is the core's first joypad too, all of its buttons by their place on a RetroPad:
     the bottom one is fire. What the others do is up to the core. Its left stick is the d-pad. It does nothing in the UI.
     Used, it puts the joystick in the hands (`Controls::hold_gamepad`), where the headset sees them (`Hand::bare`) as they hold no controller. A controller's grip lets go of it.
   - **In a hand it has the picture not held back** (`Player::live`), so that is ahead of the sound. The core still works on the next frame while one shows.
@@ -286,7 +286,7 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
 - **To check in the headset:** the frame rate and the GPU's share, how long loading takes, the size of the room
   around a real seat, whether the dark walls band, more so with the lamp off, and that the lamp is easy to hit.
 - **The 1084** is `models/1084/1084.glb` in the repo's root, textured since 2026-12-23 (only
-  seen in the desktop window). It was `crates/minimarc/models/monitor.bin`, without textures, before.
+  seen in the desktop window). It was `crates/demarc-vr/models/monitor.bin`, without textures, before.
   - Vertices cost time in the bake: keep them where the light changes, as around the glass, and leave flat parts coarse.
   - `trace` and `blocked` only know boxes: a model needs a few `blocks`, not drawn and inside its surface, for its
     shadow and bounces.
@@ -466,7 +466,7 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
 
 `models/1541` stands right of the monitor, behind the mouse, and is carried upright with the grip. Not in Mixed Reality.
 
-- **A drop zone** (`player/vr/zone.rs`, `zone` in `models/objects.py`) is where an object takes those of another model:
+- **A drop zone** (`zone.rs`, `zone` in `models/objects.py`) is where an object takes those of another model:
   carried within `reach` of it, the thing snaps to the zone's place and turn (`Room::drop_zone`). Let go there it stays. Any object can have one.
 - **With a `lock`** it then slides in and the latch, a node of the model, turns shut (`Slot`). In there it goes along
   with its owner (`Thing::inside`) and cannot be gripped. The trigger on the latch (`Room::hit_latch`) opens it and
@@ -509,7 +509,7 @@ A place in the room is a directory, and putting a thing somewhere moves its file
 
 ### Made media (built 2026-12-25, only seen in a test's screenshot)
 
-`player/vr/made.rs` makes a cassette, a floppy or a cartridge of `models/media` while the app runs:
+`made.rs` makes a cassette, a floppy or a cartridge of `models/media` while the app runs:
 `Made::new(kind, color, font, lines)` gives the colour of the plastic and the label's picture, the text drawn with
 `ab_glyph`, and `Made::object` the thing itself. `Renderer::add` draws it: the model's own textures, `Uniforms::tint`
 on its `Shell`, and the label's indices with the picture.
@@ -540,8 +540,8 @@ cassette, its window. The `disks/` directory of before 2026-12-28, with a direct
 
 ### The bookcase (built 2026-12-28, only seen in pictures from the test)
 
-The Local folder's `BookCase` directory fills the bookcase (`documents/library.rs` for the holders and the looks, `player/vr/shelf.rs` for the places,
-`player/vr/xr/library.rs` for the things). The PDFs right in it stand on the shelves, spine out, after the holders, and each directory in it is a magazine
+The Local folder's `BookCase` directory fills the bookcase (`documents/library.rs` for the holders and the looks, `shelf.rs` for the places,
+`xr/library.rs` for the things). The PDFs right in it stand on the shelves, spine out, after the holders, and each directory in it is a magazine
 holder (`models/magholder`), which is there without any too.
 
 A comic, `.cbz` or `.cbr`, goes wherever a `.pdf` does.
@@ -577,7 +577,7 @@ A comic, `.cbz` or `.cbr`, goes wherever a `.pdf` does.
 
 ### Making and changing boxes and holders (built 2026-12-29, only seen in pictures from the test)
 
-**A (X) with the beam on a free place of the desk opens the create page** in the UI (`player/vr/pages/create.rs`, `Room::create`): what to make, a box for 3.5"
+**A (X) with the beam on a free place of the desk opens the create page** in the UI (`pages/create.rs`, `Room::create`): what to make, a box for 3.5"
 or 5.25" floppies or a magazine holder, its colour, the label's type (blank, or ruled with a bar down its left side or along its top), the
 label's colour, its text, for a holder its direction, and its font (`library::FONTS`: the UI's, or one of `made::HANDS`). **On a box or a holder**, or what is in one, the same page
 has what that is, with What greyed out. Not while the mouse or the joystick is in the hand, and not in Mixed Reality or at the party.
@@ -597,7 +597,7 @@ has what that is, with What greyed out. Not while the mouse or the joystick is i
 Boxes for 3.5" floppies (`models/diskbox35`) and 5.25" ones (`models/diskbox525`) stand on the shelf over the desk (`models/shelf`, `BOX_SHELF` in `plan.py`, `shelf::on_wall`), ten from
 the left with their fronts to the room, and the rest in the bookcase after the magazine holders. They work as the holders do, and a box is aimed
 at the shelf it stands on to go back (`shelf::target`). The shelf is 0.38 deep, for a box of 5.25" floppies; books and holders do not go there. `disks.rs` has the files,
-`player/vr/shelf.rs` the slots and what a ray hits, `DiskBox` in `player/vr/xr/library.rs` the rest:
+`shelf.rs` the slots and what a ray hits, `DiskBox` in `xr/library.rs` the rest:
 
     Local/Shelf/<box>/                  a box, also without anything in it
     Local/Shelf/<box>/game.adf          its floppies, with their other files
@@ -625,7 +625,7 @@ at the shelf it stands on to go back (`shelf::target`). The shelf is 0.38 deep, 
 
 ### Documents (built 2026-12-27, only seen in pictures from the test)
 
-Every `.pdf` in `Desk`, `NightStand` or a drawer is a thing there (`documents.rs`, `player/vr/book.rs`), and those in the bookcase are the same once taken: a box with
+Every `.pdf` in `Desk`, `NightStand` or a drawer is a thing there (`documents.rs`, `book.rs`), and those in the bookcase are the same once taken: a box with
 the first page on it, 0.1 mm thick for each sheet, 0.08 for a magazine's. The pages are not changed, and nothing destroys the files: let go beside the desk
 a document goes back to where it was taken.
 
@@ -688,10 +688,10 @@ a document goes back to where it was taken.
 
 ### The terminal (built 2026-12-28, only seen in pictures from the test)
 
-Connect, in the settings on the phone, opens an ssh shell in a window or on the monitor (`ssh.rs`, `player/vr/terminal.rs`, `player/vr/pages/ssh.rs`).
+Connect, in the settings on the phone, opens an ssh shell in a window or on the monitor (`ssh.rs`, `terminal.rs`, `pages/ssh.rs`).
 On the monitor it takes the demo's place: starting a demo or stop closes it. Disconnect and the end of the shell close either.
 
-- **The window** (`player/vr/xr/floating.rs`) is 80 cm wide, with 100x30 characters, and a demo plays on beside it. It is a layer of its own, seen through a
+- **The window** (`xr/floating.rs`) is 80 cm wide, with 100x30 characters, and a demo plays on beside it. It is a layer of its own, seen through a
   hole in the scene as the phone's is. It starts over the monitor. The grip takes it as the rest; it turns to the head, and the stick
   moves it closer or away. Clicking the stick brings it back. Its place is in `<data>/window.json`.
   The stick scrolls it while it is pointed at; the trigger pulled up it opens the system's keyboard, and down it closes that.
@@ -699,7 +699,7 @@ On the monitor it takes the demo's place: starting a demo or stop closes it. Dis
   still plays the emulator, or types in the window when none runs (`VrApp::terminal_room_key`).
 
 - `russh` runs in a thread of its own; `alacritty_terminal` has the screen, which is drawn on the CPU and goes the way of a `Picture`, CRT filter
-  included. The font is JetBrains Mono's Nerd Font (`crates/minimarc/fonts`), the "Mono" one, whose icons are one cell wide. On the monitor 50x25 characters (`MONITOR`): 80 would have 6 of the headset's pixels each from 80 cm. The border is for the monitor's frame.
+  included. The font is JetBrains Mono's Nerd Font (`crates/demarc-vr/fonts`), the "Mono" one, whose icons are one cell wide. On the monitor 50x25 characters (`MONITOR`): 80 would have 6 of the headset's pixels each from 80 cm. The border is for the monitor's frame.
 - **The app's own key**, the known hosts and the last target are in `<data>/ssh`, `~/.config/demarc/ssh` on the desktop. The key is tried first,
   then the password, which is not kept. An unknown host's fingerprint has to be trusted, and one whose key has changed is refused.
 - The keyboard is the terminal's after a click on the monitor, Escape too; a click on the phone takes it back. Shift with Page Up and Down
@@ -716,7 +716,7 @@ from where it is, and fainter from further off: as loud as without it at 0.8 m (
 for twice as far (`FADE`; the 6 dB of open air was too much). A limiter takes the peaks.
 A setting, on.
 
-- The `hrtf` crate convolves each with the responses of a measured head, `crates/minimarc/models/IRC_1002_C.bin`:
+- The `hrtf` crate convolves each with the responses of a measured head, `crates/demarc-vr/models/IRC_1002_C.bin`:
   listener 1002 of IRCAM's Listen database, from mrDIMAS/hrir_sphere_builder. It wants the way from the head to
   the source, with x to the right and -z ahead, as `Pose` has it.
 - It runs in the audio callback (`AudioSink::set_filter`), after the ring, so a turn of the head is only as late as
@@ -757,7 +757,7 @@ A setting, on.
 
 ### M3: make it look right (built 2026-12-20, not yet seen in the headset)
 
-- **Refresh rate** (`player/vr/pace.rs`): the fastest multiple of the core's rate up to 120 Hz:
+- **Refresh rate** (`pace.rs`): the fastest multiple of the core's rate up to 120 Hz:
   100 for 50 fps, 120 for 60. Nothing fits 70 Hz DOS, which gets 72 (`NEAR`), with a frame shown twice about
   two times a second: 140 is not offered, and at 144 the GPU falls behind with the picture close. The picker leaves it to the
   system. 96 and 100 Hz are only offered to an app that says OpenXR 1.0.63 and has `quest3` in
@@ -795,7 +795,7 @@ A setting, on.
     Done for all pixels of both, it took too long up close: a tear and 3 stale frames a second at 15 cm, now none.
   - To tune: `TRIAD` (6 pixels, 0.75 mm), `STRIPES` and `WHITE` in the shader.
 - The UI's layer asks for supersampling, which costs nothing that can be measured.
-- `DELAYS` (`player/vr/app.rs`) has values for the headset, worked out from the
+- `DELAYS` (`app.rs`) has values for the headset, worked out from the
   ring's fill and AAudio's latency, not by ear.
 - No cylinder layer: OpenXR only shows its inside, and a tube bulges the other way.
 

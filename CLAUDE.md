@@ -130,9 +130,11 @@ built for Android (`docs/ANDROID.md`):
   logic. `newsys` re-exports its modules at their old paths.
 - `database` (db parsing, `EmuFile`), `navigator` (the picker's tree) and
   `retro-ui` (the egui picker and HUD).
-- `minimarc`: the app over those, on winit, wgpu 30 and egui. Its own
+- `mini-player`: loading and playing a release, and its UI, on wgpu 30 and egui.
+  The two apps over it are `minimarc` (a window, phones) and `demarc-vr` (Meta
+  Quest, or a window), which do not depend on each other.
   `crates/minimarc/CLAUDE.md` covers the Android work.
-- `ilbm`: the Amiga picture decoder, shared by `newsys` and `minimarc`.
+- `ilbm`: the Amiga picture decoder, shared by `newsys` and `mini-player`.
 - `psid64`: a port of `external/psid64`, turning a `.sid` into a C64 `.prg`;
   not used by demarc yet.
 - `newsys`, `retroarc`, `frameconv`, `rife`, `flash-emu`: desktop only.
@@ -142,8 +144,8 @@ modules at its crate root, so `crate::backend`, `crate::newsys`, `crate::utils`
 etc. still resolve inside demarc.
 
 Two rules keep the split honest: **nothing under `crates/` may mention Bevy**,
-and **`retro-core`, `release-io`, `navigator`, `minimarc` and `database`
-(without its `desktop` feature) may not gain a dependency that does not
+and **`retro-core`, `release-io`, `navigator`, `mini-player`, `minimarc`,
+`demarc-vr` and `database` (without its `desktop` feature) may not gain a dependency that does not
 cross-compile to `aarch64-linux-android`** (`unarc-rs` does, with the link
 fixes in `release-io/build.rs`).
 
