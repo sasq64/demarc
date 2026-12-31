@@ -41,8 +41,8 @@ fn a_ruled_label_has_its_bar_and_a_rule_under_each_line() {
         made.label.pixels[at..at + 3] == red
     };
     for kind in [Kind::Floppy525, Kind::Floppy35] {
-        let left = Made::new(kind, [0; 3], LabelType::LinesLeft, red, crate::FONT, &lines()).unwrap();
-        let top = Made::new(kind, [0; 3], LabelType::LinesTop, red, crate::FONT, &lines()).unwrap();
+        let left = Made::new(kind, [0; 3], LabelType::Vertical, red, crate::FONT, &lines()).unwrap();
+        let top = Made::new(kind, [0; 3], LabelType::Horizontal, red, crate::FONT, &lines()).unwrap();
         let (width, height) = left.label.size;
         assert!((0..height).all(|y| is(&left, 0, y)) && !is(&left, width - 1, 0), "{kind:?}");
         assert!((0..width).all(|x| is(&top, x, 0)) && !is(&top, 0, height - 1), "{kind:?}");
@@ -234,15 +234,15 @@ fn a_holders_text_runs_down_its_label() {
         let (left, right) = (*xs.iter().min().unwrap(), *xs.iter().max().unwrap());
         (right - left, ys.iter().max().unwrap() - ys.iter().min().unwrap(), (left + right) / 2)
     };
-    for style in library::LabelType::ALL {
+    for style in LabelType::ALL {
         let (wide, high, middle) = ink(&made(style, TextDirection::Down));
         assert!(high > wide * 3 && middle.abs_diff(256) < 60, "{style:?} {wide} {high} {middle}");
         let (_, high, _) = ink(&made(style, TextDirection::Across));
         assert!(high < 1536 / 3, "{style:?} {high}");
     }
     let is_red = |made: &Made, x: u32, y: u32| made.label.pixels[((y * 512 + x) * 4) as usize..][..3] == [200, 45, 40];
-    let left = made(library::LabelType::Vertical, TextDirection::Down);
+    let left = made(LabelType::Vertical, TextDirection::Down);
     assert!((0..1536).all(|y| is_red(&left, 0, y)) && !is_red(&left, 511, 0));
-    let top = made(library::LabelType::Horizontal, TextDirection::Down);
+    let top = made(LabelType::Horizontal, TextDirection::Down);
     assert!((0..512).all(|x| is_red(&top, x, 0)) && !is_red(&top, 0, 1535));
 }

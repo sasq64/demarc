@@ -10,8 +10,8 @@ use glam::{Quat, Vec3};
 
 use super::objects::Object;
 use crate::disks::Disk;
-use crate::documents::library::{self, Holder, TextDirection};
-use crate::drawing::with_levels;
+use crate::documents::library::{Holder, LabelType, TextDirection};
+use crate::drawing::{draw_line, line_length, with_levels};
 use crate::load::Platform;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -90,17 +90,6 @@ impl Kind {
     }
 }
 
-/// What is printed on a label.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(dead_code)]
-pub(super) enum LabelType {
-    Blank,
-    /// Ruled, with a solid bar down its left side.
-    LinesLeft,
-    /// Ruled, with a solid bar along its top.
-    LinesTop,
-}
-
 /// The picture on a label: sRGB with an alpha of 1, with all of its smaller copies.
 pub(super) struct Label {
     pub(super) size: (u32, u32),
@@ -168,14 +157,14 @@ impl Label {
         };
         let (w, h) = (width as f32, height as f32 * written);
         // The left side is at the bottom until the label is turned, and the top on the left.
-        let bottom = if is_down && style == LabelType::LinesLeft { (h * BAR.0) as u32 } else { 0 };
+        let bottom = if is_down && style == LabelType::Vertical { (h * BAR.0) as u32 } else { 0 };
         fill(0..width, height - bottom..height);
         let (left, top) = match style {
             LabelType::Blank => (0, 0),
-            LabelType::LinesLeft if is_down => (0, 0),
-            LabelType::LinesTop if is_down => ((w * BAR.0) as u32, 0),
-            LabelType::LinesLeft => ((w * BAR.0) as u32, 0),
-            LabelType::LinesTop => (0, (h * BAR.1) as u32),
+            LabelType::Vertical if is_down => (0, 0),
+            LabelType::Horizontal if is_down => ((w * BAR.0) as u32, 0),
+            LabelType::Vertical => ((w * BAR.0) as u32, 0),
+            LabelType::Horizontal => (0, (h * BAR.1) as u32),
         };
         fill(0..left.max(width * top.min(1)), 0..top.max(height * left.min(1)));
         let margin = h * MARGIN;
@@ -207,37 +196,19 @@ impl Label {
             (first..first + lines.len()).map(|row| (pitch * 1.1, rule(row) - pitch * 0.1)).collect()
         };
         for (line, (size, at)) in lines.iter().zip(places) {
-            let long = |size: f32| {
-                let font = font.as_scaled(PxScale::from(size));
-                line.chars().map(|c| font.h_advance(font.glyph_id(c))).sum::<f32>()
-            };
-            let scale = PxScale::from(size * (room.0 / long(size).max(1.0)).min(1.0));
-            let scaled = font.as_scaled(scale);
+            let size = size * (room.0 / line_length(&font, line, size).max(1.0)).min(1.0);
+            let scaled = font.as_scaled(PxScale::from(size));
             let base = match style {
                 LabelType::Blank if is_down => (h - scaled.height()) / 2.0 + scaled.ascent(),
                 LabelType::Blank => at + scaled.ascent(),
                 _ => at,
             };
-            let mut x = left as f32 + margin;
-            for c in line.chars() {
-                let id = scaled.glyph_id(c);
-                let glyph = id.with_scale_and_position(scale, ab_glyph::point(x, base));
-                x += scaled.h_advance(id);
-                let Some(outline) = font.outline_glyph(glyph) else {
-                    continue;
-                };
-                let bounds = outline.px_bounds();
-                outline.draw(|gx, gy, cover| {
-                    let (px, py) = (bounds.min.x as i32 + gx as i32, bounds.min.y as i32 + gy as i32);
-                    if px < 0 || py < 0 || px >= width as i32 || py >= height as i32 {
-                        return;
-                    }
-                    let at = ((py as u32 * width + px as u32) * 4) as usize;
-                    for (pixel, ink) in pixels[at..at + 3].iter_mut().zip(INK) {
-                        *pixel = (*pixel as f32 + (ink as f32 - *pixel as f32) * cover.min(1.0)) as u8;
-                    }
-                });
-            }
+            draw_line(&font, line, size, (left as f32 + margin, base), (width, height), |x, y, cover| {
+                let at = ((y * width + x) * 4) as usize;
+                for (pixel, ink) in pixels[at..at + 3].iter_mut().zip(INK) {
+                    *pixel = (*pixel as f32 + (ink as f32 - *pixel as f32) * cover) as u8;
+                }
+            });
         }
         Ok(pixels)
     }
@@ -321,13 +292,8 @@ pub(super) fn holder_color(holder: &Holder) -> [u8; 3] {
 
 /// How the label of `holder` is printed: its type, colour (sRGB) and font.
 fn print(holder: &Holder) -> (LabelType, [u8; 3], &'static [u8]) {
-    let style = match holder.label_type {
-        library::LabelType::Blank => LabelType::Blank,
-        library::LabelType::Vertical => LabelType::LinesLeft,
-        library::LabelType::Horizontal => LabelType::LinesTop,
-    };
     let font = holder.font.checked_sub(1).and_then(|hand| HANDS.get(hand));
-    (style, holder.label_color.unwrap_or(PRINTS[0]), font.map_or(crate::FONT, |font| *font))
+    (holder.label_type, holder.label_color.unwrap_or(PRINTS[0]), font.map_or(crate::FONT, |font| *font))
 }
 
 /// What `file` comes on.
@@ -408,8 +374,8 @@ impl Made {
         };
         let tape = kind == Kind::Cassette;
         let label = match (look >> 16) % 2 {
-            1 if !tape => LabelType::LinesTop,
-            _ => LabelType::LinesLeft,
+            1 if !tape => LabelType::Horizontal,
+            _ => LabelType::Vertical,
         };
         let print = PRINTS[(look >> 24) % PRINTS.len()];
         let number = disk.numbers();

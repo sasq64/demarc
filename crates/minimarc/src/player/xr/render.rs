@@ -10,7 +10,7 @@ use glam::Mat4;
 use super::scene::{self, Baked, Lamp, Placed, Scene};
 use super::*;
 use crate::documents::{Document, Picture};
-use crate::drawing::with_levels;
+use crate::drawing::{draw_line, line_length, with_levels};
 use crate::player::book::{Part, Shape};
 use crate::player::{pack, posters, room};
 use crate::settings::Shader;
@@ -638,28 +638,14 @@ fn note(text: &str) -> Picture {
         pixels.extend([0, 0, 0, ((0.5 - out).clamp(0.0, 1.0) * 255.0) as u8]);
     }
     let font = ab_glyph::FontRef::try_from_slice(crate::FONT).expect("our own font");
-    let long = |scale: f32| {
-        let font = font.as_scaled(scale);
-        text.chars().map(|c| font.h_advance(font.glyph_id(c))).sum::<f32>()
-    };
-    let scale = NOTE_TEXT * ((size.x - 2.0 * NOTE_CORNER) / long(NOTE_TEXT).max(1.0)).min(1.0);
+    let scale = NOTE_TEXT * ((size.x - 2.0 * NOTE_CORNER) / line_length(&font, text, NOTE_TEXT).max(1.0)).min(1.0);
     let scaled = font.as_scaled(scale);
     let base = (size.y + scaled.ascent() + scaled.descent()) / 2.0;
-    let mut x = (size.x - long(scale)) / 2.0;
-    for c in text.chars() {
-        let id = scaled.glyph_id(c);
-        let glyph = id.with_scale_and_position(scale, ab_glyph::point(x, base));
-        x += scaled.h_advance(id);
-        let Some(outline) = font.outline_glyph(glyph) else { continue };
-        let from = outline.px_bounds().min;
-        outline.draw(|gx, gy, cover| {
-            let (px, py) = (from.x as i32 + gx as i32, from.y as i32 + gy as i32);
-            if (0..width as i32).contains(&px) && (0..height as i32).contains(&py) {
-                let red = &mut pixels[((py as u32 * width + px as u32) * 4) as usize];
-                *red = (*red).max((cover.min(1.0) * 255.0) as u8);
-            }
-        });
-    }
+    let left = (size.x - line_length(&font, text, scale)) / 2.0;
+    draw_line(&font, text, scale, (left, base), NOTE_PIXELS, |x, y, cover| {
+        let red = &mut pixels[((y * width + x) * 4) as usize];
+        *red = (*red).max((cover * 255.0) as u8);
+    });
     Picture { size: NOTE_PIXELS, pixels: with_levels(pixels, width, height) }
 }
 

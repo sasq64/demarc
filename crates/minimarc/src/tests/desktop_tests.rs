@@ -2,6 +2,8 @@ use database::emu_file::FileSource;
 use super::*;
 use std::path::Path;
 
+use crate::documents::library::LabelType;
+
 const SIZE: (u32, u32) = (960, 600);
 const PERIOD: Duration = Duration::from_millis(20);
 
@@ -1052,7 +1054,7 @@ fn a_carried_monitor_lights_the_floppies_in_turns() {
     let objects = objects::chosen(Monitor::Commodore, Keyboard::C64);
     let mut renderer = Renderer::new(&device, false, objects.clone()).unwrap();
     let mut poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
-    let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::FONT, &[]).unwrap();
+    let made = Made::new(made::Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], crate::FONT, &[]).unwrap();
     for i in 0..40 {
         let floppy = made.object(i);
         let id = renderer.new_id();
@@ -1223,7 +1225,7 @@ fn things_lie_in_the_drawers() {
     let mut floppies = Vec::new();
     for _ in 0..2 {
         let lines = ["Second"].map(String::from);
-        let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
+        let made = Made::new(made::Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
         world.room.add(&world.device, &made).unwrap();
         floppies.push(last(&world));
         world.room.reset(last(&world));
@@ -1585,7 +1587,7 @@ fn things_lie_on_the_nightstand() {
     let mut floppies = Vec::new();
     for _ in 0..2 {
         let lines = ["Second"].map(String::from);
-        let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [200; 3], crate::FONT, &lines).unwrap();
+        let made = Made::new(made::Kind::Floppy525, [0; 3], LabelType::Blank, [200; 3], crate::FONT, &lines).unwrap();
         world.room.add(&world.device, &made).unwrap();
         floppies.push(last(&world));
         world.room.reset(last(&world));
@@ -1738,15 +1740,15 @@ fn a_made_floppy_lies_on_the_desk() {
     let objects = objects::chosen(settings.monitor, settings.keyboard);
     let mut renderer = Renderer::new(&device, false, objects.clone()).unwrap();
     let lines = ["Edge of Disgrace", "Booze Design", "C64  Demo  2008"].map(String::from);
-    let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
+    let made = Made::new(made::Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
     let floppy = made.object(0);
     let id = renderer.new_id();
     renderer.add(&device, id, floppy, &made, true).unwrap();
-    let tape = Made::new(made::Kind::Cassette, [200, 40, 30], made::LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
+    let tape = Made::new(made::Kind::Cassette, [200, 40, 30], LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
     let cassette = tape.object(4);
     let id = renderer.new_id();
     renderer.add(&device, id, cassette, &tape, true).unwrap();
-    let made35 = Made::new(made::Kind::Floppy35, [40, 70, 150], made::LabelType::LinesTop, [200, 45, 40], crate::FONT, &lines).unwrap();
+    let made35 = Made::new(made::Kind::Floppy35, [40, 70, 150], LabelType::Horizontal, [200, 45, 40], crate::FONT, &lines).unwrap();
     let small = made35.object(5);
     let id = renderer.new_id();
     renderer.add(&device, id, small, &made35, true).unwrap();
@@ -1816,7 +1818,7 @@ fn a_floppy_goes_into_the_drive_and_the_latch_gives_it_back() {
     };
     run(&mut world, 5);
     let lines = ["Edge of Disgrace", "Booze Design"].map(String::from);
-    let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
+    let made = Made::new(made::Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
     world.room.add(&world.device, &made).unwrap();
     let floppy = last(&world);
     let drive = world.room.things.find(|thing| thing.object.id == "1541").unwrap();
@@ -1996,7 +1998,7 @@ fn the_spectrum_comes_without_the_drive_and_the_mouse() {
     };
     let (drive, mouse) = (find(&world, "1541"), find(&world, "mouse"));
     let lines = ["Edge of Disgrace", "Booze Design"].map(String::from);
-    let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
+    let made = Made::new(made::Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
     world.room.add(&world.device, &made).unwrap();
     let floppy = last(&world);
     world.room.insert(drive, floppy, false);
@@ -2601,7 +2603,7 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     // With a floppy in the right hand the left one works all else: the phone, the monitor, another floppy.
     let second = |world: &mut World| {
         let lines = ["Second"].map(String::from);
-        let paper = made::LabelType::Blank;
+        let paper = LabelType::Blank;
         let made = Made::new(made::Kind::Floppy35, [0; 3], paper, [0; 3], crate::FONT, &lines).unwrap();
         world.room.add(&world.device, &made).unwrap();
         last(&world)
@@ -2738,7 +2740,7 @@ fn a_hand_closes_around_what_is_in_it() {
     let mut things = vec![("joystick", world.room.index(Role::Joystick))];
     for (name, kind) in [("floppy525", made::Kind::Floppy525), ("floppy35", made::Kind::Floppy35)] {
         let lines = ["Edge of Disgrace"].map(String::from);
-        let made = Made::new(kind, [40; 3], made::LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
+        let made = Made::new(kind, [40; 3], LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
         world.room.add(&world.device, &made).unwrap();
         let thing = last(&world);
         world.room.things[thing].pose = Some(Pose {
@@ -2888,7 +2890,7 @@ fn the_floppies_of_a_local_folder() {
     let place = world.room.place.unwrap();
     // The two sizes start in stacks of their own.
     let lines = ["Edge of Disgrace"].map(String::from);
-    let paper = made::LabelType::Blank;
+    let paper = LabelType::Blank;
     for _ in 0..3 {
         let made = Made::new(made::Kind::Floppy525, [0; 3], paper, [0; 3], crate::FONT, &lines).unwrap();
         world.room.add(&world.device, &made).unwrap();
@@ -4257,7 +4259,7 @@ fn the_grip_moves_things_and_the_stick_projects_them() {
     };
     world.frame(&shot.view, PERIOD).unwrap();
     let lines = ["Second"].map(String::from);
-    let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
+    let made = Made::new(made::Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
     world.room.add(&world.device, &made).unwrap();
     let floppy = last(&world);
     let place = world.room.place.unwrap();
@@ -4379,7 +4381,7 @@ fn the_grip_moves_things_and_the_stick_projects_them() {
         let held = at(world, floppy);
         world.room.target(&place, floppy, &held, 0.0, from, (to - from).normalize(), last).unwrap()
     };
-    let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
+    let made = Made::new(made::Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
     world.room.add(&world.device, &made).unwrap();
     let under = last(&world);
     let below = Pose { position: Vec3::new(-0.52, scene::DESK, -0.6), ..Pose::IDENTITY };
@@ -4749,7 +4751,7 @@ fn the_monitor_stands_on_the_desktop_and_goes_with_it() {
 #[test]
 #[ignore]
 fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
-    use crate::documents::library::{Design, LabelType, TextDirection, What};
+    use crate::documents::library::{Design, TextDirection, What};
     let dir = tempfile::tempdir().unwrap();
     let local = dir.path().join("local");
     crate::paths::set_local_dir(local.clone());

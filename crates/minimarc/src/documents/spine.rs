@@ -10,7 +10,7 @@ use image::{Rgba, RgbaImage};
 use serde::Deserialize;
 
 use super::Picture;
-use crate::drawing::with_levels;
+use crate::drawing::{draw_line, line_length, with_levels};
 
 /// How much of the spine's width a line of text has, and at most of its length.
 const LINE: f32 = 0.8;
@@ -136,33 +136,16 @@ fn edge(front: &RgbaImage) -> Rgba<u8> {
 /// `text` in the middle, as large as it fits.
 fn write(spine: &mut RgbaImage, text: &str, font: &FontArc, ink: Rgba<u8>) {
     let (width, height) = (spine.width() as f32, spine.height() as f32);
-    let long = |scale: f32| {
-        let font = font.as_scaled(scale);
-        text.chars().map(|c| font.h_advance(font.glyph_id(c))).sum::<f32>()
-    };
     let scale = LINE * height;
-    let scale = scale * (LONGEST * width / long(scale).max(1.0)).min(1.0);
+    let scale = scale * (LONGEST * width / line_length(font, text, scale).max(1.0)).min(1.0);
     let scaled = font.as_scaled(scale);
     let base = (height + scaled.ascent() + scaled.descent()) / 2.0;
-    let mut x = (width - long(scale)) / 2.0;
-    for c in text.chars() {
-        let id = scaled.glyph_id(c);
-        let glyph = id.with_scale_and_position(scale, ab_glyph::point(x, base));
-        x += scaled.h_advance(id);
-        let Some(outline) = font.outline_glyph(glyph) else { continue };
-        let from = outline.px_bounds().min;
-        outline.draw(|gx, gy, cover| {
-            let (x, y) = (from.x as i32 + gx as i32, from.y as i32 + gy as i32);
-            if let (Ok(x), Ok(y)) = (x.try_into(), y.try_into())
-                && let Some(pixel) = spine.get_pixel_mut_checked(x, y)
-            {
-                let cover = cover.min(1.0);
-                for (own, ink) in pixel.0.iter_mut().zip(ink.0) {
-                    *own = (*own as f32 + (ink as f32 - *own as f32) * cover).round() as u8;
-                }
-            }
-        });
-    }
+    let left = (width - line_length(font, text, scale)) / 2.0;
+    draw_line(font, text, scale, (left, base), spine.dimensions(), |x, y, cover| {
+        for (own, ink) in spine.get_pixel_mut(x, y).0.iter_mut().zip(ink.0) {
+            *own = (*own as f32 + (ink as f32 - *own as f32) * cover).round() as u8;
+        }
+    });
 }
 
 #[cfg(test)]
