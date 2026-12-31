@@ -161,6 +161,10 @@ public class MiniActivity extends NativeActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == PICK_FILES && immersive()) {
+            // The headset shows the last panel, like the browser, once the picker is gone.
+            getWindow().getDecorView().postDelayed(this::comeToFront, 500);
+        }
         if (requestCode != PICK_FILES || resultCode != RESULT_OK || data == null
                 || pickDir == null) {
             return;
@@ -185,6 +189,13 @@ public class MiniActivity extends NativeActivity {
             }
             nativeFilesPicked(count);
         }).start();
+    }
+
+    private void comeToFront() {
+        startActivity(new Intent(Intent.ACTION_MAIN)
+                .setClass(this, MiniActivity.class)
+                .addCategory("com.oculus.intent.category.VR")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     }
 
     private boolean copyPicked(Uri uri, File dir, long maxSize) {

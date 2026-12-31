@@ -906,6 +906,7 @@ the phosphors look when leaning in, that the mip levels blend (no visible step),
   Meta documents this for Unity only. If it does not work, draw a keyboard in egui.
 - **`WebActivity`** starts in a task of its own with the `2D` category, which is how Meta has a
   panel over an immersive app. The file picker and Import still start as on the phone.
+  Once the picker closes the headset shows the last panel, like the browser, so `MiniActivity.comeToFront` starts the app again.
 - **Hidden, the demo stands still** and is silent: without a session the core is not stepped, the audio
   stream is closed and there is no `PlaybackService` (`R.bool.immersive`). The phone and the 2D panel play on.
 - The settings page scrolls: it had more rows than fit.
