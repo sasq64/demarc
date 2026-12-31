@@ -40,34 +40,18 @@ pub(super) fn letter_keycode(key: &Key) -> Option<i32> {
 /// Elite), which android-activity refuses a key map for.
 #[cfg(target_os = "android")]
 pub(super) fn builtin_char(keycode: i32, meta: i32) -> Option<char> {
-    use jni::JavaVM;
-    use jni::objects::JValue;
-
-    let app = crate::web::app()?;
-    let result = (|| -> jni::errors::Result<i32> {
-        // SAFETY: the pointer stays valid for as long as the activity.
-        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast())? };
-        let mut env = vm.attach_current_thread()?;
-        let call = env.call_static_method(
-            "android/view/KeyCharacterMap",
-            "load",
-            "(I)Landroid/view/KeyCharacterMap;",
-            &[JValue::Int(0)],
-        );
-        if call.is_err() {
-            let _ = env.exception_clear();
-        }
-        let map = call?.l()?;
-        env.call_method(
-            &map,
-            "get",
-            "(II)I",
-            &[JValue::Int(keycode), JValue::Int(meta)],
-        )?
-        .i()
-    })();
-    let c = result.ok().filter(|&c| c > 0)?;
-    char::from_u32(c as u32)
+    let c = crate::android::with_activity("Key map", |env, _| {
+        let map = env
+            .call_static_method(
+                "android/view/KeyCharacterMap",
+                "load",
+                "(I)Landroid/view/KeyCharacterMap;",
+                &[0.into()],
+            )?
+            .l()?;
+        env.call_method(&map, "get", "(II)I", &[keycode.into(), meta.into()])?.i()
+    });
+    char::from_u32(c.filter(|&c| c > 0)? as u32)
 }
 
 #[cfg(not(target_os = "android"))]

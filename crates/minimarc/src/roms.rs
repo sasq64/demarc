@@ -147,38 +147,22 @@ pub extern "system" fn Java_com_demarc_c64_MiniActivity_nativeFilesPicked(
 /// Let the user pick files to copy into the directory for `what`.
 #[cfg(target_os = "android")]
 pub fn pick(what: Pick) {
-    use jni::JavaVM;
-    use jni::objects::JObject;
-
-    let Some(app) = crate::web::app() else {
-        return;
-    };
     // Zips of ROMs can be well over a ROM's size.
     let (dir, max_size) = match what {
         Pick::Roms(kind) => (kind.user_dir(), 16 << 20),
         Pick::Local => (crate::paths::local_dir(), i64::MAX),
     };
     *PICKING.lock().unwrap() = Some(what);
-    let result = (|| -> jni::errors::Result<()> {
-        // SAFETY: both pointers stay valid for as long as the activity.
-        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast())? };
-        let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
-        let mut env = vm.attach_current_thread()?;
+    crate::android::with_activity("Can't pick files", |env, activity| {
         let dest = env.new_string(dir.to_string_lossy())?;
-        let call = env.call_method(
-            &activity,
+        env.call_method(
+            activity,
             "pickFiles",
             "(Ljava/lang/String;J)V",
             &[(&dest).into(), max_size.into()],
-        );
-        if call.is_err() {
-            let _ = env.exception_clear();
-        }
-        call.map(|_| ())
-    })();
-    if let Err(e) = result {
-        tracing::warn!("Can't pick files for {what:?}: {e}");
-    }
+        )
+        .map(|_| ())
+    });
 }
 
 #[cfg(test)]

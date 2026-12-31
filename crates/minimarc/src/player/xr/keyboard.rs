@@ -172,21 +172,10 @@ fn char_keycode(c: char) -> u32 {
 }
 
 /// `MiniActivity.showKeyboard`. What is typed ends up in `TYPED`.
-pub(super) fn show(app: &AndroidApp, show: bool) {
-    let result = (|| -> jni::errors::Result<()> {
-        // SAFETY: both pointers stay valid for as long as the activity.
-        let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast())? };
-        let activity = unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr().cast()) };
-        let mut env = vm.attach_current_thread()?;
-        let call = env.call_method(&activity, "showKeyboard", "(Z)V", &[show.into()]);
-        if call.is_err() {
-            let _ = env.exception_clear();
-        }
-        call.map(|_| ())
-    })();
-    if let Err(e) = result {
-        tracing::warn!("Keyboard: {e}");
-    }
+pub(super) fn show(show: bool) {
+    crate::android::with_activity("Keyboard", |env, activity| {
+        env.call_method(activity, "showKeyboard", "(Z)V", &[show.into()]).map(|_| ())
+    });
 }
 
 /// The key an Android keycode is.

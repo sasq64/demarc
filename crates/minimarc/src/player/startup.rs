@@ -79,7 +79,7 @@ pub(super) fn read_asset(
 pub(super) fn pack(name: &str) -> &'static [u8] {
     let open = || {
         let file = std::ffi::CString::new(format!("packs/{name}.pack")).ok()?;
-        let asset = crate::web::app()?.asset_manager().open(&file)?;
+        let asset = crate::android::app()?.asset_manager().open(&file)?;
         Box::leak(Box::new(asset)).buffer().ok()
     };
     open().unwrap_or_else(|| panic!("no {name}.pack in the APK"))
@@ -94,7 +94,7 @@ pub(super) fn install_amiga(
 ) -> Result<()> {
     install_assets(data, [(AMIGA_ZIP, AMIGA_ZIP)], |name| read_asset(app, name))?;
     crate::amiga::unpack_zip(&data.join(AMIGA_ZIP), data)?;
-    let apk = crate::amiga::package_path(app, crate::amiga::FOREVER_PACKAGE)
+    let apk = crate::amiga::package_path(crate::amiga::FOREVER_PACKAGE)
         .ok_or_else(|| anyhow!("{} is not installed", crate::amiga::FOREVER_PACKAGE))?;
     crate::amiga::install_kickstarts(&apk, &release_io::amiga::amiga_system_dir())?;
     Ok(())
@@ -106,7 +106,7 @@ pub(super) fn install_amiga(
 #[unsafe(no_mangle)]
 pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
     retro_core::android::init_logging();
-    crate::web::set_app(app.clone());
+    crate::android::set_app(app.clone());
     crate::settings::load();
     // A dimmed screen throttles the CPU, and the demo with it.
     {

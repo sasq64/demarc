@@ -889,7 +889,7 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
         }
         if app.ui.soft_keyboard != keyboard {
             keyboard = app.ui.soft_keyboard;
-            keyboard::show(android, keyboard);
+            keyboard::show(keyboard);
         }
     }
 }

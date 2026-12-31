@@ -173,35 +173,22 @@ pub fn unpack_zip(zip: &Path, dest: &Path) -> Result<()> {
 
 /// Where Android installed `package`, if it is.
 #[cfg(target_os = "android")]
-pub fn package_path(
-    app: &winit::platform::android::activity::AndroidApp,
-    package: &str,
-) -> Option<std::path::PathBuf> {
-    use jni::JavaVM;
-    use jni::objects::{JObject, JString};
-
-    let result = (|| -> jni::errors::Result<Option<String>> {
-        // SAFETY: both pointers stay valid for as long as the activity.
-        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast())? };
-        let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
-        let mut env = vm.attach_current_thread()?;
+pub fn package_path(package: &str) -> Option<std::path::PathBuf> {
+    let path = crate::android::with_activity(package, |env, activity| {
         let package = env.new_string(package)?;
-        let call = env.call_method(
-            &activity,
+        let path = env.call_method(
+            activity,
             "packagePath",
             "(Ljava/lang/String;)Ljava/lang/String;",
             &[(&package).into()],
-        );
-        if call.is_err() {
-            let _ = env.exception_clear();
-        }
-        let path = JString::from(call?.l()?);
+        )?;
+        let path = jni::objects::JString::from(path.l()?);
         if path.is_null() {
             return Ok(None);
         }
-        Ok(Some(env.get_string(&path)?.into()))
-    })();
-    result.ok().flatten().map(Into::into)
+        Ok(Some(String::from(env.get_string(&path)?)))
+    });
+    path.flatten().map(Into::into)
 }
 
 #[cfg(test)]

@@ -35,9 +35,6 @@ pub(super) const SWIPE_TIME: Duration = Duration::from_millis(500);
 /// touches in pad coordinates as if on the screen; the Titan's keyboard is one.
 #[cfg(target_os = "android")]
 pub(super) fn is_touchpad(device: DeviceId) -> bool {
-    use jni::JavaVM;
-    use jni::objects::JValue;
-
     const TOUCHSCREEN: i32 = 0x1002;
     const TOUCHPAD: i32 = 0x0010_0008;
     // winit keeps the Android id private; its Debug is `DeviceId(DeviceId(6))`.
@@ -48,29 +45,21 @@ pub(super) fn is_touchpad(device: DeviceId) -> bool {
     else {
         return false;
     };
-    let Some(app) = crate::web::app() else {
-        return false;
-    };
-    let result = (|| -> jni::errors::Result<i32> {
-        // SAFETY: the pointer stays valid for as long as the activity.
-        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast())? };
-        let mut env = vm.attach_current_thread()?;
-        let call = env.call_static_method(
-            "android/view/InputDevice",
-            "getDevice",
-            "(I)Landroid/view/InputDevice;",
-            &[JValue::Int(id)],
-        );
-        if call.is_err() {
-            let _ = env.exception_clear();
-        }
-        let input = call?.l()?;
+    let sources = crate::android::with_activity("Touch device", |env, _| {
+        let input = env
+            .call_static_method(
+                "android/view/InputDevice",
+                "getDevice",
+                "(I)Landroid/view/InputDevice;",
+                &[id.into()],
+            )?
+            .l()?;
         if input.is_null() {
             return Ok(0);
         }
         env.call_method(&input, "getSources", "()I", &[])?.i()
-    })();
-    let sources = result.unwrap_or(0);
+    });
+    let sources = sources.unwrap_or(0);
     let touchpad = sources & TOUCHPAD == TOUCHPAD && sources & TOUCHSCREEN != TOUCHSCREEN;
     tracing::info!("Touch device {id}: sources {sources:#x}, touchpad {touchpad}");
     touchpad
@@ -84,27 +73,23 @@ pub(super) fn is_touchpad(_device: DeviceId) -> bool {
 /// Physical pixels per inch.
 #[cfg(target_os = "android")]
 pub(super) fn screen_dpi(scale: f32) -> f32 {
-    use jni::JavaVM;
     static DPI: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
 
     let nominal = 160.0 * scale;
-    let Some(app) = crate::web::app() else {
+    if crate::android::app().is_none() {
         return nominal;
-    };
+    }
     *DPI.get_or_init(|| {
-        let result = (|| -> jni::errors::Result<f32> {
-            // SAFETY: the pointer stays valid for as long as the activity.
-            let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast())? };
-            let mut env = vm.attach_current_thread()?;
+        let dpi = crate::android::with_activity("Screen dpi", |env, _| {
             let class = "android/content/res/Resources";
             let sig = "()Landroid/content/res/Resources;";
             let res = env.call_static_method(class, "getSystem", sig, &[])?.l()?;
             let sig = "()Landroid/util/DisplayMetrics;";
             let metrics = env.call_method(&res, "getDisplayMetrics", sig, &[])?.l()?;
             env.get_field(&metrics, "xdpi", "F")?.f()
-        })();
-        tracing::info!("Screen dpi: {result:?}, nominal {nominal}");
-        result.ok().filter(|dpi| *dpi >= 1.0).unwrap_or(nominal)
+        });
+        tracing::info!("Screen dpi: {dpi:?}, nominal {nominal}");
+        dpi.filter(|dpi| *dpi >= 1.0).unwrap_or(nominal)
     })
 }
 

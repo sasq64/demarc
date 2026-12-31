@@ -274,37 +274,16 @@ pub fn load() {
 
 #[cfg(target_os = "android")]
 mod android {
-    use jni::JNIEnv;
-    use jni::JavaVM;
-    use jni::objects::{JObject, JValue};
+    use jni::objects::JValue;
 
     use super::{Keyboard, Location, MSAA, Monitor, REFRESH_RATES, RESOLUTIONS, Settings, Shader};
+    use crate::android::with_activity;
 
     const ROOM_BRIGHTNESS: &str = "room_brightness";
     const MONITOR: &str = "monitor";
     const KEYBOARD: &str = "keyboard";
     const LOCATION: &str = "location";
     const SHADER: &str = "shader";
-
-    fn with_activity(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<()>) {
-        let Some(app) = crate::web::app() else {
-            return;
-        };
-        let result = (|| -> jni::errors::Result<()> {
-            // SAFETY: both pointers stay valid for as long as the activity.
-            let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast())? };
-            let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
-            let mut env = vm.attach_current_thread()?;
-            let result = f(&mut env, &activity);
-            if result.is_err() {
-                let _ = env.exception_clear();
-            }
-            result
-        })();
-        if let Err(e) = result {
-            tracing::warn!("Settings: {e}");
-        }
-    }
 
     fn fields(s: &mut Settings) -> [(&'static str, &mut bool); 11] {
         [
@@ -332,7 +311,7 @@ mod android {
 
     pub(super) fn load() -> Settings {
         let mut settings = Settings::default();
-        with_activity(|env, activity| {
+        with_activity("Settings", |env, activity| {
             for (key, value) in fields(&mut settings) {
                 let name = env.new_string(key)?;
                 *value = env
@@ -383,7 +362,7 @@ mod android {
     }
 
     pub(super) fn save(mut settings: Settings) {
-        with_activity(|env, activity| {
+        with_activity("Settings", |env, activity| {
             for (key, value) in fields(&mut settings) {
                 let name = env.new_string(key)?;
                 env.call_method(

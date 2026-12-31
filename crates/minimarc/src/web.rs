@@ -86,71 +86,32 @@ pub fn take() -> Option<Request> {
 
 #[cfg(target_os = "android")]
 mod android {
-    use std::sync::OnceLock;
-
     use jni::JNIEnv;
-    use jni::JavaVM;
-    use jni::objects::{JClass, JObject, JString};
+    use jni::objects::{JClass, JString};
     use jni::sys::jboolean;
-    use winit::platform::android::activity::AndroidApp;
 
-    static APP: OnceLock<AndroidApp> = OnceLock::new();
-
-    pub fn set_app(app: AndroidApp) {
-        let _ = APP.set(app);
-    }
-
-    pub fn app() -> Option<&'static AndroidApp> {
-        APP.get()
-    }
+    use crate::android::with_activity;
 
     /// `MiniActivity.openWeb(url, css)`; `css` names an APK asset.
     pub fn open(url: &str, css: &str) {
-        let Some(app) = APP.get() else {
-            return;
-        };
-        let result = (|| -> jni::errors::Result<()> {
-            // SAFETY: both pointers stay valid for as long as the activity.
-            let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast())? };
-            let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
-            let mut env = vm.attach_current_thread()?;
+        with_activity("Can't open the page", |env, activity| {
             let url = env.new_string(url)?;
             let css = env.new_string(css)?;
-            let call = env.call_method(
-                &activity,
+            env.call_method(
+                activity,
                 "openWeb",
                 "(Ljava/lang/String;Ljava/lang/String;)V",
                 &[(&url).into(), (&css).into()],
-            );
-            if call.is_err() {
-                let _ = env.exception_clear();
-            }
-            call.map(|_| ())
-        })();
-        if let Err(e) = result {
-            tracing::warn!("Can't open {url}: {e}");
-        }
+            )
+            .map(|_| ())
+        });
     }
 
     /// `MiniActivity.quit()`.
     pub fn quit() {
-        let Some(app) = APP.get() else {
-            return;
-        };
-        let result = (|| -> jni::errors::Result<()> {
-            // SAFETY: as in `open`.
-            let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast())? };
-            let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
-            let mut env = vm.attach_current_thread()?;
-            let call = env.call_method(&activity, "quit", "()V", &[]);
-            if call.is_err() {
-                let _ = env.exception_clear();
-            }
-            call.map(|_| ())
-        })();
-        if let Err(e) = result {
-            tracing::warn!("Can't finish the activity: {e}");
-        }
+        with_activity("Can't finish the activity", |env, activity| {
+            env.call_method(activity, "quit", "()V", &[]).map(|_| ())
+        });
     }
 
     fn page_path(
@@ -223,7 +184,7 @@ mod android {
 }
 
 #[cfg(target_os = "android")]
-pub use android::{app, open, quit, set_app};
+pub use android::{open, quit};
 
 #[cfg(not(target_os = "android"))]
 pub fn open(_url: &str, _css: &str) {}
