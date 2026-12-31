@@ -4,8 +4,8 @@ use winit::platform::android::activity::{AndroidApp, MainEvent, PollEvent};
 use xr::sys::Handle;
 
 use super::*;
-use crate::player::vr::pace::pick_rate;
-use crate::player::vr::panel::beam;
+use crate::pace::pick_rate;
+use crate::panel::beam;
 use openxr as xr;
 
 /// The UI has more pixels than the display shows of it.
@@ -597,7 +597,7 @@ fn projections<'a>(
 }
 
 /// Run `app` in the headset until it is closed.
-pub(in crate::player) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()> {
+pub(crate) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()> {
     let mut xr = device::open(android)?;
     crate::places::create(&crate::paths::local_dir());
     let mut vr = VrSession::new(app, &xr)?;

@@ -1224,5 +1224,5 @@ pub(super) fn view_projection(eye: Vec3, rotation: Quat, tan: [f32; 4], near: f3
 }
 
 #[cfg(test)]
-#[path = "../../tests/scene_tests.rs"]
+#[path = "tests/scene_tests.rs"]
 mod tests;

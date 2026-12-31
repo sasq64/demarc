@@ -1,4 +1,4 @@
-"""Write a model for the VR room (src/player/vr/scene.rs), with its short shadows
+"""Write a model for the VR room (src/scene.rs), with its short shadows
 in the vertex colours. Every mesh that renders is taken, the scene's origin is
 the middle of the screen.
 

@@ -1,6 +1,6 @@
 use database::emu_file::FileSource;
 use super::*;
-use crate::player::vr::pages::SshRequest;
+use crate::pages::SshRequest;
 use std::path::Path;
 
 use crate::documents::library::LabelType;
@@ -1112,7 +1112,7 @@ fn the_computers_lamps_go_on_and_off() {
         }
         let id = if keyboard == Keyboard::Pc { "ps2_55sx" } else { keyboard.id() };
         let own = objects.iter().position(|object| object.id == id).unwrap();
-        let mesh = crate::player::vr::pack::Mesh::new(objects[own]).unwrap();
+        let mesh = crate::pack::Mesh::new(objects[own]).unwrap();
         for (i, lamp) in lamps.iter().enumerate() {
             let part = mesh.parts.iter().find(|part| part.name == *lamp).unwrap().range();
             let at = mesh.positions[part.clone()].iter().sum::<Vec3>() / part.len() as f32;
@@ -1271,7 +1271,7 @@ fn things_lie_in_the_drawers() {
         assert_eq!(world.vr.room.drawer_of(thing), Some(drawer));
         let space = world.vr.room.drawer_space(drawer).unwrap();
         let own = world.vr.room.rest(&place, thing).within(&place);
-        let around = crate::player::vr::shelf::around(&own, &world.vr.room.things[thing].object.bounds());
+        let around = crate::shelf::around(&own, &world.vr.room.things[thing].object.bounds());
         assert!(around.min.cmpge(space.min - 2e-3).all(), "{around:?} {space:?}");
         assert!(around.max.cmple(space.max + 2e-3).all(), "{around:?} {space:?}");
     };
@@ -1430,7 +1430,7 @@ fn things_lie_in_the_drawers() {
 
 #[test]
 fn drawers_are_in_the_order_of_the_room() {
-    let shapes = crate::player::vr::room::shapes(Location::Room);
+    let shapes = crate::room::shapes(Location::Room);
     let night = shapes.nightstand.unwrap();
     assert_eq!(shapes.drawers.len(), 6);
     for (i, own) in shapes.drawers.iter().enumerate() {
@@ -1621,7 +1621,7 @@ fn things_lie_on_the_nightstand() {
         let at = world.vr.room.pose(&place, thing).within(&place);
         let middle = at.at(bounds.middle());
         assert!(middle.with_y(0.0).distance(point.with_y(0.0)) < 0.1, "{middle} {point}");
-        crate::player::vr::shelf::around(&at, &bounds).min.y - top.max.y
+        crate::shelf::around(&at, &bounds).min.y - top.max.y
     };
     let near = |a: f32, b: f32| (a - b).abs() < 3e-4;
     assert!(near(put(&mut world, mouse, 0.2, -0.05), 0.0));
@@ -5106,7 +5106,7 @@ fn the_doors_go_to_the_party_and_back() {
     };
     run(&mut world, 5);
     let doors = |location| {
-        crate::player::vr::room::shapes(location).doors.iter().map(|door| door.middle()).collect::<Vec<_>>()
+        crate::room::shapes(location).doors.iter().map(|door| door.middle()).collect::<Vec<_>>()
     };
     let exits = doors(Location::Tower);
     let [door] = doors(Location::Room)[..] else { panic!("one door") };

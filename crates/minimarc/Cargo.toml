@@ -9,72 +9,24 @@ description = "A C64 demo browser and player: the csdb database, the picker and 
 [lib]
 crate-type = ["rlib", "cdylib"]
 
-[features]
-# The VR app for Meta Quest, or in a window on the desktop, see docs/QUEST.md.
-quest = ["dep:openxr", "dep:ash", "dep:glam", "dep:bytemuck", "dep:libc", "dep:hrtf", "dep:texture2ddecoder", "dep:ab_glyph", "dep:hayro", "dep:unrar", "dep:fast_image_resize", "image/webp", "dep:russh", "dep:tokio", "dep:getrandom", "dep:alacritty_terminal"]
-
 [dependencies]
-database = { path = "../database", default-features = false }
-navigator = { path = "../navigator" }
-release-io = { path = "../release-io" }
-retro-core = { path = "../retro-core" }
-retro-ui = { path = "../retro-ui" }
+mini-player = { path = "../mini-player" }
 
 anyhow.workspace = true
 egui.workspace = true
-indexmap = "2"
-# egui-wgpu 0.36 is built against wgpu 30, one ahead of what Bevy pins the
-# rest of the workspace to, so this crate names its own.
-egui-wgpu = { version = "0.36.2", default-features = false }
 egui-winit = { version = "0.36.2", default-features = false }
 pollster.workspace = true
-regex = "1"
 tracing.workspace = true
 tracing-subscriber.workspace = true
-zip.workspace = true
-crc32fast = "1"
-flate2 = "1.1"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
-toml = { version = "1.1.4", features = ["preserve_order"] }
-ureq.workspace = true
-ilbm = { path = "../ilbm" }
-psid64 = { path = "../psid64" }
-tempfile.workspace = true
-image.workspace = true
 wgpu = "30"
-glam = { version = "0.32", features = ["bytemuck", "serde"], optional = true }
-bytemuck = { version = "1", features = ["derive"], optional = true }
-hrtf = { version = "0.10", optional = true }
-# The text on what is made in the VR room.
-ab_glyph = { version = "0.2", optional = true }
-# The PDFs in it.
-hayro = { version = "0.10", optional = true }
-# The comics in it that are a `.cbr`.
-unrar = { version = "0.5.8", optional = true }
-# `image` takes 120 ms for a page of a comic, this 15.
-fast_image_resize = { version = "6.2", optional = true }
-# The terminal in VR. `ring` is what ureq has already.
-russh = { version = "0.67", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa"], optional = true }
-tokio = { version = "1", features = ["rt", "net", "sync", "time", "macros"], optional = true }
-getrandom = { version = "0.4", optional = true }
-alacritty_terminal = { version = "0.26", default-features = false, optional = true }
 winit.workspace = true
 
+[dev-dependencies]
+database = { path = "../database", default-features = false }
+retro-core = { path = "../retro-core" }
+
 [target.'cfg(target_os = "android")'.dependencies]
-winit = { workspace = true, features = ["android-native-activity"] }
 egui-winit = { version = "0.36.2", default-features = false, features = ["android-native-activity"] }
-jni = "0.21"
-openxr = { version = "0.23", optional = true }
-ash = { version = "0.38", default-features = false, features = ["loaded"], optional = true }
-libc = { workspace = true, optional = true }
-
-[target.'cfg(not(target_os = "android"))'.dependencies]
-# For the VR room's ASTC on a desktop GPU.
-texture2ddecoder = { version = "0.1", optional = true }
-
-[target.'cfg(target_os = "ios")'.dependencies]
-objc2 = "0.6"
 
 # A development tool, not something to release.
 [package.metadata.dist]

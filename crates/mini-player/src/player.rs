@@ -1,21 +1,16 @@
-//! The window: the VICE libretro core through the lottes CRT shader, with the
-//! picker drawn over it.
+//! Plays a release: loads it, steps its core and has the UI to pick one, for an app
+//! that has the screen and the input.
 
 use retro_core::libretro;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use tracing::info;
-use winit::application::ApplicationHandler;
-use winit::dpi::PhysicalSize;
-use winit::event::{DeviceId, ElementState, KeyEvent, MouseButton, Touch, TouchPhase, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow};
+use winit::event::{DeviceId, Touch, TouchPhase};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
-use winit::window::{Window, WindowId};
 
 use retro_core::audio::{AudioSink, rate_adjust, smooth_fill};
 use retro_core::backend::{Backend, VideoFrame, frame_bytes};
@@ -37,25 +32,15 @@ mod keys;
 mod startup;
 mod timing;
 mod touch;
-#[cfg(feature = "quest")]
-pub(crate) mod vr;
-mod window;
 
-use gfx::*;
-use keys::*;
-#[cfg(target_os = "android")]
-pub use startup::android_main;
-#[cfg(target_os = "ios")]
-pub use startup::ios_setup;
-use timing::*;
-use touch::*;
-#[cfg(feature = "quest")]
-pub use vr::VrApp;
-#[cfg(all(feature = "quest", not(target_os = "android")))]
-pub use vr::run as run_vr;
-pub use window::App;
+pub use gfx::*;
+pub use keys::*;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub use startup::*;
+pub use timing::*;
+pub use touch::*;
 
-const WINDOW_SIZE: (u32, u32) = (720, 576);
+pub const WINDOW_SIZE: (u32, u32) = (720, 576);
 
 /// Use `local/` of the current directory as the Local folder, if there is one.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -68,10 +53,10 @@ pub fn use_local_dir() {
 }
 
 /// Phone text is read at arm's length on a small screen.
-const MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
-const UI_ZOOM: f32 = if MOBILE { 2.0 } else { 1.0 };
+pub const MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
+pub const UI_ZOOM: f32 = if MOBILE { 2.0 } else { 1.0 };
 /// Window height in logical pixels past which the UI stops growing with it.
-const UI_MAX_HEIGHT: f32 = if MOBILE { 600.0 } else { f32::INFINITY };
+pub const UI_MAX_HEIGHT: f32 = if MOBILE { 600.0 } else { f32::INFINITY };
 /// A second headset tap within this skips to the next release.
 const DOUBLE_TAP: Duration = Duration::from_millis(400);
 /// Autoplay moves on after this long without sound.
@@ -79,59 +64,59 @@ const AUTOPLAY_SILENCE: Duration = Duration::from_secs(10);
 
 /// What plays a release and has the UI to pick one, for an app that has the screen and the input.
 pub struct Player {
-    core: Option<RetroCoreThreaded>,
+    pub core: Option<RetroCoreThreaded>,
     /// What is shown in place of a core.
-    picture: Option<Picture>,
+    pub picture: Option<Picture>,
     /// The release `core` is running, kept for the temp dir it may sit in.
-    work: Option<WorkFile>,
-    core_frames: u64,
-    ui: Ui,
-    loader: Loader,
-    gfx: Option<Gfx>,
+    pub work: Option<WorkFile>,
+    pub core_frames: u64,
+    pub ui: Ui,
+    pub loader: Loader,
+    pub gfx: Option<Gfx>,
     /// There is something to draw on, which there is not in the background on
     /// Android.
-    visible: bool,
+    pub visible: bool,
     /// What is on screen is out of date.
-    redraw: bool,
-    audio: AudioSink,
+    pub redraw: bool,
+    pub audio: AudioSink,
     /// Smoothed fill of `audio`, see `smooth_fill`.
-    audio_fill: f64,
+    pub audio_fill: f64,
     /// Frames waiting out `Delays::video`, oldest first.
-    frames: VecDeque<VideoFrame>,
+    pub frames: VecDeque<VideoFrame>,
     /// How many have gone into it.
-    pulled: u64,
+    pub pulled: u64,
     /// How many frames the core's thread may run ahead, see `QUEUE`.
-    queue: usize,
+    pub queue: usize,
     /// What `settle` found of the queue.
-    waiting: usize,
-    queue_avg: f64,
+    pub waiting: usize,
+    pub queue_avg: f64,
     /// The release being loaded was picked, so scroll to it once it shows.
-    picked: bool,
+    pub picked: bool,
     /// The app is to scroll to the emulator at its first frame.
-    reveal: bool,
-    input: InputState,
+    pub reveal: bool,
+    pub input: InputState,
     /// Run the core as fast as it goes.
-    warp: bool,
+    pub warp: bool,
     /// What is done has to show at once: the picture is not held back.
-    live: bool,
+    pub live: bool,
     /// Set as the core goes, for the app to drop what it kept for that.
-    unloaded: bool,
-    delays: Delays,
+    pub unloaded: bool,
+    pub delays: Delays,
     /// Frames since the picture was last undelayed, see `DELAY_RAMP`.
-    idle_frames: usize,
-    frame_time: Duration,
-    next_frame: Instant,
-    disk: u32,
+    pub idle_frames: usize,
+    pub frame_time: Duration,
+    pub next_frame: Instant,
+    pub disk: u32,
     /// The disk the next release starts with.
-    side: u32,
+    pub side: u32,
     /// A headset tap waiting to see if a second one follows.
-    tap_at: Option<Instant>,
+    pub tap_at: Option<Instant>,
     /// Autoplay already asked for the next release.
-    autoplayed: bool,
-    perf: Option<Perf>,
+    pub autoplayed: bool,
+    pub perf: Option<Perf>,
     /// Where the databases are downloaded to, when they are.
-    db_dir: Option<PathBuf>,
-    db_paths: Vec<PathBuf>,
+    pub db_dir: Option<PathBuf>,
+    pub db_paths: Vec<PathBuf>,
 }
 
 impl Player {
@@ -187,7 +172,7 @@ impl Player {
     }
 
     /// Act on what the loader threads have finished.
-    fn poll_loader(&mut self) {
+    pub fn poll_loader(&mut self) {
         match crate::roms::take_picked() {
             Some((Pick::Roms(kind), _)) => {
                 let name = kind.name();
@@ -260,7 +245,7 @@ impl Player {
     }
 
     /// Drop the running core and the key state that went with it.
-    fn unload(&mut self) {
+    pub fn unload(&mut self) {
         self.input.release_all();
         self.unloaded = true;
         self.warp = false;
@@ -357,7 +342,7 @@ impl Player {
     }
 
     /// Unload the running release and go back to the picker.
-    fn stop(&mut self) {
+    pub fn stop(&mut self) {
         self.unload();
         self.ui.playing = None;
         self.ui.emulator_keys = false;
@@ -365,7 +350,7 @@ impl Player {
         self.ui.open();
     }
 
-    fn media(&mut self, m: Media) {
+    pub fn media(&mut self, m: Media) {
         match m {
             Media::Tap if self.tap_at.take().is_some() => self.skip(1),
             Media::Tap => self.tap_at = Some(Instant::now()),
@@ -376,7 +361,7 @@ impl Player {
     }
 
     /// Load the release `d` steps along the list the running one was picked from.
-    fn skip(&mut self, d: isize) {
+    pub fn skip(&mut self, d: isize) {
         if let Some(file) = self.ui.step(d) {
             self.load(file);
         }
@@ -401,16 +386,16 @@ impl Player {
     }
 
     /// Whether there is anything on the emulator's page.
-    fn has_page(&self) -> bool {
+    pub fn has_page(&self) -> bool {
         self.core.is_some() || self.picture.is_some() || self.ui.load_failed
     }
 
-    fn redraw(&mut self) {
+    pub fn redraw(&mut self) {
         self.redraw = true;
     }
 
     /// Whether a picked release has something to show at last.
-    fn take_reveal(&mut self) -> bool {
+    pub fn take_reveal(&mut self) -> bool {
         let shows = self.gfx.as_ref().is_some_and(|gfx| gfx.has_frame);
         shows && std::mem::take(&mut self.reveal)
     }
@@ -573,7 +558,7 @@ impl Player {
     }
 
     /// Whether it is time to `step`, which this takes as done.
-    fn is_due(&mut self) -> bool {
+    pub fn is_due(&mut self) -> bool {
         let now = Instant::now();
         let due = now >= self.next_frame;
         if due {
@@ -600,7 +585,7 @@ impl Player {
     }
 
     /// Do what the UI asked for.
-    fn ui_request(&mut self, request: UiRequest) {
+    pub fn ui_request(&mut self, request: UiRequest) {
         match request {
             UiRequest::Play(file) => {
                 self.picked = true;
@@ -628,7 +613,7 @@ impl Player {
     }
 
     /// Whether a key was for the app itself.
-    fn ui_key(
+    pub fn ui_key(
         &mut self,
         physical_key: PhysicalKey,
         logical_key: &Key,
@@ -686,7 +671,7 @@ impl Player {
 }
 
 /// Android's Back has a logical key only.
-fn is_back(physical: PhysicalKey, logical: &Key) -> bool {
+pub fn is_back(physical: PhysicalKey, logical: &Key) -> bool {
     *logical == Key::Named(NamedKey::BrowserBack) || physical == PhysicalKey::Code(KeyCode::Escape)
 }
 

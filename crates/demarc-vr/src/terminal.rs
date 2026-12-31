@@ -15,7 +15,7 @@ use crate::ssh::{Connection, Event};
 use super::pages::SshRequest;
 use super::scene::Colors;
 
-const FONT: &[u8] = include_bytes!("../../../fonts/JetBrainsMonoNerdFontMono-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../fonts/JetBrainsMonoNerdFontMono-Regular.ttf");
 
 /// How the text lies in the picture.
 pub(super) struct Layout {
@@ -579,5 +579,5 @@ impl VrApp {
 }
 
 #[cfg(test)]
-#[path = "../../tests/terminal_tests.rs"]
+#[path = "tests/terminal_tests.rs"]
 mod tests;

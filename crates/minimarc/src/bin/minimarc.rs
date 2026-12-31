@@ -1,5 +1,4 @@
-//! The desktop and iOS `main`: `minimarc [csdb.txt]`. With the feature `quest`, the VR
-//! app in a window.
+//! The desktop and iOS `main`: `minimarc [csdb.txt]`.
 
 use anyhow::Result;
 
@@ -9,7 +8,7 @@ fn main() -> Result<()> {
         .init();
 
     #[cfg(target_os = "ios")]
-    let dbs = minimarc::player::ios_setup()?;
+    let dbs = mini_player::player::ios_setup()?;
     #[cfg(not(target_os = "ios"))]
     let dbs = {
         let args: Vec<_> = std::env::args_os().skip(1).map(Into::into).collect();
@@ -20,10 +19,7 @@ fn main() -> Result<()> {
         }
     };
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    minimarc::player::use_local_dir();
-    #[cfg(all(feature = "quest", not(target_os = "android")))]
-    minimarc::player::run_vr(&mut minimarc::player::VrApp::new(dbs, None))?;
-    #[cfg(any(not(feature = "quest"), target_os = "android"))]
-    winit::event_loop::EventLoop::new()?.run_app(&mut minimarc::player::App::new(dbs, None))?;
+    mini_player::player::use_local_dir();
+    winit::event_loop::EventLoop::new()?.run_app(&mut minimarc::App::new(dbs, None))?;
     Ok(())
 }

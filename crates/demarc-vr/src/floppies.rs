@@ -56,5 +56,5 @@ fn disk_images(work: &WorkFile) -> Result<Vec<PathBuf>> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/floppies_tests.rs"]
+#[path = "tests/floppies_tests.rs"]
 mod tests;

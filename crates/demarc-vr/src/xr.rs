@@ -58,7 +58,7 @@ mod void;
 #[cfg(not(target_os = "android"))]
 pub use desktop::run;
 #[cfg(target_os = "android")]
-pub(in crate::player) use headset::run;
+pub(crate) use headset::run;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 

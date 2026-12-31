@@ -17,27 +17,28 @@ On a Meta Quest 3 the APK runs as a 2D panel, and `scripts/run-android.sh --ques
 ## Where things are
 
 ```
-crates/minimarc/src/player.rs   Player: loading, stepping the core, the UI; the phone's `App` and the VR app's `VrApp` each have one
-crates/minimarc/src/player/     gfx.rs (wgpu 30, CRT pass, egui pass), window.rs (`App`, winit), keys.rs, touch.rs
+crates/minimarc/src/window.rs   `App`: the winit window over a `Player`; lib.rs has android_main
+crates/mini-player/src/player.rs   Player: loading, stepping the core, the UI; the phone's `App` and the VR app's `VrApp` each have one
+crates/mini-player/src/player/  gfx.rs (wgpu 30, CRT pass, egui pass), keys.rs, touch.rs
                                 (`TouchInput`: gestures), timing.rs (A/V delay, perf), startup.rs
-                                (android_main, iOS setup, asset unpacking)
-crates/minimarc/src/player/vr/  the VR app (feature `quest`): app.rs (`VrApp`), pages.rs (its pages and settings rows), xr.rs (the room and what is
+                                (`run_android`, iOS setup, asset unpacking)
+crates/demarc-vr/src/           the VR app: app.rs (`VrApp`), pages.rs (its pages and settings rows), xr.rs (the room and what is
                                 done in it), terminal.rs, scene.rs, room.rs, and more
-crates/minimarc/src/documents.rs, player/vr/book.rs   the PDFs and comics of the Local folder in VR (bookcase, magazine holders, desk: `documents/library.rs`, `player/vr/shelf.rs`, `player/vr/xr/library.rs`): pages by hayro or `documents/comic.rs`, and the book they are drawn as
-crates/minimarc/src/player/vr/pages/create.rs  the page that makes or changes a disk box or a magazine holder in VR (A on the desk or on one)
-crates/minimarc/src/places.rs   the Local folder's directories, each a place in the VR room, and moving files between them
-crates/minimarc/src/disks.rs    the floppies in VR: those in the Local folder, and making them
-crates/minimarc/src/crt.wgsl    minimarc's own cut-down lottes, and a plain entry point
-crates/minimarc/src/pager.rs    scroll position between the picker and the emulator
-crates/minimarc/src/stars.rs    star field behind the picker, with stars.wgsl; `Camera::advance` steers it
-crates/minimarc/src/settings.rs the settings page's toggles, in SharedPreferences (MiniActivity.getSetting)
-crates/minimarc/src/web.rs      the release page: JNI call to MiniActivity.openWeb, its Open button
-crates/minimarc/src/ui.rs       Ui: picker + HUD + Navigator; draw() returns what is asked for (`UiRequest`), and takes the app's own `Pages`
-crates/minimarc/src/load.rs     Loader threads: db parse (CATEGORIES filter), download + unpack,
+crates/demarc-vr/src/documents.rs, book.rs   the PDFs and comics of the Local folder in VR (bookcase, magazine holders, desk: `documents/library.rs`, `shelf.rs`, `xr/library.rs`): pages by hayro or `documents/comic.rs`, and the book they are drawn as
+crates/demarc-vr/src/pages/create.rs  the page that makes or changes a disk box or a magazine holder in VR (A on the desk or on one)
+crates/demarc-vr/src/places.rs  the Local folder's directories, each a place in the VR room, and moving files between them
+crates/demarc-vr/src/disks.rs   the floppies in VR: those in the Local folder, and making them
+crates/mini-player/src/crt.wgsl    minimarc's own cut-down lottes, and a plain entry point
+crates/mini-player/src/pager.rs    scroll position between the picker and the emulator
+crates/mini-player/src/stars.rs    star field behind the picker, with stars.wgsl; `Camera::advance` steers it
+crates/mini-player/src/settings.rs the settings page's toggles, in SharedPreferences (MiniActivity.getSetting)
+crates/mini-player/src/web.rs      the release page: JNI call to MiniActivity.openWeb, its Open button
+crates/mini-player/src/ui.rs       Ui: picker + HUD + Navigator; draw() returns what is asked for (`UiRequest`), and takes the app's own `Pages`
+crates/mini-player/src/load.rs     Loader threads: db parse (CATEGORIES filter), download + unpack,
                                 overrides.toml; `Platform` picks prepare and core
-crates/minimarc/src/roms.rs     user-supplied ROMs: the drop dirs, the Android file picker
-crates/minimarc/src/tos.rs      TOS images: recognising, importing, choosing one
-crates/minimarc/src/amiga.rs    Kickstarts out of Amiga Forever Essentials' APK, amiga.zip
+crates/mini-player/src/roms.rs     user-supplied ROMs: the drop dirs, the Android file picker
+crates/mini-player/src/tos.rs      TOS images: recognising, importing, choosing one
+crates/mini-player/src/amiga.rs    Kickstarts out of Amiga Forever Essentials' APK, amiga.zip
 crates/retro-core/src/audio.rs  AudioSink (cpal, resampler, drift control), shared with demarc
 crates/navigator                the tree of lists, shared with demarc (src/navigator.rs wraps it)
 crates/retro-ui                 the egui picker/HUD, shared with demarc
@@ -60,6 +61,7 @@ change there must keep demarc's behaviour, so run the whole test suite.
 scripts/run-android.sh              # cargo ndk + gradle + adb install + launch (~1 min)
 cargo nextest run --workspace       # ~3 s
 cargo run --profile release-fast -p minimarc -- demodb/csdb.txt   # desktop; opens a window, and uses ./local if there is one
+cargo run --profile release-fast -p demarc-vr     # the VR app in a window
 ```
 
 Do not open the desktop window unasked (root rule: windows and audio). The
@@ -213,7 +215,7 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
   picked to the Local folder (`local/` of the external files dir).
 - A long press on an entry opens a menu (`Ui::open_menu`, `retro_ui::popup_menu`):
   Open... (`Navigator::open`: pick a download, a file in it, a program on a D64),
-  Add Favorite, Delete in Favorites or Local, and in VR Create (downloads it and puts its floppies in the room, `disks.rs` and `player/vr/made.rs`, which start it when put in a drive).
+  Add Favorite, Delete in Favorites or Local, and in VR Create (downloads it and puts its floppies in the room, `disks.rs` and `made.rs`, which start it when put in a drive).
 - ZX Spectrum: an entry whose platform is "ZX Spectrum" runs in the buildbot's fuse
   (`release_io::spectrum`: a tape or a TR-DOS disk). Fuse switches from the 128K to a
   Scorpion for a disk, whose ROMs (`FUSE_ROMS`) go from the APK to `<data>/fuse`. The
@@ -260,7 +262,7 @@ adb shell dumpsys activity activities | grep -m1 ResumedActivity
 - Everything writable is under the app data dir: `TMPDIR`, the release cache
   (`release_io::set_cache_dir`) and the system dir.
 - `egui-wgpu` 0.36 needs wgpu 30; the rest of the workspace is on 29 for Bevy.
-  Only this crate names 30.
+  Only `mini-player`, `minimarc` and `demarc-vr` name 30.
 - `unarc-rs` (RAR, LHA) needs `release-io`'s `build.rs` Android link fixes;
   see `docs/ANDROID.md`.
 - NativeActivity's `onDestroy` blocks until `android_main` returns, and winit

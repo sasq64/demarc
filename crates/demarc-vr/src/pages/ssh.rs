@@ -4,7 +4,7 @@ use super::*;
 use crate::ssh::{Target, public_key};
 
 /// What the page asks of the base.
-pub(in crate::player::vr) enum SshRequest {
+pub(crate) enum SshRequest {
     /// In a window that `floats`, or on the monitor.
     Connect { target: Target, password: String, floats: bool },
     Trust,
@@ -33,11 +33,11 @@ fn target_file() -> std::path::PathBuf {
 }
 
 impl VrPages {
-    pub(in crate::player::vr) fn has_ssh(&self) -> bool {
+    pub(crate) fn has_ssh(&self) -> bool {
         self.ssh.is_some()
     }
 
-    pub(in crate::player::vr) fn open_ssh(&mut self) {
+    pub(crate) fn open_ssh(&mut self) {
         let (key, error) = match public_key(&crate::ssh::dir()) {
             Ok(key) => (key, String::new()),
             Err(e) => (String::new(), format!("{e:#}")),
@@ -51,7 +51,7 @@ impl VrPages {
     }
 
     /// Whether the page was there.
-    pub(in crate::player::vr) fn close_ssh(&mut self, ui: &mut Ui) -> bool {
+    pub(crate) fn close_ssh(&mut self, ui: &mut Ui) -> bool {
         let Some(form) = self.ssh.take() else {
             return false;
         };
@@ -62,20 +62,20 @@ impl VrPages {
         true
     }
 
-    pub(in crate::player::vr) fn ssh_unknown(&mut self, fingerprint: String) {
+    pub(crate) fn ssh_unknown(&mut self, fingerprint: String) {
         if let Some(form) = &mut self.ssh {
             form.state = State::Unknown(fingerprint);
         }
     }
 
-    pub(in crate::player::vr) fn ssh_failed(&mut self, error: String) {
+    pub(crate) fn ssh_failed(&mut self, error: String) {
         if let Some(form) = &mut self.ssh {
             form.state = State::Edit { error };
         }
     }
 
     /// The terminal is there.
-    pub(in crate::player::vr) fn ssh_opened(&mut self, ui: &mut Ui) {
+    pub(crate) fn ssh_opened(&mut self, ui: &mut Ui) {
         self.ssh_open = true;
         self.ssh = None;
         ui.soft_keyboard = false;

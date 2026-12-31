@@ -3,17 +3,17 @@ use crate::key_table::retro_key;
 
 /// Core frames a key is held at least, see `Player::flush_keys`; also what makes
 /// a tap shorter than a frame land.
-pub(super) const MIN_KEY_FRAMES: u64 = 4;
+pub const MIN_KEY_FRAMES: u64 = 4;
 
 /// The character a key types, if it types exactly one.
-pub(super) fn typed_char(key: &Key) -> Option<char> {
+pub fn typed_char(key: &Key) -> Option<char> {
     let Key::Character(s) = key else { return None };
     let mut chars = s.chars();
     chars.next().filter(|_| chars.next().is_none())
 }
 
 /// The bit of Android's meta state `code` holds.
-pub(super) fn meta_bit(code: KeyCode) -> i32 {
+pub fn meta_bit(code: KeyCode) -> i32 {
     match code {
         KeyCode::AltLeft => 0x10,
         KeyCode::AltRight => 0x20,
@@ -24,14 +24,14 @@ pub(super) fn meta_bit(code: KeyCode) -> i32 {
 }
 
 /// `meta` with the bits that say "either side" added.
-pub(super) fn full_meta(meta: i32) -> i32 {
+pub fn full_meta(meta: i32) -> i32 {
     let alt = if meta & 0x30 != 0 { 0x02 } else { 0 };
     let shift = if meta & 0xc0 != 0 { 0x01 } else { 0 };
     meta | alt | shift
 }
 
 /// The Android keycode of a letter key, going by the letter winit fell back to.
-pub(super) fn letter_keycode(key: &Key) -> Option<i32> {
+pub fn letter_keycode(key: &Key) -> Option<i32> {
     let c = typed_char(key)?;
     c.is_ascii_lowercase().then(|| 29 + (c as i32 - 'a' as i32))
 }
@@ -39,7 +39,7 @@ pub(super) fn letter_keycode(key: &Key) -> Option<i32> {
 /// What a built-in keyboard types. It can be device 0 (the Unihertz Titan 2
 /// Elite), which android-activity refuses a key map for.
 #[cfg(target_os = "android")]
-pub(super) fn builtin_char(keycode: i32, meta: i32) -> Option<char> {
+pub fn builtin_char(keycode: i32, meta: i32) -> Option<char> {
     let c = crate::android::with_activity("Key map", |env, _| {
         let map = env
             .call_static_method(
@@ -55,13 +55,13 @@ pub(super) fn builtin_char(keycode: i32, meta: i32) -> Option<char> {
 }
 
 #[cfg(not(target_os = "android"))]
-pub(super) fn builtin_char(_keycode: i32, _meta: i32) -> Option<char> {
+pub fn builtin_char(_keycode: i32, _meta: i32) -> Option<char> {
     None
 }
 
 /// The keys a C64 needs that a compact keyboard does not have: Alt picks a
 /// digit, Shift+Alt the function key above it.
-pub(super) fn alt_key(key: KeyCode, shift: bool) -> Option<libretro::retro_key> {
+pub fn alt_key(key: KeyCode, shift: bool) -> Option<libretro::retro_key> {
     use KeyCode::*;
     use libretro::*;
     let i = match key {
@@ -98,7 +98,7 @@ pub(super) fn alt_key(key: KeyCode, shift: bool) -> Option<libretro::retro_key> 
 /// plus whether shift is part of the symbol. VICE's default keymap is
 /// positional and has no entry for RETROK_DOLLAR and friends, so a shifted
 /// symbol has to arrive as a genuine shifted keypress.
-pub(super) fn alt_symbol(key: KeyCode) -> Option<(libretro::retro_key, bool)> {
+pub fn alt_symbol(key: KeyCode) -> Option<(libretro::retro_key, bool)> {
     use KeyCode::*;
     use libretro::*;
     Some(match key {
@@ -120,33 +120,33 @@ const JOYSTICK_PORT: u32 = 0;
 
 /// The keys and the mouse, between what the app says is down and what the core was told.
 #[derive(Default)]
-pub(super) struct InputState {
-    pub(super) alt: bool,
-    pub(super) shift: bool,
+pub struct InputState {
+    pub alt: bool,
+    pub shift: bool,
     /// The C64's, which stays down.
-    pub(super) shift_lock: bool,
-    pub(super) ctrl: bool,
+    pub shift_lock: bool,
+    pub ctrl: bool,
     /// Android's meta state, which winit does not pass on.
-    pub(super) meta: i32,
+    pub meta: i32,
     /// What each held physical key sent, so its release cancels that key even
     /// if the modifiers changed in between, and the shift it forced on the C64.
-    pub(super) pressed: HashMap<KeyCode, (libretro::retro_key, Option<bool>)>,
+    pub pressed: HashMap<KeyCode, (libretro::retro_key, Option<bool>)>,
     /// Key changes not yet given to the core, see `flush_keys`.
-    pub(super) key_queue: VecDeque<(libretro::retro_key, bool, u16)>,
+    pub key_queue: VecDeque<(libretro::retro_key, bool, u16)>,
     /// The core frame each key the core has down went down on.
-    pub(super) keys_down: HashMap<libretro::retro_key, u64>,
-    pub(super) last_key_frame: Option<u64>,
+    pub keys_down: HashMap<libretro::retro_key, u64>,
+    pub last_key_frame: Option<u64>,
     /// The left and the right button of the mouse are held.
     buttons: [bool; 2],
     /// The core frame a tap's left click ends on.
-    pub(super) click: Option<u64>,
+    pub click: Option<u64>,
     /// Mouse movement not yet a whole mouse unit.
-    pub(super) mouse_rest: (f64, f64),
+    pub mouse_rest: (f64, f64),
 }
 
 impl InputState {
     /// The core they were for is gone.
-    pub(super) fn release_all(&mut self) {
+    pub fn release_all(&mut self) {
         self.pressed.clear();
         self.key_queue.clear();
         self.keys_down.clear();
@@ -155,7 +155,7 @@ impl InputState {
         self.click = None;
     }
 
-    pub(super) fn hold_meta(&mut self, code: KeyCode, down: bool) {
+    pub fn hold_meta(&mut self, code: KeyCode, down: bool) {
         let bit = meta_bit(code);
         self.meta = if down { self.meta | bit } else { self.meta & !bit };
     }
@@ -177,7 +177,7 @@ impl Player {
         self.flush_keys();
     }
 
-    pub(super) fn mods(&self) -> u16 {
+    pub fn mods(&self) -> u16 {
         use libretro::*;
         let mut out = RETROKMOD_NONE;
         // Alt only selects a key here, and a shift held with it picks a
@@ -191,7 +191,7 @@ impl Player {
         out as u16
     }
 
-    pub(super) fn mods_with(&self, shift: Option<bool>) -> u16 {
+    pub fn mods_with(&self, shift: Option<bool>) -> u16 {
         let bit = libretro::RETROKMOD_SHIFT as u16;
         match shift {
             Some(true) => self.mods() | bit,
@@ -201,7 +201,7 @@ impl Player {
     }
 
     /// The key to send for `code`, typing `text`, and the shift it needs.
-    pub(super) fn key_for(
+    pub fn key_for(
         &self,
         code: KeyCode,
         text: Option<char>,
@@ -225,7 +225,7 @@ impl Player {
 
     /// Modifiers are tracked here rather than taken from `ModifiersChanged`,
     /// which never arrives.
-    pub(super) fn key(&mut self, code: KeyCode, text: Option<char>, down: bool) {
+    pub fn key(&mut self, code: KeyCode, text: Option<char>, down: bool) {
         match code {
             KeyCode::AltLeft | KeyCode::AltRight => {
                 self.input.alt = down;
@@ -251,7 +251,7 @@ impl Player {
         self.send(code, text, down);
     }
 
-    pub(super) fn send(&mut self, code: KeyCode, text: Option<char>, down: bool) {
+    pub fn send(&mut self, code: KeyCode, text: Option<char>, down: bool) {
         let held = self.input.shift && !self.input.alt;
         if !down {
             if let Some((key, shift)) = self.input.pressed.remove(&code) {
@@ -277,7 +277,7 @@ impl Player {
     /// shift that was down before the key, and the soft keyboard sends shift,
     /// key and both releases at once. A release also waits until its key has
     /// been down for `MIN_KEY_FRAMES`, or the C64 never scans it.
-    pub(super) fn flush_keys(&mut self) {
+    pub fn flush_keys(&mut self) {
         let Some(core) = self.core.as_mut() else {
             return;
         };
@@ -301,7 +301,7 @@ impl Player {
         }
     }
     /// Hold the left and the right button of the mouse, or let them go.
-    pub(super) fn set_mouse_buttons(&mut self, buttons: [bool; 2]) {
+    pub fn set_mouse_buttons(&mut self, buttons: [bool; 2]) {
         if buttons != std::mem::replace(&mut self.input.buttons, buttons) {
             self.update_mouse_buttons();
         }
@@ -335,13 +335,13 @@ impl Player {
     }
 
     /// Click the left button.
-    pub(super) fn click(&mut self) {
+    pub fn click(&mut self) {
         self.input.click = Some(self.core_frames + MIN_KEY_FRAMES);
         self.update_mouse_buttons();
     }
 
     /// Let go of the button `click` pressed.
-    pub(super) fn end_click(&mut self) {
+    pub fn end_click(&mut self) {
         if self.input.click.is_some_and(|until| self.core_frames >= until) {
             self.input.click = None;
             self.update_mouse_buttons();

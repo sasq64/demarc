@@ -1,0 +1,1 @@
+@../minimarc/CLAUDE.md

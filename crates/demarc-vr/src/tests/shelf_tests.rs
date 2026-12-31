@@ -1,5 +1,5 @@
 use super::*;
-use crate::player::vr::room;
+use crate::room;
 
 const BOOK: Vec3 = Vec3::new(0.18, 0.02, 0.24);
 

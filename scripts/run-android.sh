@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build `minimarc` as an Android cdylib, package it into an APK with the VICE,
+# Build `minimarc`, or `demarc-vr`, as an Android cdylib, package it into an APK with the VICE,
 # amiberry, dosbox-pure, hatari, fuse, atari800, cap32, tic80 and tracker cores, the csdb database and the fast-load cartridge, install and launch it.
 # See docs/ANDROID.md.
 #
@@ -37,14 +37,14 @@ ASSETS=android/app/src/main/assets
 SUFFIX=.dev
 TYPE=debug
 FLAVOR=phone
-FEATURES=()
+CRATE=minimarc
 LOGCAT=0
 BUNDLE=0
 
 for arg in "$@"; do
     case "$arg" in
         --release) SUFFIX=; TYPE=release ;;
-        --quest) FLAVOR=quest; PKG=$PKG.quest; FEATURES=(--features quest) ;;
+        --quest) FLAVOR=quest; PKG=$PKG.quest; CRATE=demarc-vr ;;
         --logcat) LOGCAT=1 ;;
         --bundle) BUNDLE=1; SUFFIX=; TYPE=release ;;
         *) echo "unknown option: $arg" >&2; exit 2 ;;
@@ -78,7 +78,7 @@ ABI=$ABI scripts/build-trackers-android.sh
 mkdir -p "$ASSETS"
 rm -f "$ASSETS/csdb.txt.gz"
 cp -u system/vice/C64/*.crt system/web/*.css system/dos/dos4gw.exe system/hatari/BOOT.ST "$ASSETS/"
-# What fuse does not have built in: `FUSE_ROMS` in player.rs.
+# What fuse does not have built in: `FUSE_ROMS` in startup.rs.
 cp -u system/fuse/{256s-?,128p-?,trdos}.rom "$ASSETS/"
 # The csdb and demozoo entries, each with the comment lines right above it.
 awk '
@@ -88,7 +88,7 @@ awk '
     { pend = "" }
 ' system/overrides.toml > "$ASSETS/overrides.toml"
 
-# The dbs are downloaded at startup (crates/minimarc/src/dbsync.rs); gradle
+# The dbs are downloaded at startup (crates/mini-player/src/dbsync.rs); gradle
 # packages everything in assets, so drop the copies once shipped.
 rm -f "$ASSETS/csdb.txt" "$ASSETS/demozoo-mini.txt" "$ASSETS/demozoo-amiga.txt"
 # The drives amiberry boots a release from, and WHDLoad.
@@ -104,14 +104,19 @@ if [[ "$FLAVOR" == quest ]]; then
     rm -f "$PACKS"/{books,boombox}.pack
 fi
 
-# One codegen unit for minimarc takes over a minute, 16 take 15 s.
-SPLIT=(--config 'profile.android.package.minimarc.codegen-units=16')
+# One codegen unit for these takes over a minute, 16 take 15 s.
+SPLIT=(--config "profile.android.package.$CRATE.codegen-units=16"
+    --config 'profile.android.package.mini-player.codegen-units=16')
 [[ "$BUNDLE" == 1 ]] && SPLIT=()
 echo "==> cargo ndk ($ABI, API $API)"
-cargo ndk -t "$ABI" -P "$API" -o android/app/src/main/jniLibs \
-    build -p minimarc --lib --profile android "${FEATURES[@]}" "${SPLIT[@]}"
+# The cores are for every flavour, our own library is not.
+OWN=android/app/src/$FLAVOR/jniLibs
+cargo ndk -t "$ABI" -P "$API" -o "$OWN" \
+    build -p "$CRATE" --lib --profile android "${SPLIT[@]}"
 # sevenz-rust2 also builds as a cdylib, which cargo-ndk copies along.
-rm -f "$JNILIBS"/libsevenz_rust2-*.so "$JNILIBS/libretro_core.so"
+rm -f "$OWN/$ABI"/libsevenz_rust2-*.so "$OWN/$ABI/libretro_core.so"
+# Left over from when it was built for every flavour.
+rm -f "$JNILIBS"/lib{minimarc,sevenz_rust2-*,retro_core}.so
 # Left over from before amiberry; gradle packages everything in jniLibs.
 rm -f "$JNILIBS/libpuae_libretro.so"
 

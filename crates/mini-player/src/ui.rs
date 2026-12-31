@@ -235,17 +235,17 @@ const STRIP_ICON_SIZE: f32 = 40.0;
 const QUIT_COLOR: egui::Color32 = egui::Color32::RED;
 const KEY_SIZE: f32 = 26.0;
 const HUD_SCALE: f32 = 0.35;
-pub(crate) const ERROR_COLOR: egui::Color32 = egui::Color32::from_rgb(0xff, 0x80, 0x80);
+pub const ERROR_COLOR: egui::Color32 = egui::Color32::from_rgb(0xff, 0x80, 0x80);
 /// Physical pixels from the top and right edges to the info text.
 const INFO_MARGIN: f32 = 50.0;
 const INFO_TIME: Duration = Duration::from_secs(5);
 const FOREVER: Duration = Duration::from_secs(3600 * 24 * 365);
-pub(crate) const BACK_ARROW: &str = "\u{f060}";
-pub(crate) const SETTINGS_TEXT_SIZE: f32 = 36.0;
-pub(crate) const SETTINGS_ROW_SIZE: f32 = 28.0;
-pub(crate) const SETTINGS_SUB_SIZE: f32 = 20.0;
-pub(crate) const SETTINGS_ROW_HEIGHT: f32 = (SETTINGS_ROW_SIZE + SETTINGS_SUB_SIZE) * 1.3 + 16.0;
-pub(crate) const SETTINGS_FILL: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(28, 23, 34, 242);
+pub const BACK_ARROW: &str = "\u{f060}";
+pub const SETTINGS_TEXT_SIZE: f32 = 36.0;
+pub const SETTINGS_ROW_SIZE: f32 = 28.0;
+pub const SETTINGS_SUB_SIZE: f32 = 20.0;
+pub const SETTINGS_ROW_HEIGHT: f32 = (SETTINGS_ROW_SIZE + SETTINGS_SUB_SIZE) * 1.3 + 16.0;
+pub const SETTINGS_FILL: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(28, 23, 34, 242);
 
 pub struct Ui {
     pub ctx: egui::Context,
@@ -323,7 +323,7 @@ const SETTINGS: Page = Page::Emulator;
 /// How much of the UI the setup picker takes, from the top, in points.
 pub const SETUP_HEIGHT: f32 = 160.0;
 
-pub(crate) fn boxed(text: egui::RichText, min_size: egui::Vec2) -> egui::Button<'static> {
+pub fn boxed(text: egui::RichText, min_size: egui::Vec2) -> egui::Button<'static> {
     egui::Button::new(text)
         .fill(egui::Color32::BLACK)
         .stroke(egui::Stroke::new(2.0, egui::Color32::WHITE))
@@ -332,7 +332,7 @@ pub(crate) fn boxed(text: egui::RichText, min_size: egui::Vec2) -> egui::Button<
 }
 
 /// A settings row with a button. Whether it was clicked.
-pub(crate) fn button_row(ui: &mut egui::Ui, title: &str, sub: &str, enabled: bool) -> bool {
+pub fn button_row(ui: &mut egui::Ui, title: &str, sub: &str, enabled: bool) -> bool {
     let theme = retro_ui::theme::theme(ui.ctx());
     let colors = &theme.picker;
     let size = egui::vec2(ui.available_width(), SETTINGS_ROW_HEIGHT);

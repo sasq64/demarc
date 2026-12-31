@@ -1,5 +1,5 @@
 use super::*;
-use crate::player::vr::objects::{Role, chosen};
+use crate::objects::{Role, chosen};
 use crate::settings::{Keyboard, Monitor};
 
 #[test]

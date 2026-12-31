@@ -10,7 +10,7 @@ use super::scene::{Block, hit_box};
 use super::zone::Zone;
 use crate::settings::{Keyboard, Location, Monitor};
 
-const FILE: &str = include_str!("../../../../../models/objects.json");
+const FILE: &str = include_str!("../../../models/objects.json");
 static ALL: LazyLock<Vec<Object>> =
     LazyLock::new(|| serde_json::from_str(FILE).expect("the embedded objects"));
 
@@ -261,5 +261,5 @@ impl Object {
 }
 
 #[cfg(test)]
-#[path = "../../tests/objects_tests.rs"]
+#[path = "tests/objects_tests.rs"]
 mod tests;

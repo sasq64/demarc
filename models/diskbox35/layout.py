@@ -50,7 +50,7 @@ CAPACITY = 40
 K = 10  # triangles of each stand-in disk: front, top, left, right, back
 TILT = math.radians(12)  # they lean back
 PITCH = 4.0
-VARIANTS = 5  # painted fronts and edges, as PLASTICS in crates/minimarc/src/player/vr/made.rs
+VARIANTS = 5  # painted fronts and edges, as PLASTICS in crates/demarc-vr/src/made.rs
 PLASTICS = ((40, 70, 150), (120, 120, 125), (25, 25, 28), (170, 35, 35), (205, 170, 40))
 SHELL_GREY = 0.8  # media's Shell, which the plastic's colour is multiplied by
 

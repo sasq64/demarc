@@ -2996,6 +2996,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "demarc-vr"
+version = "1.9.1"
+dependencies = [
+ "ab_glyph",
+ "alacritty_terminal",
+ "anyhow",
+ "ash",
+ "bytemuck",
+ "crc32fast",
+ "database",
+ "egui",
+ "fast_image_resize",
+ "flate2",
+ "getrandom 0.4.3",
+ "glam",
+ "hayro",
+ "hrtf",
+ "image",
+ "libc",
+ "mini-player",
+ "openxr",
+ "pollster",
+ "regex",
+ "release-io",
+ "retro-core",
+ "retro-ui",
+ "russh",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "texture2ddecoder",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "unrar",
+ "wgpu 30.0.2",
+ "winit",
+ "zip",
+]
+
+[[package]]
 name = "der"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5719,53 +5761,52 @@ dependencies = [
 ]
 
 [[package]]
-name = "minimarc"
+name = "mini-player"
 version = "1.9.1"
 dependencies = [
- "ab_glyph",
- "alacritty_terminal",
  "anyhow",
- "ash",
- "bytemuck",
  "crc32fast",
  "database",
  "egui",
  "egui-wgpu",
- "egui-winit",
- "fast_image_resize",
  "flate2",
- "getrandom 0.4.3",
- "glam",
- "hayro",
- "hrtf",
  "ilbm",
  "image",
  "indexmap",
  "jni 0.21.1",
- "libc",
  "navigator",
  "objc2 0.6.4",
- "openxr",
- "pollster",
  "psid64",
  "regex",
  "release-io",
  "retro-core",
  "retro-ui",
- "russh",
  "serde",
  "serde_json",
  "tempfile",
- "texture2ddecoder",
- "tokio",
  "toml",
  "tracing",
- "tracing-subscriber",
- "unrar",
  "ureq",
  "wgpu 30.0.2",
  "winit",
  "zip",
+]
+
+[[package]]
+name = "minimarc"
+version = "1.9.1"
+dependencies = [
+ "anyhow",
+ "database",
+ "egui",
+ "egui-winit",
+ "mini-player",
+ "pollster",
+ "retro-core",
+ "tracing",
+ "tracing-subscriber",
+ "wgpu 30.0.2",
+ "winit",
 ]
 
 [[package]]

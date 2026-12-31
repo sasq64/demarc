@@ -8,7 +8,7 @@ use winit::platform::android::activity::input::{
 };
 
 use super::*;
-use crate::player::vr::gamepad::Axes;
+use crate::gamepad::Axes;
 
 pub(super) fn event(
     input: &mut Input,

@@ -1,9 +1,21 @@
 //! The app in a winit window.
 
-use super::*;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
 
-pub(super) struct AppWindow {
-    pub(super) window: Arc<Window>,
+use anyhow::Result;
+use mini_player::player::*;
+use winit::application::ApplicationHandler;
+use winit::dpi::PhysicalSize;
+use winit::event::{DeviceId, ElementState, KeyEvent, MouseButton, Touch, TouchPhase, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow};
+use winit::keyboard::{Key, KeyCode, PhysicalKey};
+use winit::window::{Window, WindowId};
+
+struct AppWindow {
+    window: Arc<Window>,
     instance: wgpu::Instance,
     /// None while the app is in the background on Android.
     surface: Option<wgpu::Surface<'static>>,
@@ -101,7 +113,7 @@ impl AppWindow {
         Ok(())
     }
 
-    pub(super) fn egui_event(&mut self, event: &WindowEvent) {
+    fn egui_event(&mut self, event: &WindowEvent) {
         let _ = self.egui_state.on_window_event(&self.window, event);
     }
 
@@ -169,14 +181,14 @@ impl AppWindow {
 
 /// The app in a window, or on a phone.
 pub struct App {
-    pub(super) player: Player,
-    pub(super) touch: TouchInput,
-    pub(super) window: Option<AppWindow>,
-    pub(super) cursor: (f64, f64),
+    player: Player,
+    touch: TouchInput,
+    window: Option<AppWindow>,
+    cursor: (f64, f64),
     /// The mouse button went down on the emulator.
-    pub(super) mouse_touch: bool,
+    mouse_touch: bool,
     /// Whether each touch device seen is a touchpad, see [`is_touchpad`].
-    pub(super) touchpads: HashMap<DeviceId, bool>,
+    touchpads: HashMap<DeviceId, bool>,
 }
 
 impl App {
@@ -192,19 +204,19 @@ impl App {
         }
     }
 
-    pub(super) fn sync(&mut self) {
+    fn sync(&mut self) {
         self.touch.sync(&mut self.player, [false; 2]);
     }
 
     /// Step the core if it is time to, and return when it next is.
-    pub(super) fn tick(&mut self) -> Instant {
+    fn tick(&mut self) -> Instant {
         if self.player.is_due() {
             self.step();
         }
         self.player.next_frame
     }
 
-    pub(super) fn step(&mut self) {
+    fn step(&mut self) {
         if self.player.visible {
             self.touch.check_long_press(&mut self.player);
         }
@@ -214,7 +226,7 @@ impl App {
     }
 
     /// Scroll to a picked release once it has something to show.
-    pub(super) fn reveal(&mut self) {
+    fn reveal(&mut self) {
         if self.player.take_reveal() {
             self.player.ui.close_menu();
             self.touch.cancel(&mut self.player);
@@ -234,7 +246,7 @@ impl App {
         self.player.ui_key(physical, logical, down, repeat)
     }
 
-    pub(super) fn key(&mut self, code: KeyCode, text: Option<char>, down: bool) {
+    fn key(&mut self, code: KeyCode, text: Option<char>, down: bool) {
         // The touchpad is over the keyboard, so typing drags fingers across it
         // and the lift of such a finger may never arrive. Drop the gesture and
         // everything it was waiting for rather than leave a cursor key down.
@@ -244,7 +256,7 @@ impl App {
 
     /// The left mouse button is a finger on the emulator. Whether `event` was
     /// that finger's.
-    pub(super) fn mouse_event(&mut self, event: &WindowEvent) -> bool {
+    fn mouse_event(&mut self, event: &WindowEvent) -> bool {
         let (device_id, phase) = match event {
             WindowEvent::CursorMoved {
                 device_id,
@@ -282,7 +294,7 @@ impl App {
     }
 
     /// Whether `event` was for the picker rather than the emulator.
-    pub(super) fn ui_event(&mut self, event: &WindowEvent) -> bool {
+    fn ui_event(&mut self, event: &WindowEvent) -> bool {
         if let WindowEvent::KeyboardInput {
             event:
                 KeyEvent {
@@ -391,7 +403,7 @@ impl App {
 
 fn quit(event_loop: &ActiveEventLoop) {
     #[cfg(target_os = "android")]
-    crate::web::quit();
+    mini_player::web::quit();
     // winit ignores an exit on iOS.
     if cfg!(target_os = "ios") {
         std::process::exit(0);
@@ -431,7 +443,7 @@ impl ApplicationHandler for App {
                 self.player.gfx = Some(gfx);
                 self.player.audio.activate();
                 #[cfg(target_os = "ios")]
-                startup::keep_screen_on();
+                keep_screen_on();
             }
             Err(e) => {
                 eprintln!("Could not open a window: {e:#}");
@@ -533,3 +545,7 @@ impl ApplicationHandler for App {
         event_loop.set_control_flow(ControlFlow::WaitUntil(next));
     }
 }
+
+#[cfg(test)]
+#[path = "tests/window_tests.rs"]
+mod tests;

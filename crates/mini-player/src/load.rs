@@ -267,7 +267,7 @@ fn read_db(path: &std::path::Path) -> Result<(String, &'static [EmuFile])> {
 
 /// The csdb and demozoo entries of `overrides.toml`, read when the first
 /// release is loaded.
-pub(crate) fn db_overrides() -> &'static HashMap<DemoId, Override> {
+pub fn db_overrides() -> &'static HashMap<DemoId, Override> {
     static OVERRIDES: OnceLock<HashMap<DemoId, Override>> = OnceLock::new();
     OVERRIDES.get_or_init(|| {
         let mut all = HashMap::new();
@@ -286,7 +286,7 @@ fn prepare(file: EmuFile) -> Result<Demo> {
     prepare_with(file, over)
 }
 
-pub(crate) fn release_meta(file: &EmuFile, over: Option<&Override>) -> HashMap<String, String> {
+pub fn release_meta(file: &EmuFile, over: Option<&Override>) -> HashMap<String, String> {
     let mut meta: HashMap<String, String> = file
         .meta_strings()
         .map(|(k, v)| (k.to_owned(), v.into_owned()))
@@ -298,7 +298,7 @@ pub(crate) fn release_meta(file: &EmuFile, over: Option<&Override>) -> HashMap<S
 }
 
 /// Download and unpack what `source` has. Also the download itself.
-pub(crate) fn download(
+pub fn download(
     mut source: FileSource,
     platform: Platform,
     meta: &HashMap<String, String>,

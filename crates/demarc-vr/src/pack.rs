@@ -138,10 +138,10 @@ pub(super) fn asset(name: &str) -> &'static [u8] {
 macro_rules! packed {
     ($dir:literal, $name:literal) => {{
         #[cfg(target_os = "android")]
-        let file: &'static [u8] = crate::player::vr::pack::asset($name);
+        let file: &'static [u8] = crate::pack::asset($name);
         #[cfg(not(target_os = "android"))]
         let file: &'static [u8] =
-            include_bytes!(concat!("../../../../../models/", $dir, "/", $name, ".pack"));
+            include_bytes!(concat!("../../../models/", $dir, "/", $name, ".pack"));
         file
     }};
 }
@@ -284,5 +284,5 @@ impl Texture<'_> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/pack_tests.rs"]
+#[path = "tests/pack_tests.rs"]
 mod tests;

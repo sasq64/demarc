@@ -1,5 +1,5 @@
 use super::*;
-use crate::player::vr::objects::chosen_at;
+use crate::objects::chosen_at;
 use crate::settings::{Keyboard, Location, Monitor};
 
 const BOX: Bounds = Bounds { min: Vec3::new(-0.1, 0.0, -0.05), max: Vec3::new(0.1, 0.02, 0.05) };
@@ -103,7 +103,7 @@ fn a_fall_ends_where_it_goes_and_gets_faster() {
 #[test]
 fn everything_starts_clear_of_the_rest() {
     for location in Location::ALL {
-        let shapes = crate::player::vr::room::shapes(location);
+        let shapes = crate::room::shapes(location);
         let table = Bounds { min: shapes.table().min, max: shapes.table().max };
         let lamp = Footprint::new(&Pose::IDENTITY, &shapes.lamp_foot);
         for (monitor, keyboard) in Monitor::ALL.into_iter().flat_map(|m| Keyboard::ALL.map(|k| (m, k))) {

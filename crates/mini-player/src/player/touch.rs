@@ -2,11 +2,11 @@ use super::*;
 
 /// How far a finger has to travel, in logical pixels, before it is a pan or a
 /// vertical drag. Past egui's `max_click_dist`, so a pan never clicks.
-pub(super) const PAN_SLOP: f64 = 12.0;
+pub const PAN_SLOP: f64 = 12.0;
 
 /// How many times further a press may wander: a Quest controller's ray shakes.
 #[cfg(target_os = "android")]
-pub(super) fn slop() -> f32 {
+pub fn slop() -> f32 {
     static SLOP: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
     *SLOP.get_or_init(|| {
         let maker = std::process::Command::new("getprop")
@@ -18,23 +18,23 @@ pub(super) fn slop() -> f32 {
 }
 
 #[cfg(not(target_os = "android"))]
-pub(super) fn slop() -> f32 {
+pub fn slop() -> f32 {
     1.0
 }
 
 /// How far a finger travels to arm the next demo, or quitting, in millimetres.
-pub(super) const NEXT_DIST: f32 = 20.0;
+pub const NEXT_DIST: f32 = 20.0;
 /// The finger the mouse is on the emulator.
-pub(super) const MOUSE_FINGER: u64 = u64::MAX;
+pub const MOUSE_FINGER: u64 = u64::MAX;
 /// How far a finger has to travel, in physical pixels, before it is a swipe,
 /// and how long it may take to get there.
-pub(super) const SWIPE_DIST: f64 = 80.0;
-pub(super) const SWIPE_TIME: Duration = Duration::from_millis(500);
+pub const SWIPE_DIST: f64 = 80.0;
+pub const SWIPE_TIME: Duration = Duration::from_millis(500);
 
 /// Whether `device` is a touchpad rather than the screen. winit reports its
 /// touches in pad coordinates as if on the screen; the Titan's keyboard is one.
 #[cfg(target_os = "android")]
-pub(super) fn is_touchpad(device: DeviceId) -> bool {
+pub fn is_touchpad(device: DeviceId) -> bool {
     const TOUCHSCREEN: i32 = 0x1002;
     const TOUCHPAD: i32 = 0x0010_0008;
     // winit keeps the Android id private; its Debug is `DeviceId(DeviceId(6))`.
@@ -66,13 +66,13 @@ pub(super) fn is_touchpad(device: DeviceId) -> bool {
 }
 
 #[cfg(not(target_os = "android"))]
-pub(super) fn is_touchpad(_device: DeviceId) -> bool {
+pub fn is_touchpad(_device: DeviceId) -> bool {
     false
 }
 
 /// Physical pixels per inch.
 #[cfg(target_os = "android")]
-pub(super) fn screen_dpi(scale: f32) -> f32 {
+pub fn screen_dpi(scale: f32) -> f32 {
     static DPI: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
 
     let nominal = 160.0 * scale;
@@ -94,13 +94,13 @@ pub(super) fn screen_dpi(scale: f32) -> f32 {
 }
 
 #[cfg(not(target_os = "android"))]
-pub(super) fn screen_dpi(scale: f32) -> f32 {
+pub fn screen_dpi(scale: f32) -> f32 {
     160.0 * scale
 }
 
 /// What the finger that counts is doing.
 #[derive(Clone, Copy, Default)]
-pub(super) enum Gesture {
+pub enum Gesture {
     #[default]
     None,
     /// Down and still: a swipe, a tap or a long press to be.
@@ -147,7 +147,7 @@ pub(super) enum Gesture {
 }
 
 impl Gesture {
-    pub(super) fn id(self) -> Option<u64> {
+    pub fn id(self) -> Option<u64> {
         match self {
             Gesture::None => None,
             Gesture::Swipe { id, .. }
@@ -161,7 +161,7 @@ impl Gesture {
     }
 
     /// The key bar button shown held.
-    pub(super) fn held(self) -> Option<Button> {
+    pub fn held(self) -> Option<Button> {
         match self {
             Gesture::Key { button, .. } => button,
             Gesture::Button { button, over, .. } => over.then_some(button),
@@ -169,7 +169,7 @@ impl Gesture {
         }
     }
 
-    pub(super) fn warp(self) -> bool {
+    pub fn warp(self) -> bool {
         matches!(
             self,
             Gesture::Button {
@@ -181,7 +181,7 @@ impl Gesture {
 }
 
 /// The cursor key a movement of `(dx, dy)` means, once it is long enough.
-pub(super) fn swipe_key(dx: f64, dy: f64) -> Option<libretro::retro_key> {
+pub fn swipe_key(dx: f64, dy: f64) -> Option<libretro::retro_key> {
     use libretro::*;
     if dx.hypot(dy) < SWIPE_DIST {
         return None;
@@ -196,12 +196,12 @@ pub(super) fn swipe_key(dx: f64, dy: f64) -> Option<libretro::retro_key> {
 }
 
 impl Player {
-    pub(super) fn bar_locked(&self) -> bool {
+    pub fn bar_locked(&self) -> bool {
         self.ui.touch_input && self.ui.keys_open
     }
 
     /// With the key bar locked open, a tap clicks or presses a key instead.
-    pub(super) fn tap(&mut self) {
+    pub fn tap(&mut self) {
         if !self.bar_locked() {
             self.toggle_keys();
         } else if let Some(key) = self.ui.platform.info().tap {
@@ -212,17 +212,17 @@ impl Player {
         }
     }
 
-    pub(super) fn toggle_keys(&mut self) {
+    pub fn toggle_keys(&mut self) {
         self.ui.keys_open = !self.ui.keys_open && !self.ui.one_page;
         self.ui.soft_keyboard = false;
     }
 
-    pub(super) fn show_disk(&mut self) {
+    pub fn show_disk(&mut self) {
         let text = format!("\u{f09ef} #{}", self.disk + 1);
         self.ui.status_for(&text, Duration::from_millis(1500));
     }
 
-    pub(super) fn bar_button(&mut self, button: Button) {
+    pub fn bar_button(&mut self, button: Button) {
         match button {
             Button::InputLock => self.ui.touch_input = !self.ui.touch_input,
             Button::Disk => {
@@ -257,27 +257,27 @@ impl Player {
 
 /// The fingers on the screen, and what they are doing to a [`Player`].
 #[derive(Default)]
-pub(super) struct TouchInput {
+pub struct TouchInput {
     /// Every finger currently down and where, so a second one can veto the
     /// swipe.
-    pub(super) touches: Vec<(u64, (f64, f64))>,
+    pub touches: Vec<(u64, (f64, f64))>,
     /// Fingers that came down on the picker, which are egui's until lifted.
-    pub(super) ui_touches: Vec<u64>,
+    pub ui_touches: Vec<u64>,
     /// How far apart two fingers started, while they may still pinch.
-    pub(super) pinch: Option<f64>,
-    pub(super) gesture: Gesture,
+    pub pinch: Option<f64>,
+    pub gesture: Gesture,
     /// The finger holding a mouse button on the key bar, apart from `gesture`
     /// so another finger can move the mouse meanwhile.
-    pub(super) mouse: Option<(u64, Button)>,
+    pub mouse: Option<(u64, Button)>,
     /// Letting go of the quit strip asked for it.
-    pub(super) quit: bool,
+    pub quit: bool,
     /// The soft keyboard was asked for again.
-    pub(super) ask_ime: bool,
+    pub ask_ime: bool,
 }
 
 impl TouchInput {
     /// `t` as egui is to see it, if it is the picker's.
-    pub(super) fn ui_touch(&mut self, player: &mut Player, t: &Touch) -> Option<Touch> {
+    pub fn ui_touch(&mut self, player: &mut Player, t: &Touch) -> Option<Touch> {
         if t.phase == TouchPhase::Started {
             self.ui_touches.retain(|id| *id != t.id);
             // In VR the key bar is below the picker.
@@ -314,7 +314,7 @@ impl TouchInput {
     /// bar; keys are held for as long as the finger is on them. A second
     /// finger cancels a swipe and blocks another until the screen is clear:
     /// the touchpad sits on the keyboard, so typing drags fingers across it.
-    pub(super) fn touch(&mut self, player: &mut Player, t: Touch) {
+    pub fn touch(&mut self, player: &mut Player, t: Touch) {
         let pos = (t.location.x, t.location.y);
         let mine = self.gesture.id() == Some(t.id);
         match self.touches.iter_mut().find(|(id, _)| *id == t.id) {
@@ -469,7 +469,7 @@ impl TouchInput {
     }
 
     /// Distance between the first two fingers down.
-    pub(super) fn finger_gap(&self) -> f64 {
+    pub fn finger_gap(&self) -> f64 {
         let mouse = self.mouse.map(|(id, _)| id);
         let mut it = self.touches.iter().filter(|(id, _)| Some(*id) != mouse);
         match (it.next(), it.next()) {
@@ -479,7 +479,7 @@ impl TouchInput {
     }
 
     /// Replace the gesture, letting go of the key the old one held.
-    pub(super) fn set_gesture(&mut self, player: &mut Player, gesture: Gesture) {
+    pub fn set_gesture(&mut self, player: &mut Player, gesture: Gesture) {
         match std::mem::replace(&mut self.gesture, gesture) {
             Gesture::Key { key, .. } => player.press(key, false, player.mods()),
             Gesture::Pan { .. } => {
@@ -491,7 +491,7 @@ impl TouchInput {
     }
 
     /// Fingers down, not counting one holding a mouse button.
-    pub(super) fn fingers(&self) -> usize {
+    pub fn fingers(&self) -> usize {
         let mouse = self.mouse.map(|(id, _)| id);
         self.touches
             .iter()
@@ -500,7 +500,7 @@ impl TouchInput {
     }
 
     /// A swipe up shows the soft keyboard, one down hides it.
-    pub(super) fn vertical_swipe(&mut self, player: &mut Player, start: (f64, f64), pos: (f64, f64)) {
+    pub fn vertical_swipe(&mut self, player: &mut Player, start: (f64, f64), pos: (f64, f64)) {
         let dy = pos.1 - start.1;
         if dy.abs() < SWIPE_DIST || dy.abs() < (pos.0 - start.0).abs() {
             return;
@@ -511,7 +511,7 @@ impl TouchInput {
     }
 
     /// A finger held still past `SWIPE_TIME` is a long press.
-    pub(super) fn check_long_press(&mut self, player: &mut Player) {
+    pub fn check_long_press(&mut self, player: &mut Player) {
         if let Gesture::Swipe { began, .. } = self.gesture
             && began.elapsed() >= SWIPE_TIME
         {
@@ -523,7 +523,7 @@ impl TouchInput {
     }
 
     /// A sideways drag over the picker scrolls to a folder or the emulator.
-    pub(super) fn nav_touch(&mut self, player: &mut Player, t: &Touch) {
+    pub fn nav_touch(&mut self, player: &mut Player, t: &Touch) {
         let pos = (t.location.x, t.location.y);
         match t.phase {
             TouchPhase::Started => {
@@ -551,13 +551,13 @@ impl TouchInput {
         }
     }
 
-    pub(super) fn can_pan(player: &Player) -> bool {
+    pub fn can_pan(player: &Player) -> bool {
         player.ui.has_list() && !player.ui.has_message() && !player.ui.has_menu()
     }
 
     /// Turn a finger that has moved far enough into a pan, or out of the way
     /// if it went up or down.
-    pub(super) fn try_pan(&mut self, player: &mut Player, id: u64, start: (f64, f64), pos: (f64, f64)) {
+    pub fn try_pan(&mut self, player: &mut Player, id: u64, start: (f64, f64), pos: (f64, f64)) {
         let scale = player.gfx.as_ref().map_or(1.0, |g| g.scale);
         let (dx, dy) = (pos.0 - start.0, pos.1 - start.1);
         if dx.hypot(dy) < PAN_SLOP * slop() as f64 * scale {
@@ -578,21 +578,21 @@ impl TouchInput {
         player.redraw();
     }
 
-    pub(super) fn pan(&mut self, player: &mut Player, id: u64, x: f64, last_x: f64, y: f64) {
+    pub fn pan(&mut self, player: &mut Player, id: u64, x: f64, last_x: f64, y: f64) {
         let width = player.gfx.as_ref().map_or(WINDOW_SIZE.0, |g| g.size.0);
         player.ui.pan(x - last_x, width as f64);
         self.gesture = Gesture::Pan { id, last_x: x, y };
         player.redraw();
     }
 
-    pub(super) fn cancel(&mut self, player: &mut Player) {
+    pub fn cancel(&mut self, player: &mut Player) {
         self.touches.clear();
         self.pinch = None;
         self.set_gesture(player, Gesture::None);
         self.mouse = None;
     }
     /// Tell `player` what is held. `clicks` are the mouse buttons held some other way.
-    pub(super) fn sync(&mut self, player: &mut Player, clicks: [bool; 2]) {
+    pub fn sync(&mut self, player: &mut Player, clicks: [bool; 2]) {
         if std::mem::take(&mut player.unloaded) {
             // The key it held went with the core.
             if let Gesture::Key { .. } = self.gesture {

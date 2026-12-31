@@ -1,5 +1,5 @@
 use super::*;
-use crate::player::vr::objects::chosen;
+use crate::objects::chosen;
 use crate::settings::{Keyboard, Monitor};
 
 /// Baking takes seconds in a debug build.
@@ -653,7 +653,7 @@ fn the_packed_light_is_the_light() {
 #[test]
 fn the_window_light_gets_to_the_fronts_in_the_bookcase() {
     let bulb = shapes().window_light().unwrap();
-    let case = crate::player::vr::shelf::bookcase(shapes()).unwrap();
+    let case = crate::shelf::bookcase(shapes()).unwrap();
     let front = Vec3::new(case.max.x - 0.01, 0.0, case.middle().z);
     let shelves = shapes().rests.iter().filter(|rest| rest.middle().x < case.max.x).map(|rest| rest.max.y);
     let shelves = shelves.filter(|y| *y > case.min.y + 0.2 && *y < bulb.y - 0.3);

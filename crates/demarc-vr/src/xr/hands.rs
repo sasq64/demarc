@@ -467,5 +467,5 @@ impl Mesh {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/hands_tests.rs"]
+#[path = "../tests/hands_tests.rs"]
 mod tests;

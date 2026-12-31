@@ -1,33 +1,33 @@
 use super::*;
 
-pub(super) const CRT_WGSL: &str = include_str!("../crt.wgsl");
+pub const CRT_WGSL: &str = include_str!("../crt.wgsl");
 
-pub(super) const FRAGMENT: &str = "fragment_normal";
-pub(super) const FRAGMENT_PLAIN: &str = "fragment_plain";
+pub const FRAGMENT: &str = "fragment_normal";
+pub const FRAGMENT_PLAIN: &str = "fragment_plain";
 
 /// Gap, in points, between the key bar and the soft keyboard.
-pub(super) const KEYBOARD_MARGIN: f32 = 16.0;
+pub const KEYBOARD_MARGIN: f32 = 16.0;
 
 /// The C64's screen inside the core's frame; zooming pushes the border out.
-pub(super) const C64_SCREEN: (f32, f32) = (320.0, 200.0);
+pub const C64_SCREEN: (f32, f32) = (320.0, 200.0);
 
 /// Border lines above the screen in VICE's 272 line PAL frame (37 below).
-pub(super) const PAL_TOP_BORDER: f32 = 35.0;
+pub const PAL_TOP_BORDER: f32 = 35.0;
 
 /// Texels of screen edge also zoomed away, so the shader's blur does not
 /// bring the border colour back in.
-pub(super) const ZOOM_INSET: f32 = 0.5;
+pub const ZOOM_INSET: f32 = 0.5;
 
 /// How far apart two fingers have to spread or close, as a ratio, to zoom.
-pub(super) const PINCH: f64 = 1.4;
+pub const PINCH: f64 = 1.4;
 /// How much a zoomed Amiga frame is enlarged in portrait.
-pub(super) const AMIGA_PORTRAIT_ZOOM: f32 = 1.25;
+pub const AMIGA_PORTRAIT_ZOOM: f32 = 1.25;
 /// Mouse units per physical pixel a finger moves on an Amiga.
-pub(super) const MOUSE_SPEED: f64 = 1.0;
+pub const MOUSE_SPEED: f64 = 1.0;
 
 /// Where the picture lands in a window of `win` pixels, at display aspect
 /// `aspect`: as large as fits, centred, aspect preserved.
-pub(super) fn fit_rect(win: (f32, f32), aspect: f32) -> (f32, f32, f32, f32) {
+pub fn fit_rect(win: (f32, f32), aspect: f32) -> (f32, f32, f32, f32) {
     let (win_w, win_h) = win;
     let aspect = if aspect > 0.0 { aspect } else { win_w / win_h };
     let (mut w, mut h) = (win_w, win_w / aspect);
@@ -46,7 +46,7 @@ pub(super) fn fit_rect(win: (f32, f32), aspect: f32) -> (f32, f32, f32, f32) {
 /// `rect` on a page `dx` pixels right of the window `win`, cut back to what is
 /// inside both, and the uv offset and scale of the
 /// part of the picture left.
-pub(super) fn clip_rect(
+pub fn clip_rect(
     win: (f32, f32),
     rect: (f32, f32, f32, f32),
     dx: f32,
@@ -61,39 +61,39 @@ pub(super) fn clip_rect(
 }
 
 /// Draws the emulator and the UI into any texture view.
-pub(super) struct Gfx {
-    pub(super) device: wgpu::Device,
-    pub(super) queue: wgpu::Queue,
+pub struct Gfx {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
     /// What the UI is drawn on, in pixels.
-    pub(super) size: (u32, u32),
+    pub size: (u32, u32),
     /// Pixels per logical pixel.
-    pub(super) scale: f64,
+    pub scale: f64,
     /// Pixels on each side the UI keeps clear of.
-    pub(super) safe_area: egui::epaint::MarginF32,
-    pub(super) pipeline: wgpu::RenderPipeline,
+    pub safe_area: egui::epaint::MarginF32,
+    pub pipeline: wgpu::RenderPipeline,
     /// Without the CRT filter.
-    pub(super) plain_pipeline: wgpu::RenderPipeline,
-    pub(super) bind_layout: wgpu::BindGroupLayout,
-    pub(super) sampler: wgpu::Sampler,
-    pub(super) texture: wgpu::Texture,
-    pub(super) bind_group: wgpu::BindGroup,
-    pub(super) crop: wgpu::Buffer,
+    pub plain_pipeline: wgpu::RenderPipeline,
+    pub bind_layout: wgpu::BindGroupLayout,
+    pub sampler: wgpu::Sampler,
+    pub texture: wgpu::Texture,
+    pub bind_group: wgpu::BindGroup,
+    pub crop: wgpu::Buffer,
     /// The border pushed off the screen's short sides.
-    pub(super) zoomed: bool,
+    pub zoomed: bool,
     /// Zoom enlarges the frame rather than cropping a C64's border.
-    pub(super) plain_zoom: bool,
+    pub plain_zoom: bool,
     /// Showing a picture, which zooms to cover the window.
-    pub(super) picture: bool,
+    pub picture: bool,
     /// Display aspect the frame is presented at.
-    pub(super) aspect: f32,
+    pub aspect: f32,
     /// Whether `texture` holds a frame of the core that is running.
-    pub(super) has_frame: bool,
-    pub(super) egui_renderer: egui_wgpu::Renderer,
-    pub(super) stars: Stars,
+    pub has_frame: bool,
+    pub egui_renderer: egui_wgpu::Renderer,
+    pub stars: Stars,
 }
 
 impl Gfx {
-    pub(super) fn new(
+    pub fn new(
         device: wgpu::Device,
         queue: wgpu::Queue,
         format: wgpu::TextureFormat,
@@ -214,7 +214,7 @@ impl Gfx {
         }
     }
 
-    pub(super) fn upload(&mut self, width: u32, height: u32, pixels: &[u32]) {
+    pub fn upload(&mut self, width: u32, height: u32, pixels: &[u32]) {
         self.has_frame = true;
         if self.texture.width() != width || self.texture.height() != height {
             self.texture = create_frame_texture(&self.device, width, height);
@@ -243,7 +243,7 @@ impl Gfx {
     }
 
     /// Scale the UI to the size drawn at; `run_ui`'s input goes by it.
-    pub(super) fn set_ui_scale(&self, ctx: &egui::Context) {
+    pub fn set_ui_scale(&self, ctx: &egui::Context) {
         let scale = self.scale as f32;
         let height = (self.size.1 as f32 / scale).min(UI_MAX_HEIGHT);
         retro_ui::set_scale(ctx, height, scale, UI_ZOOM);
@@ -251,7 +251,7 @@ impl Gfx {
 
     /// Run one egui frame over `ui`, and return what it wants drawn along with
     /// what the user asked for.
-    pub(super) fn run_ui(
+    pub fn run_ui(
         &mut self,
         ui: &mut Ui,
         mut input: egui::RawInput,
@@ -316,7 +316,7 @@ impl Gfx {
     }
 
     /// Where the frame goes on `size` pixels, over the edges when zoomed.
-    pub(super) fn picture_rect(&self, size: (u32, u32)) -> (f32, f32, f32, f32) {
+    pub fn picture_rect(&self, size: (u32, u32)) -> (f32, f32, f32, f32) {
         let win = (size.0 as f32, size.1 as f32);
         let portrait = win.1 > win.0;
         let (mut x, mut y, mut w, mut h) = fit_rect(win, self.aspect);
@@ -359,7 +359,7 @@ impl Gfx {
     /// `picture_rect` in portrait high enough that the key bar, `bar` pixels tall, fits under it
     /// above the soft keyboard. With the uv crop of what the window edges cut off when zoomed, or
     /// moved `dx` sideways.
-    pub(super) fn frame_rect(
+    pub fn frame_rect(
         &self,
         size: (u32, u32),
         bar: f32,
@@ -376,7 +376,7 @@ impl Gfx {
     }
 
     /// Have `draw` draw `ui`, with egui's textures up to date.
-    pub(super) fn render<R>(
+    pub fn render<R>(
         &mut self,
         mut ui: UiFrame,
         draw: impl FnOnce(&mut Self, &UiFrame) -> R,
@@ -399,7 +399,7 @@ impl Gfx {
     }
 
     /// Draw the stars, the emulator and the UI on `view`.
-    pub(super) fn draw(&mut self, ui: &UiFrame, view: &wgpu::TextureView) {
+    pub fn draw(&mut self, ui: &UiFrame, view: &wgpu::TextureView) {
         if ui.stars > 0.0 {
             self.stars.update(&self.queue, self.size.0, self.size.1);
         }
@@ -427,7 +427,7 @@ impl Gfx {
     }
 
     /// Hand the buffers `draw_ui` needs to the GPU.
-    pub(super) fn update_ui(
+    pub fn update_ui(
         &mut self,
         ui: &UiFrame,
         encoder: &mut wgpu::CommandEncoder,
@@ -438,7 +438,7 @@ impl Gfx {
     }
 
     /// The emulator's picture at `rect`, cut to `crop`.
-    pub(super) fn draw_frame(
+    pub fn draw_frame(
         &self,
         pass: &mut wgpu::RenderPass,
         rect: (f32, f32, f32, f32),
@@ -458,7 +458,7 @@ impl Gfx {
     }
 
     /// egui sets its own viewport.
-    pub(super) fn draw_ui(&self, pass: &mut wgpu::RenderPass<'static>, ui: &UiFrame) {
+    pub fn draw_ui(&self, pass: &mut wgpu::RenderPass<'static>, ui: &UiFrame) {
         self.egui_renderer.render(pass, &ui.jobs, &self.screen(ui));
     }
 
@@ -470,7 +470,7 @@ impl Gfx {
     }
 }
 
-pub(super) fn begin_pass(
+pub fn begin_pass(
     encoder: &mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
     clear: wgpu::Color,
@@ -498,21 +498,21 @@ pub(super) fn begin_pass(
 /// What one egui frame left to draw.
 pub struct UiFrame {
     /// egui wants the next frame at once, e.g. a list still scrolling.
-    pub(super) repaint: bool,
+    pub repaint: bool,
     /// How bright the stars are.
-    pub(super) stars: f32,
+    pub stars: f32,
     /// Whether the emulator frame is in view.
-    pub(super) show_frame: bool,
+    pub show_frame: bool,
     /// Where the emulator frame goes, in pixels.
-    pub(super) frame_rect: (f32, f32, f32, f32),
+    pub frame_rect: (f32, f32, f32, f32),
     /// uv offset and scale of the part of the frame shown.
-    pub(super) frame_crop: [f32; 4],
-    pub(super) jobs: Vec<egui::ClippedPrimitive>,
-    pub(super) textures: egui::TexturesDelta,
-    pub(super) pixels_per_point: f32,
+    pub frame_crop: [f32; 4],
+    pub jobs: Vec<egui::ClippedPrimitive>,
+    pub textures: egui::TexturesDelta,
+    pub pixels_per_point: f32,
 }
 
-pub(super) fn create_frame_texture(
+pub fn create_frame_texture(
     device: &wgpu::Device,
     width: u32,
     height: u32,
@@ -534,7 +534,7 @@ pub(super) fn create_frame_texture(
     })
 }
 
-pub(super) fn create_bind_group(
+pub fn create_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     texture: &wgpu::Texture,

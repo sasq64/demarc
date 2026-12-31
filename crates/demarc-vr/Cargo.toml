@@ -1,0 +1,66 @@
+[package]
+name = "demarc-vr"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "minimarc in VR: a room with a monitor, for Meta Quest or in a window on the desktop"
+
+# `cdylib` is what the Android APK loads (see docs/QUEST.md).
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+database = { path = "../database", default-features = false }
+mini-player = { path = "../mini-player" }
+release-io = { path = "../release-io" }
+retro-core = { path = "../retro-core" }
+retro-ui = { path = "../retro-ui" }
+
+anyhow.workspace = true
+egui.workspace = true
+pollster.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+zip.workspace = true
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+toml = { version = "1.1.4", features = ["preserve_order"] }
+image = { workspace = true, features = ["webp"] }
+wgpu = "30"
+winit.workspace = true
+glam = { version = "0.32", features = ["bytemuck", "serde"] }
+bytemuck = { version = "1", features = ["derive"] }
+crc32fast = "1"
+flate2 = "1.1"
+regex = "1"
+hrtf = "0.10"
+# The text on what is made.
+ab_glyph = "0.2"
+# The PDFs.
+hayro = "0.10"
+# The comics that are a `.cbr`.
+unrar = "0.5.8"
+# `image` takes 120 ms for a page of a comic, this 15.
+fast_image_resize = "6.2"
+# The terminal. `ring` is what ureq has already.
+russh = { version = "0.67", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa"] }
+tokio = { version = "1", features = ["rt", "net", "sync", "time", "macros"] }
+getrandom = "0.4"
+alacritty_terminal = { version = "0.26", default-features = false }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { workspace = true, features = ["android-native-activity"] }
+openxr = "0.23"
+ash = { version = "0.38", default-features = false, features = ["loaded"] }
+libc.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+# For the room's ASTC on a desktop GPU.
+texture2ddecoder = "0.1"
+
+# A development tool, not something to release.
+[package.metadata.dist]
+dist = false

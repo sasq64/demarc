@@ -207,5 +207,5 @@ impl Crt {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/crt_tests.rs"]
+#[path = "../tests/crt_tests.rs"]
 mod tests;

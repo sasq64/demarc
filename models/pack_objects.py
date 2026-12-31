@@ -17,7 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from pack import Data, Glb, encode, linear, turn, write
 
-OWN = "../crates/minimarc/models"
+OWN = "../crates/demarc-vr/models"
 MODELS = {
     "phone": f"{OWN}/phone.bin", "mouse": "a1352/a1352.glb", "books": "books/books.glb", "boombox": "boombox/boombox.glb", "tac2": "tac2/tac2.glb",
     "c64": "c64/c64.glb", "a1200": "a1200/a1200.glb", "spectrum": "spectrum/spectrum.glb", "atari800xl": "atari800xl/atari800xl.glb", "atarist": "atarist/atarist.glb", "1084": "1084/1084.glb", "1702": "1702/1702.glb", "sc1224": "sc1224/sc1224.glb", "1950": "1950/1950.glb", "cm14": f"{OWN}/crt.glb", "tv": f"{OWN}/tv.glb",
@@ -109,7 +109,7 @@ def read_glb(path, apart, tinted):
 
 
 def read_bin(path):
-    """What crates/minimarc/models/export.py wrote. It has no textures: the colours are what it shines."""
+    """What crates/demarc-vr/models/export.py wrote. It has no textures: the colours are what it shines."""
     raw, mesh = open(path, "rb").read(), Mesh()
     vertices, _ = np.frombuffer(raw[:8], "<u4")
     v = np.frombuffer(raw[8:8 + vertices * 36], "<f4").reshape(-1, 9)

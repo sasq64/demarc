@@ -47,7 +47,7 @@ public class MiniActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         // NativeActivity's own load does not register the library for JNI lookups.
-        System.loadLibrary("minimarc");
+        System.loadLibrary(BuildConfig.LIBRARY);
         super.onCreate(savedInstanceState);
         startMediaSession();
         if (Build.VERSION.SDK_INT >= 28) {

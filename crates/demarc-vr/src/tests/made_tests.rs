@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use super::*;
-use crate::player::vr::panel::Ray;
+use crate::panel::Ray;
 use crate::settings::Keyboard;
 
 fn lines() -> Vec<String> {

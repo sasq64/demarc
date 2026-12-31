@@ -45,7 +45,7 @@
             <!-- The .so name without the "lib" prefix and ".so" suffix. -->
             <meta-data
                 android:name="android.app.lib_name"
-                android:value="minimarc" />
+                android:value="${library}" />
 
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

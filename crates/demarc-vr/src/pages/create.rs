@@ -51,17 +51,17 @@ fn swatches(ui: &mut egui::Ui, all: &[[u8; 3]], chosen: &mut [u8; 3]) {
 }
 
 impl VrPages {
-    pub(in crate::player::vr) fn has_create(&self) -> bool {
+    pub(crate) fn has_create(&self) -> bool {
         self.create.is_some()
     }
 
     /// Ask what to make, or how the one in `dir` is to be.
-    pub(in crate::player::vr) fn open_create(&mut self, dir: Option<PathBuf>, design: Design) {
+    pub(crate) fn open_create(&mut self, dir: Option<PathBuf>, design: Design) {
         self.create = Some(Form { dir, design });
     }
 
     /// Whether the page was there.
-    pub(in crate::player::vr) fn close_create(&mut self, ui: &mut Ui) -> bool {
+    pub(crate) fn close_create(&mut self, ui: &mut Ui) -> bool {
         ui.soft_keyboard &= self.create.is_none();
         self.create.take().is_some()
     }

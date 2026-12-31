@@ -2,25 +2,25 @@ use super::*;
 
 /// Sink fill, in samples, the drift control steers between. Under the lower
 /// one the core runs ahead rather than let the ring run dry.
-pub(super) const AUDIO_BUF: (usize, usize) = (3000, 18000);
+pub const AUDIO_BUF: (usize, usize) = (3000, 18000);
 
 /// How long the picture is held back, to meet the sound.
 #[derive(Clone, Copy)]
 pub struct Delays {
-    pub(super) video: Duration,
+    pub video: Duration,
     /// The output latency that is tuned for.
-    pub(super) latency: Duration,
+    pub latency: Duration,
 }
 
 impl Delays {
     /// For a phone's speaker.
-    pub(super) const PHONE: Self = Self {
+    pub const PHONE: Self = Self {
         video: Duration::from_millis(240),
         latency: Duration::from_millis(220),
     };
 
     /// In frames of `frame_time`, with the output this late.
-    pub(super) fn frames(&self, frame_time: Duration, latency: Duration) -> usize {
+    pub fn frames(&self, frame_time: Duration, latency: Duration) -> usize {
         let extra = latency.saturating_sub(self.latency).min(MAX_EXTRA_DELAY);
         ((self.video + extra).as_secs_f64() / frame_time.as_secs_f64()).round() as usize
     }
@@ -28,16 +28,16 @@ impl Delays {
 
 /// The frames of `Delays::video` the core's thread may run ahead, its slack for
 /// frames that take too long.
-pub(super) const QUEUE: usize = 4;
+pub const QUEUE: usize = 4;
 
 /// Frames per frame of delay added back once there is no input to show.
-pub(super) const DELAY_RAMP: usize = 5;
+pub const DELAY_RAMP: usize = 5;
 
-pub(super) const MAX_EXTRA_DELAY: Duration = Duration::from_secs(1);
+pub const MAX_EXTRA_DELAY: Duration = Duration::from_secs(1);
 
 /// How many frames are usually `queued` when one is taken: a slow core leaves
 /// fewer than it may. Stays at `waiting` until the average is clear of it.
-pub(super) fn settle(waiting: usize, avg: &mut f64, queued: usize) -> usize {
+pub fn settle(waiting: usize, avg: &mut f64, queued: usize) -> usize {
     *avg = *avg * 0.98 + queued as f64 * 0.02;
     if (*avg - waiting as f64).abs() > 0.75 {
         avg.round() as usize
@@ -47,14 +47,14 @@ pub(super) fn settle(waiting: usize, avg: &mut f64, queued: usize) -> usize {
 }
 
 #[derive(Default)]
-pub(super) struct Stat {
-    pub(super) sum: Duration,
-    pub(super) max: Duration,
-    pub(super) n: u32,
+pub struct Stat {
+    pub sum: Duration,
+    pub max: Duration,
+    pub n: u32,
 }
 
 impl Stat {
-    pub(super) fn add(&mut self, d: Duration) {
+    pub fn add(&mut self, d: Duration) {
         self.sum += d;
         self.max = self.max.max(d);
         self.n += 1;
@@ -71,23 +71,23 @@ impl std::fmt::Display for Stat {
 
 /// Timings logged every few seconds when `MINIMARC_PERF` is set.
 #[derive(Default)]
-pub(super) struct Perf {
-    pub(super) latency: Duration,
-    pub(super) since: Option<Instant>,
-    pub(super) last_tick: Option<Instant>,
-    pub(super) ticks: u32,
-    pub(super) gap_max: Duration,
+pub struct Perf {
+    pub latency: Duration,
+    pub since: Option<Instant>,
+    pub last_tick: Option<Instant>,
+    pub ticks: u32,
+    pub gap_max: Duration,
     /// `frames_stepped` at `since`.
-    pub(super) stepped: u64,
-    pub(super) ui: Stat,
-    pub(super) render: Stat,
-    pub(super) audio_min: Option<usize>,
+    pub stepped: u64,
+    pub ui: Stat,
+    pub render: Stat,
+    pub audio_min: Option<usize>,
     /// Steps that did not show the frame after the last.
-    pub(super) uneven: u32,
+    pub uneven: u32,
 }
 
 impl Perf {
-    pub(super) fn tick(&mut self, stepped: u64, cpu: f32) {
+    pub fn tick(&mut self, stepped: u64, cpu: f32) {
         let now = Instant::now();
         if let Some(last) = self.last_tick {
             self.gap_max = self.gap_max.max(now - last);

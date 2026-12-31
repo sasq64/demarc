@@ -279,5 +279,5 @@ pub(super) fn unshifted(key: libretro::retro_key) -> libretro::retro_key {
 }
 
 #[cfg(test)]
-#[path = "../../tests/model_keys_tests.rs"]
+#[path = "tests/model_keys_tests.rs"]
 mod tests;

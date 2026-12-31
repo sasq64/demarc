@@ -155,5 +155,5 @@ impl Slot {
 }
 
 #[cfg(test)]
-#[path = "../../tests/zone_tests.rs"]
+#[path = "tests/zone_tests.rs"]
 mod tests;

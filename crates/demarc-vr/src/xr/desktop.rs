@@ -5,10 +5,12 @@ use std::collections::HashSet;
 
 use glam::Mat4;
 use wgpu::util::DeviceExt;
-use winit::event::{DeviceEvent, MouseScrollDelta};
-use winit::event_loop::EventLoop;
+use winit::application::ApplicationHandler;
+use winit::dpi::PhysicalSize;
+use winit::event::{DeviceEvent, ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::ModifiersState;
-use winit::window::CursorGrabMode;
+use winit::window::{CursorGrabMode, Window, WindowId};
 
 use super::*;
 
@@ -770,5 +772,5 @@ pub fn run(app: &mut VrApp) -> Result<()> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/desktop_tests.rs"]
+#[path = "../tests/desktop_tests.rs"]
 mod tests;

@@ -20,7 +20,7 @@ __pycache__/
 /android/build/
 /android/app/build/
 /android/local.properties
-/android/app/src/main/jniLibs/
+/android/app/src/*/jniLibs/
 /android/app/src/main/assets/
 /android/app/src/quest/assets/
 /perf.data*

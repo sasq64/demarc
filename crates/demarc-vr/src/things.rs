@@ -97,5 +97,5 @@ impl<T> IndexMut<ThingId> for Things<T> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/things_tests.rs"]
+#[path = "tests/things_tests.rs"]
 mod tests;

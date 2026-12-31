@@ -8,7 +8,7 @@ use super::*;
 use crate::documents::library::What;
 use crate::documents::{by_number, library};
 use crate::places::{self, Place};
-use crate::player::vr::shelf;
+use crate::shelf;
 
 /// How near the middle of a magazine has to be to that point over a holder to go in, and how far
 /// out it is shown then.
@@ -138,7 +138,7 @@ impl Room {
         let (what, color) = match self.box_model(thing) {
             Some(model) if model.model == shelf::BOX_525.model => (What::Box525, own.color),
             Some(_) => (What::Box35, own.color),
-            None => (What::Holder, Some(crate::player::vr::made::holder_color(&own))),
+            None => (What::Holder, Some(crate::made::holder_color(&own))),
         };
         let design = Design {
             what,

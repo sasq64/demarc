@@ -148,5 +148,5 @@ fn render_rows(ui: &mut egui::Ui, stats: &str, settings: &mut Settings) {
 }
 
 #[cfg(test)]
-#[path = "../../tests/pages_tests.rs"]
+#[path = "tests/pages_tests.rs"]
 mod tests;

@@ -308,5 +308,5 @@ impl Room {
 }
 
 #[cfg(test)]
-#[path = "../../tests/room_tests.rs"]
+#[path = "tests/room_tests.rs"]
 mod tests;

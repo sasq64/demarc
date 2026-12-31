@@ -39,15 +39,27 @@ android {
         }
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
+    // The crate of a flavour, as the name of its library.
+    fun com.android.build.api.dsl.ApplicationProductFlavor.library(name: String) {
+        manifestPlaceholders["library"] = name
+        buildConfigField("String", "LIBRARY", "\"$name\"")
+    }
+
     flavorDimensions += "device"
     productFlavors {
         create("phone") {
             dimension = "device"
+            library("minimarc")
         }
         // The VR app, see docs/QUEST.md. Installs beside the panel.
         create("quest") {
             dimension = "device"
             applicationIdSuffix = ".quest"
+            library("demarc_vr")
             // The newest an immersive app may target.
             targetSdk = 34
         }

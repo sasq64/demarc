@@ -67,5 +67,5 @@ impl Gamepad {
 }
 
 #[cfg(test)]
-#[path = "../../tests/gamepad_tests.rs"]
+#[path = "tests/gamepad_tests.rs"]
 mod tests;

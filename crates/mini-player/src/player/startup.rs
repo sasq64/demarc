@@ -5,7 +5,7 @@ use super::*;
 /// the APK, and VICE looks for cartridge images in `<system dir>/vice/<machine>`.
 /// iOS copies the same files out of its app bundle.
 #[cfg(any(target_os = "android", target_os = "ios"))]
-pub(super) const ASSETS: [(&str, &str); 4] = [
+pub const ASSETS: [(&str, &str); 4] = [
     ("rr38ppal-auto.crt", "vice/C64/rr38ppal-auto.crt"),
     ("rr38ppal.crt", "vice/C64/rr38ppal.crt"),
     ("tar_v2_pal.crt", "vice/C64/tar_v2_pal.crt"),
@@ -16,16 +16,16 @@ pub(super) const ASSETS: [(&str, &str); 4] = [
 ];
 
 #[cfg(target_os = "ios")]
-pub(super) const DB_ASSET: &str = "csdb.txt";
+pub const DB_ASSET: &str = "csdb.txt";
 
 /// The Demozoo releases, cut out of demozoo.txt by `scripts/android_dbs.py`.
 #[cfg(target_os = "ios")]
-pub(super) const DEMOZOO_DB: &str = "demozoo-mini.txt";
+pub const DEMOZOO_DB: &str = "demozoo-mini.txt";
 
 /// What Fuse does not have built in: the Scorpion, which it runs TR-DOS disks
 /// on, and the Pentagon.
 #[cfg(target_os = "android")]
-pub(super) const FUSE_ROMS: [&str; 7] = [
+pub const FUSE_ROMS: [&str; 7] = [
     "256s-0.rom",
     "256s-1.rom",
     "256s-2.rom",
@@ -37,12 +37,12 @@ pub(super) const FUSE_ROMS: [&str; 7] = [
 
 /// The drive skeletons and WHDLoad, unpacked into the system dir.
 #[cfg(any(target_os = "android", target_os = "ios"))]
-pub(super) const AMIGA_ZIP: &str = "amiga.zip";
+pub const AMIGA_ZIP: &str = "amiga.zip";
 
 /// Write each of `assets`, as `read` gives it, to its place under `dir`.
 /// Unconditionally, so a rebuilt app replaces whatever the last one left behind.
 #[cfg(any(target_os = "android", target_os = "ios"))]
-pub(super) fn install_assets<'a>(
+pub fn install_assets<'a>(
     dir: &std::path::Path,
     assets: impl IntoIterator<Item = (&'a str, &'a str)>,
     mut read: impl FnMut(&str) -> Result<Vec<u8>>,
@@ -60,7 +60,7 @@ pub(super) fn install_assets<'a>(
 }
 
 #[cfg(target_os = "android")]
-pub(super) fn read_asset(
+pub fn read_asset(
     app: &winit::platform::android::activity::AndroidApp,
     name: &str,
 ) -> Result<Vec<u8>> {
@@ -77,7 +77,7 @@ pub(super) fn read_asset(
 /// The drive skeletons out of the APK, and the Kickstarts out of
 /// Amiga Forever when it is installed.
 #[cfg(target_os = "android")]
-pub(super) fn install_amiga(
+pub fn install_amiga(
     app: &winit::platform::android::activity::AndroidApp,
     data: &std::path::Path,
 ) -> Result<()> {
@@ -89,11 +89,13 @@ pub(super) fn install_amiga(
     Ok(())
 }
 
-/// What `android-activity`'s NativeActivity glue calls on its own thread, in
-/// place of `main`. Declared `extern "Rust"` there, so no `extern "C"` here.
+/// The start of an app's `android_main`: sets up the process and has `run` go on with the
+/// databases to open and the directory they are downloaded to. Does not return.
 #[cfg(target_os = "android")]
-#[unsafe(no_mangle)]
-pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
+pub fn run_android(
+    app: winit::platform::android::activity::AndroidApp,
+    run: impl FnOnce(winit::platform::android::activity::AndroidApp, Vec<PathBuf>, PathBuf) -> Result<()>,
+) -> ! {
     retro_core::android::init_logging();
     crate::android::set_app(app.clone());
     crate::settings::load();
@@ -106,7 +108,7 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
         );
     }
 
-    let run = || -> Result<()> {
+    let start = || -> Result<()> {
         // The app's private data directory is the only writable place: the
         // core's system dir, the download cache and every temp dir go there.
         let data = app
@@ -157,19 +159,10 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
         }
 
         let dbs = crate::dbsync::DBS.map(|(_, name)| data.join(name)).to_vec();
-        #[cfg(feature = "quest")]
-        vr::run(&app, &mut VrApp::new(dbs, Some(data.clone())))?;
-        #[cfg(not(feature = "quest"))]
-        {
-            use winit::event_loop::EventLoop;
-            use winit::platform::android::EventLoopBuilderExtAndroid;
-            let event_loop = EventLoop::builder().with_android_app(app).build()?;
-            event_loop.run_app(&mut App::new(dbs, Some(data.clone())))?;
-        }
-        Ok(())
+        run(app, dbs, data)
     };
     // The panic hook has logged a panic already.
-    if let Ok(Err(e)) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+    if let Ok(Err(e)) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(start)) {
         tracing::error!("{e:#}");
     }
     // Android keeps the process after the activity is gone and would call
@@ -202,7 +195,7 @@ pub fn ios_setup() -> Result<Vec<std::path::PathBuf>> {
 /// The default audio session is muted by the silent switch and stops in the
 /// background.
 #[cfg(target_os = "ios")]
-pub(super) fn play_audio() {
+pub fn play_audio() {
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
     #[link(name = "AVFoundation", kind = "framework")]
@@ -224,7 +217,7 @@ pub(super) fn play_audio() {
 
 /// A locked screen stops the demo.
 #[cfg(target_os = "ios")]
-pub(super) fn keep_screen_on() {
+pub fn keep_screen_on() {
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
     // SAFETY: called from the event loop, which is the main thread.

@@ -296,5 +296,5 @@ pub(super) fn beam(from: Vec3, to: Vec3, width: f32, eye: Vec3) -> Option<Panel>
 }
 
 #[cfg(test)]
-#[path = "../../tests/panel_tests.rs"]
+#[path = "tests/panel_tests.rs"]
 mod tests;
