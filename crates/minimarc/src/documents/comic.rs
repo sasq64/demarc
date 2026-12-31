@@ -34,7 +34,7 @@ pub struct Comic {
 fn is_page(name: &str) -> bool {
     // A Mac adds a `._` file for each picture.
     let name = Path::new(name);
-    !crate::places::is_hidden(name) && PICTURES.contains(&release_io::utils::get_ext(name).as_str())
+    !crate::files::is_hidden(name) && PICTURES.contains(&release_io::utils::get_ext(name).as_str())
 }
 
 impl Comic {

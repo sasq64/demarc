@@ -175,7 +175,7 @@ impl Room {
         let own = library::holder(library::create(&parent, design)?);
         let added = if is_box { self.add_box(xr, &own) } else { self.add_holder(xr, &own) };
         let thing = added.inspect_err(|_| {
-            let _ = std::fs::remove_file(own.dir.join(library::CONTAINER));
+            let _ = std::fs::remove_file(own.dir.join(crate::files::CONTAINER));
             let _ = std::fs::remove_dir(&own.dir);
         })?;
         let Some(place) = self.place else { return Ok(()) };

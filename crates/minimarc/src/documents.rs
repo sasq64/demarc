@@ -20,6 +20,7 @@ use image::RgbaImage;
 use serde::Deserialize;
 use spine::Spine;
 
+use crate::files::is_document;
 use crate::player::book::Book;
 
 /// The longer side of a page's picture, and of the covers of what is in a holder.
@@ -35,8 +36,6 @@ const FOLDED_HEIGHT: f32 = 0.45;
 const SHAPE: (f32, f32) = (0.3, 2.0);
 /// With fewer pages it is a magazine, unless the file says something else.
 const MAGAZINE_PAGES: usize = 100;
-/// The extensions of what is a document.
-const KINDS: [&str; 3] = ["pdf", "cbz", "cbr"];
 /// Fonts and forms can be in each other many times.
 const STACK: usize = 16 << 20;
 
@@ -154,13 +153,9 @@ pub fn load(local: &Path, paths: Vec<PathBuf>, in_holder: bool) -> Receiver<Docu
     receiver
 }
 
-pub fn is_document(path: &Path) -> bool {
-    KINDS.contains(&release_io::utils::get_ext(path).as_str())
-}
-
 /// The PDFs and comics in `dir`, by name.
 pub fn files(dir: &Path) -> Vec<PathBuf> {
-    let mut files = crate::places::files(dir);
+    let mut files = crate::files::visible(dir);
     files.retain(|path| is_document(path));
     files.sort_by_cached_key(|path| by_number(&path.to_string_lossy()));
     files

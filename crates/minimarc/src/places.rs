@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 
-use crate::{disks, documents};
+use crate::files::{self, is_document, is_image};
 
 /// Books, and in directories of their own the magazines of the holders.
 const BOOK_CASE: &str = "BookCase";
@@ -60,19 +60,9 @@ pub fn create(local: &Path) {
     }
 }
 
-/// The files in `dir` that are not hidden.
-pub fn files(dir: &Path) -> Vec<PathBuf> {
-    let files = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|file| file.path());
-    files.filter(|path| path.is_file() && !is_hidden(path)).collect()
-}
-
-pub fn is_hidden(path: &Path) -> bool {
-    path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.'))
-}
-
 /// A thing of its own, and not about another.
 fn is_thing(path: &Path) -> bool {
-    documents::is_document(path) || disks::is_image(path)
+    is_document(path) || is_image(path)
 }
 
 /// Move `file` to `dir` with the others of its basename that are about it, or copies of them when
@@ -85,10 +75,10 @@ pub fn move_to(file: &Path, dir: &Path) -> Result<PathBuf> {
     ensure!(file.is_file(), "{} is gone", file.display());
     std::fs::create_dir_all(dir)?;
     let stem = file.file_stem().context("no name")?;
-    let others = files(from).into_iter().filter(|path| path != file && path.file_stem() == Some(stem));
+    let others = files::visible(from).into_iter().filter(|path| path != file && path.file_stem() == Some(stem));
     let (things, about): (Vec<_>, Vec<_>) = others.partition(|path| is_thing(path));
     let stem = stem.to_string_lossy();
-    let there = files(dir);
+    let there = files::visible(dir);
     let mut names = (1..100).map(|i| if i == 1 { stem.to_string() } else { format!("{stem} ({i})") });
     let renamed = |path: &Path, stem: &str| match path.extension() {
         Some(extension) => dir.join(format!("{stem}.{}", extension.to_string_lossy())),

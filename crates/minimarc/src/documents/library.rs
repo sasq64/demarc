@@ -8,12 +8,10 @@ use serde::Deserialize;
 use toml::{Table, Value};
 
 use super::Look;
-use crate::places::is_hidden;
+use crate::files::{CONTAINER, is_hidden};
 
 /// What the Local folder has for all documents.
 const LAYOUT: &str = "layout.toml";
-/// What a holder or a box has for itself.
-pub const CONTAINER: &str = "container.toml";
 /// What `size` is for each disk box.
 const SMALL: &str = "3.5";
 const BIG: &str = "5.25";

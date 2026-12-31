@@ -415,7 +415,7 @@ fn disk_images(work: &WorkFile) -> Result<Vec<PathBuf>> {
         let files = release_io::m3u::M3u::from_file(&work.path)?.files;
         return Ok(files.iter().map(|file| work.path.with_file_name(file)).collect());
     }
-    Ok(Some(work.path.clone()).filter(|path| crate::disks::is_image(path)).into_iter().collect())
+    Ok(Some(work.path.clone()).filter(|path| crate::files::is_image(path)).into_iter().collect())
 }
 
 fn release_meta(file: &EmuFile, over: Option<&Override>) -> HashMap<String, String> {

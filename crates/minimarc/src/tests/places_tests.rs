@@ -13,7 +13,7 @@ fn tree(files: &[&str]) -> tempfile::TempDir {
 
 fn names(dir: &Path) -> Vec<String> {
     let mut names: Vec<_> =
-        files(dir).iter().map(|file| file.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        files::visible(dir).iter().map(|file| file.file_name().unwrap().to_string_lossy().into_owned()).collect();
     names.sort();
     names
 }

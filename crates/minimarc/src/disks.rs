@@ -11,20 +11,10 @@ use regex::Regex;
 use release_io::{DISKS, d64, leak};
 use serde::{Deserialize, Serialize};
 
-use crate::documents::is_document;
-use crate::documents::library::CONTAINER;
+use crate::files::{self, CONTAINER, is_document, is_image, system};
 use crate::places::{self, Place};
 
 const PICTURES: [&str; 3] = ["jpg", "jpeg", "png"];
-/// What the disk images of a system are called.
-const SYSTEMS: [(&str, &[&str]); 5] = [
-    ("Amiga", &["adf", "dms"]),
-    ("C64", &["d64", "dd64", "g64"]),
-    ("Atari ST", &["st", "msa", "stx"]),
-    ("Atari XL", &["atr"]),
-    ("Amstrad CPC", &["dsk"]),
-];
-
 /// One floppy or tape.
 #[derive(Clone)]
 pub struct Disk {
@@ -90,14 +80,6 @@ struct Release {
     meta: BTreeMap<String, String>,
 }
 
-fn system(extension: &str) -> Option<&'static str> {
-    SYSTEMS.iter().find(|(_, all)| all.contains(&extension)).map(|(name, _)| *name)
-}
-
-pub fn is_image(path: &Path) -> bool {
-    system(&release_io::utils::get_ext(path)).is_some()
-}
-
 /// How many disks the emulator gets of an image.
 fn sides(image: &Path) -> usize {
     if release_io::utils::get_ext(image) == "dd64" { 2 } else { 1 }
@@ -115,7 +97,7 @@ fn game(base: &str) -> (String, Option<u32>) {
 /// The files in `dir` that can belong to a floppy, by their basenames.
 fn files(dir: &Path) -> BTreeMap<String, Vec<PathBuf>> {
     let mut all = BTreeMap::<_, Vec<_>>::new();
-    for path in places::files(dir) {
+    for path in files::visible(dir) {
         if path.extension().is_some() && !path.ends_with(CONTAINER) && !is_document(&path) {
             all.entry(base(&path)).or_default().push(path);
         }
