@@ -17,6 +17,7 @@ use release_io::workfile::WorkFile;
 use release_io::{amiga, amstrad, atari_st, atari_xl, dos, spectrum, tic80};
 use retro_core::backend::InputEvent;
 
+use crate::platform::{FALCON_PLATFORM, FASTTRACKER_CORE, PROTRACKER_CORE, Platform, atari_platform};
 use crate::roms::{MissingRoms, RomKind};
 
 pub enum Loaded {
@@ -32,87 +33,7 @@ pub enum Loaded {
     DbSynced(Result<bool>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Platform {
-    C64,
-    Amiga,
-    Dos,
-    AtariSt,
-    AtariXl,
-    Spectrum,
-    Cpc,
-    Tic80,
-    /// A picture, shown without a core.
-    Picture,
-    /// A module, played by the tracker core named.
-    Tracker(&'static str),
-}
-
-const DOS_PLATFORM: &str = "MS-Dos";
-const FALCON_PLATFORM: &str = "Atari Falcon";
-const ATARI_PLATFORMS: [&str; 2] = ["Atari ST", FALCON_PLATFORM];
-const ATARI_XL_PLATFORM: &str = "Atari XL";
-const SPECTRUM_PLATFORM: &str = "ZX Spectrum";
-const CPC_PLATFORM: &str = "Amstrad CPC";
-const TIC80_PLATFORM: &str = "Tic-80";
 const ADAPTIVE_CYCLES: u32 = 50_000;
-const PROTRACKER_CORE: &str = "pt2clone";
-const FASTTRACKER_CORE: &str = "ft2clone";
-
-impl Platform {
-    pub(crate) fn of(file: &EmuFile) -> Self {
-        let is = |cats: &[&str]| file.categories.iter().any(|c| cats.contains(c));
-        if file.platforms.contains(&"C64") {
-            Platform::C64
-        } else if is(&["Music", "Tracked Music"]) {
-            // Settled once the module is unpacked, see `unpack_for`.
-            Platform::Tracker(PROTRACKER_CORE)
-        } else if is(&["Graphics"]) {
-            Platform::Picture
-        } else if amiga_platform(file).is_some() {
-            Platform::Amiga
-        } else if file.platforms.contains(&DOS_PLATFORM) {
-            Platform::Dos
-        } else if atari_platform(file).is_some() {
-            Platform::AtariSt
-        } else if file.platforms.contains(&SPECTRUM_PLATFORM) {
-            Platform::Spectrum
-        } else if file.platforms.contains(&ATARI_XL_PLATFORM) {
-            Platform::AtariXl
-        } else if file.platforms.contains(&CPC_PLATFORM) {
-            Platform::Cpc
-        } else if file.platforms.contains(&TIC80_PLATFORM) {
-            Platform::Tic80
-        } else {
-            Platform::C64
-        }
-    }
-
-    pub fn core(self) -> &'static str {
-        match self {
-            Platform::C64 | Platform::Picture => "vice_x64sc",
-            Platform::Amiga => amiga::CORE_NAME_AMIBERRY,
-            Platform::Dos => dos::CORE_NAME_DOSBOX,
-            Platform::AtariSt => atari_st::CORE_NAME_HATARI,
-            Platform::AtariXl => atari_xl::CORE_NAME_ATARIXL,
-            Platform::Spectrum => spectrum::CORE_NAME_FUSE,
-            Platform::Cpc => amstrad::CORE_NAME_CAP32,
-            Platform::Tic80 => tic80::CORE_NAME_TIC80,
-            Platform::Tracker(core) => core,
-        }
-    }
-
-    pub fn system_dir(self, work: &WorkFile) -> Result<PathBuf> {
-        Ok(match self {
-            Platform::Amiga => amiga::amiga_system_dir(),
-            // dosbox-pure searches all of it for sound fonts and ROMs.
-            Platform::Dos => retro_core::system_dir().join("dos"),
-            Platform::AtariSt => crate::tos::system_dir(&machine(work))?,
-            _ => retro_core::system_dir().to_owned(),
-        })
-    }
-}
-
 /// The tracker core that loads `path`, by its type at either end of the name.
 fn tracker_core(path: &Path) -> Option<&'static str> {
     let name = path.file_name()?.to_str()?.to_lowercase();
@@ -221,26 +142,6 @@ fn decode_picture(path: &Path) -> Result<Picture> {
         pixels,
         cycle,
     })
-}
-
-/// "Amiga" or "Amiga AGA", when that is what `file` is for.
-fn amiga_platform(file: &EmuFile) -> Option<&'static str> {
-    file.platforms
-        .iter()
-        .copied()
-        .find(|p| p.starts_with("Amiga"))
-}
-
-/// "Atari ST" or "Atari Falcon", when that is what `file` is for.
-fn atari_platform(file: &EmuFile) -> Option<&'static str> {
-    ATARI_PLATFORMS
-        .into_iter()
-        .find(|p| file.platforms.contains(p))
-}
-
-/// The Atari `work` runs on.
-fn machine(work: &WorkFile) -> String {
-    work.get_meta_or("hatari_machinetype", "")
 }
 
 /// The Atari `file` runs on, as far as it shows before it is unpacked.
@@ -502,16 +403,7 @@ fn prepare_with(file: EmuFile, over: Option<&Override>) -> Result<Demo> {
         events.extend_from_slice(&over.events);
     }
     events.extend(release_io::c64::boot_events(&work));
-    let defaults = match platform {
-        Platform::Amiga => amiga::default_meta(),
-        Platform::Dos => dos::default_meta(),
-        Platform::AtariSt => atari_st::default_meta(),
-        Platform::AtariXl => atari_xl::default_meta(),
-        Platform::Spectrum => spectrum::default_meta(),
-        Platform::Cpc => amstrad::default_meta(),
-        _ => HashMap::new(),
-    };
-    for (key, val) in defaults {
+    for (key, val) in (platform.info().default_meta)() {
         if !work.has_meta(key) {
             work.set_meta(key, val);
         }
@@ -676,16 +568,7 @@ fn info_text(file: &EmuFile) -> String {
         0 => String::new(),
         year => format!(" ({year})"),
     };
-    let platform = match Platform::of(file) {
-        Platform::C64 => "C64",
-        Platform::Dos => "MS-DOS",
-        Platform::AtariSt => atari_platform(file).unwrap_or(""),
-        Platform::AtariXl => ATARI_XL_PLATFORM,
-        Platform::Spectrum => SPECTRUM_PLATFORM,
-        Platform::Cpc => CPC_PLATFORM,
-        Platform::Tic80 => "TIC-80",
-        _ => amiga_platform(file).unwrap_or(""),
-    };
+    let platform = Platform::of(file).name(file);
     let format = format!("{platform} {category}");
     format!("\"{title}\"\n{group}{year}\n{}", format.trim())
         .trim_end()

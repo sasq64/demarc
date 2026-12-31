@@ -12,7 +12,7 @@ use super::objects::Object;
 use crate::disks::Disk;
 use crate::documents::library::{Holder, LabelType, TextDirection};
 use crate::drawing::{draw_line, line_length, with_levels};
-use crate::load::Platform;
+use crate::platform::{Medium, Platform};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(dead_code)]
@@ -298,14 +298,10 @@ fn print(holder: &Holder) -> (LabelType, [u8; 3], &'static [u8]) {
 
 /// What `file` comes on.
 fn comes_on(file: &EmuFile) -> Kind {
-    match Platform::of(file) {
-        Platform::C64 | Platform::Cpc | Platform::Tic80 | Platform::AtariXl => Kind::Floppy525,
-        Platform::Spectrum => Kind::Cassette,
-        Platform::Amiga
-        | Platform::AtariSt
-        | Platform::Dos
-        | Platform::Picture
-        | Platform::Tracker(_) => Kind::Floppy35,
+    match Platform::of(file).info().medium {
+        Medium::Floppy525 => Kind::Floppy525,
+        Medium::Floppy35 => Kind::Floppy35,
+        Medium::Cassette => Kind::Cassette,
     }
 }
 

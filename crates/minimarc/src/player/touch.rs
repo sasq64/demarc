@@ -258,7 +258,7 @@ impl App {
                         },
                     };
                     self.set_gesture(gesture);
-                } else if self.ui.amiga && self.ui.touch_input {
+                } else if self.ui.platform.info().tap.is_none() && self.ui.touch_input {
                     match self.gesture {
                         Gesture::None if self.fingers() == 1 => {
                             self.gesture = Gesture::Pointer {
@@ -419,16 +419,12 @@ impl App {
     pub(super) fn tap(&mut self) {
         if !self.bar_locked() {
             self.toggle_keys();
-        } else if self.ui.amiga {
-            self.click = Some(self.core_frames + MIN_KEY_FRAMES);
-            self.update_mouse_buttons();
-        } else {
-            let key = match self.platform {
-                Platform::C64 | Platform::Spectrum => libretro::RETROK_SPACE,
-                _ => libretro::RETROK_RETURN,
-            };
+        } else if let Some(key) = self.ui.platform.info().tap {
             self.press(key, true, self.mods());
             self.press(key, false, self.mods());
+        } else {
+            self.click = Some(self.core_frames + MIN_KEY_FRAMES);
+            self.update_mouse_buttons();
         }
     }
 

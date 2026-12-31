@@ -403,10 +403,10 @@ impl App {
     pub(super) fn press(&mut self, key: libretro::retro_key, down: bool, mods: u16) {
         // atari800 only looks at the right hand ones.
         let key = match key {
-            libretro::RETROK_LSHIFT if self.platform == Platform::AtariXl => {
+            libretro::RETROK_LSHIFT if self.ui.platform == Platform::AtariXl => {
                 libretro::RETROK_RSHIFT
             }
-            libretro::RETROK_LCTRL if self.platform == Platform::AtariXl => libretro::RETROK_RCTRL,
+            libretro::RETROK_LCTRL if self.ui.platform == Platform::AtariXl => libretro::RETROK_RCTRL,
             key => key,
         };
         // The core latches it.
@@ -453,17 +453,8 @@ impl App {
         if code == KeyCode::ShiftRight {
             return Some((libretro::RETROK_LCTRL, None));
         }
-        let char_key = match self.platform {
-            Platform::Dos
-            | Platform::AtariSt
-            | Platform::AtariXl
-            | Platform::Cpc
-            | Platform::Tic80 => release_io::dos::char_key,
-            Platform::Spectrum => release_io::spectrum::char_key,
-            _ => release_io::c64::char_key,
-        };
         if !self.ctrl
-            && let Some((key, shifted)) = text.and_then(char_key)
+            && let Some((key, shifted)) = text.and_then(self.ui.platform.info().typing)
         {
             return Some((key, Some(shifted)));
         }

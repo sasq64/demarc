@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use crate::FONT;
 use crate::pager::{Page, Pager};
 use crate::paths::{local_dir, playlist_dir};
+use crate::platform::{KeyBar, Platform};
 use crate::roms::RomKind;
 use crate::settings::Setup;
 use database::emu_file::{EmuFile, FileSource, bytes_in_progress};
@@ -134,7 +135,7 @@ impl Button {
         })
     }
 
-    fn label(self, paused: bool, amiga: bool) -> &'static str {
+    fn label(self, paused: bool, mouse: bool) -> &'static str {
         match self {
             Button::Option => "Op",
             Button::Select => "Se",
@@ -153,7 +154,7 @@ impl Button {
             Button::Esc => "󱊷",
             Button::Space => "󱁐",
             Button::Return => "󰌑",
-            Button::InputLock if amiga => "",
+            Button::InputLock if mouse => "",
             Button::InputLock => "󰁁",
             Button::Csdb => "󰖟",
             Button::Back => "",
@@ -254,11 +255,8 @@ pub struct Ui {
     pub key_held: Option<Button>,
     key_rects: Vec<(Button, egui::Rect)>,
     pub paused: bool,
-    /// An Amiga or Atari ST is running: the key bar has the mouse buttons.
-    pub amiga: bool,
-    pub dos: bool,
-    pub spectrum: bool,
-    pub atari_xl: bool,
+    /// Of what is running.
+    pub platform: Platform,
     /// Shuffle was chosen in the picker; see [`Ui::shuffle`].
     pub shuffle_requested: bool,
     info_text: String,
@@ -494,10 +492,7 @@ impl Ui {
             key_held: None,
             key_rects: Vec::new(),
             paused: false,
-            amiga: false,
-            dos: false,
-            spectrum: false,
-            atari_xl: false,
+            platform: Platform::C64,
             shuffle_requested: false,
             info_text: String::new(),
             info_shown: false,
@@ -1259,12 +1254,13 @@ impl Ui {
             None => area.anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -gap)),
         };
         area.show(ctx, |ui| {
-            let rows = match () {
-                _ if self.amiga => AMIGA_ROWS,
-                _ if self.dos => DOS_ROWS,
-                _ if self.spectrum => SPECTRUM_ROWS,
-                _ if self.atari_xl => ATARI_XL_ROWS,
-                _ => ROWS,
+            let key_bar = self.platform.info().key_bar;
+            let rows = match key_bar {
+                KeyBar::C64 => ROWS,
+                KeyBar::Mouse => AMIGA_ROWS,
+                KeyBar::Dos => DOS_ROWS,
+                KeyBar::Spectrum => SPECTRUM_ROWS,
+                KeyBar::AtariXl => ATARI_XL_ROWS,
             };
             let rows = if self.one_page { &rows[1..] } else { &rows[..] };
             for row in rows {
@@ -1272,7 +1268,7 @@ impl Ui {
                 let size = egui::vec2(width, KEY_SIZE * 2.0);
                 ui.horizontal(|ui| {
                     for &button in *row {
-                        let mut text = egui::RichText::new(button.label(self.paused, self.amiga))
+                        let mut text = egui::RichText::new(button.label(self.paused, key_bar == KeyBar::Mouse))
                             .font(retro_ui::picker_font(ctx, KEY_SIZE));
                         if button == Button::Back {
                             text = text.color(BACK_COLOR);

@@ -1,4 +1,5 @@
 use super::*;
+use crate::platform::machine;
 use database::emu_file::FileSource;
 use std::path::Path;
 
@@ -185,7 +186,7 @@ fn a_demozoo_amiga_disk_is_prepared_for_amiberry() {
     file.path = FileSource::Path(root("testdata/amiga/rebels.adf"));
     let demo = prepare_with(file, None).unwrap();
     assert_eq!(demo.platform, Platform::Amiga);
-    assert_eq!(demo.platform.core(), "amiberry");
+    assert_eq!(demo.platform.info().core, "amiberry");
     assert_eq!(
         demo.work.get_meta_or("amiberry_kickstart", ""),
         "kick33180.A500"
@@ -277,7 +278,7 @@ fn a_dos_program_is_prepared_for_dosbox() {
     file.path = FileSource::Path(release);
     let demo = prepare_with(file, None).unwrap();
     assert_eq!(demo.platform, Platform::Dos);
-    assert_eq!(demo.platform.core(), "dosbox_pure");
+    assert_eq!(demo.platform.info().core, "dosbox_pure");
     assert!(demo.work.path.ends_with("TRIP.EXE"), "{:?}", demo.work.path);
     assert_eq!(demo.work.get_meta_or("dosbox_pure_gus", ""), "true");
     assert_eq!(demo.work.get_meta_or("dosbox_pure_cycles", ""), "max");
@@ -303,7 +304,7 @@ fn an_st_floppy_is_prepared_for_hatari() {
     file.path = FileSource::Path(dir.path().to_owned());
     let demo = prepare_with(file, None).unwrap();
     assert_eq!(demo.platform, Platform::AtariSt);
-    assert_eq!(demo.platform.core(), "hatari");
+    assert_eq!(demo.platform.info().core, "hatari");
     assert!(demo.work.path.ends_with("DEMO.MSA"), "{:?}", demo.work.path);
     assert_eq!(demo.work.get_meta_or("hatari_borders", ""), "enabled");
     assert!(demo.info.ends_with("Atari ST Demo"), "{}", demo.info);
@@ -344,7 +345,7 @@ fn a_spectrum_tape_is_prepared_for_fuse() {
     file.path = FileSource::Path(dir.path().to_owned());
     let demo = prepare_with(file, None).unwrap();
     assert_eq!(demo.platform, Platform::Spectrum);
-    assert_eq!(demo.platform.core(), "fuse");
+    assert_eq!(demo.platform.info().core, "fuse");
     assert!(demo.work.path.ends_with("DEMO.TAP"), "{:?}", demo.work.path);
     assert_eq!(demo.work.get_meta_or("fuse_machine", ""), "Spectrum 128K");
     assert!(demo.info.ends_with("ZX Spectrum Demo"), "{}", demo.info);
@@ -364,7 +365,7 @@ fn an_atari_8_bit_program_is_prepared_for_atari800() {
     file.path = FileSource::Path(dir.path().to_owned());
     let demo = prepare_with(file, None).unwrap();
     assert_eq!(demo.platform, Platform::AtariXl);
-    assert_eq!(demo.platform.core(), "atari800");
+    assert_eq!(demo.platform.info().core, "atari800");
     assert!(demo.work.path.ends_with("DEMO.XEX"), "{:?}", demo.work.path);
     assert_eq!(demo.work.get_meta_or("atari800_ntscpal", ""), "PAL");
     assert!(demo.info.ends_with("Atari XL Demo"), "{}", demo.info);
@@ -380,7 +381,7 @@ fn an_amstrad_disk_is_prepared_for_cap32() {
     file.path = FileSource::Path(dir.path().to_owned());
     let demo = prepare_with(file, None).unwrap();
     assert_eq!(demo.platform, Platform::Cpc);
-    assert_eq!(demo.platform.core(), "cap32");
+    assert_eq!(demo.platform.info().core, "cap32");
     assert!(demo.work.path.ends_with("DEMO.DSK"), "{:?}", demo.work.path);
     assert!(demo.info.ends_with("Amstrad CPC Demo"), "{}", demo.info);
 }
@@ -395,7 +396,7 @@ fn a_tic80_cartridge_is_prepared_for_tic80() {
     file.path = FileSource::Path(dir.path().to_owned());
     let demo = prepare_with(file, None).unwrap();
     assert_eq!(demo.platform, Platform::Tic80);
-    assert_eq!(demo.platform.core(), "tic80");
+    assert_eq!(demo.platform.info().core, "tic80");
     assert!(demo.work.path.ends_with("demo.tic"), "{:?}", demo.work.path);
     assert!(demo.info.ends_with("TIC-80 Demo"), "{}", demo.info);
 }
@@ -452,7 +453,7 @@ fn a_floppy_loads_with_the_other_disks_of_its_game() {
         let file = crate::disks::with_images(&disk.file, &crate::disks::game_images(disk, all.iter()));
         let platform = Platform::of(&file);
         let (work, platform, _) = download(file.path.clone(), platform, &release_meta(&file, None), None).unwrap();
-        assert_eq!(platform.core(), core);
+        assert_eq!(platform.info().core, core);
         let texts = disk_images(&work).unwrap().into_iter().map(|path| std::fs::read_to_string(path).unwrap());
         assert_eq!(texts.map(|text| text.trim().to_owned()).collect::<Vec<_>>(), images);
     }

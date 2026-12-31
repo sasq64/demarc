@@ -84,7 +84,7 @@ fn the_key_bar_finds_the_button_under_a_finger() {
 fn an_amiga_key_bar_has_the_mouse_buttons() {
     let mut ui = Ui::new();
     ui.keys_open = true;
-    ui.amiga = true;
+    ui.platform = Platform::Amiga;
     let ctx = ui.ctx.clone();
     for _ in 0..3 {
         let mut output = ctx.run_ui(egui::RawInput::default(), |egui_ui| {
@@ -188,8 +188,8 @@ fn there_is_no_page_to_drag_to_without_a_demo() {
 fn only_a_tap_opens_the_key_bar() {
     let mut app = app_with_picker();
     app.ui.close();
-    for amiga in [false, true] {
-        app.ui.amiga = amiga;
+    for platform in [Platform::C64, Platform::Amiga] {
+        app.ui.platform = platform;
         for to in [(50.0, 310.0 + SWIPE_DIST), (50.0, 250.0)] {
             drag(&mut app, LEFT, to);
             assert!(!app.ui.keys_open && !app.ui.is_open());
@@ -212,14 +212,13 @@ fn the_input_lock_keeps_the_key_bar_open() {
         (Platform::Dos, libretro::RETROK_RETURN),
         (Platform::Spectrum, libretro::RETROK_SPACE),
     ] {
-        app.platform = platform;
+        app.ui.platform = platform;
         drag(&mut app, LEFT, LEFT);
         let keys: Vec<_> = app.key_queue.drain(..).map(|k| (k.0, k.1)).collect();
         assert_eq!(keys, [(key, true), (key, false)]);
         assert!(app.ui.keys_open);
     }
-    app.platform = Platform::Amiga;
-    app.ui.amiga = true;
+    app.ui.platform = Platform::Amiga;
     drag(&mut app, LEFT, LEFT);
     assert!(app.click.is_some() && app.key_queue.is_empty());
     app.end_click();
@@ -450,7 +449,7 @@ fn a_message_on_the_emulators_page_gets_the_touches() {
 fn an_atari_xl_gets_the_right_hand_modifiers() {
     let mut app = app_with_picker();
     app.ui.close();
-    app.platform = Platform::AtariXl;
+    app.ui.platform = Platform::AtariXl;
     app.key(KeyCode::KeyA, Some('!'), true);
     app.key(KeyCode::KeyA, None, false);
     let keys: Vec<_> = app.key_queue.drain(..).map(|k| (k.0, k.1)).collect();

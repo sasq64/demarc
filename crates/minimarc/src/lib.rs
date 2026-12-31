@@ -22,6 +22,7 @@ pub mod pager;
 mod paths;
 #[cfg(feature = "quest")]
 mod places;
+pub mod platform;
 pub mod player;
 mod roms;
 mod settings;

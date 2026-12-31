@@ -22,8 +22,9 @@ use retro_core::backend::{Backend, VideoFrame, frame_bytes};
 use retro_core::retro_emu::RetroCoreThreaded;
 use retro_core::{dylib_name, find_core};
 
-use crate::load::{Demo, Loaded, Loader, Picture, Platform};
+use crate::load::{Demo, Loaded, Loader, Picture};
 use crate::media::{self, Media};
+use crate::platform::Platform;
 use crate::roms::{MissingRoms, Pick, RomKind};
 use crate::stars::Stars;
 use crate::ui::{Button, Ui};
@@ -124,7 +125,6 @@ pub struct App {
     /// Not a terminal yet.
     #[cfg(feature = "quest")]
     connecting: Option<(crate::ssh::Connection, &'static terminal::Layout)>,
-    platform: Platform,
     /// The release `core` is running, kept for the temp dir it may sit in.
     work: Option<WorkFile>,
     core_frames: u64,
@@ -250,7 +250,6 @@ impl App {
             terminal: None,
             #[cfg(feature = "quest")]
             connecting: None,
-            platform: Platform::C64,
             work: None,
             core_frames: 0,
             ui,
@@ -418,9 +417,7 @@ impl App {
         self.ui.clear_load_error();
         self.ui.paused = false;
         self.ui.touch_input = false;
-        self.ui.amiga = false;
-        self.ui.dos = false;
-        self.ui.spectrum = false;
+        self.ui.platform = Platform::C64;
         if let Some(gfx) = self.gfx.as_mut() {
             gfx.has_frame = false;
         }
@@ -442,7 +439,7 @@ impl App {
             if let Some(gfx) = self.gfx.as_mut() {
                 gfx.zoomed &= gfx.picture;
             }
-            self.platform = platform;
+            self.ui.platform = platform;
             self.picture = Some(picture);
             self.ui.paused = true;
             self.frame_time = Duration::from_secs_f64(1.0 / ilbm::CYCLE_FPS);
@@ -456,22 +453,9 @@ impl App {
             // Park the tracker's pointer in the corner, out of the way.
             Backend::add_mouse_motion(&mut core, 10000.0, 10000.0);
         }
-        self.platform = platform;
-        self.ui.amiga = matches!(platform, Platform::Amiga | Platform::AtariSt);
-        self.ui.dos = matches!(platform, Platform::Dos | Platform::Cpc | Platform::Tic80);
-        self.ui.spectrum = platform == Platform::Spectrum;
-        self.ui.atari_xl = platform == Platform::AtariXl;
+        self.ui.platform = platform;
         if let Some(gfx) = self.gfx.as_mut() {
-            let plain_zoom = matches!(
-                platform,
-                Platform::Amiga
-                    | Platform::Dos
-                    | Platform::AtariSt
-                    | Platform::AtariXl
-                    | Platform::Spectrum
-                    | Platform::Cpc
-                    | Platform::Tic80
-            );
+            let plain_zoom = platform.info().plain_zoom;
             gfx.zoomed &= gfx.plain_zoom == plain_zoom && !gfx.picture;
             gfx.plain_zoom = plain_zoom;
             gfx.picture = false;
@@ -712,7 +696,7 @@ impl App {
             perf.uneven += (self.pulled - self.frames.len() as u64 != shown + 1) as u32;
         }
         // A DOS or ST program changes it with the video mode.
-        if matches!(self.platform, Platform::Dos | Platform::AtariSt) && core.fps() > 1.0 {
+        if self.ui.platform.info().changes_fps && core.fps() > 1.0 {
             self.frame_time = Duration::from_secs_f64(1.0 / core.fps());
         }
         self.core_frames = core.frames_stepped();
@@ -970,7 +954,8 @@ impl App {
 }
 
 fn load_core(platform: Platform, work: &WorkFile) -> Result<RetroCoreThreaded> {
-    let name = platform.core();
+    let platform = platform.info();
+    let name = platform.core;
     let path = find_core(name).ok_or_else(|| {
         anyhow!(
             "could not find {} — set DEMARC_CORE_DIR, or run demarc once to \
@@ -978,7 +963,7 @@ fn load_core(platform: Platform, work: &WorkFile) -> Result<RetroCoreThreaded> {
             dylib_name(name)
         )
     })?;
-    let system = platform.system_dir(work)?;
+    let system = (platform.system_dir)(work)?;
     info!("Core: {}", path.display());
     info!("System dir: {}", system.display());
     RetroCoreThreaded::new(&path, &system, Some(&work.path), work.get_all_meta(), false)
