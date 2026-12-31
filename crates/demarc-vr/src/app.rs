@@ -1,5 +1,6 @@
 //! The [`Player`] of the VR app, and what it has besides.
 
+use super::cartridge::{Cartridge, Order};
 use super::floppies::Floppies;
 use super::gamepad::Gamepad;
 use super::pages::VrPages;
@@ -32,6 +33,10 @@ pub struct VrApp {
     /// Of the picture, for its light on the room.
     pub(super) colors: Option<Colors>,
     pub(super) floppies: Floppies,
+    /// What is in the port of the C64.
+    pub(super) cartridge: Option<Cartridge>,
+    /// What it asked to be put on floppies.
+    pub(super) orders: Vec<Order>,
 }
 
 impl VrApp {
@@ -51,6 +56,8 @@ impl VrApp {
             joypad: 0,
             colors: None,
             floppies: Floppies::new(),
+            cartridge: None,
+            orders: Vec::new(),
         }
     }
 
@@ -81,6 +88,7 @@ impl VrApp {
         }
         self.sync();
         self.step_terminal();
+        self.step_cartridge();
     }
 
     pub(super) fn key(&mut self, code: KeyCode, text: Option<char>, down: bool) {

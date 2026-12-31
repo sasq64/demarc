@@ -10,6 +10,7 @@ description = "minimarc in VR: a room with a monitor, for Meta Quest or in a win
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+bbs = { path = "../bbs", default-features = false }
 database = { path = "../database", default-features = false }
 mini-player = { path = "../mini-player" }
 release-io = { path = "../release-io" }

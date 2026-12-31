@@ -112,6 +112,10 @@ impl Slot {
         self.holds.is_none() && self.shut == 0.0 && !self.want_shut
     }
 
+    pub(super) fn holds(&self) -> Option<ThingId> {
+        self.holds
+    }
+
     pub(super) fn take(&mut self, thing: ThingId, flipped: bool) {
         *self = Self {
             holds: Some(thing),

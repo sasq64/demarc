@@ -182,3 +182,32 @@ fn the_recorder_shuts_its_door_on_a_cassette() {
         assert!((shut.rotation * Vec3::Y).abs_diff_eq(up, 1e-5) && (shut.rotation * Vec3::Z).abs_diff_eq(Vec3::Z, 1e-5));
     }
 }
+
+#[test]
+fn the_c64_takes_the_cartridge_from_over_its_rear() {
+    let objects = chosen(Monitor::Commodore, Keyboard::C64);
+    let find = |id: &str| *objects.iter().find(|object| object.id == id).unwrap();
+    let (c64, cartridge) = (find("c64"), find("csdb"));
+    let zone = c64.zone.as_ref().unwrap();
+    assert_eq!(zone.takes, cartridge.model);
+    let (out, inside) = (zone.pose(&c64.start(), 0.0, false), zone.pose(&c64.start(), 1.0, false));
+    let part = |pose: &Pose| {
+        let Bounds { min, max } = cartridge.bounds();
+        (pose.at(min), pose.at(max))
+    };
+    let case = c64.bounds();
+    // Outside it is over the case, and inside it sticks out of the rear, before the monitor.
+    assert!(part(&out).0.y > case.max.y);
+    let (low, _) = part(&inside);
+    let monitor = find("1084").bounds().max.z;
+    assert!(low.z < case.min.z - 0.02 && low.z > monitor && low.y > case.min.y, "{low} {monitor}");
+    // It is not taken from where it starts.
+    assert!(cartridge.start().position.distance(out.position) > zone.reach + 0.1);
+    // Seen from the seat, what takes it out is before the case.
+    let hit = zone.lock.as_ref().unwrap().hit;
+    let eyes = Vec3::new(0.0, 0.0, -0.2);
+    let to = Vec3::new(hit.middle().x, hit.max.y, -0.71);
+    let ray = Ray::new(eyes, (to - eyes).normalize());
+    let own = hit_box(hit.min, hit.max, 0.0, ray).unwrap();
+    assert!(own < c64.hit(0.0, ray).unwrap());
+}

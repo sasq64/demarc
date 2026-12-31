@@ -486,6 +486,10 @@ impl Room {
         let things = self.things.iter();
         let hits = things.filter_map(|(i, thing)| {
             let lock = thing.object.zone.as_ref()?.lock.as_ref()?;
+            // A port has nothing to open or shut.
+            if lock.node.is_none() && !thing.slot.ejects() {
+                return None;
+            }
             if self.void.is_some() || !self.is_there(i) {
                 return None;
             }

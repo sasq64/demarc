@@ -720,6 +720,26 @@ impl Room {
         }
     }
 
+    /// Take what does not fit out of the slots of another computer than it was put in.
+    pub(in crate::xr) fn empty_slots(&mut self) {
+        for owner in self.things.ids().collect::<Vec<_>>() {
+            let Thing { object, slot, .. } = &self.things[owner];
+            let Some((zone, held)) = object.zone.as_ref().zip(slot.holds()) else { continue };
+            if zone.takes != self.things[held].object.model {
+                self.things[owner].slot = Slot::default();
+                self.things[held].inside = None;
+                self.things[held].pose = None;
+            }
+        }
+    }
+
+    /// Whether the cartridge is in the C64.
+    pub(in crate::xr) fn has_cartridge(&self) -> bool {
+        let cartridge = self.index(Role::Cartridge);
+        let owner = self.things[cartridge].inside;
+        owner.is_some_and(|owner| self.things[owner].slot.locked().is_some()) && self.is_there(cartridge)
+    }
+
     /// The disk image in the emulated machine's second drive.
     pub(in crate::xr) fn second_disk(&self) -> Option<&PathBuf> {
         let second = |thing: &&Thing| thing.object.zone.as_ref().is_some_and(|zone| zone.unit == 1);

@@ -344,6 +344,9 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - `room.pack` can be rebuilt by another session while tests run. When a picture test fails, compare its time with the pack's first.
 - A binary that nextest runs can be replaced by another cargo build: every test then fails in 3 ms with "failed to exec".
 
+- A new thing that starts on the desk takes a spot that the ignored `desktop::` tests, and the user's own things, count on as free (left of the
+  keyboard above all). Run those before and after. `./local` changes their results too: run them where there is none.
+
 ## Blender models
 
 **From photos**

@@ -25,6 +25,8 @@ pub(super) enum Role {
     Keys,
     Mouse,
     Joystick,
+    /// For the port of the C64.
+    Cartridge,
     Plain,
 }
 
@@ -78,6 +80,8 @@ pub(super) struct Object {
     /// One of those with the same is there, as the settings have it.
     pub(super) slot: Option<String>,
     pub(super) role: Role,
+    /// What is on the label of a cartridge.
+    pub(super) label: Option<String>,
     start: Start,
     /// Where the model is from there, and its size.
     pub(super) origin: Vec3,
@@ -139,6 +143,7 @@ impl Object {
             node: None,
             slot: None,
             role: Role::Plain,
+            label: None,
             start: Start { at, turn, scale: 1.0 },
             origin: Vec3::ZERO,
             scale: 1.0,

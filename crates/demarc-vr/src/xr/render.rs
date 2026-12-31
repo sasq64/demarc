@@ -446,6 +446,7 @@ impl Renderer {
             color: color_attachment(xr, eye_size, quality.samples),
             depth: attachment(xr, DEPTH, eye_size, quality.samples),
         };
+        renderer.label_things(xr)?;
         renderer.load_textures(xr)?;
         renderer.load_room(xr)?;
         renderer.light_bodies(&xr.queue);
@@ -723,6 +724,15 @@ impl Renderer {
         thing.label = Some(self.picture(xr, made.label.size, &made.label.pixels));
         self.things.insert(id, thing);
         self.load_textures(xr)
+    }
+
+    fn label_things(&mut self, xr: &Device) -> Result<()> {
+        for thing in self.things.ids().collect::<Vec<_>>() {
+            if let Some(text) = &self.things[thing].object.label {
+                self.restyle(xr, thing, &Made::cartridge(text)?);
+            }
+        }
+        Ok(())
     }
 
     /// Have a thing that was made in the colour and with the label of `made`.

@@ -253,6 +253,13 @@ impl Ui {
         Ok(())
     }
 
+    /// The database `name`, once they are loaded.
+    pub fn db(&self, name: &str) -> Option<anyhow::Result<&'static [EmuFile]>> {
+        self.favorites.as_ref()?;
+        let files = self.navigator.files.get(name).copied();
+        Some(files.ok_or_else(|| anyhow::anyhow!("no {name} database")))
+    }
+
     /// Show what is in the Local folder now.
     pub fn reload_local(&mut self) {
         self.navigator.add_local(&local_dir());

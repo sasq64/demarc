@@ -29,6 +29,7 @@ crates/demarc-vr/src/pages/create.rs  the page that makes or changes a disk box 
 crates/demarc-vr/src/places.rs  the Local folder's directories, each a place in the VR room, and moving files between them
 crates/demarc-vr/src/disks.rs   the floppies in VR: those in the Local folder, and making them
 crates/demarc-vr/src/import.rs  floppies out of picked files, with labels from their names
+crates/demarc-vr/src/cartridge.rs  the CSDb cartridge in the C64: the BBS of `crates/bbs` on the monitor
 crates/mini-player/src/crt.wgsl    minimarc's own cut-down lottes, and a plain entry point
 crates/mini-player/src/pager.rs    scroll position between the picker and the emulator
 crates/mini-player/src/stars.rs    star field behind the picker, with stars.wgsl; `Camera::advance` steers it

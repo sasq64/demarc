@@ -76,7 +76,7 @@ impl VrApp {
         if down {
             self.player.ui.emulator_keys = true;
         }
-        if self.terminal_room_key(code, down) {
+        if self.terminal_room_key(code, down) || self.cartridge_room_key(code, down) {
             return;
         }
         if self.player.core.is_some() {
@@ -208,6 +208,7 @@ impl VrApp {
         for (file, image, flipped) in loaded {
             self.insert_disk(file, image, flipped);
         }
+        self.put_cartridge(room.has_cartridge());
         if room.second_disk() != self.player.second.as_ref() {
             self.player.set_second(room.second_disk().cloned());
         }
@@ -647,7 +648,11 @@ impl VrApp {
         };
         // The trigger's before the grip's.
         let has_part = room.renderer.pointed_part.is_some();
-        room.renderer.pointed = nearest.map(|(thing, _)| thing).filter(|_| !has_part);
+        let ejected = match hit {
+            Some((Hit::Latch(owner), _)) => room.things[owner].slot.holds(),
+            _ => None,
+        };
+        room.renderer.pointed = ejected.or(nearest.map(|(thing, _)| thing)).filter(|_| !has_part);
         // It would tint what is read.
         room.renderer.pointed = room
             .renderer

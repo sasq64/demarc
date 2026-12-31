@@ -338,6 +338,11 @@ impl Made {
         Self { kind, color: Vec3::from_array(color.map(linear)), label, medium: None }
     }
 
+    /// A cartridge with `text` on it.
+    pub(super) fn cartridge(text: &str) -> Result<Self> {
+        Self::new(Kind::Cartridge, [45, 45, 48], LabelType::Blank, [0; 3], crate::FONT, &[text.to_owned()])
+    }
+
     /// A magazine holder with its label running down it, or with a word on each line.
     pub(super) fn holder(holder: &Holder) -> Result<Self> {
         let (kind, color) = (Kind::Holder, holder_color(holder));

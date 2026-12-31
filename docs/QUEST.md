@@ -701,6 +701,17 @@ a document goes back to where it was taken.
 - **To check in the headset:** how it lies in the hand (`BOOK_TILT` in `hands.rs`), whether the text is sharp enough, and whether a page's upload
   drops a frame. `posters::block` could make them ASTC then.
 
+### The CSDb cartridge (built 2026-12-31, only seen in pictures from the test)
+
+`csdb` in `objects.py` lies on the desk with the C64, whose `zone` is the expansion port. In there it runs the BBS of `crates/bbs` on the monitor (`cartridge.rs`).
+
+- **It goes in from the front**: within 12 cm of a place over the rear of the case it snaps there, and let go it slides down and back into the port,
+  through the case. The trigger on the rear of the case ejects it. It comes out at the next start, or when another computer is chosen.
+- The BBS has the monitor while no release, picture or terminal does. It keeps its place, and is back when a release is stopped.
+- DOWNLOAD makes the floppies that Create does (`VrApp::serve_cartridge`), START plays the release. It has the CSDb of the picker, as `load.rs` leaves it.
+- `the_cartridge_starts_the_bbs_and_comes_out_again` in `tests/desktop/cartridge.rs` (ignored) saves pictures in `$MINIMARC_SHOTS`.
+- **To check in the headset:** the reach, whether the eject box is in the way of the top row of keys, and whether the text can be read.
+
 ### The terminal (built 2026-12-28, only seen in pictures from the test)
 
 Connect, in the settings on the phone, opens an ssh shell in a window or on the monitor (`ssh.rs`, `terminal.rs`, `pages/ssh.rs`).

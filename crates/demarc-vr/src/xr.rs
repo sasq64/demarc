@@ -298,6 +298,18 @@ impl VrApp {
         Ok(())
     }
 
+    /// Get the floppies that the BBS asked for.
+    fn serve_cartridge(&mut self, xr: &Device, room: &mut Room) {
+        if let Some(file) = self.take_order() {
+            if room.bring_back(&disks::id(&file)) {
+                self.answer_order(Ok("The floppies are there already".into()));
+            } else {
+                self.order(file);
+            }
+        }
+        self.finish_orders(|disks| room.add_disks(xr, disks));
+    }
+
     /// Follow the settings, and draw what is out of date.
     fn refresh_room(
         &mut self,
@@ -328,13 +340,11 @@ impl VrApp {
             for id in made.there {
                 room.bring_back(&id);
             }
-            for disk in made.disks {
-                if let Err(e) = room.add_disk(xr, &disk) {
-                    disks::remove(&disk);
-                    self.player.ui.error(&format!("{e:#}"));
-                }
+            if let Err(e) = room.add_disks(xr, &made.disks) {
+                self.player.ui.error(&format!("{e:#}"));
             }
         }
+        self.serve_cartridge(xr, room);
         if let Ok(document) = room.documents.try_recv() {
             let path = document.path.clone();
             if let Err(e) = room.add_document(xr, document) {

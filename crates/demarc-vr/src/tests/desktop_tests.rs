@@ -8,6 +8,8 @@ use crate::ui::UiRequest;
 
 #[path = "desktop/books.rs"]
 mod books;
+#[path = "desktop/cartridge.rs"]
+mod cartridge;
 #[path = "desktop/controls.rs"]
 mod controls;
 #[path = "desktop/drawers.rs"]

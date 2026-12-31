@@ -118,6 +118,10 @@ OBJECTS = [
      "hits": [[(-0.0545, 0.0, -0.051), (0.0545, 0.0415, 0.058)], [(-0.019, 0.0415, -0.019), (0.019, 0.055, 0.019)],
               [(-0.007, 0.055, -0.007), (0.007, 0.08, 0.007)], [(-0.0175, 0.08, -0.0175), (0.0175, 0.1162, 0.0175)]],
      "foot": (0, 0, 0), "grab": "hand", "rests": True, "mixed": False, "party": True},
+    # A cartridge for the C64's `zone`; what is in it is in cartridge.rs.
+    {"id": "csdb", "model": "cartridge", "role": "cartridge", "label": "CSDb", "start": {"at": (0.42, DESK, -0.58)},
+     "hits": [[(-0.03425, 0.0, -0.0445), (0.03425, 0.02, 0.0445)]], "grab": "hand", "rests": True, "mixed": True, "party": True,
+     "computers": ("c64",)},
     *books(),
     {"id": "boombox", "role": "plain", "start": {"at": P.scene(*P.BOOMBOX[0]), "turn": (0, math.sin(turned), 0, math.cos(turned))},
      "hits": [[(-0.24, 0.0, -0.055), (0.24, 0.156, 0.062)], [(-0.211, 0.15, -0.036), (0.211, 0.202, -0.024)]],
@@ -166,7 +170,12 @@ OBJECTS = [
              [[(-0.204, -0.0017, -0.12), (0.204, 0.053, 0.001)], [(-0.204, -0.0017, -0.205), (0.204, 0.077, -0.12)]],
              [((-0.19, 0.005, -0.06), (0.19, 0.041, -0.012)),
               ((-0.19, 0.005, -0.122), (0.19, 0.046, -0.06)),
-              ((-0.19, 0.005, -0.19), (0.19, 0.063, -0.122))]),
+              ((-0.19, 0.005, -0.19), (0.19, 0.063, -0.122))],
+             # The expansion port, c64/layout.py's `CART`. The monitor is right behind it, so a cartridge goes in from over
+             # the case, and most of it is in there. The box, to take it out by, is over the rear of the case too.
+             {"takes": "cartridge", "at": (0.12225, 0.085, -0.195), "turn": (0, 0, 0, 1), "reach": 0.12,
+              "lock": {"at": (0.12225, 0.0061, -0.1905), "node": None, "shut": (0, 0, 0, 1),
+                       "hit": {"min": (0.082, 0.0, -0.245), "max": (0.163, 0.085, -0.14)}}}),
     keyboard("a1200", P.A1200[0],
              [[(-0.2455, 0.0, -0.06), (0.2475, 0.031, 0.001)], [(-0.2455, 0.0, -0.12), (0.2475, 0.049, -0.06)],
               [(-0.2455, 0.0, -0.15), (0.2475, 0.058, -0.12)], [(-0.2455, 0.0, -0.2445), (0.2475, 0.073, -0.15)]],
@@ -283,7 +292,7 @@ def finished(o):
     origin = o.get("origin", (0, 0, 0))
     move = lambda p: [a + b for a, b in zip(p, origin)]
     box = lambda b: {"min": move(b[0]), "max": move(b[1])}
-    out = {"model": o["id"], "node": None, "slot": None, "scale": 1.0, "zone": None, "party": False, "computers": None, "top": None, **o, "origin": origin}
+    out = {"model": o["id"], "node": None, "slot": None, "scale": 1.0, "zone": None, "label": None, "party": False, "computers": None, "top": None, **o, "origin": origin}
     out["start"] = {"at": (0, 0, 0), "turn": (0, 0, 0, 1), "scale": 1.0, **o.get("start", {})}
     out["hits"] = [box(b) for b in o["hits"]]
     out["blocks"] = [{**box(b), "color": b[2], "cell": 0.025} for b in o.get("blocks", ())]

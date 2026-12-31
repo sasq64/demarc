@@ -134,6 +134,8 @@ built for Android (`docs/ANDROID.md`):
   The two apps over it are `minimarc` (a window, phones) and `demarc-vr` (Meta
   Quest, or a window), which do not depend on each other.
   `crates/minimarc/CLAUDE.md` covers the Android work.
+- `bbs`: CSDb as a C64-era BBS: a screen of characters and its pages, in the VR room when the CSDb cartridge is in the C64. Its binary
+  `demarc-bbs` (feature `desktop`) is a window for trying it; `--keys`, `--text` and `--shot` run it without one.
 - `ilbm`: the Amiga picture decoder, shared by `newsys` and `mini-player`.
 - `psid64`: a port of `external/psid64`, turning a `.sid` into a C64 `.prg`;
   not used by demarc yet.
@@ -145,7 +147,7 @@ etc. still resolve inside demarc.
 
 Two rules keep the split honest: **nothing under `crates/` may mention Bevy**,
 and **`retro-core`, `release-io`, `navigator`, `mini-player`, `minimarc`,
-`demarc-vr` and `database` (without its `desktop` feature) may not gain a dependency that does not
+`demarc-vr`, and `database` and `bbs` (without their `desktop` feature) may not gain a dependency that does not
 cross-compile to `aarch64-linux-android`** (`unarc-rs` does, with the link
 fixes in `release-io/build.rs`).
 

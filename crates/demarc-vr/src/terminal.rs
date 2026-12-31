@@ -313,30 +313,7 @@ impl Terminal {
             RETROK_LCTRL | RETROK_RCTRL => self.held.ctrl = down,
             RETROK_LALT | RETROK_RALT => self.held.alt = down,
             _ if down => {
-                let code = match key {
-                    RETROK_RETURN | RETROK_KP_ENTER => Some(KeyCode::Enter),
-                    RETROK_BACKSPACE => Some(KeyCode::Backspace),
-                    RETROK_TAB => Some(KeyCode::Tab),
-                    RETROK_ESCAPE => Some(KeyCode::Escape),
-                    RETROK_DELETE => Some(KeyCode::Delete),
-                    RETROK_UP => Some(KeyCode::ArrowUp),
-                    RETROK_DOWN => Some(KeyCode::ArrowDown),
-                    RETROK_LEFT => Some(KeyCode::ArrowLeft),
-                    RETROK_RIGHT => Some(KeyCode::ArrowRight),
-                    RETROK_F1 => Some(KeyCode::F1),
-                    RETROK_F2 => Some(KeyCode::F2),
-                    RETROK_F3 => Some(KeyCode::F3),
-                    RETROK_F4 => Some(KeyCode::F4),
-                    RETROK_F5 => Some(KeyCode::F5),
-                    RETROK_F6 => Some(KeyCode::F6),
-                    RETROK_F7 => Some(KeyCode::F7),
-                    RETROK_F8 => Some(KeyCode::F8),
-                    RETROK_F9 => Some(KeyCode::F9),
-                    RETROK_F10 => Some(KeyCode::F10),
-                    _ => None,
-                };
-                let text = char::from_u32(key as u32).filter(|c| (' '..='~').contains(c));
-                let text = text.map(|c| if self.held.shift { shifted(c) } else { c });
+                let (code, text) = typed(key, self.held.shift);
                 if code.is_some() || text.is_some() {
                     self.key(code, text, self.held);
                 }
@@ -371,6 +348,36 @@ fn shifted(c: char) -> char {
         Some(at) => TO.as_bytes()[at] as char,
         None => c.to_ascii_uppercase(),
     }
+}
+
+/// What a key of the keyboard in the room types.
+pub(super) fn typed(key: libretro::retro_key, shift: bool) -> (Option<KeyCode>, Option<char>) {
+    use libretro::*;
+    let code = match key {
+        RETROK_RETURN | RETROK_KP_ENTER => Some(KeyCode::Enter),
+        RETROK_BACKSPACE => Some(KeyCode::Backspace),
+        RETROK_TAB => Some(KeyCode::Tab),
+        RETROK_ESCAPE => Some(KeyCode::Escape),
+        RETROK_DELETE => Some(KeyCode::Delete),
+        RETROK_HOME => Some(KeyCode::Home),
+        RETROK_UP => Some(KeyCode::ArrowUp),
+        RETROK_DOWN => Some(KeyCode::ArrowDown),
+        RETROK_LEFT => Some(KeyCode::ArrowLeft),
+        RETROK_RIGHT => Some(KeyCode::ArrowRight),
+        RETROK_F1 => Some(KeyCode::F1),
+        RETROK_F2 => Some(KeyCode::F2),
+        RETROK_F3 => Some(KeyCode::F3),
+        RETROK_F4 => Some(KeyCode::F4),
+        RETROK_F5 => Some(KeyCode::F5),
+        RETROK_F6 => Some(KeyCode::F6),
+        RETROK_F7 => Some(KeyCode::F7),
+        RETROK_F8 => Some(KeyCode::F8),
+        RETROK_F9 => Some(KeyCode::F9),
+        RETROK_F10 => Some(KeyCode::F10),
+        _ => None,
+    };
+    let text = char::from_u32(key as u32).filter(|c| (' '..='~').contains(c));
+    (code, text.map(|c| if shift { shifted(c) } else { c }))
 }
 
 /// The letter of a key, for a Ctrl or Alt that kept it from giving a text.
@@ -572,7 +579,7 @@ impl VrApp {
     /// Whether a key of the keyboard in the room was for the terminal. With that in a window it
     /// is still the emulator's own.
     pub(super) fn terminal_room_key(&mut self, key: libretro::retro_key, down: bool) -> bool {
-        let emulates = self.player.core.is_some();
+        let emulates = self.player.core.is_some() || self.shows_cartridge();
         let terminal = self.terminal.as_mut().filter(|terminal| !terminal.floats() || !emulates);
         terminal.map(|terminal| terminal.room_key(key, down)).is_some()
     }

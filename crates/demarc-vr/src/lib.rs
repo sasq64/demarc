@@ -22,6 +22,7 @@ use ui::UiRequest;
 
 mod app;
 mod book;
+mod cartridge;
 mod disks;
 mod documents;
 mod drawing;

@@ -1,0 +1,41 @@
+[package]
+name = "bbs"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "CSDb as a BBS of the C64 era: a text screen and its pages, without a window"
+default-run = "demarc-bbs"
+
+[dependencies]
+database = { path = "../database", default-features = false }
+navigator = { path = "../navigator" }
+release-io = { path = "../release-io" }
+retro-ui = { path = "../retro-ui" }
+
+anyhow.workspace = true
+indexmap = "2"
+tracing.workspace = true
+
+crc32fast = { version = "1", optional = true }
+image = { workspace = true, optional = true }
+serde = { version = "1.0.229", features = ["derive"], optional = true }
+softbuffer = { version = "0.4", optional = true }
+toml = { version = "1.1.4", features = ["preserve_order"], optional = true }
+tracing-subscriber = { workspace = true, optional = true }
+winit = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[features]
+default = ["desktop"]
+# The window, and floppies made without demarc-vr.
+desktop = ["dep:crc32fast", "dep:image", "dep:serde", "dep:softbuffer", "dep:toml", "dep:tracing-subscriber", "dep:winit"]
+
+[[bin]]
+name = "demarc-bbs"
+required-features = ["desktop"]
+
+# A development tool, not something to release.
+[package.metadata.dist]
+dist = false

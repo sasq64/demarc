@@ -87,7 +87,7 @@ impl Input {
             PhysicalKey::Code,
         );
         app.player.redraw();
-        if app.terminal_key(code, logical, text, modifiers, down) {
+        if app.terminal_key(code, logical, text, modifiers, down) || app.cartridge_key(code, logical, text, down) {
             return true;
         }
         if app.ui_key(physical, logical, down, repeat) {

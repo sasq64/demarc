@@ -241,6 +241,7 @@ impl Room {
             }
             thing.object = object;
         }
+        self.empty_slots();
         self.mixed = mixed;
         let there: Vec<_> = self.things.ids().map(|i| self.is_there(i)).collect();
         self.renderer.set_scene(xr, location, mixed, objects, &there)?;
@@ -270,6 +271,18 @@ impl Room {
         let thing = self.add(xr, &made)?;
         self.reset(thing);
         Ok(())
+    }
+
+    /// The same for each of `disks`. Those there is no room for are gone.
+    pub(super) fn add_disks(&mut self, xr: &Device, disks: &[Disk]) -> Result<()> {
+        let mut added = Ok(());
+        for disk in disks {
+            if let Err(e) = self.add_disk(xr, disk) {
+                disks::remove(disk);
+                added = Err(e);
+            }
+        }
+        added
     }
 
     /// Whether it is drawn: what is in a drive only with that.
