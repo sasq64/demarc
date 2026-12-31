@@ -10,6 +10,8 @@ mod disks;
 #[cfg(feature = "quest")]
 mod documents;
 #[cfg(feature = "quest")]
+mod drawing;
+#[cfg(feature = "quest")]
 mod files;
 mod key_table;
 mod load;

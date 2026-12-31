@@ -20,6 +20,7 @@ use image::RgbaImage;
 use serde::Deserialize;
 use spine::Spine;
 
+use crate::drawing::with_levels;
 use crate::files::is_document;
 use crate::player::book::Book;
 
@@ -303,7 +304,7 @@ fn pixels(size: (f32, f32), longest: f32) -> (u32, u32) {
 fn blank(size: (f32, f32)) -> Picture {
     let (width, height) = pixels(size, PIXELS);
     let white = vec![255; (width * height * 4) as usize];
-    Picture { size: (width, height), pixels: crate::player::made::with_levels(white, width, height) }
+    Picture { size: (width, height), pixels: with_levels(white, width, height) }
 }
 
 /// `page` in the middle of a white one of `size`.
@@ -336,7 +337,7 @@ fn render_at<'a>(
     };
     Ok(Picture {
         size: (width, height),
-        pixels: crate::player::made::with_levels(pixels, width, height),
+        pixels: with_levels(pixels, width, height),
     })
 }
 

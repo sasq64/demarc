@@ -10,6 +10,7 @@ use image::{Rgba, RgbaImage};
 use serde::Deserialize;
 
 use super::Picture;
+use crate::drawing::with_levels;
 
 /// How much of the spine's width a line of text has, and at most of its length.
 const LINE: f32 = 0.8;
@@ -72,7 +73,7 @@ impl Spine {
         self.copy(&mut spine, &front);
         let spine = imageops::rotate90(&spine);
         let size = spine.dimensions();
-        let pixels = crate::player::made::with_levels(spine.into_raw(), size.0, size.1);
+        let pixels = with_levels(spine.into_raw(), size.0, size.1);
         Some(Picture { size, pixels })
     }
 

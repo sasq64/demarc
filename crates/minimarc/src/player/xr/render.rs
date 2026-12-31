@@ -10,6 +10,7 @@ use glam::Mat4;
 use super::scene::{self, Baked, Lamp, Placed, Scene};
 use super::*;
 use crate::documents::{Document, Picture};
+use crate::drawing::with_levels;
 use crate::player::book::{Part, Shape};
 use crate::player::{pack, posters, room};
 use crate::settings::Shader;
@@ -349,7 +350,7 @@ fn sheets() -> Picture {
         [shade, shade, shade - 8, 255]
     };
     let pixels = (0..SIZE.1).flat_map(|_| (0..SIZE.0).flat_map(line)).collect();
-    Picture { size: SIZE, pixels: made::with_levels(pixels, SIZE.0, SIZE.1) }
+    Picture { size: SIZE, pixels: with_levels(pixels, SIZE.0, SIZE.1) }
 }
 
 /// For what a thing is made of, `plain` being what has no textures.
@@ -659,7 +660,7 @@ fn note(text: &str) -> Picture {
             }
         });
     }
-    Picture { size: NOTE_PIXELS, pixels: made::with_levels(pixels, width, height) }
+    Picture { size: NOTE_PIXELS, pixels: with_levels(pixels, width, height) }
 }
 
 /// The corners of a hole for the UI: the phone's screen, or the setup picker's buttons.
