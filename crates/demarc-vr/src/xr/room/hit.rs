@@ -12,7 +12,62 @@ pub(in crate::xr) const GRIP_MARGIN: f32 = 0.03;
 /// How near a hand takes what is in the other one, without pointing at it.
 const HAND_REACH: f32 = 0.08;
 
+/// What the beam is on.
+#[derive(Clone, Copy)]
+pub(in crate::xr) enum Hit {
+    Key(usize),
+    Lamp,
+    /// By its switch, of `Shapes::lights`.
+    Light(usize),
+    Drawer(usize),
+    Latch(ThingId),
+    /// Of an open book, and whether a click turns to the next one.
+    Page(ThingId, bool),
+    Seat,
+    Door,
+    /// With where on it, 0 to 1.
+    Screen(Screen, Vec2),
+    /// Any other thing, see `Room::nearest`.
+    Thing,
+}
+
 impl Room {
+    /// What the beam is on, and how far away. A page only if `pages`.
+    pub(in crate::xr) fn pick(&self, place: &Pose, ray: Ray, pages: bool) -> Option<(Hit, f32)> {
+        let key = || self.hit_key(place, ray).map(|(key, distance)| (Hit::Key(key), distance));
+        let lamp = || Some((Hit::Lamp, self.hit_lamp(place, ray)?));
+        let light = || self.hit_switch(place, ray).map(|(light, distance)| (Hit::Light(light), distance));
+        let drawer = || self.hit_drawer(place, ray).map(|(drawer, distance)| (Hit::Drawer(drawer), distance));
+        let latch = || self.hit_latch(place, ray).map(|(owner, distance)| (Hit::Latch(owner), distance));
+        let page = || {
+            let (thing, right, distance) = self.hit_page(place, ray).filter(|_| pages)?;
+            Some((Hit::Page(thing, right), distance))
+        };
+        let seat = || Some((Hit::Seat, self.hit_seat(place, ray)?));
+        let door = || Some((Hit::Door, self.hit_door(place, ray)?));
+        let thing = || Some((Hit::Thing, self.nearest(place, None, 0.0, ray)?.1));
+        key()
+            .or_else(lamp)
+            .or_else(light)
+            .or_else(drawer)
+            .or_else(latch)
+            .or_else(page)
+            .or_else(seat)
+            .or_else(door)
+            .or_else(|| self.hit_screen(place, ray))
+            .or_else(thing)
+    }
+
+    fn hit_screen(&self, place: &Pose, ray: Ray) -> Option<(Hit, f32)> {
+        let hit = |screen: Screen| {
+            let (distance, uv) = self.panel(place, screen).hit(ray)?;
+            let is_seen = inside(uv) && !self.hidden(place, screen.role(), distance, ray);
+            is_seen.then_some((Hit::Screen(screen, uv), distance))
+        };
+        let emulator = hit(Screen::Emulator).filter(|_| self.picture && self.void.is_none());
+        hit(Screen::Ui).into_iter().chain(emulator).min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
     /// The first of the desk, the nightstand and the open drawers that a ray gets to, how far that is and where, as
     /// the scene has it.
     pub(in crate::xr) fn aimed_ground(&self, ray: Ray) -> Option<(f32, Vec3, Ground)> {
