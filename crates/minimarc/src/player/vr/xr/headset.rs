@@ -600,10 +600,10 @@ fn projections<'a>(
 pub(in crate::player) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()> {
     let mut xr = device::open(android)?;
     crate::places::create(&crate::paths::local_dir());
-    let mut room = Room::new(&xr)?;
+    let mut vr = VrSession::new(app, &xr)?;
     let mut spaces = Spaces::new(&xr)?;
-    spaces.settle(&xr, &mut room)?;
-    if !room.mixed {
+    spaces.settle(&xr, &mut vr.room)?;
+    if !vr.room.mixed {
         xr.run_passthrough(false);
     }
     let mut bindings = Bindings::new(&xr)?;
@@ -613,23 +613,10 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()
             tracing::warn!("{e}");
             hands::Mesh::plain(i)
         });
-        room.renderer.set_hand(&xr, i, mesh);
+        vr.room.renderer.set_hand(&xr, i, mesh);
     }
     let mut dot_target = Target::new(&xr, DOT_PIXELS)?;
     draw_dot(&xr, &mut dot_target)?;
-    let mut controls = Controls::default();
-    let mut input = Input::new();
-    app.player.gfx = Some(Gfx::new(
-        xr.device.clone(),
-        xr.queue.clone(),
-        FORMAT,
-        UI_PIXELS,
-        UI_SCALE,
-    ));
-    let crt = match &app.player.gfx {
-        Some(gfx) => Crt::new(&xr, gfx),
-        None => return Ok(()),
-    };
     let rates = match xr.instance.exts().fb_display_refresh_rate {
         Some(_) => xr.session.enumerate_display_refresh_rates()?,
         None => Vec::new(),
@@ -637,13 +624,9 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()
     info!("refresh rates: {rates:?}");
     // What was last asked for; the runtime's own choice is 0.
     let mut rate = 0.0;
-    let mut pace = Pace::default();
-    // The picture shows in the next frame, see `Settings::black_frames`.
-    let mut lit = true;
     // The system's keyboard was asked for.
     let mut keyboard = false;
 
-    let mut sound = sound::Sound::default();
     let mut stats_shown = Instant::now();
 
     let mut events = xr::EventDataBuffer::new();
@@ -664,9 +647,9 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()
             timeout = Duration::ZERO;
         }
         if keys && let Ok(mut iter) = android.input_events_iter() {
-            while iter.next(|event| keyboard::event(&mut input, android, app, event)) {}
+            while iter.next(|event| keyboard::event(&mut vr.input, android, app, event)) {}
         }
-        keyboard::typed(&mut input, app);
+        keyboard::typed(&mut vr.input, app);
         while let Some(event) = xr.instance.poll_event(&mut events)? {
             let event = match event {
                 xr::Event::SessionStateChanged(event) => event,
@@ -677,7 +660,7 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()
                 // The user has a new front.
                 xr::Event::ReferenceSpaceChangePending(event) => {
                     if event.reference_space_type() == spaces.kind {
-                        spaces.set_turned(&xr, room.seat())?;
+                        spaces.set_turned(&xr, vr.room.seat())?;
                     }
                     continue;
                 }
@@ -705,13 +688,14 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()
                 xr::SessionState::STOPPING => {
                     xr.session.end()?;
                     running = false;
-                    controls.held = None;
-                    controls.finger = None;
-                    if controls.grab.is_some() || controls.is_carrying() {
-                        controls.put_back(&mut room);
-                        room.save_places();
+                    vr.controls.held = None;
+                    vr.controls.finger = None;
+                    if vr.controls.grab.is_some() || vr.controls.is_carrying() {
+                        vr.controls.put_back(&mut vr.room);
+                        vr.room.save_places();
                     }
                     app.touch.cancel(&mut app.player);
+                    app.sync();
                     app.player.audio.deactivate();
                     if let Some(core) = &app.player.core {
                         core.keep_alive(true);
@@ -754,20 +738,16 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()
         xr.stream.begin()?;
         if !state.should_render {
             xr.stream.end(time, xr::EnvironmentBlendMode::OPAQUE, &[])?;
-            app.advance(&mut pace, time.as_nanos(), period);
+            app.advance(&mut vr.pace, time.as_nanos(), period);
             continue;
         }
         let actions = bindings.read(&xr, &spaces, &state)?;
-        if room.place.is_none()
+        if vr.room.place.is_none()
             && let Some(head) = actions.head
         {
-            room.first_place(head);
+            vr.room.first_place(head);
         }
-        let pointers = app.controls(&mut room, &mut controls, &mut input, &actions);
-        sound.update(&app.player.audio, room.heard(actions.head), room.shapes.is_hall());
-        if let Some(head) = &actions.head {
-            app.player.redraw |= room.pick_level(head);
-        }
+        let pointers = vr.act(app, &actions);
 
         let (flags, views) = xr.session.locate_views(
             xr::ViewConfigurationType::PRIMARY_STEREO,
@@ -775,29 +755,29 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()
             &spaces.space,
         )?;
         let seen = flags.contains(xr::ViewStateFlags::ORIENTATION_VALID);
-        let place = room.place.filter(|_| seen);
+        let place = vr.room.place.filter(|_| seen);
         let eyes = views.iter().map(eye_view).collect::<Vec<_>>();
         if let Some(place) = &place {
-            room.draw(&xr, &eyes, place, controls.joints, lit)?;
+            vr.room.draw(&xr, &eyes, place, vr.controls.joints, vr.lit)?;
         }
-        let projections = projections(&room.renderer, &views);
+        let projections = projections(&vr.room.renderer, &views);
         let projection = xr::CompositionLayerProjection::new()
             .layer_flags(xr::CompositionLayerFlags::BLEND_TEXTURE_SOURCE_ALPHA)
             .space(&spaces.space)
             .views(&projections);
 
         let mut layers = Vec::new();
-        let screens = place.map_or(Vec::new(), |place| room.screens(&place));
+        let screens = place.map_or(Vec::new(), |place| vr.room.screens(&place));
         for (screen, panel) in &screens {
             if *screen == Screen::Emulator {
-                let (w, h) = room.picture_size;
+                let (w, h) = vr.room.picture_size;
                 let part = (0.0, 0.0, w as f32, h as f32);
-                layers.push(spaces.layer(panel, &room.emulator_target, part));
+                layers.push(spaces.layer(panel, &vr.room.emulator_target, part));
                 continue;
             }
-            let (target, (w, h)) = match &room.floating {
+            let (target, (w, h)) = match &vr.room.floating {
                 Some(window) if *screen == Screen::Window => (&window.target, window.target.size),
-                _ => (&room.ui_target, room.ui_size()),
+                _ => (&vr.room.ui_target, vr.room.ui_size()),
             };
             let layer = spaces.layer(panel, target, (0.0, 0.0, w as f32, h as f32));
             let mut layer = layer.into_raw();
@@ -814,7 +794,7 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()
                 layers.push(spaces.layer(&beam, &dot_target, dot));
             }
             if let Some(icon) = icon {
-                let target = room.icons.target(icon);
+                let target = vr.room.icons.target(icon);
                 layers.push(spaces.layer(&Icon::panel(to, eye), target, full(target)));
             } else if let Some((center, rotation)) = on {
                 let panel = Panel {
@@ -825,7 +805,7 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()
                 layers.push(spaces.layer(&panel, &dot_target, dot));
             }
         }
-        for center in controls.dots.into_iter().flatten() {
+        for center in vr.controls.dots.into_iter().flatten() {
             let eye = actions.head.map_or(Vec3::ZERO, |h| h.position);
             let panel = Panel {
                 center,
@@ -839,7 +819,7 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()
             // Over the screens, under the pointer.
             layers.insert(screens.len(), &projection);
         }
-        let real = xr.passthrough.as_ref().filter(|_| room.mixed).map(|p| {
+        let real = xr.passthrough.as_ref().filter(|_| vr.room.mixed).map(|p| {
             xr::sys::CompositionLayerPassthroughFB {
                 ty: xr::sys::CompositionLayerPassthroughFB::TYPE,
                 next: std::ptr::null(),
@@ -857,26 +837,23 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()
         xr.stream
             .end(time, xr::EnvironmentBlendMode::OPAQUE, &layers)?;
 
-        if let Some(seat) = controls.seat.take() {
+        if let Some(seat) = vr.controls.seat.take() {
             spaces.set_turned(&xr, seat)?;
         }
-        let angle = std::mem::take(&mut controls.turn);
+        let angle = std::mem::take(&mut vr.controls.turn);
         if angle != 0.0 && let Some(head) = &actions.head {
             spaces.turn(&xr, head, angle)?;
         }
 
         // Not before the frame is handed in: the runtime times them by how long
         // they take, and one in two is late if only those have this to do.
-        lit = app.advance(&mut pace, time.as_nanos(), period);
-        let mixed = room.mixed;
-        app.refresh_room(&xr, &mut room, &mut controls, &crt, &mut input)?;
-        if room.mixed != mixed {
-            spaces.settle(&xr, &mut room)?;
-            xr.run_passthrough(room.mixed);
+        if vr.advance(app, &xr, time.as_nanos(), period)? {
+            spaces.settle(&xr, &mut vr.room)?;
+            xr.run_passthrough(vr.room.mixed);
         }
         if app.player.ui.has_settings() && stats_shown.elapsed() > STATS_TIME {
             stats_shown = Instant::now();
-            if let (Some(gpu), Some(eye)) = (xr.gpu_time(), room.renderer.targets().next()) {
+            if let (Some(gpu), Some(eye)) = (xr.gpu_time(), vr.room.renderer.targets().next()) {
                 let (width, height) = eye.size;
                 let all = period as f32 / 1e6;
                 // It is lowered when there is little to do, and the time is then longer.

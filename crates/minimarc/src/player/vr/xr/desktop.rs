@@ -370,19 +370,12 @@ impl Flight {
 struct World<'a> {
     app: &'a mut VrApp,
     device: Device,
-    room: Room,
-    crt: Crt,
+    vr: VrSession,
     layers: Layers,
-    controls: Controls,
-    input: Input,
     flight: Flight,
     /// Where the flight's space is, as `Controls::seat` has it.
     seat: Pose,
-    pace: Pace,
-    sound: sound::Sound,
     modifiers: egui::Modifiers,
-    /// The picture shows in the next frame, see `Settings::black_frames`.
-    lit: bool,
     began: Instant,
     last: Instant,
 }
@@ -390,33 +383,18 @@ struct World<'a> {
 impl<'a> World<'a> {
     /// To draw on views that have `format`.
     fn new(app: &'a mut VrApp, device: Device, format: wgpu::TextureFormat) -> Result<Self> {
-        let room = Room::new(&device)?;
-        let gfx = Gfx::new(
-            device.device.clone(),
-            device.queue.clone(),
-            FORMAT,
-            UI_PIXELS,
-            UI_SCALE,
-        );
-        let crt = Crt::new(&device, &gfx);
-        app.player.gfx = Some(gfx);
+        let vr = VrSession::new(app, &device)?;
         app.player.visible = true;
-        let seat = room.seat();
+        let seat = vr.room.seat();
         let flight = Flight { position: Pose::IDENTITY.within(&seat).position, ..Default::default() };
         Ok(Self {
             app,
             layers: Layers::new(&device.device, format),
             device,
-            room,
-            crt,
-            controls: Controls::default(),
-            input: Input::new(),
+            vr,
             flight,
             seat,
-            pace: Pace::default(),
-            sound: Default::default(),
             modifiers: Default::default(),
-            lit: true,
             began: Instant::now(),
             last: Instant::now(),
         })
@@ -424,7 +402,7 @@ impl<'a> World<'a> {
 
     fn resize(&mut self, size: (u32, u32)) -> Result<()> {
         self.device.size = size;
-        self.room.renderer.resize(&self.device)
+        self.vr.room.renderer.resize(&self.device)
     }
 
     fn key(&mut self, event: &KeyEvent) {
@@ -449,9 +427,9 @@ impl<'a> World<'a> {
             if !typing && down {
                 match code {
                     code if FLY_KEYS.contains(&code)
-                        || (self.controls.has_mouse(&self.room)
-                            || self.controls.is_carrying()
-                            || self.controls.plays)
+                        || (self.vr.controls.has_mouse(&self.vr.room)
+                            || self.vr.controls.is_carrying()
+                            || self.vr.controls.plays)
                             && CLICK_KEYS.contains(&code) =>
                     {
                         self.flight.held.insert(code);
@@ -471,7 +449,7 @@ impl<'a> World<'a> {
         }
         let text = event.text.as_ref().and_then(|text| text.chars().next());
         let text = text.filter(|c| !c.is_control());
-        self.input.press(
+        self.vr.input.press(
             self.app,
             code,
             &event.logical_key,
@@ -489,9 +467,8 @@ impl<'a> World<'a> {
         self.last = now;
         let actions = self.flight.actions(seconds);
         let head = actions.head.unwrap_or(Pose::IDENTITY);
-        let Self {
-            app, device, room, ..
-        } = self;
+        let Self { app, device, vr, .. } = self;
+        let room = &mut vr.room;
         if room.place.is_none() {
             room.forget_places();
             if room.mixed {
@@ -502,18 +479,17 @@ impl<'a> World<'a> {
             }
         }
         let aspect = device.size.0 as f32 / device.size.1 as f32;
-        self.controls.view = Some(Vec2::new(TAN_UP * aspect, TAN_UP));
-        let pointers = app.controls(room, &mut self.controls, &mut self.input, &actions);
-        self.flight.yaw += std::mem::take(&mut self.controls.turn);
-        if let Some(seat) = self.controls.seat.take() {
+        vr.controls.view = Some(Vec2::new(TAN_UP * aspect, TAN_UP));
+        let pointers = vr.act(app, &actions);
+        self.flight.yaw += std::mem::take(&mut vr.controls.turn);
+        if let Some(seat) = vr.controls.seat.take() {
             let by = self.seat.within(&seat);
             self.flight.position = by.at(self.flight.position);
             self.flight.yaw += by.rotation.to_euler(glam::EulerRot::YXZ).0;
             self.seat = seat;
         }
-        self.sound.update(&app.player.audio, room.heard(Some(head)), room.shapes.is_hall());
+        let room = &mut vr.room;
         let place = room.place.unwrap_or(Pose::IDENTITY);
-        app.player.redraw |= room.pick_level(&head);
 
         let tan = [-TAN_UP * aspect, TAN_UP * aspect, TAN_UP, -TAN_UP];
         let eye = render::View {
@@ -521,7 +497,7 @@ impl<'a> World<'a> {
             rotation: head.rotation,
             tan,
         };
-        room.draw(device, &[eye], &place, self.controls.joints, self.lit)?;
+        room.draw(device, &[eye], &place, vr.controls.joints, vr.lit)?;
 
         let matrix = scene::view_projection(head.position, head.rotation, tan, render::NEAR);
         let clear = if room.mixed { REAL } else { wgpu::Color::BLACK };
@@ -562,11 +538,8 @@ impl<'a> World<'a> {
         device.queue.submit([encoder.finish()]);
 
         let time = self.began.elapsed().as_nanos() as i64;
-        self.lit = app.advance(&mut self.pace, time, period.as_nanos() as i64);
-        let mixed = room.mixed;
-        app.refresh_room(device, room, &mut self.controls, &self.crt, &mut self.input)?;
-        if room.mixed != mixed {
-            room.place = None;
+        if vr.advance(app, device, time, period.as_nanos() as i64)? {
+            vr.room.place = None;
         }
         Ok(())
     }

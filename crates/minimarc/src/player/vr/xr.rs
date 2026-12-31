@@ -32,6 +32,7 @@ use icons::{Icon, Icons};
 use input::Input;
 use library::Rack;
 use render::Renderer;
+use session::VrSession;
 use void::Void;
 
 mod crt;
@@ -50,6 +51,7 @@ mod keyboard;
 mod library;
 mod render;
 mod reverb;
+mod session;
 mod sound;
 mod void;
 

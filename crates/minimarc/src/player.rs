@@ -96,7 +96,7 @@ pub struct Player {
     audio: AudioSink,
     /// Smoothed fill of `audio`, see `smooth_fill`.
     audio_fill: f64,
-    /// Frames waiting out `VIDEO_DELAY`, oldest first.
+    /// Frames waiting out `Delays::video`, oldest first.
     frames: VecDeque<VideoFrame>,
     /// How many have gone into it.
     pulled: u64,

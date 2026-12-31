@@ -90,12 +90,7 @@ impl Pages for VrPages {
 }
 
 /// A settings row with a button for each way to step the value: -1, 0 or 1.
-fn step_row(
-    ui: &mut egui::Ui,
-    signs: [&str; 2],
-    title: String,
-    sub: &str,
-) -> i32 {
+fn step_row(ui: &mut egui::Ui, signs: [&str; 2], title: String, sub: &str) -> i32 {
     let theme = retro_ui::theme::theme(ui.ctx());
     let (text, info) = (theme.picker.text, theme.picker.info);
     let mut stepped = 0;

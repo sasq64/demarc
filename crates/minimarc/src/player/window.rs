@@ -440,6 +440,7 @@ impl ApplicationHandler for App {
 
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         self.touch.cancel(&mut self.player);
+        self.sync();
         self.player.visible = false;
         if let Some(window) = self.window.as_mut() {
             window.surface = None;
