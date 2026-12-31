@@ -1,5 +1,5 @@
 use super::*;
-use crate::player::objects::chosen_at;
+use crate::player::vr::objects::chosen_at;
 use crate::settings::{Keyboard, Location, Monitor};
 
 const BOX: Bounds = Bounds { min: Vec3::new(-0.1, 0.0, -0.05), max: Vec3::new(0.1, 0.02, 0.05) };
@@ -103,8 +103,8 @@ fn a_fall_ends_where_it_goes_and_gets_faster() {
 #[test]
 fn everything_starts_clear_of_the_rest() {
     for location in Location::ALL {
-        crate::player::room::set_location(location);
-        let shapes = crate::player::room::shapes();
+        crate::player::vr::room::set_location(location);
+        let shapes = crate::player::vr::room::shapes();
         let table = Bounds { min: shapes.table().min, max: shapes.table().max };
         let lamp = Footprint::new(&Pose::IDENTITY, &shapes.lamp_foot);
         for (monitor, keyboard) in Monitor::ALL.into_iter().flat_map(|m| Keyboard::ALL.map(|k| (m, k))) {
@@ -115,7 +115,7 @@ fn everything_starts_clear_of_the_rest() {
             let there = there.filter(|o| !has_desktop || o.slot.as_deref() != Some("monitor"));
             let prints = there.map(|o| (&o.id, Footprint::new(&o.start(), &o.bounds()), o.start()));
             let on_desk: Vec<_> = prints
-                .filter(|(_, _, start)| crate::player::scene::top_under(start.position).is_some() || *start == Pose::IDENTITY)
+                .filter(|(_, _, start)| crate::player::vr::scene::top_under(start.position).is_some() || *start == Pose::IDENTITY)
                 .collect();
             assert!(on_desk.len() >= 2);
             for (i, (id, own, _)) in on_desk.iter().enumerate() {
@@ -130,5 +130,5 @@ fn everything_starts_clear_of_the_rest() {
             }
         }
     }
-    crate::player::room::set_location(Location::Room);
+    crate::player::vr::room::set_location(Location::Room);
 }

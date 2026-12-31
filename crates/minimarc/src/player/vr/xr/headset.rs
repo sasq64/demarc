@@ -4,8 +4,8 @@ use winit::platform::android::activity::{AndroidApp, MainEvent, PollEvent};
 use xr::sys::Handle;
 
 use super::*;
-use crate::player::pace::pick_rate;
-use crate::player::panel::beam;
+use crate::player::vr::pace::pick_rate;
+use crate::player::vr::panel::beam;
 use openxr as xr;
 
 /// The UI has more pixels than the display shows of it.

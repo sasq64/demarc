@@ -7,7 +7,7 @@ const PUSH: f32 = 0.5;
 
 /// Bits are `RETRO_DEVICE_ID_JOYPAD_*`.
 #[derive(Default)]
-pub(super) struct Gamepad {
+pub(in crate::player) struct Gamepad {
     buttons: u16,
     axes: u16,
 }
@@ -67,5 +67,5 @@ impl Gamepad {
 }
 
 #[cfg(test)]
-#[path = "../tests/gamepad_tests.rs"]
+#[path = "../../tests/gamepad_tests.rs"]
 mod tests;

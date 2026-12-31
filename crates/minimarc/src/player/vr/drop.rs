@@ -169,5 +169,5 @@ impl Fall {
 }
 
 #[cfg(test)]
-#[path = "../tests/drop_tests.rs"]
+#[path = "../../tests/drop_tests.rs"]
 mod tests;

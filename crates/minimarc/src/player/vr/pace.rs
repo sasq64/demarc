@@ -87,5 +87,5 @@ impl Pace {
 }
 
 #[cfg(test)]
-#[path = "../tests/pace_tests.rs"]
+#[path = "../../tests/pace_tests.rs"]
 mod tests;

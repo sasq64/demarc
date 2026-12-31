@@ -14,10 +14,10 @@ use super::*;
 use crate::ssh::{Connection, Event};
 use crate::ui::SshRequest;
 
-const FONT: &[u8] = include_bytes!("../../fonts/JetBrainsMonoNerdFontMono-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../../fonts/JetBrainsMonoNerdFontMono-Regular.ttf");
 
 /// How the text lies in the picture.
-pub(super) struct Layout {
+pub(in crate::player) struct Layout {
     columns: usize,
     lines: usize,
     /// Of a character, in pixels.
@@ -159,7 +159,7 @@ struct Look {
     struck: bool,
 }
 
-pub(super) struct Terminal {
+pub(in crate::player) struct Terminal {
     pub(super) layout: &'static Layout,
     connection: Connection,
     input: UnboundedSender<Vec<u8>>,
@@ -202,7 +202,7 @@ impl Terminal {
         self.dirty = true;
     }
 
-    pub(super) fn floats(&self) -> bool {
+    pub(in crate::player) fn floats(&self) -> bool {
         self.layout.floats
     }
 
@@ -449,7 +449,7 @@ fn bytes(
 
 impl App {
     /// What the phone asked for.
-    pub(super) fn ssh_request(&mut self, request: SshRequest) {
+    pub(in crate::player) fn ssh_request(&mut self, request: SshRequest) {
         match request {
             SshRequest::Connect { target, password, floats } => {
                 let layout = if floats { &WINDOW } else { &MONITOR };
@@ -467,7 +467,7 @@ impl App {
         }
     }
 
-    pub(super) fn step_terminal(&mut self) {
+    pub(in crate::player) fn step_terminal(&mut self) {
         while let Some(event) = self.connecting.as_mut().and_then(|(c, _)| c.poll()) {
             match event {
                 Event::Unknown(fingerprint) => self.ui.ssh_unknown(fingerprint),
@@ -581,5 +581,5 @@ impl App {
 }
 
 #[cfg(test)]
-#[path = "../tests/terminal_tests.rs"]
+#[path = "../../tests/terminal_tests.rs"]
 mod tests;

@@ -112,7 +112,6 @@ pub(super) const SURFACE_SIZE: usize = 32;
 
 /// Where in it that is.
 pub(super) const GLOW: Range<usize> = 24..30;
-#[cfg(feature = "quest")]
 const METAL: Range<usize> = 30..32;
 
 /// An object as it is drawn, where its pose is.
@@ -131,7 +130,7 @@ macro_rules! packed {
         let file: &'static [u8] = crate::player::startup::pack($name);
         #[cfg(not(target_os = "android"))]
         let file: &'static [u8] =
-            include_bytes!(concat!("../../../../models/", $dir, "/", $name, ".pack"));
+            include_bytes!(concat!("../../../../../models/", $dir, "/", $name, ".pack"));
         file
     }};
 }
@@ -202,27 +201,23 @@ impl Mesh {
 
 impl Mesh {
     /// The indices of one of its nodes.
-    #[cfg(feature = "quest")]
     pub(super) fn part(&self, name: &str) -> Option<Range<u32>> {
         Some(self.indices_of(&self.parts.iter().find(|part| part.name == name)?.range()))
     }
 
     /// The indices of the vertices of one or more whole nodes.
-    #[cfg(feature = "quest")]
     pub(super) fn indices_of(&self, vertices: &Range<usize>) -> Range<u32> {
         let at = |vertex| self.indices.partition_point(|i| (*i as usize) < vertex) as u32;
         at(vertices.start)..at(vertices.end)
     }
 
     /// Whether any of these vertices is metal.
-    #[cfg(feature = "quest")]
     pub(super) fn is_metal(&self, vertices: &[u16]) -> bool {
         let surface = self.surface.as_chunks::<SURFACE_SIZE>().0;
         vertices.iter().any(|vertex| surface[*vertex as usize][METAL] != [0; 2])
     }
 
     /// The indices of its labels, which are its last parts: their picture is not the model's.
-    #[cfg(feature = "quest")]
     pub(super) fn label(&self) -> Option<Range<u32>> {
         let first = self.parts.iter().find(|part| part.name.starts_with("Label"))?.vertices[0];
         let start = self.indices.partition_point(|i| (*i as usize) < first);
@@ -256,7 +251,7 @@ impl Images {
 
 impl Texture<'_> {
     /// RGBA, for a GPU without ASTC.
-    #[cfg(all(feature = "quest", not(target_os = "android")))]
+    #[cfg(not(target_os = "android"))]
     pub(super) fn decode(&self) -> Result<Vec<u8>> {
         let mut out = Vec::new();
         let mut data = self.data;
@@ -278,5 +273,5 @@ impl Texture<'_> {
 }
 
 #[cfg(test)]
-#[path = "../tests/pack_tests.rs"]
+#[path = "../../tests/pack_tests.rs"]
 mod tests;

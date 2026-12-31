@@ -12,8 +12,8 @@ use super::scene::{self, Baked, Lamp, Placed, Scene};
 use super::*;
 use crate::documents::{Document, Picture};
 use crate::drawing::{draw_line, line_length, with_levels};
-use crate::player::book::{Part, Shape};
-use crate::player::{pack, posters, room};
+use crate::player::vr::book::{Part, Shape};
+use crate::player::vr::{pack, posters, room};
 use crate::settings::Shader;
 use objects::{Object, Role};
 
@@ -81,7 +81,7 @@ const DESK_SHADE: wgpu::Extent3d = wgpu::Extent3d {
 };
 
 /// The dirt on the glass, from `models/glass.py`.
-const DIRT: &[u8] = include_bytes!("../../../models/glass.png");
+const DIRT: &[u8] = include_bytes!("../../../../models/glass.png");
 
 /// Where an eye is, and the tangents of how far it sees left, right, up and
 /// down.

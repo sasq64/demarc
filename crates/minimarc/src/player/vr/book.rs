@@ -734,5 +734,5 @@ impl Shape {
 }
 
 #[cfg(test)]
-#[path = "../tests/book_tests.rs"]
+#[path = "../../tests/book_tests.rs"]
 mod tests;

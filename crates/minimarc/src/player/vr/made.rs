@@ -261,9 +261,9 @@ fn trimmed(picture: &image::RgbaImage) -> (u32, u32, u32, u32) {
 
 /// What labels are written in. Each has all digits.
 const HANDS: [&[u8]; 3] = [
-    include_bytes!("../../../../models/media/fonts/mads-scrawl.ttf"),
-    include_bytes!("../../../../models/media/fonts/mononoki.ttf"),
-    include_bytes!("../../../../models/media/fonts/scribeedoo.ttf"),
+    include_bytes!("../../../../../models/media/fonts/mads-scrawl.ttf"),
+    include_bytes!("../../../../../models/media/fonts/mononoki.ttf"),
+    include_bytes!("../../../../../models/media/fonts/scribeedoo.ttf"),
 ];
 
 /// The `pick`th of `HANDS` that has every letter of `lines`, or the UI's font when none does.
@@ -408,5 +408,5 @@ impl Made {
 }
 
 #[cfg(test)]
-#[path = "../tests/made_tests.rs"]
+#[path = "../../tests/made_tests.rs"]
 mod tests;

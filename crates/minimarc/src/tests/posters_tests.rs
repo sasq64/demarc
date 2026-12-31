@@ -1,5 +1,5 @@
 use super::*;
-use crate::player::room::{Room, VERTEX_SIZE};
+use crate::player::vr::room::{Room, VERTEX_SIZE};
 
 fn slot(size: [f32; 2], centre: Vec3) -> Slot {
     Slot {

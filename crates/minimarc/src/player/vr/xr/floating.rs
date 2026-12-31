@@ -1,7 +1,7 @@
 //! A window in the air with a terminal in it.
 
 use super::*;
-use crate::player::terminal::{self, Layout};
+use crate::player::vr::terminal::{self, Layout};
 
 /// In metres.
 const WIDTH: f32 = 0.8;

@@ -33,6 +33,30 @@ struct Pipelines {
     small_plain: wgpu::RenderPipeline,
 }
 
+/// `rect` in the middle of `win`, `stretch` times as wide and high. The window's height gets an even
+/// number of the picture's `lines`, for `Crt::size` to give each whole pixels.
+fn stretched(
+    win: (f32, f32),
+    rect: (f32, f32, f32, f32),
+    lines: f32,
+    stretch: (f32, f32),
+) -> (f32, f32, f32, f32) {
+    if stretch == (1.0, 1.0) {
+        return rect;
+    }
+    let seen = lines * win.1 / (rect.3 * stretch.1);
+    let seen = ((seen / 2.0).round() * 2.0).max(2.0);
+    let (w, h) = ((rect.2 * stretch.0).round(), lines * win.1 / seen);
+    (((win.0 - w) * 0.5).floor(), (win.1 - h) * 0.5, w, h)
+}
+
+/// Where `gfx`'s frame goes on `size` pixels, `stretch` times as wide and high as it fits, and the crop of it.
+pub(super) fn place(gfx: &Gfx, size: (u32, u32), stretch: (f32, f32)) -> ((f32, f32, f32, f32), [f32; 4]) {
+    let win = (size.0 as f32, size.1 as f32);
+    let rect = stretched(win, gfx.picture_rect(size), gfx.texture.height() as f32, stretch);
+    clip_rect(win, rect, 0.0)
+}
+
 impl Crt {
     pub(super) fn new(xr: &Device, gfx: &Gfx) -> Self {
         let device = &xr.device;
@@ -105,8 +129,8 @@ impl Crt {
     }
 
     /// How much of the finest level to use for `gfx`'s frame.
-    pub(super) fn size(gfx: &Gfx) -> (u32, u32) {
-        let (rect, crop) = gfx.frame_rect(PIXELS, 0.0, 0.0);
+    pub(super) fn size(gfx: &Gfx, stretch: (f32, f32)) -> (u32, u32) {
+        let (rect, crop) = place(gfx, PIXELS, stretch);
         let line = rect.3 / (gfx.texture.height() as f32 * crop[3]);
         if line < LINE {
             return PIXELS;
@@ -181,3 +205,7 @@ impl Crt {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/crt_tests.rs"]
+mod tests;

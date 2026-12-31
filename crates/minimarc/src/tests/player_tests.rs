@@ -379,22 +379,6 @@ fn a_frame_moved_off_the_left_edge_is_cropped() {
     assert_eq!(crop, [0.25, 0.0, 0.75, 1.0]);
 }
 
-#[cfg(feature = "quest")]
-#[test]
-fn a_stretched_picture_is_cropped_or_gets_borders() {
-    let win = (3072.0, 2304.0);
-    let fits = (0.0, 0.0, 3072.0, 2304.0);
-    assert_eq!(gfx::stretched(win, fits, 272.0, (1.0, 1.0)), fits);
-    let (rect, crop) = clip_rect(win, gfx::stretched(win, fits, 272.0, (1.2, 1.36)), 0.0);
-    assert_eq!(rect, fits);
-    assert!((crop[2] - 1.0 / 1.2).abs() < 1e-3 && (crop[3] - 200.0 / 272.0).abs() < 1e-3);
-    assert!((crop[1] - 36.0 / 272.0).abs() < 1e-3);
-    let (rect, crop) = clip_rect(win, gfx::stretched(win, fits, 272.0, (0.5, 0.8)), 0.0);
-    assert_eq!((rect.0, rect.2), (768.0, 1536.0));
-    assert!((rect.3 / win.1 - 0.8).abs() < 1e-3);
-    assert!(crop.iter().zip([0.0, 0.0, 1.0, 1.0]).all(|(a, b)| (a - b).abs() < 1e-3));
-}
-
 #[test]
 fn a_zoomed_frame_stays_on_its_page() {
     let win = (1000.0, 800.0);
@@ -496,67 +480,4 @@ fn only_a_lasting_change_of_the_queue_settles() {
         waiting = settle(waiting, &mut avg, 4);
     }
     assert_eq!(waiting, 4);
-}
-
-#[test]
-fn a_c64_key_moves_for_what_presses_it() {
-    use libretro::*;
-    assert_eq!(c64_key("Q"), Some(RETROK_q));
-    assert_eq!(c64_key("0"), Some(RETROK_0));
-    assert_eq!(c64_key("RESTORE"), Some(RETROK_PAGEUP));
-    assert_eq!(c64_key("Body"), None);
-    // Typing goes to the key with that legend.
-    for (c, name) in [
-        ('+', "PLUS"),
-        ('-', "MINUS"),
-        (':', "COLON"),
-        ('=', "EQUALS"),
-    ] {
-        let (key, shift) = release_io::c64::char_key(c).unwrap();
-        assert_eq!((c64_key(name), shift), (Some(key), false));
-    }
-    assert_eq!(Some(unshifted(RETROK_UP)), c64_key("CRSR_UD"));
-    assert_eq!(Some(unshifted(RETROK_F8)), c64_key("F7"));
-}
-
-#[test]
-fn an_a1200_key_is_what_amiberry_takes() {
-    use libretro::*;
-    assert_eq!(a1200_key("A"), Some(RETROK_a));
-    assert_eq!(a1200_key("F1"), Some(RETROK_F1));
-    assert_eq!(a1200_key("F10"), Some(RETROK_F10));
-    assert_eq!(a1200_key("KP_7"), Some(RETROK_KP7));
-    assert_eq!(a1200_key("LAMIGA"), Some(RETROK_LSUPER));
-    assert_eq!(a1200_key("LED_Power"), None);
-}
-
-#[test]
-fn an_st_key_is_what_hatari_takes() {
-    use libretro::*;
-    assert_eq!(st_key("A"), Some(RETROK_a));
-    assert_eq!(st_key("F10"), Some(RETROK_F10));
-    assert_eq!(st_key("MINUS"), Some(RETROK_UNDERSCORE));
-    assert_eq!(st_key("UNDO"), Some(RETROK_UNDO));
-    assert_eq!(st_key("KP_LPAREN"), Some(RETROK_PAGEUP));
-    assert_eq!(st_key("LED_Power"), None);
-}
-
-#[test]
-fn an_atari_key_is_what_atari800_takes() {
-    use libretro::*;
-    assert_eq!(atari_key("Q"), Some(RETROK_q));
-    assert_eq!(atari_key("DELETE"), Some(RETROK_BACKSPACE));
-    assert_eq!(atari_key("BREAK"), Some(RETROK_PAUSE));
-    assert_eq!(atari_key("START"), Some(RETROK_F4));
-    assert_eq!(atari_key("RESET"), Some(RETROK_F5));
-    assert_eq!(atari_key("LED_Power"), None);
-}
-
-#[test]
-fn a_spectrum_key_is_what_fuse_takes() {
-    use libretro::*;
-    assert_eq!(spectrum_key("Q"), Some(RETROK_q));
-    assert_eq!(spectrum_key("0"), Some(RETROK_0));
-    assert_eq!(spectrum_key("CAPS_SHIFT"), Some(RETROK_LSHIFT));
-    assert_eq!(spectrum_key("SYMBOL_SHIFT"), Some(RETROK_LCTRL));
 }

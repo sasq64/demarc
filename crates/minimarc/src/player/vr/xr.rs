@@ -8,6 +8,7 @@ use glam::{Quat, Vec2, Vec3};
 use super::book::{Book, Part, Shape};
 use super::drop::{Fall, Footprint, flat};
 use super::made::Made;
+use super::model_keys::unshifted;
 use super::objects::{self, Bounds, Hold, Object, Role};
 use super::pace::Pace;
 use super::panel::{Grab, Panel, Pose, Ray, in_front, inside};
@@ -53,7 +54,7 @@ mod void;
 #[cfg(not(target_os = "android"))]
 pub use desktop::run;
 #[cfg(target_os = "android")]
-pub(super) use headset::run;
+pub(in crate::player) use headset::run;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
@@ -2984,9 +2985,9 @@ impl App {
             room.picture = false;
             let mut patches = scene::Patches::default();
             if gfx.has_frame {
-                gfx.stretch = room.picture_stretch();
-                let size = Crt::size(gfx);
-                let (rect, crop) = gfx.frame_rect(size, 0.0, 0.0);
+                let stretch = room.picture_stretch();
+                let size = Crt::size(gfx, stretch);
+                let (rect, crop) = crt::place(gfx, size, stretch);
                 crt.draw(gfx, &mut room.emulator_target, room.level, rect, crop)?;
                 room.drawn_level = room.level;
                 room.picture_size = size;

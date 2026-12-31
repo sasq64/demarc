@@ -25,7 +25,7 @@ mod places;
 pub mod platform;
 pub mod player;
 mod roms;
-mod settings;
+pub mod settings;
 #[cfg(feature = "quest")]
 mod ssh;
 mod stars;

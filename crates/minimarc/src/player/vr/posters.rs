@@ -38,7 +38,7 @@ pub(super) fn slots() -> Result<Vec<Slot>> {
     struct Slots {
         slots: Vec<Slot>,
     }
-    let json = include_str!("../../../../models/room/posters.json");
+    let json = include_str!("../../../../../models/room/posters.json");
     Ok(serde_json::from_str::<Slots>(json)?.slots)
 }
 
@@ -256,5 +256,5 @@ fn block(texels: &[Vec3; 16]) -> u128 {
 }
 
 #[cfg(test)]
-#[path = "../tests/posters_tests.rs"]
+#[path = "../../tests/posters_tests.rs"]
 mod tests;

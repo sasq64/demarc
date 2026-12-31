@@ -10,7 +10,7 @@ use super::scene::{Block, hit_box};
 use super::zone::Zone;
 use crate::settings::{Keyboard, Location, Monitor};
 
-const FILE: &str = include_str!("../../../../models/objects.json");
+const FILE: &str = include_str!("../../../../../models/objects.json");
 static ALL: LazyLock<Vec<Object>> =
     LazyLock::new(|| serde_json::from_str(FILE).expect("the embedded objects"));
 
@@ -113,7 +113,6 @@ pub(super) fn chosen_at(
 
 impl Object {
     /// What the id of one that was made at runtime starts with.
-    #[cfg(feature = "quest")]
     pub(super) const MADE: &str = "made";
 
     /// The model of a PDF, which has no file: see `book`.
@@ -122,7 +121,6 @@ impl Object {
     pub(super) const HOLDER: &str = "magholder";
 
     /// One that is carried every way, of all of `model`, with one box.
-    #[cfg(feature = "quest")]
     pub(super) fn made(id: String, model: &str, at: Vec3, turn: Quat, min: Vec3, max: Vec3) -> Self {
         Self {
             id,
@@ -148,7 +146,6 @@ impl Object {
     }
 
     /// A magazine holder, whose magazines can be pointed at over its low end, which is to the right.
-    #[cfg(feature = "quest")]
     pub(super) fn holder(id: String) -> Self {
         let half = super::shelf::HOLDER.with_y(0.0) / 2.0;
         let high = super::shelf::HOLDER.y;
@@ -164,7 +161,6 @@ impl Object {
     }
 
     /// A box for floppies. See `BoxModel::hits` for what is hit.
-    #[cfg(feature = "quest")]
     pub(super) fn disk_box(id: String, own: &super::shelf::BoxModel) -> Self {
         let at = Vec3::new(-0.3, super::scene::DESK, -0.5);
         let Bounds { min, max } = own.shut;
@@ -175,7 +171,6 @@ impl Object {
         }
     }
 
-    #[cfg(feature = "quest")]
     pub(super) fn is_made(&self) -> bool {
         self.id.starts_with(Self::MADE)
     }
@@ -266,5 +261,5 @@ impl Object {
 }
 
 #[cfg(test)]
-#[path = "../tests/objects_tests.rs"]
+#[path = "../../tests/objects_tests.rs"]
 mod tests;

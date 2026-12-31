@@ -798,5 +798,5 @@ pub fn run(app: &mut App) -> Result<()> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/desktop_tests.rs"]
+#[path = "../../../tests/desktop_tests.rs"]
 mod tests;

@@ -12,7 +12,7 @@ use super::Pose;
 use super::reverb::Reverb;
 
 /// Listener 1002 of IRCAM's Listen database, as `hrtf` wants it.
-static HEAD: &[u8] = include_bytes!("../../../models/IRC_1002_C.bin");
+static HEAD: &[u8] = include_bytes!("../../../../models/IRC_1002_C.bin");
 
 /// The left one, from the middle of the screen; the right one mirrors it.
 const SPEAKER: Vec3 = Vec3::new(-0.16, -0.02, 0.0);
@@ -182,7 +182,7 @@ impl Sound {
             }
             return;
         };
-        let scene = Scene::new(heard, crate::player::room::shapes().is_hall());
+        let scene = Scene::new(heard, crate::player::vr::room::shapes().is_hall());
         if let Some(shared) = self.scene.as_ref().filter(|_| rate == self.rate) {
             *shared.lock().unwrap() = scene;
             return;
@@ -198,5 +198,5 @@ impl Sound {
 }
 
 #[cfg(test)]
-#[path = "../../tests/sound_tests.rs"]
+#[path = "../../../tests/sound_tests.rs"]
 mod tests;

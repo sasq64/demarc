@@ -259,5 +259,5 @@ impl BoxModel {
 }
 
 #[cfg(test)]
-#[path = "../tests/shelf_tests.rs"]
+#[path = "../../tests/shelf_tests.rs"]
 mod tests;

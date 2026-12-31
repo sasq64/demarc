@@ -184,5 +184,5 @@ fn mix(lines: &mut [f32; 8]) {
 }
 
 #[cfg(test)]
-#[path = "../../tests/reverb_tests.rs"]
+#[path = "../../../tests/reverb_tests.rs"]
 mod tests;

@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use serde::Deserialize;
 
-use super::keys::{a1200_key, atari_key, c64_key, pc_key, spectrum_key, st_key};
+use super::model_keys::{a1200_key, atari_key, c64_key, pc_key, spectrum_key, st_key};
 use super::objects::{Bounds, Object, Role};
 use super::pack::Mesh;
 use super::panel::{Pose, Ray};
@@ -423,7 +423,6 @@ fn packed(transfer: &Transfer, ambient: Vec3) -> Light {
 }
 
 /// Have more of the room's own light there.
-#[cfg(feature = "quest")]
 pub(super) fn add_light(light: &mut Light, more: Vec3) {
     for (own, v) in light[PATCH_COUNT..].iter_mut().zip(more.to_array()) {
         *own = own.saturating_add(fraction(v / AMBIENT_MAX));
@@ -1146,7 +1145,7 @@ fn inside_room(at: Vec3) -> Vec3 {
 }
 
 /// A frame scaled down to its colours, linear.
-pub(super) struct Colors([Vec3; Colors::CELLS.0 * Colors::CELLS.1]);
+pub(in crate::player) struct Colors([Vec3; Colors::CELLS.0 * Colors::CELLS.1]);
 
 static LINEAR: LazyLock<[f32; 256]> =
     LazyLock::new(|| std::array::from_fn(|i| (i as f32 / 255.0).powf(2.2)));
@@ -1156,7 +1155,7 @@ impl Colors {
     /// Pixels looked at in each cell, squared.
     const POINTS: usize = 4;
 
-    pub(super) fn new(width: usize, height: usize, pixels: &[u32]) -> Self {
+    pub(in crate::player) fn new(width: usize, height: usize, pixels: &[u32]) -> Self {
         let columns = Self::CELLS.0 * Self::POINTS;
         let rows = Self::CELLS.1 * Self::POINTS;
         let mut cells = [Vec3::ZERO; Self::CELLS.0 * Self::CELLS.1];
@@ -1217,5 +1216,5 @@ pub(super) fn view_projection(eye: Vec3, rotation: Quat, tan: [f32; 4], near: f3
 }
 
 #[cfg(test)]
-#[path = "../tests/scene_tests.rs"]
+#[path = "../../tests/scene_tests.rs"]
 mod tests;

@@ -245,7 +245,6 @@ impl Room {
 
     /// The vertices, with the texture's coordinates of what lies in each of `rects` (left,
     /// top, right, bottom) from 0 to 1, and the indices of that.
-    #[cfg(feature = "quest")]
     pub(super) fn sheets(&self, rects: &[[f32; 4]]) -> (Vec<u8>, Vec<std::ops::Range<usize>>) {
         let mut vertices = self.vertices().to_vec();
         if self.at != Vec3::ZERO {
@@ -325,5 +324,5 @@ impl Room {
 }
 
 #[cfg(test)]
-#[path = "../tests/room_tests.rs"]
+#[path = "../../tests/room_tests.rs"]
 mod tests;

@@ -170,7 +170,7 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
         let dbs = crate::dbsync::DBS.map(|(_, name)| data.join(name)).to_vec();
         let mut minimarc = App::with_db_dir(dbs, Some(data.clone()));
         #[cfg(feature = "quest")]
-        xr::run(&app, &mut minimarc)?;
+        vr::run(&app, &mut minimarc)?;
         #[cfg(not(feature = "quest"))]
         {
             use winit::event_loop::EventLoop;

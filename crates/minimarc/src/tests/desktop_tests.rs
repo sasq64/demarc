@@ -605,7 +605,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     run(&mut world, 2);
     click(&mut world);
     run(&mut world, 2);
-    let eyes = crate::player::room::shapes().reading.as_ref().unwrap().eyes;
+    let eyes = crate::player::vr::room::shapes().reading.as_ref().unwrap().eyes;
     assert!(world.room.seated && world.room.lights[1]);
     assert!(world.flight.position.distance(eyes) < 0.3, "{}", world.flight.position);
     save(&world, "reading");
@@ -1106,7 +1106,7 @@ fn the_computers_lamps_go_on_and_off() {
         }
         let id = if keyboard == Keyboard::Pc { "ps2_55sx" } else { keyboard.id() };
         let own = objects.iter().position(|object| object.id == id).unwrap();
-        let mesh = crate::player::pack::Mesh::new(objects[own]).unwrap();
+        let mesh = crate::player::vr::pack::Mesh::new(objects[own]).unwrap();
         for (i, lamp) in lamps.iter().enumerate() {
             let part = mesh.parts.iter().find(|part| part.name == *lamp).unwrap().range();
             let at = mesh.positions[part.clone()].iter().sum::<Vec3>() / part.len() as f32;
@@ -1169,7 +1169,7 @@ fn a_click_slides_a_drawer_out_and_in() {
     };
     run(&mut world, 25);
     let place = world.room.place.unwrap();
-    let drawers = &crate::player::room::shapes().drawers;
+    let drawers = &crate::player::vr::room::shapes().drawers;
     assert_eq!(drawers.len(), 6);
     world.room.lights[1] = true;
     world.app.redraw();
@@ -1256,7 +1256,7 @@ fn things_lie_in_the_drawers() {
         run(world, 40);
         assert_eq!(world.room.drawers[drawer].0, opens as u32 as f32);
     };
-    let drawers = &crate::player::room::shapes().drawers;
+    let drawers = &crate::player::vr::room::shapes().drawers;
     let mouse = world.room.index(Role::Mouse);
     let stick = world.room.index(Role::Joystick);
     let keys = world.room.index(Role::Keys);
@@ -1265,7 +1265,7 @@ fn things_lie_in_the_drawers() {
         assert_eq!(world.room.drawer_of(thing), Some(drawer));
         let space = world.room.drawer_space(drawer).unwrap();
         let own = world.room.rest(&place, thing).within(&place);
-        let around = crate::player::shelf::around(&own, &world.room.things[thing].object.bounds());
+        let around = crate::player::vr::shelf::around(&own, &world.room.things[thing].object.bounds());
         assert!(around.min.cmpge(space.min - 2e-3).all(), "{around:?} {space:?}");
         assert!(around.max.cmple(space.max + 2e-3).all(), "{around:?} {space:?}");
     };
@@ -1424,7 +1424,7 @@ fn things_lie_in_the_drawers() {
 
 #[test]
 fn drawers_are_in_the_order_of_the_room() {
-    let shapes = crate::player::room::shapes();
+    let shapes = crate::player::vr::room::shapes();
     let night = shapes.nightstand.unwrap();
     assert_eq!(shapes.drawers.len(), 6);
     for (i, own) in shapes.drawers.iter().enumerate() {
@@ -1504,7 +1504,7 @@ fn files_are_where_their_things_are() {
     let paper = paper.unwrap();
     // Let go over it.
     let drop = |world: &mut World, thing: ThingId, to: Place| {
-        let shapes = crate::player::room::shapes();
+        let shapes = crate::player::vr::room::shapes();
         let at = match to {
             Place::Desk => DOCUMENTS + Vec3::Y * 0.1,
             Place::NightStand => shapes.nightstand.unwrap().middle().with_y(shapes.nightstand.unwrap().max.y + 0.1),
@@ -1600,7 +1600,7 @@ fn things_lie_on_the_nightstand() {
         world.room.reset(last(&world));
     }
     let place = world.room.place.unwrap();
-    let top = crate::player::room::shapes().nightstand.unwrap();
+    let top = crate::player::vr::room::shapes().nightstand.unwrap();
     let mouse = world.room.index(Role::Mouse);
     // Pointed at from over the bed's end, with what a hand has from the desk.
     let put = |world: &mut World, thing: ThingId, x: f32, z: f32| {
@@ -1615,7 +1615,7 @@ fn things_lie_on_the_nightstand() {
         let at = world.room.pose(&place, thing).within(&place);
         let middle = at.at(bounds.middle());
         assert!(middle.with_y(0.0).distance(point.with_y(0.0)) < 0.1, "{middle} {point}");
-        crate::player::shelf::around(&at, &bounds).min.y - top.max.y
+        crate::player::vr::shelf::around(&at, &bounds).min.y - top.max.y
     };
     let near = |a: f32, b: f32| (a - b).abs() < 3e-4;
     assert!(near(put(&mut world, mouse, 0.2, -0.05), 0.0));
@@ -1664,7 +1664,7 @@ fn the_party_from_its_seats() {
     for location in [Location::Tower, Location::Floor] {
         settings.location = location;
         crate::settings::set(settings);
-        crate::player::room::set_location(location);
+        crate::player::vr::room::set_location(location);
         let objects = objects::chosen_at(location, settings.monitor, settings.keyboard);
         let started = Instant::now();
         let mut renderer = Renderer::new(&device, false, objects.clone()).unwrap();
@@ -4977,7 +4977,7 @@ fn the_beam_shows_what_a_click_does() {
         let i = world.room.index(role);
         world.room.pose(&place, i).at(world.room.things[i].object.bounds().middle())
     };
-    let shapes = crate::player::room::shapes();
+    let shapes = crate::player::vr::room::shapes();
     let reading = shapes.reading.as_ref().unwrap();
     let night = place.at(shapes.lights[3].hit.as_ref().unwrap().middle());
     world.room.lights = [true, false, true];
@@ -5101,8 +5101,8 @@ fn the_doors_go_to_the_party_and_back() {
     };
     run(&mut world, 5);
     let doors = |location| {
-        crate::player::room::set_location(location);
-        crate::player::room::shapes().doors.iter().map(|door| door.middle()).collect::<Vec<_>>()
+        crate::player::vr::room::set_location(location);
+        crate::player::vr::room::shapes().doors.iter().map(|door| door.middle()).collect::<Vec<_>>()
     };
     let exits = doors(Location::Tower);
     let [door] = doors(Location::Room)[..] else { panic!("one door") };

@@ -31,55 +31,15 @@ use crate::ui::{Button, Ui, UiRequest};
 use database::emu_file::EmuFile;
 use release_io::workfile::WorkFile;
 
-#[cfg(any(test, feature = "quest"))]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-mod gamepad;
 mod gfx;
 mod keys;
-#[cfg(any(test, feature = "quest"))]
-mod pack;
-#[cfg(any(test, feature = "quest"))]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-mod pace;
-#[cfg(any(test, feature = "quest"))]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-mod panel;
-#[cfg(any(test, feature = "quest"))]
-#[cfg_attr(not(feature = "quest"), allow(dead_code))]
-mod drop;
-#[cfg(any(test, feature = "quest"))]
-#[cfg_attr(not(feature = "quest"), allow(dead_code))]
-mod objects;
-#[cfg(any(test, feature = "quest"))]
-#[cfg_attr(not(feature = "quest"), allow(dead_code))]
-mod things;
-#[cfg(any(test, feature = "quest"))]
-#[cfg_attr(not(feature = "quest"), allow(dead_code))]
-mod room;
-#[cfg(feature = "quest")]
-mod book;
-#[cfg(feature = "quest")]
-pub(crate) mod made;
-#[cfg(feature = "quest")]
-mod posters;
-#[cfg(any(test, feature = "quest"))]
-#[cfg_attr(not(feature = "quest"), allow(dead_code))]
-mod shelf;
-#[cfg(any(test, feature = "quest"))]
-#[cfg_attr(not(feature = "quest"), allow(dead_code))]
-mod scene;
-#[cfg(any(test, feature = "quest"))]
-#[cfg_attr(not(feature = "quest"), allow(dead_code))]
-mod zone;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod startup;
-#[cfg(feature = "quest")]
-mod terminal;
 mod timing;
 mod touch;
-mod window;
 #[cfg(feature = "quest")]
-mod xr;
+pub(crate) mod vr;
+mod window;
 
 use gfx::*;
 use keys::*;
@@ -88,7 +48,7 @@ pub use startup::android_main;
 #[cfg(target_os = "ios")]
 pub use startup::ios_setup;
 #[cfg(all(feature = "quest", not(target_os = "android")))]
-pub use xr::run as run_vr;
+pub use vr::run as run_vr;
 use timing::*;
 use touch::*;
 use window::AppWindow;
@@ -121,10 +81,10 @@ pub struct App {
     picture: Option<Picture>,
     /// Shown in place of a core too.
     #[cfg(feature = "quest")]
-    terminal: Option<terminal::Terminal>,
+    terminal: Option<vr::terminal::Terminal>,
     /// Not a terminal yet.
     #[cfg(feature = "quest")]
-    connecting: Option<(crate::ssh::Connection, &'static terminal::Layout)>,
+    connecting: Option<(crate::ssh::Connection, &'static vr::terminal::Layout)>,
     /// The release `core` is running, kept for the temp dir it may sit in.
     work: Option<WorkFile>,
     core_frames: u64,
@@ -196,7 +156,7 @@ pub struct App {
     #[cfg_attr(not(feature = "quest"), allow(dead_code))]
     gaming: bool,
     #[cfg(feature = "quest")]
-    gamepad: gamepad::Gamepad,
+    gamepad: vr::gamepad::Gamepad,
     /// What the core's joypad has, as bits.
     #[cfg(feature = "quest")]
     joypad: u16,
@@ -407,7 +367,7 @@ impl App {
         self.core = None;
         self.picture = None;
         #[cfg(feature = "quest")]
-        if !self.terminal.as_ref().is_some_and(terminal::Terminal::floats) {
+        if !self.terminal.as_ref().is_some_and(vr::terminal::Terminal::floats) {
             self.terminal = None;
             self.ui.ssh_open = false;
         }

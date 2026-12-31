@@ -60,24 +60,6 @@ pub(super) fn clip_rect(
     ((x0, y0, cw, ch), crop)
 }
 
-/// `rect` in the middle of `win`, `stretch` times as wide and high. The window's height gets an even
-/// number of the picture's `lines`, for `Crt::size` to give each whole pixels.
-#[cfg(feature = "quest")]
-pub(super) fn stretched(
-    win: (f32, f32),
-    rect: (f32, f32, f32, f32),
-    lines: f32,
-    stretch: (f32, f32),
-) -> (f32, f32, f32, f32) {
-    if stretch == (1.0, 1.0) {
-        return rect;
-    }
-    let seen = lines * win.1 / (rect.3 * stretch.1);
-    let seen = ((seen / 2.0).round() * 2.0).max(2.0);
-    let (w, h) = ((rect.2 * stretch.0).round(), lines * win.1 / seen);
-    (((win.0 - w) * 0.5).floor(), (win.1 - h) * 0.5, w, h)
-}
-
 /// Draws the emulator and the UI into any texture view.
 pub(super) struct Gfx {
     pub(super) device: wgpu::Device,
@@ -104,13 +86,10 @@ pub(super) struct Gfx {
     pub(super) picture: bool,
     /// Display aspect the frame is presented at.
     pub(super) aspect: f32,
-    /// How many times as wide and high as it fits.
-    #[cfg(feature = "quest")]
-    pub(super) stretch: (f32, f32),
     /// Whether `texture` holds a frame of the core that is running.
     pub(super) has_frame: bool,
     #[cfg(feature = "quest")]
-    pub(super) colors: Option<scene::Colors>,
+    pub(super) colors: Option<vr::scene::Colors>,
     pub(super) egui_renderer: egui_wgpu::Renderer,
     pub(super) stars: Stars,
 }
@@ -231,8 +210,6 @@ impl Gfx {
             picture: false,
             plain_zoom: false,
             aspect: 0.0,
-            #[cfg(feature = "quest")]
-            stretch: (1.0, 1.0),
             has_frame: false,
             #[cfg(feature = "quest")]
             colors: None,
@@ -245,7 +222,7 @@ impl Gfx {
         self.has_frame = true;
         #[cfg(feature = "quest")]
         {
-            self.colors = Some(scene::Colors::new(width as usize, height as usize, pixels));
+            self.colors = Some(vr::scene::Colors::new(width as usize, height as usize, pixels));
         }
         if self.texture.width() != width || self.texture.height() != height {
             self.texture = create_frame_texture(&self.device, width, height);
@@ -345,16 +322,8 @@ impl Gfx {
         (frame, output.platform_output, requests)
     }
 
-    /// Where the frame goes on `size` pixels: in portrait, high enough that the key
-    /// bar, `bar` pixels tall, fits under it above the soft keyboard. With
-    /// the uv crop of what the window edges cut off when zoomed, or moved `dx`
-    /// sideways.
-    pub(super) fn frame_rect(
-        &self,
-        size: (u32, u32),
-        bar: f32,
-        dx: f32,
-    ) -> ((f32, f32, f32, f32), [f32; 4]) {
+    /// Where the frame goes on `size` pixels, over the edges when zoomed.
+    pub(super) fn picture_rect(&self, size: (u32, u32)) -> (f32, f32, f32, f32) {
         let win = (size.0 as f32, size.1 as f32);
         let portrait = win.1 > win.0;
         let (mut x, mut y, mut w, mut h) = fit_rect(win, self.aspect);
@@ -391,11 +360,21 @@ impl Gfx {
                 x = (win.0 - w) * 0.5;
             }
         }
-        #[cfg(feature = "quest")]
-        {
-            (x, y, w, h) = stretched(win, (x, y, w, h), tex.1, self.stretch);
-        }
-        if portrait {
+        (x, y, w, h)
+    }
+
+    /// `picture_rect` in portrait high enough that the key bar, `bar` pixels tall, fits under it
+    /// above the soft keyboard. With the uv crop of what the window edges cut off when zoomed, or
+    /// moved `dx` sideways.
+    pub(super) fn frame_rect(
+        &self,
+        size: (u32, u32),
+        bar: f32,
+        dx: f32,
+    ) -> ((f32, f32, f32, f32), [f32; 4]) {
+        let win = (size.0 as f32, size.1 as f32);
+        let (x, mut y, w, h) = self.picture_rect(size);
+        if win.1 > win.0 {
             let margin = KEYBOARD_MARGIN * self.scale as f32;
             let bottom = win.1 - self.safe_area.bottom - margin - bar;
             y = y.min((bottom - h).floor()).max(0.0);

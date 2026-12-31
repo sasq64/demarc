@@ -29,7 +29,6 @@ impl Monitor {
     }
 
     /// In `models/objects.json`.
-    #[cfg(any(test, feature = "quest"))]
     pub fn id(self) -> &'static str {
         match self {
             Self::Commodore => "1084",
@@ -73,7 +72,6 @@ impl Keyboard {
     }
 
     /// In `models/objects.json`.
-    #[cfg(any(test, feature = "quest"))]
     pub fn id(self) -> &'static str {
         match self {
             Self::C64 => "c64",
@@ -137,7 +135,6 @@ impl Location {
     }
 
     /// What has the picture there, in `models/objects.json`, if not the monitor.
-    #[cfg(any(test, feature = "quest"))]
     pub fn screen(self) -> Option<&'static str> {
         match self {
             Self::Room => None,
