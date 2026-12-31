@@ -96,7 +96,7 @@ impl Desk {
 struct Model {
     scene: Arc<Scene>,
     /// Which of `Renderer::things` its bodies are.
-    bodies: Vec<usize>,
+    bodies: Vec<ThingId>,
     baked: Baked,
     /// Its light with things somewhere else.
     baking: Option<JoinHandle<Baked>>,
@@ -109,14 +109,14 @@ struct Model {
 }
 
 impl Model {
-    fn new(mixed: bool, things: &[Shown]) -> Self {
+    fn new(mixed: bool, things: &Things<Shown>) -> Self {
         let started = Instant::now();
-        let bodies = things.iter().enumerate();
+        let bodies = things.iter();
         let bodies = bodies.filter(|(_, thing)| thing.is_body() && thing.there);
         let bodies: Vec<_> = bodies.map(|(i, _)| i).collect();
         let own = bodies.iter().map(|&i| (things[i].object, &things[i].mesh));
         let scene = Scene::new(mixed, &own.collect::<Vec<_>>());
-        let start = |&i: &usize| things[i].object.start();
+        let start = |&i: &ThingId| things[i].object.start();
         let placed = Placed(bodies.iter().map(start).collect());
         let baked = scene.bake(placed.clone(), vec![Lamp::Desk; bodies.len()], scene::cores());
         info!("baked the light in {:?}", started.elapsed());
@@ -735,13 +735,13 @@ pub(super) struct Renderer {
     /// `Baked::desk`.
     desk_shade: wgpu::Texture,
     /// As `Room::things`.
-    things: Vec<Shown>,
+    things: Things<Shown>,
     /// Which of them is lit up, as the one pointed at.
-    pub(super) pointed: Option<usize>,
+    pub(super) pointed: Option<ThingId>,
     /// Or only a part of it.
-    pub(super) pointed_part: Option<(usize, PointedPart)>,
+    pub(super) pointed_part: Option<(ThingId, PointedPart)>,
     /// Which of them also show where they would go, one for each hand at most.
-    pub(super) ghosts: Vec<(usize, Pose)>,
+    pub(super) ghosts: Vec<(ThingId, Pose)>,
     /// Text over the documents that are at these places, one for each hand at most.
     pub(super) notes: Vec<(String, Pose)>,
     /// Those last drawn.
@@ -1319,10 +1319,10 @@ impl Renderer {
         };
 
         let things = objects.iter().map(|object| Shown::new(device, object));
-        let mut things = things.collect::<Result<Vec<_>>>()?;
+        let mut things = things.collect::<Result<Things<_>>>()?;
         let computer = objects.iter().find(|object| object.role == Role::Keys);
         let computer = computer.context("no keyboard")?.id.as_str();
-        for thing in &mut things {
+        for thing in things.values_mut() {
             thing.there = thing.object.is_there(mixed, computer);
         }
         let eyes = [eye()?, eye()?];
@@ -1380,7 +1380,7 @@ impl Renderer {
     }
 
     fn keyboard(&self) -> Option<&Shown> {
-        self.things.iter().find(|thing| !thing.keys.is_empty())
+        self.things.values().iter().find(|thing| !thing.keys.is_empty())
     }
 
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -1423,6 +1423,7 @@ impl Renderer {
     pub(super) fn press_mouse(&mut self, queue: &wgpu::Queue, pressed: [bool; 2]) {
         let mouse = self
             .things
+            .values()
             .iter()
             .find(|thing| thing.object.role == Role::Mouse);
         let Some(mouse) = mouse.filter(|_| self.pressed != pressed) else {
@@ -1449,7 +1450,7 @@ impl Renderer {
     /// Light the lamps of the computer that are in `on`, by the core's numbers, and put out its others.
     pub(super) fn light_leds(&mut self, queue: &wgpu::Queue, on: u16) {
         let has_lamps = |thing: &&mut Shown| thing.object.role == Role::Keys || thing.object.top.is_some();
-        for computer in self.things.iter_mut().filter(has_lamps).filter(|thing| thing.leds != Some(on)) {
+        for computer in self.things.values_mut().iter_mut().filter(has_lamps).filter(|thing| thing.leds != Some(on)) {
             computer.leds = Some(on);
             for part in computer.mesh.parts.iter().filter(|part| part.name.starts_with("LED_")) {
                 // The PS/2's is its floppy drive's.
@@ -1469,7 +1470,7 @@ impl Renderer {
     }
 
     /// Have a node of a thing turned by `turn` from how it is in its file.
-    pub(super) fn turn_part(&self, queue: &wgpu::Queue, thing: usize, node: &str, turn: Quat) {
+    pub(super) fn turn_part(&self, queue: &wgpu::Queue, thing: ThingId, node: &str, turn: Quat) {
         let Some(shown) = self.things.get(thing) else {
             return;
         };
@@ -1487,7 +1488,7 @@ impl Renderer {
 
     /// Where what is on the joystick's stick gets as that leans.
     pub(super) fn stick_lean(&self) -> Pose {
-        let joystick = self.things.iter().find(|thing| thing.object.role == Role::Joystick);
+        let joystick = self.things.values().iter().find(|thing| thing.object.role == Role::Joystick);
         let stick = joystick.and_then(|own| own.mesh.parts.iter().find(|part| part.name == "Stick"));
         let pivot = stick.map_or(Vec3::ZERO, |part| part.position);
         let rotation = self.lean();
@@ -1500,6 +1501,7 @@ impl Renderer {
         let goal = Vec2::new(right - left, up - down).normalize_or_zero().extend(fire);
         let joystick = self
             .things
+            .values()
             .iter()
             .find(|thing| thing.object.role == Role::Joystick);
         let Some(joystick) = joystick.filter(|_| self.stick != goal) else {
@@ -1535,10 +1537,15 @@ impl Renderer {
         self.model.baked.placed.is_near(&self.model.placed) && self.model.is_desk_lit()
     }
 
+    #[cfg(test)]
+    pub(super) fn new_id(&mut self) -> ThingId {
+        self.things.new_id()
+    }
+
     /// How many things have light for another place of theirs, or of the bodies.
     #[cfg(test)]
     pub(super) fn stale(&self, poses: &[Pose]) -> usize {
-        let things = self.things.iter().zip(poses);
+        let things = self.things.values().iter().zip(poses);
         things.filter(|(thing, pose)| thing.is_stale(pose, &self.model)).count()
     }
 
@@ -1561,7 +1568,7 @@ impl Renderer {
         seconds: f32,
         goal: impl Fn(usize, &scene::Key) -> f32,
     ) {
-        let keyboard = self.things.iter_mut().find(|thing| !thing.keys.is_empty());
+        let keyboard = self.things.values_mut().iter_mut().find(|thing| !thing.keys.is_empty());
         let Some(Shown {
             mesh,
             keys,
@@ -1596,13 +1603,13 @@ impl Renderer {
         objects: Vec<&'static Object>,
         there: &[bool],
     ) -> Result<()> {
-        self.things.iter_mut().for_each(|thing| thing.lit = None);
-        for (thing, object) in self.things.iter_mut().zip(objects) {
+        self.things.values_mut().iter_mut().for_each(|thing| thing.lit = None);
+        for (thing, object) in self.things.values_mut().iter_mut().zip(objects) {
             if !std::ptr::eq(thing.object, object) {
                 *thing = Shown::new(&xr.device, object)?;
             }
         }
-        for (thing, there) in self.things.iter_mut().zip(there) {
+        for (thing, there) in self.things.values_mut().iter_mut().zip(there) {
             thing.there = *there;
         }
         self.pressed = [false; 2];
@@ -1616,7 +1623,7 @@ impl Renderer {
 
     /// How many more things can be made.
     pub(super) fn spare(&self) -> usize {
-        let made = self.things.iter().filter(|thing| thing.object.is_made());
+        let made = self.things.values().iter().filter(|thing| thing.object.is_made());
         SPARE as usize - made.count()
     }
 
@@ -1624,6 +1631,7 @@ impl Renderer {
     pub(super) fn add(
         &mut self,
         xr: &Device,
+        id: ThingId,
         object: &'static Object,
         made: &Made,
         there: bool,
@@ -1634,12 +1642,12 @@ impl Renderer {
         thing.tint = made.color;
         thing.mesh.label().context("no label")?;
         thing.label = Some(self.picture(xr, made.label.size, &made.label.pixels));
-        self.things.push(thing);
+        self.things.insert(id, thing);
         self.load_textures(xr)
     }
 
     /// Have a thing that was made in the colour and with the label of `made`.
-    pub(super) fn restyle(&mut self, xr: &Device, thing: usize, made: &Made) {
+    pub(super) fn restyle(&mut self, xr: &Device, thing: ThingId, made: &Made) {
         let label = self.picture(xr, made.label.size, &made.label.pixels);
         self.things[thing].tint = made.color;
         self.things[thing].label = Some(label);
@@ -1665,9 +1673,11 @@ impl Renderer {
     }
 
     /// The same as `add` for a document, whose closed shape is `shape`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn add_document(
         &mut self,
         xr: &Device,
+        id: ThingId,
         object: &'static Object,
         document: &Document,
         shape: &Shape,
@@ -1699,27 +1709,27 @@ impl Renderer {
             indices: shape.indices.clone(),
         };
         let shown = Shown::with_mesh(&xr.device, object, mesh);
-        self.things.push(Shown { there, pages: Some(pages), ..shown });
+        self.things.insert(id, Shown { there, pages: Some(pages), ..shown });
         Ok(())
     }
 
     /// Draw a thing, or do not.
-    pub(super) fn set_there(&mut self, thing: usize, there: bool) {
+    pub(super) fn set_there(&mut self, thing: ThingId, there: bool) {
         self.things[thing].there = there;
     }
 
-    pub(super) fn set_use(&mut self, thing: usize, is_held: bool, is_stored: bool) {
+    pub(super) fn set_use(&mut self, thing: ThingId, is_held: bool, is_stored: bool) {
         let shown = &mut self.things[thing];
         (shown.is_held, shown.is_stored) = (is_held, is_stored);
     }
 
     /// Draw a magazine holder as it is when it is `near`, or a disk box, with these of its stand-ins.
-    pub(super) fn set_rack(&mut self, thing: usize, near: bool, magazines: Range<usize>) {
+    pub(super) fn set_rack(&mut self, thing: ThingId, near: bool, magazines: Range<usize>) {
         self.things[thing].rack = Some((near, magazines));
     }
 
     /// Have another picture on the front of a document, or on its back.
-    pub(super) fn set_cover(&mut self, xr: &Device, thing: usize, is_back: bool, picture: &Picture) {
+    pub(super) fn set_cover(&mut self, xr: &Device, thing: ThingId, is_back: bool, picture: &Picture) {
         let picture = self.picture(xr, picture.size, &picture.pixels);
         if let Some(own) = &mut self.things[thing].pages {
             *(if is_back { &mut own.rear } else { &mut own.cover }) = picture;
@@ -1730,7 +1740,7 @@ impl Renderer {
     pub(super) fn bend(
         &mut self,
         queue: &wgpu::Queue,
-        thing: usize,
+        thing: ThingId,
         shape: &Shape,
         pages: [Option<usize>; Part::ALL.len()],
         light: f32,
@@ -1748,19 +1758,19 @@ impl Renderer {
     }
 
     /// Keep only those pages of a document that are `wanted`. Which of them are missing.
-    pub(super) fn keep_pages(&mut self, thing: usize, wanted: &[usize]) -> Vec<usize> {
+    pub(super) fn keep_pages(&mut self, thing: ThingId, wanted: &[usize]) -> Vec<usize> {
         let Some(own) = &mut self.things[thing].pages else { return Vec::new() };
         own.inside.retain(|(page, _)| wanted.contains(page));
         let has = |page: &usize| own.inside.iter().any(|(own, _)| own == page);
         wanted.iter().copied().filter(|page| !has(page)).collect()
     }
 
-    pub(super) fn has_page(&self, thing: usize, page: usize) -> bool {
+    pub(super) fn has_page(&self, thing: ThingId, page: usize) -> bool {
         let own = self.things[thing].pages.as_ref();
         own.is_some_and(|own| own.inside.iter().any(|(own, _)| *own == page))
     }
 
-    pub(super) fn add_page(&mut self, xr: &Device, thing: usize, page: usize, picture: &Picture) {
+    pub(super) fn add_page(&mut self, xr: &Device, thing: ThingId, page: usize, picture: &Picture) {
         let picture = self.picture(xr, picture.size, &picture.pixels);
         if let Some(own) = &mut self.things[thing].pages {
             own.inside.retain(|(other, _)| *other != page);
@@ -1769,7 +1779,7 @@ impl Renderer {
     }
 
     /// Take away one that was added.
-    pub(super) fn remove(&mut self, thing: usize) {
+    pub(super) fn remove(&mut self, thing: ThingId) {
         self.things.remove(thing);
         self.pointed = None;
         self.pointed_part = None;
@@ -1780,6 +1790,7 @@ impl Renderer {
     fn load_textures(&mut self, xr: &Device) -> Result<()> {
         let models: Vec<_> = self
             .things
+            .values()
             .iter()
             .filter(|thing| thing.pages.is_none())
             .map(|thing| thing.object.model.as_str())
@@ -1896,10 +1907,11 @@ impl Renderer {
         let queue = &xr.queue;
         let of = |i: &usize| poses[*i].within(place);
         let shines = self.lights[WALL_LAMP - 1] && !self.mixed;
-        let nearest = |i: usize| Lamp::nearest(of(&i).at(self.things[i].object.bounds().middle()), shines);
+        let nearest = |i: usize| Lamp::nearest(of(&i).at(self.things.values()[i].object.bounds().middle()), shines);
         let lamps: Vec<_> = (0..self.things.len()).map(nearest).collect();
-        let own = self.model.bodies.iter().map(|&i| lamps[i]).collect();
-        let (lit, desk_lit) = self.model.place(Placed(self.model.bodies.iter().map(of).collect()), own);
+        let bodies: Vec<_> = self.model.bodies.iter().map(|&body| self.things.position(body)).collect();
+        let own = bodies.iter().map(|&i| lamps[i]).collect();
+        let (lit, desk_lit) = self.model.place(Placed(bodies.iter().map(of).collect()), own);
         if lit {
             self.light_room(queue);
             self.light_bodies(queue);
@@ -1908,16 +1920,16 @@ impl Renderer {
             self.light_desk(queue);
         }
         let index = |role| {
-            let mut roles = self.things.iter().map(|thing| thing.object.role);
+            let mut roles = self.things.values().iter().map(|thing| thing.object.role);
             roles.position(|own| own == role).expect("one of each")
         };
         let (screen, phone) = (index(Role::Screen), index(Role::Ui));
-        let is_stale = |i: &usize| self.things[*i].is_stale(&of(i), &self.model);
+        let is_stale = |i: &usize| self.things.values()[*i].is_stale(&of(i), &self.model);
         let count = self.things.len();
         let stale: Vec<_> = (0..count).map(|i| (self.turn + i) % count).filter(is_stale).collect();
         let (now, later) = stale.split_at(stale.len().min(LIT_AT_ONCE));
         self.turn = now.last().map_or(0, |last| last + 1);
-        for (i, thing) in self.things.iter_mut().enumerate().filter(|(i, _)| !later.contains(i)) {
+        for (i, thing) in self.things.values_mut().iter_mut().enumerate().filter(|(i, _)| !later.contains(i)) {
             thing.place(queue, of(&i), lamps[i], &self.model, self.mixed, self.seated);
         }
         self.write_notes(xr, place);
@@ -1953,39 +1965,42 @@ impl Renderer {
         let wall_lamp = Lamp::Wall.bulb().at;
         // As it was last lit.
         let by_wall = |i: usize| {
-            let body = self.model.bodies.iter().position(|&body| body == i);
+            let body = bodies.iter().position(|&body| body == i);
             let by = body.map(|body| self.model.baked.lamps[body]);
-            let by = by.or(self.things[i].lit.as_ref().map(|lit| lit.shade.by));
+            let by = by.or(self.things.values()[i].lit.as_ref().map(|lit| lit.shade.by));
             by == Some(Lamp::Wall)
         };
-        let share = |i: usize| (by_wall(i), read(&self.things[i]));
+        let share = |i: usize| (by_wall(i), read(&self.things.values()[i]));
         let wall_level = self.lights[WALL_LAMP - 1] as u32 as f32;
         // The street's.
         let night = night * self.lights[0] as u32 as f32;
+        let place_of = |id: ThingId| self.things.position(id);
+        let pointed = self.pointed.map(place_of);
+        let pointed_part = self.pointed_part.map(|(id, part)| (place_of(id), part));
         let desk = [table.min.with_y(table.max.y), table.max - table.min].map(|v| v.extend(0.0));
         for (eye, view) in self.eyes.iter_mut().zip(views) {
             let matrix = scene::view_projection(view.position, view.rotation, view.tan, NEAR);
             let size = scene::SCREEN_SIZE;
             let shown = [size.x, size.y, picture as u32 as f32, off as u32 as f32];
             let mut uniforms = Vec::with_capacity(STRIDE as usize * (poses.len() + 4));
-            let tints = self.things.iter().enumerate().map(|(i, thing)| {
-                thing.tint.extend((self.pointed == Some(i)) as u32 as f32)
+            let tints = self.things.values().iter().enumerate().map(|(i, thing)| {
+                thing.tint.extend((pointed == Some(i)) as u32 as f32)
             });
             let tints = tints.zip((0..self.things.len()).map(share));
             let tints = std::iter::once((Vec3::ONE.extend(0.0), (false, 0.0))).chain(tints);
-            let pointed = |i: usize| (self.things[i].tint.extend(1.0), share(i));
+            let highlit = |i: usize| (self.things.values()[i].tint.extend(1.0), share(i));
             // Of the room, the things, the ghosts and the pointed part, as below.
             let screen_middle = poses[screen].at(scene::SCREEN_CENTER);
             let highlight = |i: usize| {
-                let thing = &self.things[i];
+                let thing = &self.things.values()[i];
                 (thing.highlight(self.mixed), thing.screen_highlight(&poses[i], screen_middle))
             };
             let highlights = std::iter::once((1.0, 1.0))
                 .chain((0..self.things.len()).map(highlight))
-                .chain(self.ghosts.iter().map(|(i, _)| highlight(*i)))
-                .chain(self.pointed_part.map(|(i, _)| highlight(i)));
-            let ghosts = self.ghosts.iter().map(|(i, pose)| (pose, pointed(*i)));
-            let part = self.pointed_part.map(|(i, _)| (&poses[i], pointed(i)));
+                .chain(self.ghosts.iter().map(|(id, _)| highlight(place_of(*id))))
+                .chain(pointed_part.map(|(i, _)| highlight(i)));
+            let ghosts = self.ghosts.iter().map(|(id, pose)| (pose, highlit(place_of(*id))));
+            let part = pointed_part.map(|(i, _)| (&poses[i], highlit(i)));
             let places = std::iter::once(place).chain(poses).zip(tints).chain(ghosts).chain(part);
             for ((pose, (tint, (by_wall, read))), (highlight, screen_highlight)) in places.zip(highlights) {
                 let own = Mat4::from_scale_rotation_translation(
@@ -2032,7 +2047,7 @@ impl Renderer {
                     let mut pass = begin_eye(&mut encoder, self.color.as_ref(), &self.depth, target, background);
                     let own = |i: usize| [i as u32 * STRIDE as u32];
                     // What is in a hand first, then what is large, as they hide the rest.
-                    let things = || self.things.iter().enumerate();
+                    let things = || self.things.values().iter().enumerate();
                     let held = things().filter(|(_, thing)| thing.is_held);
                     let large = things().filter(|(_, thing)| !thing.is_held && thing.is_body());
                     let small = things().filter(|(_, thing)| !thing.is_held && !thing.is_body());
@@ -2041,7 +2056,7 @@ impl Renderer {
                         let textures = textures_of(&self.textures, &thing.object.model);
                         let pipelines = &self.pipelines.object;
                         // Before the whole, which then does not cover it: it is as far away.
-                        if let Some((_, part)) = self.pointed_part.filter(|(owner, _)| *owner == i) {
+                        if let Some((_, part)) = pointed_part.filter(|(owner, _)| *owner == i) {
                             pass.set_bind_group(0, &eye.bind_group, &own(poses.len() + 1 + self.ghosts.len()));
                             pass.set_pipeline(if textures.is_some() { &pipelines.metal } else { &pipelines.plain });
                             if textures.is_some() {

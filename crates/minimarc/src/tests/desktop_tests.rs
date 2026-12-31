@@ -85,9 +85,14 @@ fn holds(world: &World, role: Role) -> bool {
 }
 
 /// What the desktop's hand has, in it or at a distance.
-fn held(world: &World) -> Option<usize> {
+fn held(world: &World) -> Option<ThingId> {
     let carried = world.controls.carried[0].as_ref().map(|carried| carried.thing);
     carried.or(world.controls.grab.as_ref().map(|own| own.thing))
+}
+
+/// The thing that came last.
+fn last(world: &World) -> ThingId {
+    world.room.things.ids().next_back().unwrap()
 }
 
 /// What the keyboard or the monitor stands on, where it starts.
@@ -124,7 +129,7 @@ fn drop_it(world: &mut World, shot: &Shot) {
 }
 
 /// Fly so that `thing`, which is in the hand, gets to `to`, once it has arrived there.
-fn bring(world: &mut World, shot: &Shot, thing: usize, to: Vec3) {
+fn bring(world: &mut World, shot: &Shot, thing: ThingId, to: Vec3) {
     for _ in 0..20 {
         world.frame(&shot.view, PERIOD).unwrap();
         std::thread::sleep(PERIOD);
@@ -793,7 +798,7 @@ fn a_finger_touches_the_phone_and_the_keys_only() {
     assert_eq!(shoot(&mut world, Some(-0.03)), without);
 
     let room = &world.room;
-    assert!(room.things.iter().all(|thing| thing.pose.is_none()));
+    assert!(room.things.values().iter().all(|thing| thing.pose.is_none()));
 }
 
 /// As the last one, of the drawn room, with how long it takes.
@@ -1050,7 +1055,8 @@ fn a_carried_monitor_lights_the_floppies_in_turns() {
     let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::ui::FONT, &[]).unwrap();
     for i in 0..40 {
         let floppy = made.object(i);
-        renderer.add(&device, floppy, &made, true).unwrap();
+        let id = renderer.new_id();
+        renderer.add(&device, id, floppy, &made, true).unwrap();
         poses.push(floppy.start());
     }
     let screen = objects.iter().position(|object| object.role == Role::Screen).unwrap();
@@ -1219,13 +1225,13 @@ fn things_lie_in_the_drawers() {
         let lines = ["Second"].map(String::from);
         let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
         world.room.add(&world.device, &made).unwrap();
-        floppies.push(world.room.things.len() - 1);
-        world.room.reset(world.room.things.len() - 1);
+        floppies.push(last(&world));
+        world.room.reset(last(&world));
     }
     // The top one first.
     floppies.reverse();
     let place = world.room.place.unwrap();
-    let middle = |world: &World, thing: usize| {
+    let middle = |world: &World, thing: ThingId| {
         world.room.pose(&place, thing).at(world.room.things[thing].object.bounds().middle())
     };
     let step = |world: &mut World, aim: Pose, grip: bool, stick: Vec2, frames: u32| {
@@ -1246,7 +1252,7 @@ fn things_lie_in_the_drawers() {
     let stick = world.room.index(Role::Joystick);
     let keys = world.room.index(Role::Keys);
     // In the drawer, in it as it is drawn, and not in the others on it.
-    let lies_in = |world: &World, thing: usize, drawer: usize| {
+    let lies_in = |world: &World, thing: ThingId, drawer: usize| {
         assert_eq!(world.room.drawer_of(thing), Some(drawer));
         let space = world.room.drawer_space(drawer).unwrap();
         let own = world.room.rest(&place, thing).within(&place);
@@ -1262,7 +1268,7 @@ fn things_lie_in_the_drawers() {
         look_at(&mut fly, place.at(floor));
         fly
     };
-    let take = |world: &mut World, thing: usize| {
+    let take = |world: &mut World, thing: ThingId| {
         let to = middle(world, thing);
         let mut fly = Flight { position: to + Vec3::new(0.0, 0.3, 0.1), ..Default::default() };
         look_at(&mut fly, to);
@@ -1271,7 +1277,7 @@ fn things_lie_in_the_drawers() {
         assert_eq!(held(world), Some(thing), "{}", world.room.things[thing].object.id);
     };
     // Aimed there with the stick, and let go.
-    let aim_at = |world: &mut World, thing: usize, drawer: usize| {
+    let aim_at = |world: &mut World, thing: ThingId, drawer: usize| {
         take(world, thing);
         let aim = over(drawer).head();
         if world.room.uses_stick(thing) {
@@ -1283,13 +1289,13 @@ fn things_lie_in_the_drawers() {
         step(world, aim, true, Vec2::ZERO, 20);
         step(world, aim, false, Vec2::ZERO, 30);
     };
-    let put = |world: &mut World, thing: usize, drawer: usize| {
+    let put = |world: &mut World, thing: ThingId, drawer: usize| {
         aim_at(world, thing, drawer);
         assert!(held(world).is_none(), "{}", world.room.things[thing].object.id);
         run(world, 5);
     };
 
-    let shut = |world: &World, thing: usize| !world.room.is_there(thing);
+    let shut = |world: &World, thing: ThingId| !world.room.is_there(thing);
     // Shut, nothing goes in.
     let start = world.room.rest(&place, mouse);
     put(&mut world, mouse, 0);
@@ -1300,7 +1306,7 @@ fn things_lie_in_the_drawers() {
     lies_in(&world, mouse, 0);
     put(&mut world, floppies[0], 0);
     lies_in(&world, floppies[0], 0);
-    let print = |world: &World, thing: usize| world.room.footprint(&place, thing);
+    let print = |world: &World, thing: ThingId| world.room.footprint(&place, thing);
     assert!(!print(&world, mouse).overlaps(&print(&world, floppies[0])));
     // The joystick is too high for this one, and stays in the hand.
     let lay = world.room.rest(&place, stick);
@@ -1454,9 +1460,9 @@ fn files_are_where_their_things_are() {
             std::thread::sleep(PERIOD);
         }
     };
-    let all = |world: &World| -> Vec<usize> {
+    let all = |world: &World| -> Vec<ThingId> {
         let things = &world.room.things;
-        (0..things.len()).filter(|&i| things[i].media.is_some() || things[i].paper.is_some()).collect()
+        things.ids().filter(|&i| things[i].media.is_some() || things[i].paper.is_some()).collect()
     };
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(30) && all(&world).len() < 8 {
@@ -1464,7 +1470,7 @@ fn files_are_where_their_things_are() {
     }
     assert_eq!(all(&world).len(), 8);
     let place = world.room.place.unwrap();
-    let lies = |world: &World, thing: usize| match world.room.drawer_of(thing) {
+    let lies = |world: &World, thing: ThingId| match world.room.drawer_of(thing) {
         Some(drawer) => Place::Drawer(drawer),
         None => world.room.place_at(&place, thing, &world.room.rest(&place, thing)),
     };
@@ -1478,7 +1484,7 @@ fn files_are_where_their_things_are() {
     let ids: std::collections::BTreeSet<_> = all(&world).iter().map(|&i| &world.room.things[i].object.id).collect();
     assert_eq!(ids.len(), 8);
     let of = |world: &World, title: &str| {
-        let is_it = |i: &usize| world.room.things[*i].media.as_ref().is_some_and(|disk| disk.file.game_info.title == title);
+        let is_it = |i: &ThingId| world.room.things[*i].media.as_ref().is_some_and(|disk| disk.file.game_info.title == title);
         all(world).into_iter().find(is_it).unwrap()
     };
     let floppy = of(&world, "A");
@@ -1488,7 +1494,7 @@ fn files_are_where_their_things_are() {
     });
     let paper = paper.unwrap();
     // Let go over it.
-    let drop = |world: &mut World, thing: usize, to: Place| {
+    let drop = |world: &mut World, thing: ThingId, to: Place| {
         let shapes = crate::player::room::shapes();
         let at = match to {
             Place::Desk => DOCUMENTS + Vec3::Y * 0.1,
@@ -1581,14 +1587,14 @@ fn things_lie_on_the_nightstand() {
         let lines = ["Second"].map(String::from);
         let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [200; 3], crate::ui::FONT, &lines).unwrap();
         world.room.add(&world.device, &made).unwrap();
-        floppies.push(world.room.things.len() - 1);
-        world.room.reset(world.room.things.len() - 1);
+        floppies.push(last(&world));
+        world.room.reset(last(&world));
     }
     let place = world.room.place.unwrap();
     let top = crate::player::room::shapes().nightstand.unwrap();
     let mouse = world.room.index(Role::Mouse);
     // Pointed at from over the bed's end, with what a hand has from the desk.
-    let put = |world: &mut World, thing: usize, x: f32, z: f32| {
+    let put = |world: &mut World, thing: ThingId, x: f32, z: f32| {
         let point = top.middle().with_y(top.max.y) + Vec3::new(x, 0.0, z);
         let from = place.at(point + Vec3::new(-0.2, 0.6, -0.5));
         let dir = (place.at(point) - from).normalize();
@@ -1734,13 +1740,16 @@ fn a_made_floppy_lies_on_the_desk() {
     let lines = ["Edge of Disgrace", "Booze Design", "C64  Demo  2008"].map(String::from);
     let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
     let floppy = made.object(0);
-    renderer.add(&device, floppy, &made, true).unwrap();
+    let id = renderer.new_id();
+    renderer.add(&device, id, floppy, &made, true).unwrap();
     let tape = Made::new(made::Kind::Cassette, [200, 40, 30], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
     let cassette = tape.object(4);
-    renderer.add(&device, cassette, &tape, true).unwrap();
+    let id = renderer.new_id();
+    renderer.add(&device, id, cassette, &tape, true).unwrap();
     let made35 = Made::new(made::Kind::Floppy35, [40, 70, 150], made::LabelType::LinesTop, [200, 45, 40], crate::ui::FONT, &lines).unwrap();
     let small = made35.object(5);
-    renderer.add(&device, small, &made35, true).unwrap();
+    let id = renderer.new_id();
+    renderer.add(&device, id, small, &made35, true).unwrap();
     let mut poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
     poses.push(floppy.start());
     poses.push(Pose {
@@ -1809,12 +1818,11 @@ fn a_floppy_goes_into_the_drive_and_the_latch_gives_it_back() {
     let lines = ["Edge of Disgrace", "Booze Design"].map(String::from);
     let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
     world.room.add(&world.device, &made).unwrap();
-    let floppy = world.room.things.len() - 1;
-    let things = world.room.things.iter();
-    let drive = things.map(|thing| thing.object.id.as_str()).position(|id| id == "1541").unwrap();
+    let floppy = last(&world);
+    let drive = world.room.things.find(|thing| thing.object.id == "1541").unwrap();
     let zone = world.room.things[drive].object.zone.as_ref().unwrap();
     let place = world.room.place.unwrap();
-    let at = |world: &World, thing: usize| world.room.pose(&place, thing);
+    let at = |world: &World, thing: ThingId| world.room.pose(&place, thing);
     let (mouth, inside) = (zone.pose(&at(&world, drive), 0.0, false), zone.pose(&at(&world, drive), 1.0, false));
 
     let start = at(&world, floppy).position;
@@ -1917,12 +1925,11 @@ fn a_floppy_put_in_upside_down_starts_its_release_with_the_disk_on_that_side() {
         run(&mut world, 2);
         let image = if side == 1 { "nowhere.dd64" } else { "nowhere" };
         world.room.add_disk(&world.device, &disk(owner, release.clone(), image)).unwrap();
-        let floppy = world.room.things.len() - 1;
-        let things = world.room.things.iter();
-        let drive = things.map(|thing| thing.object.id.as_str()).position(|id| id == owner).unwrap();
+        let floppy = last(&world);
+        let drive = world.room.things.find(|thing| thing.object.id == owner).unwrap();
         let zone = world.room.things[drive].object.zone.as_ref().unwrap();
         assert_eq!(zone.takes, world.room.things[floppy].object.model);
-        let at = |world: &World, thing: usize| world.room.pose(&place, thing);
+        let at = |world: &World, thing: ThingId| world.room.pose(&place, thing);
         let (mouth, inside) = (zone.pose(&at(&world, drive), 0.0, true), zone.pose(&at(&world, drive), 1.0, true));
 
         let mut start = at(&world, floppy);
@@ -1985,13 +1992,13 @@ fn the_spectrum_comes_without_the_drive_and_the_mouse() {
     };
     run(&mut world, 5);
     let find = |world: &World, id: &str| {
-        world.room.things.iter().position(|thing| thing.object.id == id).unwrap()
+        world.room.things.find(|thing| thing.object.id == id).unwrap()
     };
     let (drive, mouse) = (find(&world, "1541"), find(&world, "mouse"));
     let lines = ["Edge of Disgrace", "Booze Design"].map(String::from);
     let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
     world.room.add(&world.device, &made).unwrap();
-    let floppy = world.room.things.len() - 1;
+    let floppy = last(&world);
     world.room.insert(drive, floppy, false);
     run(&mut world, 60);
     let there = |world: &World| [drive, mouse, floppy].map(|thing| world.room.is_there(thing));
@@ -2006,12 +2013,12 @@ fn the_spectrum_comes_without_the_drive_and_the_mouse() {
     let mut media = Vec::new();
     for platform in ["C64", "ZX Spectrum", "Atari XL", "MS-Dos"] {
         world.room.add_disk(&world.device, &made_for(platform)).unwrap();
-        media.push(world.room.things.len() - 1);
+        media.push(last(&world));
     }
     let shown = |world: &World| -> Vec<_> {
         media.iter().map(|&thing| world.room.is_there(thing)).collect()
     };
-    let on_desk = |world: &mut World, thing: usize, name: &str| {
+    let on_desk = |world: &mut World, thing: ThingId, name: &str| {
         let at = world.room.pose(&world.room.place.unwrap(), thing).position;
         assert!((at.y - scene::DESK).abs() < 0.04, "{at}");
         world.flight.position = at + Vec3::new(0.0, 0.2, 0.14);
@@ -2208,7 +2215,7 @@ fn created_floppies_are_there_at_the_next_start() {
         ..EmuFile::new("Edge of Disgrace", download)
     };
     release.game_info.group = "Booze Design";
-    let made = |world: &World| world.room.things.iter().filter(|thing| thing.object.is_made()).count();
+    let made = |world: &World| world.room.things.values().iter().filter(|thing| thing.object.is_made()).count();
     let mut ids = Vec::new();
     for start in 0..2 {
         let (device, shot) = device().expect("no GPU");
@@ -2229,18 +2236,18 @@ fn created_floppies_are_there_at_the_next_start() {
         // Once more only brings them back.
         world.app.ui.created = Some(release.clone());
         let place = world.room.place.unwrap();
-        let things = world.room.things.iter_mut().filter(|thing| thing.object.is_made());
+        let things = world.room.things.values_mut().iter_mut().filter(|thing| thing.object.is_made());
         ids.push(things.map(|thing| thing.object.id.clone()).collect::<Vec<_>>());
         for _ in 0..10 {
             world.frame(&shot.view, PERIOD).unwrap();
             std::thread::sleep(PERIOD);
         }
         assert_eq!(made(&world), 3);
-        let first = world.room.things.len() - 3;
-        let at = world.room.pose(&place, first).position;
-        for i in 0..3 {
+        let made: Vec<_> = world.room.things.ids().rev().take(3).collect();
+        let at = world.room.pose(&place, made[2]).position;
+        for (i, thing) in made.into_iter().rev().enumerate() {
             let position = at + Vec3::new(0.0, 0.0, 0.05 * i as f32);
-            world.room.things[first + i].pose = Some(Pose { position, ..Pose::IDENTITY });
+            world.room.things[thing].pose = Some(Pose { position, ..Pose::IDENTITY });
         }
         world.flight.position = at + Vec3::new(0.0, 0.3, 0.25);
         look_at(&mut world.flight, at + Vec3::new(0.0, 0.0, 0.05));
@@ -2294,14 +2301,14 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     };
     run(&mut world, 10);
     let place = world.room.place.unwrap();
-    let at = |world: &World, thing: usize| world.room.pose(&place, thing);
+    let at = |world: &World, thing: ThingId| world.room.pose(&place, thing);
     let find = |world: &World, id: &str| {
-        let ids: Vec<_> = world.room.things.iter().map(|thing| thing.object.id.as_str()).collect();
-        ids.iter().position(|own| *own == id).unwrap_or_else(|| panic!("no {id}: {ids:?}"))
+        let ids: Vec<_> = world.room.things.values().iter().map(|thing| thing.object.id.as_str()).collect();
+        world.room.things.find(|thing| thing.object.id == id).unwrap_or_else(|| panic!("no {id}: {ids:?}"))
     };
     let floppy = |world: &World, first: usize| find(world, &format!("made-{}", made[first / 2].name));
     let hand = Vec3::new(0.0, 0.3, 0.4);
-    let grip = |world: &mut World, thing: usize| {
+    let grip = |world: &mut World, thing: ThingId| {
         let middle = at(world, thing).at(world.room.things[thing].object.bounds().middle());
         world.flight.position = middle + hand;
         look_at(&mut world.flight, middle);
@@ -2313,14 +2320,14 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
         assert_eq!(world.room.renderer.pointed, None);
         middle
     };
-    let carry = |world: &mut World, thing: usize, to: Vec3| {
+    let carry = |world: &mut World, thing: ThingId, to: Vec3| {
         grip(world, thing);
         bring(world, &shot, thing, to);
         run(world, 2);
         drop_it(world, &shot);
     };
     let thick = 0.0016;
-    let height = |world: &World, thing: usize| at(world, thing).position.y - scene::DESK;
+    let height = |world: &World, thing: ThingId| at(world, thing).position.y - scene::DESK;
     let near = |a: f32, b: f32| (a - b).abs() < 2e-4;
 
     // They start in a stack.
@@ -2370,7 +2377,7 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
         tan: [-TAN_UP * 1.6, TAN_UP * 1.6, TAN_UP, -TAN_UP],
     };
     let poses = world.room.poses(&place);
-    let bright = |world: &mut World, pointed: Option<usize>| {
+    let bright = |world: &mut World, pointed: Option<ThingId>| {
         let World { room, device, .. } = world;
         room.renderer.pointed = pointed;
         room.renderer.draw(device, std::slice::from_ref(&eye), &place, &poses, false, true).unwrap();
@@ -2404,7 +2411,7 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
 
     // A joystick on the keyboard goes beside it, upright, and one beside the desk to where it was.
     let stick = find(&world, "tac2");
-    let aim = |world: &mut World, thing: usize, to: Vec3| {
+    let aim = |world: &mut World, thing: ThingId, to: Vec3| {
         grip(world, thing);
         run(world, 20);
         world.flight.grip = false;
@@ -2435,8 +2442,8 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     let lies = at(&world, stick);
     let middle = lies.position;
     assert!(near(lies.position.y, scene::DESK) && (lies.rotation * Vec3::Y).y > 0.9999);
-    let print = |world: &World, thing: usize| world.room.footprint(&place, thing);
-    for i in 0..world.room.things.len() {
+    let print = |world: &World, thing: ThingId| world.room.footprint(&place, thing);
+    for i in world.room.things.ids().collect::<Vec<_>>() {
         if i != stick && world.room.is_solid(i) {
             assert!(!print(&world, stick).overlaps(&print(&world, i)), "{}", world.room.things[i].object.id);
         }
@@ -2597,7 +2604,7 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
         let paper = made::LabelType::Blank;
         let made = Made::new(made::Kind::Floppy35, [0; 3], paper, [0; 3], crate::ui::FONT, &lines).unwrap();
         world.room.add(&world.device, &made).unwrap();
-        world.room.things.len() - 1
+        last(&world)
     };
     let (a, own) = (second(&mut world), second(&mut world));
     grip(&mut world, own);
@@ -2733,7 +2740,7 @@ fn a_hand_closes_around_what_is_in_it() {
         let lines = ["Edge of Disgrace"].map(String::from);
         let made = Made::new(kind, [40; 3], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
         world.room.add(&world.device, &made).unwrap();
-        let thing = world.room.things.len() - 1;
+        let thing = last(&world);
         world.room.things[thing].pose = Some(Pose {
             position: Vec3::new(-0.6 + 0.2 * things.len() as f32, scene::DESK, -0.5),
             ..world.room.things[thing].object.start()
@@ -2872,8 +2879,8 @@ fn the_floppies_of_a_local_folder() {
     retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
     let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
     let mut world = World::new(&mut app, device, FORMAT).unwrap();
-    let is_made = |thing: &usize| world.room.things[*thing].media.is_some();
-    let floppies: Vec<_> = (0..world.room.things.len()).filter(is_made).collect();
+    let is_made = |thing: &ThingId| world.room.things[*thing].media.is_some();
+    let floppies: Vec<_> = world.room.things.ids().filter(is_made).collect();
     assert!(!floppies.is_empty());
     for _ in 0..3 {
         world.frame(&shot.view, PERIOD).unwrap();
@@ -2885,7 +2892,7 @@ fn the_floppies_of_a_local_folder() {
     for _ in 0..3 {
         let made = Made::new(made::Kind::Floppy525, [0; 3], paper, [0; 3], crate::ui::FONT, &lines).unwrap();
         world.room.add(&world.device, &made).unwrap();
-        let thing = world.room.things.len() - 1;
+        let thing = last(&world);
         world.room.reset(thing);
         let at = world.room.pose(&place, thing).position;
         let small = floppies.iter().filter(|&&i| world.room.things[i].object.model == made::Kind::Floppy35.model());
@@ -3024,7 +3031,7 @@ fn a_folded_magazine_opens_in_the_hand_and_its_pages_turn() {
 }
 
 /// All of the document in the hand is in the view, and its middle is in the middle.
-fn all_is_seen(world: &World, thing: usize) {
+fn all_is_seen(world: &World, thing: ThingId) {
     let (head, pose) = (world.flight.head(), world.room.pose(&world.room.place.unwrap(), thing));
     let tan = Vec2::new(TAN_UP * SIZE.0 as f32 / SIZE.1 as f32, TAN_UP);
     let points = world.room.things[thing].paper.as_ref().unwrap().shape.positions.iter();
@@ -3067,8 +3074,8 @@ fn read_document(n: usize) {
             shot.read(&world.device).save(Path::new(&dir).join(format!("{name}.png"))).unwrap();
         }
     };
-    let documents = |world: &World| -> Vec<usize> {
-        (0..world.room.things.len()).filter(|&i| world.room.things[i].paper.is_some()).collect()
+    let documents = |world: &World| -> Vec<ThingId> {
+        world.room.things.ids().filter(|&i| world.room.things[i].paper.is_some()).collect()
     };
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(10) && documents(&world).len() < 4 {
@@ -3085,7 +3092,7 @@ fn read_document(n: usize) {
         world.room.renderer.set_hand(&world.device, side, hands::Mesh::plain(side));
     }
     let at = |world: &World| {
-        let paper = |thing: usize| world.room.things[thing].paper.as_ref().unwrap();
+        let paper = |thing: ThingId| world.room.things[thing].paper.as_ref().unwrap();
         let held = held(world).filter(|&thing| !paper(thing).book.is_at_cover());
         held.and_then(|thing| paper(thing).book.page(Part::Front))
     };
@@ -3317,7 +3324,7 @@ fn read_document(n: usize) {
     let World { room, device, .. } = &mut world;
     room.things[thing].pose = Some(Pose { position: Vec3::X * 3.0, ..Pose::IDENTITY });
     room.add_document(device, again).unwrap();
-    assert!(room.pose(&place, room.things.len() - 1).is_near(&left));
+    assert!(room.pose(&place, room.things.ids().next_back().unwrap()).is_near(&left));
 }
 
 /// Needs a GPU, and in `MINIMARC_SSH` a server, as user@host:port, that takes the key in
@@ -3568,15 +3575,15 @@ fn a_magazine_goes_from_its_holder_to_the_desk_and_back() {
         run(world, 40);
         assert!(held(world).is_none(), "{name}");
     };
-    let is_there = |world: &World, thing: usize| world.room.is_there(thing);
-    let has_loose = |world: &World| world.room.things.iter().any(|thing| thing.paper.is_some() && thing.shelf.is_some());
+    let is_there = |world: &World, thing: ThingId| world.room.is_there(thing);
+    let has_loose = |world: &World| world.room.things.values().iter().any(|thing| thing.paper.is_some() && thing.shelf.is_some());
     wait(&mut world, &has_loose);
-    let holders: Vec<_> = (0..world.room.things.len()).filter(|&i| world.room.things[i].rack.is_some()).collect();
+    let holders: Vec<_> = world.room.things.ids().filter(|&i| world.room.things[i].rack.is_some()).collect();
     assert!(holders.len() >= 3);
     let holder = holders[0];
     let files = world.room.waiting(holder);
     let place = world.room.place.unwrap();
-    let middle = |world: &World, thing: usize| {
+    let middle = |world: &World, thing: ThingId| {
         world.room.pose(&place, thing).at(world.room.things[thing].object.bounds().middle())
     };
     let home = world.room.pose(&place, holder);
@@ -3586,7 +3593,7 @@ fn a_magazine_goes_from_its_holder_to_the_desk_and_back() {
     run(&mut world, 3);
     save(&world, "bookcase");
     // Also with a white screen, which is far off.
-    let poses: Vec<_> = (0..world.room.things.len()).map(|i| world.room.pose(&place, i)).collect();
+    let poses: Vec<_> = world.room.things.ids().map(|i| world.room.pose(&place, i)).collect();
     let head = world.flight.head();
     let side = TAN_UP * SIZE.0 as f32 / SIZE.1 as f32;
     let view = render::View { position: head.position, rotation: head.rotation, tan: [-side, side, TAN_UP, -TAN_UP] };
@@ -3613,8 +3620,8 @@ fn a_magazine_goes_from_its_holder_to_the_desk_and_back() {
     assert_eq!(held(&world), Some(holder));
     save(&world, "hand");
     wait(&mut world, &|world| world.room.waiting(holder) == 0);
-    let inside = |world: &World| -> Vec<usize> {
-        let mut all: Vec<_> = (0..world.room.things.len()).filter(|&i| world.room.holder_of(i) == Some(holder)).collect();
+    let inside = |world: &World| -> Vec<ThingId> {
+        let mut all: Vec<_> = world.room.things.ids().filter(|&i| world.room.holder_of(i) == Some(holder)).collect();
         all.sort_by_cached_key(|&i| documents::by_number(&world.room.things[i].paper.as_ref().unwrap().path.to_string_lossy()));
         all
     };
@@ -3849,7 +3856,7 @@ fn a_magazine_goes_from_its_holder_to_the_desk_and_back() {
     save(&world, "shelved");
 
     // A loose book goes to the desk and back too.
-    let book = (0..world.room.things.len()).find(|&i| world.room.things[i].paper.is_some() && world.room.on_shelf(i));
+    let book = world.room.things.ids().find(|&i| world.room.things[i].paper.is_some() && world.room.on_shelf(i));
     let book = book.unwrap();
     let file = |world: &World| world.room.things[book].paper.as_ref().unwrap().path.clone();
     let was = file(&world);
@@ -3950,16 +3957,16 @@ fn a_disk_box_is_opened_and_browsed_and_its_floppies_go_to_the_desk_and_back() {
     }
     run(&mut world, 5);
     let place = world.room.place.unwrap();
-    let boxes: Vec<_> = (0..world.room.things.len()).filter(|&i| world.room.is_box(i)).collect();
+    let boxes: Vec<_> = world.room.things.ids().filter(|&i| world.room.is_box(i)).collect();
     let [own, other] = boxes[..] else { panic!("{boxes:?}") };
     assert_eq!((world.room.waiting(own), world.room.waiting(other)), (37, 3));
-    let all = |world: &World| -> Vec<usize> { (0..world.room.things.len()).filter(|&i| world.room.things[i].media.is_some()).collect() };
+    let all = |world: &World| -> Vec<ThingId> { world.room.things.ids().filter(|&i| world.room.things[i].media.is_some()).collect() };
     assert_eq!(all(&world).len(), 2);
-    let title = |world: &World, i: usize| world.room.things[i].media.as_ref().unwrap().file.game_info.title;
-    let at = |world: &World, i: usize| world.room.pose(&place, i);
-    let middle = |world: &World, i: usize| at(world, i).at(world.room.things[i].object.bounds().middle());
-    let inside = |world: &World, owner: usize| -> Vec<usize> {
-        let mut all: Vec<_> = (0..world.room.things.len()).filter(|&i| world.room.holder_of(i) == Some(owner)).collect();
+    let title = |world: &World, i: ThingId| world.room.things[i].media.as_ref().unwrap().file.game_info.title;
+    let at = |world: &World, i: ThingId| world.room.pose(&place, i);
+    let middle = |world: &World, i: ThingId| at(world, i).at(world.room.things[i].object.bounds().middle());
+    let inside = |world: &World, owner: ThingId| -> Vec<ThingId> {
+        let mut all: Vec<_> = world.room.things.ids().filter(|&i| world.room.holder_of(i) == Some(owner)).collect();
         // From the front.
         all.sort_by(|&a, &b| world.room.things[b].stand.position.z.total_cmp(&world.room.things[a].stand.position.z));
         all
@@ -4018,12 +4025,12 @@ fn a_disk_box_is_opened_and_browsed_and_its_floppies_go_to_the_desk_and_back() {
     // The trigger goes to what it points at, and the stick on from there.
     let order = inside(&world, own);
     assert_eq!((title(&world, order[1]), title(&world, order[2])), ("Game 2", "Game 3"));
-    let top = |world: &World, i: usize| at(world, i).at(Vec3::new(0.02, 0.003, 0.046));
+    let top = |world: &World, i: ThingId| at(world, i).at(Vec3::new(0.02, 0.003, 0.046));
     let to = top(&world, order[10]);
     look_at(&mut world.flight, to);
     run(&mut world, 1);
     let pointed = world.room.renderer.pointed.unwrap();
-    assert!(order[8..13].contains(&pointed), "{pointed}");
+    assert!(order[8..13].contains(&pointed), "{pointed:?}");
     save(&world, "browse");
     assert_eq!(icon(&mut world), Some(Icon::Browse));
     world.flight.select = true;
@@ -4068,7 +4075,7 @@ fn a_disk_box_is_opened_and_browsed_and_its_floppies_go_to_the_desk_and_back() {
     drop_it(&mut world, &shot);
     run(&mut world, 50);
     let added = inside(&world, own);
-    let place_of = |i: usize| added.iter().position(|&own| own == i).unwrap();
+    let place_of = |i: ThingId| added.iter().position(|&own| own == i).unwrap();
     assert_eq!((added.len(), place_of(back) + 1), (37, place_of(order[20])));
     assert_eq!(world.room.shown_in_box(own), Some(back));
     save(&world, "gap_filled");
@@ -4108,7 +4115,7 @@ fn a_disk_box_is_opened_and_browsed_and_its_floppies_go_to_the_desk_and_back() {
     let set: Vec<_> = order.iter().copied().filter(|&i| title(&world, i).starts_with("Set")).collect();
     assert_eq!(set.len(), 3);
     let one = set[1];
-    let take = |world: &mut World, thing: usize| {
+    let take = |world: &mut World, thing: ThingId| {
         world.room.show_in_box(own, thing);
         run(world, 40);
         let to = top(world, thing);
@@ -4252,10 +4259,10 @@ fn the_grip_moves_things_and_the_stick_projects_them() {
     let lines = ["Second"].map(String::from);
     let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
     world.room.add(&world.device, &made).unwrap();
-    let floppy = world.room.things.len() - 1;
+    let floppy = last(&world);
     let place = world.room.place.unwrap();
-    let at = |world: &World, thing: usize| world.room.pose(&place, thing);
-    let middle = |world: &World, thing: usize| {
+    let at = |world: &World, thing: ThingId| world.room.pose(&place, thing);
+    let middle = |world: &World, thing: ThingId| {
         at(world, thing).at(world.room.things[thing].object.bounds().middle())
     };
     // A hand 40 cm from `to`, pointing at it.
@@ -4281,7 +4288,7 @@ fn the_grip_moves_things_and_the_stick_projects_them() {
     let same = |a: &Pose, b: &Pose| {
         a.position.distance(b.position) < 2e-3 && a.rotation.angle_between(b.rotation) < 0.02
     };
-    let take = |world: &mut World, thing: usize, frames: u32| {
+    let take = |world: &mut World, thing: ThingId, frames: u32| {
         let aim = towards(middle(world, thing));
         does(world, aim, false, Vec2::ZERO, 2);
         does(world, aim, true, Vec2::ZERO, frames);
@@ -4374,7 +4381,7 @@ fn the_grip_moves_things_and_the_stick_projects_them() {
     };
     let made = Made::new(made::Kind::Floppy525, [0; 3], made::LabelType::Blank, [0; 3], crate::ui::FONT, &lines).unwrap();
     world.room.add(&world.device, &made).unwrap();
-    let under = world.room.things.len() - 1;
+    let under = last(&world);
     let below = Pose { position: Vec3::new(-0.52, scene::DESK, -0.6), ..Pose::IDENTITY };
     world.room.things[under].pose = Some(below);
     let beside = |x: f32| below.position + Vec3::X * x;
@@ -4384,7 +4391,7 @@ fn the_grip_moves_things_and_the_stick_projects_them() {
     assert!(goal(&world, beside(edge + 0.02), Some(on)).stack.is_some());
     assert!(goal(&world, beside(edge + 0.05), Some(on)).stack.is_none());
     world.room.destroy(under);
-    let drive = world.room.things.iter().position(|thing| thing.object.id == "1541").unwrap();
+    let drive = world.room.things.find(|thing| thing.object.id == "1541").unwrap();
     let side = |x: f32| at(&world, drive).at(Vec3::new(-0.1 - x, 0.0, 0.05)).with_y(scene::DESK);
     let into = world.room.drive_goal(&place, floppy, drive, &at(&world, floppy)).unwrap();
     assert!(goal(&world, side(0.02), None).zone.is_none());
@@ -4525,10 +4532,10 @@ fn a_box_of_c64_disks_is_the_bigger_one() {
     let place = world.room.place.unwrap();
     let named = |world: &World, name: &str| {
         let is_it = |thing: &Thing| thing.rack.as_ref().is_some_and(|rack| rack.dir.ends_with(name));
-        world.room.things.iter().position(is_it).unwrap()
+        world.room.things.find(is_it).unwrap()
     };
     let (own, small) = (named(&world, "C64"), named(&world, "Amiga"));
-    let model = |world: &World, i: usize| world.room.things[i].object.model.clone();
+    let model = |world: &World, i: ThingId| world.room.things[i].object.model.clone();
     assert_eq!((model(&world, own), model(&world, small)), ("diskbox525".to_owned(), "diskbox35".to_owned()));
     assert_eq!((world.room.waiting(own), world.room.waiting(small)), (100, 1));
     let at = world.room.pose(&place, own).position;
@@ -4548,7 +4555,7 @@ fn a_box_of_c64_disks_is_the_bigger_one() {
     while world.room.waiting(own) > 0 && started.elapsed() < Duration::from_secs(30) {
         run(&mut world, 1);
     }
-    let inside = |world: &World| (0..world.room.things.len()).filter(|&i| world.room.holder_of(i) == Some(own)).count();
+    let inside = |world: &World| world.room.things.ids().filter(|&i| world.room.holder_of(i) == Some(own)).count();
     assert_eq!(inside(&world), 100);
     run(&mut world, 40);
     save(&world, "filled");
@@ -4579,8 +4586,8 @@ fn a_box_of_c64_disks_is_the_bigger_one() {
 
     // It goes back in, but not into the other box, and nothing of the other size comes in.
     let loose = |world: &World, model: &str| {
-        let is_it = |i: &usize| world.room.things[*i].object.model == model && world.room.things[*i].inside.is_none() && Some(*i) != held(world);
-        (0..world.room.things.len()).find(is_it).unwrap()
+        let is_it = |i: &ThingId| world.room.things[*i].object.model == model && world.room.things[*i].inside.is_none() && Some(*i) != held(world);
+        world.room.things.ids().find(is_it).unwrap()
     };
     let over = world.room.pose(&place, own).at(Vec3::new(0.0, 0.17, 0.02));
     let above = Pose { position: over, rotation: Quat::IDENTITY, scale: 1.0 };
@@ -4623,7 +4630,7 @@ fn the_monitor_stands_on_the_desktop_and_goes_with_it() {
             shot.read(&world.device).save(Path::new(&dir).join(format!("pc_{name}.png"))).unwrap();
         }
     };
-    let at = |world: &World, i: usize| world.room.pose(&world.room.place.unwrap(), i);
+    let at = |world: &World, i: ThingId| world.room.pose(&world.room.place.unwrap(), i);
     // How high the monitor's foot is over the desk's top, as the scene has that.
     let height = |world: &World| {
         let place = world.room.place.unwrap();
@@ -4633,7 +4640,7 @@ fn the_monitor_stands_on_the_desktop_and_goes_with_it() {
     };
     run(&mut world, 20);
     let screen = world.room.index(Role::Screen);
-    let own = world.room.things.iter().position(|thing| thing.object.id == "ps2_55sx").unwrap();
+    let own = world.room.things.find(|thing| thing.object.id == "ps2_55sx").unwrap();
     assert_eq!(world.room.things[screen].on, Some(own));
     assert!((height(&world) - 0.102).abs() < 1e-4, "{}", height(&world));
     look_at(&mut world.flight, Vec3::new(0.0, -0.25, -0.7));
@@ -4775,7 +4782,7 @@ fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
     };
     let named = |world: &World, name: &str| {
         let is_it = |thing: &Thing| thing.rack.as_ref().is_some_and(|rack| rack.dir.ends_with(name));
-        world.room.things.iter().position(is_it).unwrap()
+        world.room.things.find(is_it).unwrap()
     };
     run(&mut world, 5);
     let place = world.room.place.unwrap();
@@ -5107,4 +5114,62 @@ fn the_doors_go_to_the_party_and_back() {
         click(&mut world);
         assert_eq!(world.room.location, Location::Room, "{i}");
     }
+}
+
+/// Needs a GPU.
+#[test]
+#[ignore]
+fn what_is_in_a_box_stays_there_when_another_floppy_is_gone() {
+    use crate::documents::library::{Design, What};
+    let dir = tempfile::tempdir().unwrap();
+    let desk = dir.path().join("local/Desk");
+    std::fs::create_dir_all(&desk).unwrap();
+    std::fs::write(desk.join("First.d64"), "data").unwrap();
+    crate::ui::set_local_dir(dir.path().join("local"));
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    settings.keyboard = Keyboard::C64;
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let mut app = App::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")]);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    world.frame(&shot.view, PERIOD).unwrap();
+    let place = world.room.place.unwrap();
+
+    let design = Design { what: What::Box525, text: "Games".into(), ..Design::default() };
+    world.app.ui.designed = Some((None, design));
+    world.frame(&shot.view, PERIOD).unwrap();
+    for name in ["Second.d64", "Third.d64"] {
+        std::fs::write(desk.join(name), "data").unwrap();
+    }
+    for disk in disks::all(&desk).iter().filter(|disk| !disk.image.ends_with("First.d64")) {
+        world.room.add_disk(&world.device, disk).unwrap();
+    }
+    let floppy = |world: &World, name: &str| {
+        let is_it = |thing: &Thing| thing.media.as_ref().is_some_and(|disk| disk.image.ends_with(name));
+        world.room.things.find(is_it).unwrap()
+    };
+    let games = |world: &World| world.room.things.find(|thing| thing.rack.as_ref().is_some_and(|rack| rack.dir.ends_with("Games"))).unwrap();
+    let (own, second, third) = (games(&world), floppy(&world, "Second.d64"), floppy(&world, "Third.d64"));
+    let home = world.room.pose(&place, second);
+    world.room.put_in(&place, own, second, home, false);
+    let home = world.room.take_up(&place, third);
+    world.controls.take(&mut world.room, &place, third, 0, &Pose::IDENTITY, home);
+    (world.controls.browse, world.controls.cycles) = (Some(own), Some((own, Vec3::NEG_Z)));
+
+    let first = floppy(&world, "First.d64");
+    assert!(first < own);
+    let home = world.room.take_up(&place, first);
+    let under = Pose { position: place.at(Vec3::new(2.0, scene::DESK - 1.0, 0.0)), ..Pose::IDENTITY };
+    world.room.things[first].pose = Some(under);
+    let count = world.room.things.len();
+    world.controls.release(&mut world.room, &place, first, None, None, home);
+    assert_eq!(world.room.things.len(), count - 1);
+    let own = games(&world);
+    assert_eq!(world.room.holder_of(floppy(&world, "Second.d64")), Some(own));
+    assert_eq!(world.controls.browse, Some(own));
+    assert_eq!(world.controls.cycles.map(|(owner, _)| owner), Some(own));
+    assert_eq!(held(&world), Some(floppy(&world, "Third.d64")));
+    world.frame(&shot.view, PERIOD).unwrap();
 }

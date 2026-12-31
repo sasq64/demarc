@@ -8,6 +8,7 @@ use serde::Deserialize;
 
 use super::objects::Bounds;
 use super::panel::Pose;
+use super::things::ThingId;
 
 /// How long a thing takes to slide in, and the latch to turn.
 const SLIDE_TIME: f32 = 0.4;
@@ -93,7 +94,7 @@ impl Zone {
 #[derive(Debug, Default)]
 pub(super) struct Slot {
     /// Which of the room's things.
-    holds: Option<usize>,
+    holds: Option<ThingId>,
     /// How far in that is, and how far shut the latch, each of 1.
     pub(super) slide: f32,
     pub(super) shut: f32,
@@ -108,7 +109,7 @@ impl Slot {
         self.holds.is_none() && self.shut == 0.0 && !self.want_shut
     }
 
-    pub(super) fn take(&mut self, thing: usize, flipped: bool) {
+    pub(super) fn take(&mut self, thing: ThingId, flipped: bool) {
         *self = Self {
             holds: Some(thing),
             flipped,
@@ -118,13 +119,8 @@ impl Slot {
     }
 
     /// What it is shut on.
-    pub(super) fn locked(&self) -> Option<usize> {
+    pub(super) fn locked(&self) -> Option<ThingId> {
         self.holds.filter(|_| self.shut == 1.0)
-    }
-
-    /// The room's things after `thing` have moved up in its place.
-    pub(super) fn forget(&mut self, thing: usize) {
-        self.holds = self.holds.filter(|&own| own != thing).map(|own| own - (own > thing) as usize);
     }
 
     /// The latch lets go of something when it is opened.
@@ -138,7 +134,7 @@ impl Slot {
     }
 
     /// Move on by `seconds`. What it lets go of, once that is all the way out.
-    pub(super) fn advance(&mut self, seconds: f32) -> Option<usize> {
+    pub(super) fn advance(&mut self, seconds: f32) -> Option<ThingId> {
         let (slide, turn) = (seconds / SLIDE_TIME, seconds / LATCH_TIME);
         if self.want_shut {
             if self.holds.is_some() && self.slide < 1.0 {

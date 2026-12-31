@@ -87,7 +87,7 @@ impl Room {
         self.documents = documents::load(&self.local, files, false);
     }
 
-    fn add_holder(&mut self, xr: &Device, holder: &library::Holder) -> Result<()> {
+    fn add_holder(&mut self, xr: &Device, holder: &library::Holder) -> Result<ThingId> {
         let name = crc32fast::hash(holder.dir.file_name().unwrap_or_default().as_encoded_bytes());
         let id = format!("{}-holder-{name:08x}", Object::MADE);
         let waiting = documents::files(&holder.dir).len();
@@ -95,7 +95,7 @@ impl Room {
         self.add_rack(xr, Object::holder(id), &Made::holder(holder)?, shelf::HOLDER, rack)
     }
 
-    fn add_box(&mut self, xr: &Device, own: &library::Holder) -> Result<()> {
+    fn add_box(&mut self, xr: &Device, own: &library::Holder) -> Result<ThingId> {
         let mut disks = Vec::new();
         let all = disks::all(&own.dir);
         let fitting = |model| all.iter().filter(|disk| Made::fits_box(disk, model)).count();
@@ -118,20 +118,21 @@ impl Room {
         self.add_rack(xr, Object::disk_box(id, model), &Made::disk_box(own, model)?, model.size, rack)
     }
 
-    fn add_rack(&mut self, xr: &Device, object: Object, made: &Made, size: Vec3, rack: Rack) -> Result<()> {
+    fn add_rack(&mut self, xr: &Device, object: Object, made: &Made, size: Vec3, rack: Rack) -> Result<ThingId> {
         let on_wall = rack.disks.as_ref().and_then(|_| {
             shelf::on_wall(super::super::room::shapes(), &object.bounds(), &self.shelved())
         });
         let in_case = || Some(shelf::holder(self.free_place(&shelf::ORDER, Vec3::new(size.z, size.y, size.x))?, size));
         let at = on_wall.or_else(in_case).context("no room on the shelves")?;
         let object: &'static Object = Box::leak(Box::new(object));
-        self.renderer.add(xr, object, made, false)?;
-        self.things.push(Thing { shelf: Some(at), rack: Some(rack), ..Thing::new(object) });
-        Ok(())
+        let thing = self.things.new_id();
+        self.renderer.add(xr, thing, object, made, false)?;
+        self.things.insert(thing, Thing { shelf: Some(at), rack: Some(rack), ..Thing::new(object) });
+        Ok(thing)
     }
 
     /// What the create dialog has for a holder or a box, and its directory.
-    pub(super) fn design_of(&self, thing: usize) -> Option<(PathBuf, Design)> {
+    pub(super) fn design_of(&self, thing: ThingId) -> Option<(PathBuf, Design)> {
         let rack = self.things[thing].rack.as_ref()?;
         let own = library::holder(rack.dir.clone());
         let (what, color) = match self.box_model(thing) {
@@ -159,7 +160,7 @@ impl Room {
     pub(super) fn design(&mut self, xr: &Device, dir: Option<PathBuf>, design: &Design, at: Vec3) -> Result<()> {
         if let Some(dir) = dir {
             let is_own = |own: &Thing| own.rack.as_ref().is_some_and(|rack| rack.dir == dir);
-            let thing = self.things.iter().position(is_own).context("it is gone")?;
+            let thing = self.things.find(is_own).context("it is gone")?;
             library::write(&dir, design)?;
             let own = library::holder(dir);
             let made = match self.box_model(thing) {
@@ -173,12 +174,10 @@ impl Room {
         let parent = if is_box { places::shelf(&self.local) } else { places::book_case(&self.local) };
         let own = library::holder(library::create(&parent, design)?);
         let added = if is_box { self.add_box(xr, &own) } else { self.add_holder(xr, &own) };
-        if let Err(e) = added {
+        let thing = added.inspect_err(|_| {
             let _ = std::fs::remove_file(own.dir.join(library::CONTAINER));
             let _ = std::fs::remove_dir(&own.dir);
-            return Err(e);
-        }
-        let thing = self.things.len() - 1;
+        })?;
         let Some(place) = self.place else { return Ok(()) };
         let object = self.things[thing].object;
         let position = at - object.bounds().middle();
@@ -190,48 +189,48 @@ impl Room {
         Ok(())
     }
 
-    fn disk_box(&self, owner: usize) -> Option<&DiskBox> {
+    fn disk_box(&self, owner: ThingId) -> Option<&DiskBox> {
         self.things[owner].rack.as_ref()?.disks.as_ref()
     }
 
-    fn disk_box_mut(&mut self, owner: usize) -> Option<&mut DiskBox> {
+    fn disk_box_mut(&mut self, owner: ThingId) -> Option<&mut DiskBox> {
         self.things[owner].rack.as_mut()?.disks.as_mut()
     }
 
-    fn box_model(&self, owner: usize) -> Option<&'static shelf::BoxModel> {
+    fn box_model(&self, owner: ThingId) -> Option<&'static shelf::BoxModel> {
         shelf::disk_box(&self.things[owner].object.model)
     }
 
-    pub(super) fn is_box(&self, thing: usize) -> bool {
+    pub(super) fn is_box(&self, thing: ThingId) -> bool {
         self.disk_box(thing).is_some()
     }
 
     /// Whether it is a disk box with its lid all the way up.
-    pub(super) fn is_open_box(&self, thing: usize) -> bool {
+    pub(super) fn is_open_box(&self, thing: ThingId) -> bool {
         self.disk_box(thing).is_some_and(|own| own.lid == 1.0 && own.opens)
     }
 
     /// How far along a ray a disk box is, in its own frame, and whether that is its lid.
-    pub(super) fn hit_box(&self, owner: usize, from: Vec3, dir: Vec3) -> Option<(f32, bool)> {
+    pub(super) fn hit_box(&self, owner: ThingId, from: Vec3, dir: Vec3) -> Option<(f32, bool)> {
         let (tray, lid) = self.box_model(owner)?.hits(self.disk_box(owner)?.lid);
         let all = tray.iter().map(|b| (b, false)).chain(lid.iter().map(|b| (b, true)));
         all.filter_map(|(b, is_lid)| Some((scene::hit_box(b.min, b.max, 0.0, from, dir)?, is_lid)))
             .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
-    pub(super) fn hits_lid(&self, place: &Pose, owner: usize, from: Vec3, dir: Vec3) -> bool {
+    pub(super) fn hits_lid(&self, place: &Pose, owner: ThingId, from: Vec3, dir: Vec3) -> bool {
         let pose = self.pose(place, owner);
         let hit = self.hit_box(owner, pose.find(from), pose.rotation.inverse() * dir);
         hit.is_some_and(|(_, is_lid)| is_lid)
     }
 
     /// Whether the lid of a disk box is up, or on its way there.
-    pub(super) fn lid_opens(&self, owner: usize) -> bool {
+    pub(super) fn lid_opens(&self, owner: ThingId) -> bool {
         self.disk_box(owner).is_some_and(|own| own.opens)
     }
 
     /// Open a disk box, or shut it.
-    pub(super) fn turn_lid(&mut self, owner: usize) {
+    pub(super) fn turn_lid(&mut self, owner: ThingId) {
         if let Some(own) = self.disk_box_mut(owner) {
             own.opens ^= true;
             if !own.opens
@@ -243,20 +242,20 @@ impl Room {
     }
 
     /// Whether one can go through what is in it: an open disk box, or a magazine holder that is not on its shelf.
-    pub(super) fn can_browse(&self, owner: usize) -> bool {
+    pub(super) fn can_browse(&self, owner: ThingId) -> bool {
         let is_holder = self.things[owner].object.is_holder();
         self.is_open_box(owner) || is_holder && self.is_near(owner) && !self.on_shelf(owner)
     }
 
     /// Have the magazine that a holder shows come up, for this frame.
-    pub(super) fn raise(&mut self, owner: usize) {
+    pub(super) fn raise(&mut self, owner: ThingId) {
         if let Some(rack) = &mut self.things[owner].rack {
             rack.rises = rack.disks.is_none();
         }
     }
 
     /// Have a box or a holder show `thing`, which is in it.
-    pub(super) fn show_in_box(&mut self, owner: usize, thing: usize) {
+    pub(super) fn show_in_box(&mut self, owner: ThingId, thing: ThingId) {
         let at = self.inside(owner, None).iter().position(|&i| i == thing);
         if let Some((at, own)) = at.zip(self.things[owner].rack.as_mut()) {
             own.goal = at as f32;
@@ -265,7 +264,7 @@ impl Room {
 
     /// Go on through a box or a holder as the stick is `pushed`, up being to the back, for a time,
     /// or by the `notches` of a wheel.
-    pub(super) fn browse(&mut self, owner: usize, pushed: f32, notches: f32, seconds: f32) {
+    pub(super) fn browse(&mut self, owner: ThingId, pushed: f32, notches: f32, seconds: f32) {
         let last = self.inside(owner, None).len().saturating_sub(1) as f32;
         let Some(own) = &mut self.things[owner].rack else { return };
         if notches != 0.0 {
@@ -279,14 +278,14 @@ impl Room {
     }
 
     /// The floppy or the magazine that a box or a holder shows.
-    pub(super) fn shown_in_box(&self, owner: usize) -> Option<usize> {
+    pub(super) fn shown_in_box(&self, owner: ThingId) -> Option<ThingId> {
         let at = self.things[owner].rack.as_ref()?.goal.round() as usize;
         self.inside(owner, None).get(at).copied()
     }
 
     /// Move the lids of the boxes on, and what is in those and in the holders.
     pub(super) fn advance_racks(&mut self, seconds: f32) {
-        for owner in 0..self.things.len() {
+        for owner in self.things.ids().collect::<Vec<_>>() {
             let on_shelf = self.on_shelf(owner);
             let has_landed = self.things[owner].fall.is_none();
             let shuts = self.things[owner].drawer.is_some_and(|(drawer, _)| !self.drawers.get(drawer).is_some_and(|own| own.1));
@@ -332,11 +331,11 @@ impl Room {
     /// The boxes around what has a place on a shelf.
     fn shelved(&self) -> Vec<Bounds> {
         let own = |thing: &Thing| Some(shelf::around(&thing.shelf?, &thing.object.bounds()));
-        self.things.iter().filter_map(own).collect()
+        self.things.values().iter().filter_map(own).collect()
     }
 
     /// A place on a shelf for a document.
-    fn book_place(&self, thing: usize) -> Option<Pose> {
+    fn book_place(&self, thing: ThingId) -> Option<Pose> {
         if let Some(own) = self.things[thing].shelf {
             return Some(own);
         }
@@ -346,7 +345,7 @@ impl Room {
     }
 
     /// Whether it stands in the bookcase, or is on its way there.
-    pub(super) fn on_shelf(&self, thing: usize) -> bool {
+    pub(super) fn on_shelf(&self, thing: ThingId) -> bool {
         let Thing { shelf, pose, drawer, inside, carried, .. } = &self.things[thing];
         shelf.is_some() && pose.is_none() && drawer.is_none() && inside.is_none() && !carried
     }
@@ -357,24 +356,24 @@ impl Room {
     }
 
     /// The holder that a magazine is in, or the box of a floppy.
-    pub(super) fn holder_of(&self, thing: usize) -> Option<usize> {
+    pub(super) fn holder_of(&self, thing: ThingId) -> Option<ThingId> {
         self.things[thing].inside.filter(|&owner| self.things[owner].rack.is_some())
     }
 
     /// Whether what is in the holder is drawn as it is: not in the bookcase, where that is hidden.
-    pub(super) fn is_near(&self, owner: usize) -> bool {
+    pub(super) fn is_near(&self, owner: ThingId) -> bool {
         self.things[owner].rack.is_some() && (!self.on_shelf(owner) || self.things[owner].fall.is_some())
     }
 
     /// The box that a floppy is from, also while it is in a drive or in a hand.
-    fn box_of(&self, thing: usize) -> Option<usize> {
+    fn box_of(&self, thing: ThingId) -> Option<ThingId> {
         self.holder_of(thing).or(self.things[thing].out_of).filter(|&owner| self.is_box(owner))
     }
 
     /// All floppies, also those in boxes that were not opened yet.
     pub(super) fn disks(&self) -> impl Iterator<Item = &Disk> {
-        let waiting = (0..self.things.len()).filter_map(|i| self.disk_box(i)).flat_map(|own| &own.disks);
-        self.things.iter().filter_map(|thing| thing.media.as_ref()).chain(waiting)
+        let waiting = self.things.ids().filter_map(|i| self.disk_box(i)).flat_map(|own| &own.disks);
+        self.things.values().iter().filter_map(|thing| thing.media.as_ref()).chain(waiting)
     }
 
     /// `disk` with a name that neither one in the room nor one of `more` has.
@@ -386,23 +385,23 @@ impl Room {
     }
 
     /// What an emulator gets for the floppy `thing`, with the other disks of its game, and the disk image to read.
-    pub(super) fn inserted(&self, thing: usize) -> Option<(EmuFile, PathBuf)> {
+    pub(super) fn inserted(&self, thing: ThingId) -> Option<(EmuFile, PathBuf)> {
         let disk = self.things[thing].media.as_ref()?;
         let images = disks::game_images(disk, self.disks());
         Some((disks::with_images(&disk.file, &images), disk.image.clone()))
     }
 
     /// Whether a thing goes into a holder or a box as that is now.
-    fn takes_in(&self, owner: usize, thing: usize) -> bool {
+    fn takes_in(&self, owner: ThingId, thing: ThingId) -> bool {
         let Thing { object, paper, media, .. } = &self.things[thing];
         let Some(rack) = &self.things[owner].rack else { return false };
         let Some(model) = self.box_model(owner) else { return paper.is_some() };
         let fits = media.is_some() && object.model == model.takes;
-        let others = (0..self.things.len()).filter(|&i| i != thing && self.box_of(i) == Some(owner)).count();
+        let others = self.things.ids().filter(|&i| i != thing && self.box_of(i) == Some(owner)).count();
         fits && self.is_open_box(owner) && rack.waiting == 0 && others < model.room
     }
 
-    fn name(&self, thing: usize) -> Option<(String, String)> {
+    fn name(&self, thing: ThingId) -> Option<(String, String)> {
         if let Some(disk) = &self.things[thing].media {
             let number = disk.number.unwrap_or(0);
             return Some(by_number(&format!("{} {number} {}", disk.file.game_info.title, disk.name)));
@@ -411,28 +410,28 @@ impl Room {
         Some(by_number(&name.to_string_lossy()))
     }
 
-    fn size(&self, thing: usize) -> Vec3 {
+    fn size(&self, thing: ThingId) -> Vec3 {
         let bounds = self.things[thing].object.bounds();
         bounds.max - bounds.min
     }
 
     /// The magazines or floppies in a holder, and `more`, by name but for floppies that were added.
-    fn inside(&self, owner: usize, more: Option<usize>) -> Vec<usize> {
-        let is_in = |&i: &usize| self.things[i].inside == Some(owner) || more == Some(i);
-        let mut all: Vec<_> = (0..self.things.len()).filter(is_in).collect();
+    fn inside(&self, owner: ThingId, more: Option<ThingId>) -> Vec<ThingId> {
+        let is_in = |&i: &ThingId| self.things[i].inside == Some(owner) || more == Some(i);
+        let mut all: Vec<_> = self.things.ids().filter(is_in).collect();
         self.sort(&mut all);
         all
     }
 
-    fn sort(&self, all: &mut [usize]) {
+    fn sort(&self, all: &mut [ThingId]) {
         all.sort_by_cached_key(|&i| (self.things[i].order, self.name(i)));
     }
 
     /// Have `thing` come right before the floppy that a box shows.
-    fn move_to_gap(&mut self, owner: usize, thing: usize) {
+    fn move_to_gap(&mut self, owner: ThingId, thing: ThingId) {
         let shown = self.shown_in_box(owner);
-        let is_own = |&i: &usize| i != thing && self.box_of(i) == Some(owner);
-        let mut all: Vec<_> = (0..self.things.len()).filter(is_own).collect();
+        let is_own = |&i: &ThingId| i != thing && self.box_of(i) == Some(owner);
+        let mut all: Vec<_> = self.things.ids().filter(is_own).collect();
         self.sort(&mut all);
         let at = all.iter().position(|&i| Some(i) == shown).unwrap_or(all.len());
         all.insert(at, thing);
@@ -442,7 +441,7 @@ impl Room {
     }
 
     /// Where these magazines stand in a holder, and how thick each is of its own thickness.
-    fn stands(&self, owner: usize, magazines: &[usize]) -> (Vec<Pose>, f32) {
+    fn stands(&self, owner: ThingId, magazines: &[ThingId]) -> (Vec<Pose>, f32) {
         let Some(rack) = &self.things[owner].rack else { return (Vec::new(), 1.0) };
         if let Some(model) = self.box_model(owner) {
             let count = magazines.len();
@@ -461,7 +460,7 @@ impl Room {
     }
 
     /// Where `thing` would stand in a holder, or in a box before the floppy that it shows.
-    fn stand_added(&self, owner: usize, thing: usize) -> Option<Pose> {
+    fn stand_added(&self, owner: ThingId, thing: ThingId) -> Option<Pose> {
         if !self.is_box(owner) {
             return self.stand_in(owner, thing);
         }
@@ -472,14 +471,14 @@ impl Room {
     }
 
     /// Where `thing` would stand in a holder at its own place.
-    fn stand_in(&self, owner: usize, thing: usize) -> Option<Pose> {
+    fn stand_in(&self, owner: ThingId, thing: ThingId) -> Option<Pose> {
         let all = self.inside(owner, Some(thing));
         let at = all.iter().position(|&i| i == thing)?;
         Some(self.stands(owner, &all).0[at])
     }
 
     /// Have the magazines in a holder close up, or make room.
-    fn close_up(&mut self, owner: usize) {
+    fn close_up(&mut self, owner: ThingId) {
         let all = self.inside(owner, None);
         let (stands, squeeze) = self.stands(owner, &all);
         for (i, stand) in all.into_iter().zip(stands) {
@@ -495,7 +494,7 @@ impl Room {
     }
 
     /// Have a document `part` as thick as it is.
-    fn squeeze(&mut self, thing: usize, part: f32) {
+    fn squeeze(&mut self, thing: ThingId, part: f32) {
         if let Some(paper) = &mut self.things[thing].paper {
             paper.moved |= paper.squeeze != part;
             paper.squeeze = part;
@@ -503,10 +502,10 @@ impl Room {
     }
 
     /// The holder that `thing` goes into when it is let go at `held`, and where it is shown then.
-    pub(super) fn near_holder(&self, place: &Pose, thing: usize, held: &Pose) -> Option<(usize, Pose)> {
+    pub(super) fn near_holder(&self, place: &Pose, thing: ThingId, held: &Pose) -> Option<(ThingId, Pose)> {
         let middle = held.at(self.things[thing].object.bounds().middle());
-        let owners = (0..self.things.len()).filter(|&i| self.is_near(i) && self.is_there(i));
-        let is_over = |i: usize, owner: &Pose| {
+        let owners = self.things.ids().filter(|&i| self.is_near(i) && self.is_there(i));
+        let is_over = |i: ThingId, owner: &Pose| {
             let Some(model) = self.box_model(i) else {
                 return owner.at(OPENING).distance(middle) < REACH;
             };
@@ -522,7 +521,7 @@ impl Room {
             })
     }
 
-    pub(super) fn holder_goal(&self, place: &Pose, thing: usize, owner: usize) -> Option<Goal> {
+    pub(super) fn holder_goal(&self, place: &Pose, thing: ThingId, owner: ThingId) -> Option<Goal> {
         if !self.takes_in(owner, thing) {
             return None;
         }
@@ -534,8 +533,8 @@ impl Room {
     pub(super) fn library_target(
         &self,
         place: &Pose,
-        thing: usize,
-        hit: Option<(usize, f32)>,
+        thing: ThingId,
+        hit: Option<(ThingId, f32)>,
         desk: Option<f32>,
         from: Vec3,
         dir: Vec3,
@@ -565,7 +564,7 @@ impl Room {
     }
 
     /// Take a magazine out of its holder, to where it is now.
-    pub(super) fn take_out(&mut self, place: &Pose, thing: usize) {
+    pub(super) fn take_out(&mut self, place: &Pose, thing: ThingId) {
         let Some(owner) = self.holder_of(thing) else { return };
         self.things[thing].pose = Some(self.pose(place, thing));
         self.things[thing].inside = None;
@@ -578,7 +577,7 @@ impl Room {
     }
 
     /// Whether a floppy is in a drive or the emulator has it: that has the files by their paths.
-    fn is_in_use(&self, thing: usize) -> bool {
+    fn is_in_use(&self, thing: ThingId) -> bool {
         let Thing { inside, media, .. } = &self.things[thing];
         let running = self.running.as_ref().map(disks::images).unwrap_or_default();
         let runs = media.as_ref().is_some_and(|disk| running.contains(&disk.image));
@@ -586,7 +585,7 @@ impl Room {
     }
 
     /// Have the files of a floppy in `dir`, once it is not in use.
-    fn move_disk(&mut self, thing: usize, dir: &Path) -> Result<()> {
+    fn move_disk(&mut self, thing: ThingId, dir: &Path) -> Result<()> {
         let disk = self.things[thing].media.as_ref().context("no floppy")?;
         self.moves.retain(|(name, _)| *name != disk.name);
         if self.is_in_use(thing) {
@@ -601,7 +600,7 @@ impl Room {
     fn move_waiting(&mut self) {
         for (name, dir) in self.moves.clone() {
             let is_it = |thing: &Thing| thing.media.as_ref().is_some_and(|disk| disk.name == name);
-            let Some(thing) = self.things.iter().position(is_it) else {
+            let Some(thing) = self.things.find(is_it) else {
                 self.moves.retain(|(own, _)| *own != name);
                 continue;
             };
@@ -614,7 +613,7 @@ impl Room {
     }
 
     /// Have the file of `thing` in `dir`, if it has one.
-    fn move_file(&mut self, thing: usize, dir: &Path) -> bool {
+    fn move_file(&mut self, thing: ThingId, dir: &Path) -> bool {
         if self.things[thing].media.is_some() {
             let moved = self.move_disk(thing, dir);
             self.failed = moved.as_ref().err().map(|e| format!("{e:#}")).or(self.failed.take());
@@ -635,7 +634,7 @@ impl Room {
 
     /// Have the floppies that are from a box, but lie elsewhere, in that again.
     pub(super) fn fill_boxes(&mut self) {
-        for i in 0..self.things.len() {
+        for i in self.things.ids().collect::<Vec<_>>() {
             let Thing { inside: None, carried: false, .. } = self.things[i] else { continue };
             if let Some(owner) = self.box_of(i) {
                 let own = &mut self.things[i];
@@ -648,7 +647,7 @@ impl Room {
 
     /// Put a document or a floppy that was carried into a holder, or back when that fails. A floppy that
     /// `returns` gets its own place in the box.
-    pub(super) fn put_in(&mut self, place: &Pose, owner: usize, thing: usize, home: Pose, returns: bool) {
+    pub(super) fn put_in(&mut self, place: &Pose, owner: ThingId, thing: ThingId, home: Pose, returns: bool) {
         let Some(dir) = self.things[owner].rack.as_ref().map(|rack| rack.dir.clone()) else { return };
         let is_back = self.things[thing].out_of == Some(owner);
         if !is_back && !self.move_file(thing, &dir) {
@@ -666,7 +665,7 @@ impl Room {
     }
 
     /// Put a document or a holder at its place in the bookcase, `at`, or back when that fails.
-    pub(super) fn put_on_shelf(&mut self, place: &Pose, thing: usize, at: Pose, home: Pose) {
+    pub(super) fn put_on_shelf(&mut self, place: &Pose, thing: ThingId, at: Pose, home: Pose) {
         if !self.move_file(thing, &places::book_case(&self.local)) {
             return self.go_home(place, thing, home);
         }
@@ -677,7 +676,7 @@ impl Room {
     }
 
     /// Where the files of `thing` are, or will be, if it lies by itself.
-    pub(super) fn file_place(&self, thing: usize) -> Option<Place> {
+    pub(super) fn file_place(&self, thing: ThingId) -> Option<Place> {
         let Thing { media, paper, .. } = &self.things[thing];
         let waiting = media.as_ref().and_then(|disk| self.moves.iter().find(|(name, _)| *name == disk.name));
         let file = media.as_ref().map(|disk| &disk.image).or(paper.as_ref().map(|paper| &paper.path))?;
@@ -685,7 +684,7 @@ impl Room {
     }
 
     /// The place that `thing` lies on, or would at `at`.
-    pub(super) fn place_at(&self, place: &Pose, thing: usize, at: &Pose) -> Place {
+    pub(super) fn place_at(&self, place: &Pose, thing: ThingId, at: &Pose) -> Place {
         let ground = self.ground_under(place, thing, at);
         let night = super::super::room::shapes().nightstand;
         let is_night = night.zip(ground.space).is_some_and(|(night, space)| night.min == space.min);
@@ -697,7 +696,7 @@ impl Room {
     }
 
     /// Have the files of `thing` where it is to lie at `at`. False if they cannot go there.
-    pub(super) fn move_to_place(&mut self, place: &Pose, thing: usize, at: &Pose) -> bool {
+    pub(super) fn move_to_place(&mut self, place: &Pose, thing: ThingId, at: &Pose) -> bool {
         let own = &self.things[thing];
         if own.media.is_none() && own.paper.is_none() {
             return true;
@@ -715,19 +714,19 @@ impl Room {
     }
 
     /// Have the files of what has landed where it lies now.
-    pub(super) fn follow_file(&mut self, place: &Pose, thing: usize) {
+    pub(super) fn follow_file(&mut self, place: &Pose, thing: ThingId) {
         if self.file_place(thing).is_some() {
             self.move_to_place(place, thing, &self.rest(place, thing));
         }
     }
 
     /// Have the files of `thing` on the desk.
-    pub(super) fn move_to_desk(&mut self, thing: usize) {
+    pub(super) fn move_to_desk(&mut self, thing: ThingId) {
         self.move_file(thing, &Place::Desk.dir(&self.local));
     }
 
     /// Have `thing`, if it lies by itself, on the place where its files are.
-    pub(super) fn settle(&mut self, thing: usize) {
+    pub(super) fn settle(&mut self, thing: ThingId) {
         let Some((place, own)) = self.place.zip(self.file_place(thing)).filter(|_| self.has_bookcase()) else { return };
         let Thing { inside, carried, object, .. } = &self.things[thing];
         let start = object.start();
@@ -774,7 +773,7 @@ impl Room {
     }
 
     /// Have what was carried go back to where it was taken, at `home`, but a holder to its shelf.
-    pub(super) fn go_home(&mut self, place: &Pose, thing: usize, home: Pose) {
+    pub(super) fn go_home(&mut self, place: &Pose, thing: ThingId, home: Pose) {
         if let Some(owner) = self.things[thing].out_of {
             self.put_in(place, owner, thing, home, true);
         } else if self.things[thing].shelf.is_some() {
@@ -788,7 +787,7 @@ impl Room {
 
     /// Where what is moved, but no document, gets when it is let go at `held` to go back to `home`.
     /// `None` for a floppy that is thrown away there.
-    pub(super) fn home_goal(&self, place: &Pose, thing: usize, held: &Pose, home: &Pose) -> Option<Pose> {
+    pub(super) fn home_goal(&self, place: &Pose, thing: ThingId, held: &Pose, home: &Pose) -> Option<Pose> {
         if self.is_thrown(place, thing, held) {
             return None;
         }
@@ -809,11 +808,11 @@ impl Room {
     }
 
     /// Where a document that got ready is: in its holder, on a shelf or on the desk.
-    pub(super) fn find_place(&mut self, thing: usize) -> Result<()> {
+    pub(super) fn find_place(&mut self, thing: ThingId) -> Result<()> {
         let Some(paper) = &self.things[thing].paper else { return Ok(()) };
         let dir = paper.path.parent().map(Path::to_owned);
         let is_own = |own: &Thing| own.rack.as_ref().is_some_and(|rack| Some(&rack.dir) == dir.as_ref());
-        if let Some(owner) = self.things.iter().position(is_own) {
+        if let Some(owner) = self.things.find(is_own) {
             self.things[thing].inside = Some(owner);
             self.close_up(owner);
             self.things[thing].fall = None;
@@ -826,7 +825,7 @@ impl Room {
     /// Open the magazines of the holders that were taken from the bookcase, and have all drawn as they are.
     pub(super) fn update_library(&mut self, xr: &Device) {
         self.move_waiting();
-        for owner in 0..self.things.len() {
+        for owner in self.things.ids().collect::<Vec<_>>() {
             if self.is_box(owner) {
                 self.update_box(xr, owner);
                 continue;
@@ -835,7 +834,7 @@ impl Room {
             let Some(rack) = &mut self.things[owner].rack else { continue };
             if near && rack.waiting > 0 && rack.coming.is_none() {
                 let mut files = documents::files(&rack.dir);
-                let there: Vec<_> = self.things.iter().filter_map(|thing| thing.paper.as_ref()).collect();
+                let there: Vec<_> = self.things.values().iter().filter_map(|thing| thing.paper.as_ref()).collect();
                 files.retain(|file| there.iter().all(|paper| paper.path != *file));
                 let waiting = files.len();
                 let coming = Some(documents::load(&self.local, files, true));
@@ -865,18 +864,18 @@ impl Room {
             let drawn = if near { there..there + waiting } else { 0..there + waiting };
             self.renderer.set_rack(owner, near, drawn);
         }
-        for thing in 0..self.things.len() {
+        for thing in self.things.ids().collect::<Vec<_>>() {
             self.renderer.set_there(thing, self.is_there(thing));
         }
     }
 
     /// Whether the floppies in a box are drawn themselves, all of them being there.
-    pub(super) fn is_filled(&self, owner: usize) -> bool {
+    pub(super) fn is_filled(&self, owner: ThingId) -> bool {
         self.disk_box(owner).is_none_or(|own| own.disks.is_empty())
     }
 
     /// Make the floppies of a box that was taken from the bookcase, and have it drawn as it is.
-    fn update_box(&mut self, xr: &Device, owner: usize) {
+    fn update_box(&mut self, xr: &Device, owner: ThingId) {
         let near = self.is_near(owner) && self.is_there(owner);
         let Some(own) = self.disk_box_mut(owner) else { return };
         if near && !own.disks.is_empty() && own.coming.is_none() {
@@ -908,9 +907,8 @@ impl Room {
         }
     }
 
-    fn add_to_box(&mut self, xr: &Device, owner: usize, made: &Made) -> Result<()> {
-        self.add(xr, made)?;
-        let thing = self.things.len() - 1;
+    fn add_to_box(&mut self, xr: &Device, owner: ThingId, made: &Made) -> Result<()> {
+        let thing = self.add(xr, made)?;
         self.things[thing].inside = Some(owner);
         self.close_up(owner);
         self.things[thing].fall = None;
@@ -918,7 +916,7 @@ impl Room {
     }
 
     #[cfg(test)]
-    pub(super) fn waiting(&self, owner: usize) -> usize {
+    pub(super) fn waiting(&self, owner: ThingId) -> usize {
         self.things[owner].rack.as_ref().map_or(0, |rack| rack.waiting)
     }
 }

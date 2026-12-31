@@ -4,7 +4,11 @@ use super::super::scene::hit_box;
 use super::*;
 use crate::settings::{Keyboard, Monitor};
 
-fn run(slot: &mut Slot, seconds: f32) -> Option<usize> {
+fn id() -> ThingId {
+    [()].into_iter().collect::<super::super::things::Things<_>>().ids().next().unwrap()
+}
+
+fn run(slot: &mut Slot, seconds: f32) -> Option<ThingId> {
     (0..(seconds / 0.01) as usize).find_map(|_| slot.advance(0.01))
 }
 
@@ -12,7 +16,7 @@ fn run(slot: &mut Slot, seconds: f32) -> Option<usize> {
 fn a_slot_slides_in_and_shuts_then_opens_and_lets_go() {
     let mut slot = Slot::default();
     assert!(slot.is_open());
-    slot.take(7, false);
+    slot.take(id(), false);
     assert!(!slot.is_open());
     slot.advance(SLIDE_TIME / 2.0);
     // The latch waits for it.
@@ -20,11 +24,11 @@ fn a_slot_slides_in_and_shuts_then_opens_and_lets_go() {
     assert_eq!(slot.locked(), None);
     assert_eq!(run(&mut slot, 1.0), None);
     assert_eq!((slot.slide, slot.shut), (1.0, 1.0));
-    assert_eq!(slot.locked(), Some(7));
+    assert_eq!(slot.locked(), Some(id()));
     slot.toggle();
     slot.advance(LATCH_TIME / 2.0);
     assert!(slot.shut > 0.4 && slot.slide == 1.0);
-    assert_eq!(run(&mut slot, 1.0), Some(7));
+    assert_eq!(run(&mut slot, 1.0), Some(id()));
     assert_eq!((slot.slide, slot.shut), (0.0, 0.0));
     assert!(slot.is_open());
     assert_eq!(run(&mut slot, 1.0), None);
@@ -169,7 +173,7 @@ fn the_recorder_shuts_its_door_on_a_cassette() {
         assert!(out.is_near(&zone.pose(&Pose::IDENTITY, 0.0, false)));
         // Out of the open door, over the keys.
         assert!(out.position.y > 0.09 && out.position.z > 0.09);
-        slot.take(0, flipped);
+        slot.take(id(), flipped);
         assert_eq!(run(&mut slot, 2.0), None);
         // Flat in the well, where rq2102/README.md has `Tape_Slot`.
         let shut = zone.held(&Pose::IDENTITY, &slot);

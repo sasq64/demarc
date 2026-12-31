@@ -51,6 +51,9 @@ mod drop;
 mod objects;
 #[cfg(any(test, feature = "quest"))]
 #[cfg_attr(not(feature = "quest"), allow(dead_code))]
+mod things;
+#[cfg(any(test, feature = "quest"))]
+#[cfg_attr(not(feature = "quest"), allow(dead_code))]
 mod room;
 #[cfg(feature = "quest")]
 pub(crate) mod book;
