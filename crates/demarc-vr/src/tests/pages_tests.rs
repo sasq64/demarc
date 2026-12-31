@@ -219,6 +219,12 @@ fn the_create_page_makes_and_changes() {
     let pos = place(&mut ui, "Label Text").left_bottom() + egui::vec2(40.0, 30.0);
     click_at(&mut ui, pos);
     assert!(ui.soft_keyboard);
+    // It stays closed until the field is clicked again.
+    ui.soft_keyboard_closed();
+    draw(&mut ui, vec![]);
+    assert!(!ui.soft_keyboard);
+    click_at(&mut ui, pos);
+    assert!(ui.soft_keyboard);
     draw(&mut ui, vec![egui::Event::Text("Zzap 1986".into())]);
     click(&mut ui, "Plain");
     click(&mut ui, "Mononoki");

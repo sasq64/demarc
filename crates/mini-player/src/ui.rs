@@ -425,6 +425,12 @@ impl Ui {
         self.show_changed();
     }
 
+    /// The system closed its keyboard. A field that kept the focus would open it again.
+    pub fn soft_keyboard_closed(&mut self) {
+        self.soft_keyboard = false;
+        self.ctx.memory_mut(|m| m.stop_text_input());
+    }
+
     pub fn close(&mut self) {
         if self.one_page {
             return;

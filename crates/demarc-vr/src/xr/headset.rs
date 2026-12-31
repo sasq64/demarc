@@ -692,7 +692,7 @@ pub(crate) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()> {
                 }
                 // The keyboard, which had the focus, was closed.
                 xr::SessionState::FOCUSED => {
-                    app.player.ui.soft_keyboard = false;
+                    app.player.ui.soft_keyboard_closed();
                     keyboard = false;
                 }
                 // Another app or panel gets what is let go of now.
