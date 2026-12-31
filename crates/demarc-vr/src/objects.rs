@@ -107,6 +107,8 @@ pub(super) struct Object {
     pub(super) zone: Option<Zone>,
     /// Where a monitor can stand on it.
     pub(super) top: Option<Bounds>,
+    /// What a ray hits its power switch by.
+    pub(super) power: Option<Bounds>,
 }
 
 /// What is in the room with these settings, always as many and in the same order.
@@ -158,6 +160,7 @@ impl Object {
             computers: None,
             zone: None,
             top: None,
+            power: None,
         }
     }
 
@@ -235,6 +238,12 @@ impl Object {
         let hits = self.hits.iter().copied();
         let around = |a: Bounds, b: Bounds| Bounds { min: a.min.min(b.min), max: a.max.max(b.max) };
         hits.reduce(around).unwrap_or(Bounds { min: self.pivot, max: self.pivot })
+    }
+
+    /// Its eject button is the power switch when there is no disk to eject.
+    pub(super) fn ejects_by_power(&self) -> bool {
+        let lock = self.zone.as_ref().and_then(|zone| zone.lock.as_ref());
+        lock.zip(self.power).is_some_and(|(lock, power)| (lock.hit.min, lock.hit.max) == (power.min, power.max))
     }
 
     /// A floppy or a tape.

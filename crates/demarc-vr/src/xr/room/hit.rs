@@ -21,6 +21,8 @@ pub(in crate::xr) enum Hit {
     Light(usize),
     Drawer(usize),
     Latch(ThingId),
+    /// The switch of a computer.
+    Power,
     /// Of an open book, and whether a click turns to the next one.
     Page(ThingId, bool),
     Seat,
@@ -39,6 +41,7 @@ impl Room {
         let light = || self.hit_switch(place, ray).map(|(light, distance)| (Hit::Light(light), distance));
         let drawer = || self.hit_drawer(place, ray).map(|(drawer, distance)| (Hit::Drawer(drawer), distance));
         let latch = || self.hit_latch(place, ray).map(|(owner, distance)| (Hit::Latch(owner), distance));
+        let power = || Some((Hit::Power, self.hit_power(place, ray)?));
         let page = || {
             let (thing, right, distance) = self.hit_page(place, ray).filter(|_| pages)?;
             Some((Hit::Page(thing, right), distance))
@@ -51,6 +54,7 @@ impl Room {
             .or_else(light)
             .or_else(drawer)
             .or_else(latch)
+            .or_else(power)
             .or_else(page)
             .or_else(seat)
             .or_else(door)
@@ -490,6 +494,9 @@ impl Room {
             if lock.node.is_none() && !thing.slot.ejects() {
                 return None;
             }
+            if thing.object.ejects_by_power() && thing.slot.holds().is_none() {
+                return None;
+            }
             if self.void.is_some() || !self.is_there(i) {
                 return None;
             }
@@ -500,6 +507,21 @@ impl Room {
             (!self.hidden(place, None, distance, ray)).then_some((i, distance))
         });
         hits.min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// How far along a ray the computer's power switch is, if nothing is before it.
+    pub(in crate::xr) fn hit_power(&self, place: &Pose, ray: Ray) -> Option<f32> {
+        let hits = self.things.iter().filter_map(|(i, thing)| {
+            let power = thing.object.power?;
+            let ejects = thing.object.ejects_by_power() && thing.slot.holds().is_some();
+            if ejects || self.void.is_some() || !self.is_there(i) {
+                return None;
+            }
+            let pose = self.pose(place, i);
+            let distance = scene::hit_box(power.min, power.max, 0.0, ray.within(&pose))? * pose.scale;
+            (!self.hidden(place, None, distance, ray)).then_some(distance)
+        });
+        hits.min_by(f32::total_cmp)
     }
 
     /// Whether a ray gets to what has that `role` before anything else.

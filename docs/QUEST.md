@@ -712,6 +712,22 @@ a document goes back to where it was taken.
 - `the_cartridge_starts_the_bbs_and_comes_out_again` in `tests/desktop/cartridge.rs` (ignored) saves pictures in `$MINIMARC_SHOTS`.
 - **To check in the headset:** the reach, whether the eject box is in the way of the top row of keys, and whether the text can be read.
 
+### Starting a computer without a release (built 2026-12-31, only seen in pictures from the test)
+
+`power` in `objects.py` is the box of a computer's switch, and the trigger there turns it on (`Player::boot`, `load/boot.rs`) or turns off what runs.
+
+- With a drive of its own (A1200, ST, PS/2) it is the eject button, while there is no disk in it. The C64, the XL and the Spectrum have a box at the switch
+  or the power socket. None of them moves.
+- `Player::booted`: a disk only goes in the drive (`Player::first`, `RetroCoreDirect::insert_disk`). Off, or with a release running, it starts its release.
+- **The A1200** has a 100 MB hard drive, `HardDrives/Amiga.hdf` in the Local folder, made by `release-io/src/hard_drive.rs`. Without an `S` directory on it the
+  Amiga waits for a disk, and is started again when one goes in, as `Player::waits` says. Workbench 3.0 was installed on it with its own installer, and boots from it.
+- **The C64** starts in BASIC, or in the Retro Replay (`retroreplay` in `objects.py`) that lies beside the CSDb cartridge. Changing it restarts the machine.
+  A floppy with a program or an archive is made into a `.d64` for a C64 that is on, in a temp dir, so what the C64 saves there or on a `.dd64` is lost.
+- **The others:** the XL starts in BASIC, the Spectrum as a 48K, the PS/2 in DOSBox's menu. The ST needs a minute to give up on an empty drive, as a real one.
+- The floppies are written to, also by a Workbench installer that is stopped half way.
+- `tests/desktop/power.rs` (ignored) saves pictures in `$MINIMARC_SHOTS`.
+- **To check in the headset:** whether the switches are easy to hit, above all the ST's, which is under the edge of its case.
+
 ### The terminal (built 2026-12-28, only seen in pictures from the test)
 
 Connect, in the settings on the phone, opens an ssh shell in a window or on the monitor (`ssh.rs`, `terminal.rs`, `pages/ssh.rs`).

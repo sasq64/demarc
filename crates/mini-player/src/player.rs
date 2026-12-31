@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
-use tracing::info;
+use tracing::{info, warn};
 use winit::event::{DeviceId, Touch, TouchPhase};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
@@ -17,7 +17,7 @@ use retro_core::backend::{Backend, VideoFrame, frame_bytes};
 use retro_core::retro_emu::RetroCoreThreaded;
 use retro_core::{dylib_name, find_core};
 
-use crate::load::{Demo, Loaded, Loader, Picture};
+use crate::load::{Boot, Demo, Loaded, Loader, Picture, c64_disk};
 use crate::media::{self, Media};
 use crate::platform::Platform;
 use crate::roms::{MissingRoms, Pick, RomKind};
@@ -111,6 +111,14 @@ pub struct Player {
     pub disk: u32,
     /// The disk the next release starts with.
     pub side: u32,
+    /// The machine is started by itself, without a release.
+    pub booted: bool,
+    /// What it was started with, while it waits for a disk to boot.
+    pub waits: Option<Boot>,
+    /// The disk image in the first drive, for a machine that is `booted`, and whether its back is up.
+    pub first: Option<(PathBuf, bool)>,
+    /// What a C64 has of that.
+    first_disk: Option<WorkFile>,
     /// The disk image in the second floppy drive, for every release that has one.
     pub second: Option<PathBuf>,
     /// A headset tap waiting to see if a second one follows.
@@ -168,6 +176,10 @@ impl Player {
             next_frame: Instant::now(),
             disk: 0,
             side: 0,
+            booted: false,
+            waits: None,
+            first: None,
+            first_disk: None,
             second: None,
             tap_at: None,
             autoplayed: false,
@@ -257,6 +269,8 @@ impl Player {
         self.unloaded = true;
         self.warp = false;
         self.reveal = false;
+        self.booted = false;
+        self.waits = None;
         self.core = None;
         self.picture = None;
         self.work = None;
@@ -279,6 +293,7 @@ impl Player {
             events,
             info,
             picture,
+            booted,
         } = demo;
         // One core at a time: Android loads it in place, so the old instance
         // has to be gone before the new one starts.
@@ -325,14 +340,47 @@ impl Player {
             core.set_disk(side);
             self.disk = side;
         }
+        self.booted = booted.is_some();
+        let has_disk = booted.as_ref().is_some_and(|own| own.has_disk && own.boot.disk == self.first);
+        self.waits = booted.filter(|own| own.waits).map(|own| own.boot);
         if self.second.is_some() {
             core.set_floppy(1, self.second.clone());
         }
         self.core = Some(core);
         self.work = Some(work);
+        if self.first.is_some() && !has_disk {
+            self.insert_first();
+        }
         self.reveal = std::mem::take(&mut self.picked);
         self.ui.info(&info);
         Ok(())
+    }
+
+    /// Have `image` in the first drive. A release has its own disks there, and a machine that waits for one starts
+    /// again with it, see `hard_drive::prepare`.
+    pub fn set_first(&mut self, image: Option<(PathBuf, bool)>) {
+        if self.first != image {
+            self.first = image;
+            if self.first.is_some()
+                && let Some(boot) = self.waits.take()
+            {
+                return self.boot(boot);
+            }
+            self.insert_first();
+        }
+    }
+
+    fn insert_first(&mut self) {
+        let Some(core) = self.core.as_mut().filter(|_| self.booted) else { return };
+        let mut image = self.first.as_ref().map(|(image, _)| image.clone());
+        if let Some((own, flipped)) = &self.first
+            && self.ui.platform == Platform::C64
+        {
+            let disk = c64_disk(own, *flipped);
+            self.first_disk = disk.inspect_err(|e| warn!("Could not insert {}: {e:#}", own.display())).ok();
+            image = self.first_disk.as_ref().map(|disk| disk.path.clone());
+        }
+        core.insert_disk(image);
     }
 
     /// Have `image` in the second floppy drive.
@@ -388,9 +436,32 @@ impl Player {
     }
 
     pub fn load(&mut self, file: EmuFile) {
+        self.booted &= self.core.is_some();
         self.ui.playing = Some(file.clone());
         self.ui.clear_load_error();
         self.loader.load_demo(file);
+    }
+
+    /// Start a machine without a release.
+    pub fn boot(&mut self, mut boot: Boot) {
+        boot.disk = self.first.clone();
+        self.unload();
+        self.ui.playing = None;
+        self.ui.info("");
+        self.picked = true;
+        self.booted = true;
+        self.loader.boot(boot);
+    }
+
+    /// Something runs, or is about to.
+    pub fn is_on(&self) -> bool {
+        self.booted || self.core.is_some() || self.picture.is_some() || self.ui.playing.is_some()
+    }
+
+    /// Stop what runs or is being loaded.
+    pub fn power_off(&mut self) {
+        self.loader.cancel();
+        self.stop();
     }
 
     /// Whether autoplay should move on: the release ended or went quiet.
@@ -399,6 +470,7 @@ impl Player {
             return false;
         };
         crate::settings::get().autoplay
+            && !self.booted
             && !self.autoplayed
             && !self.ui.paused
             && (core.has_exited()
@@ -698,17 +770,12 @@ pub fn is_back(physical: PhysicalKey, logical: &Key) -> bool {
 fn load_core(platform: Platform, work: &WorkFile) -> Result<RetroCoreThreaded> {
     let platform = platform.info();
     let name = platform.core;
-    let path = find_core(name).ok_or_else(|| {
-        anyhow!(
-            "could not find {} — set DEMARC_CORE_DIR, or run demarc once to \
-             download it into the core cache",
-            dylib_name(name)
-        )
-    })?;
+    let path = find_core(name).ok_or_else(|| anyhow!("could not find {}", dylib_name(name)))?;
     let system = (platform.system_dir)(work)?;
+    let game = Some(work.path.as_path()).filter(|path| !path.as_os_str().is_empty());
     info!("Core: {}", path.display());
     info!("System dir: {}", system.display());
-    RetroCoreThreaded::new(&path, &system, Some(&work.path), work.get_all_meta(), false)
+    RetroCoreThreaded::new(&path, &system, game, work.get_all_meta(), false)
         .with_context(|| format!("could not start {}", path.display()))
 }
 

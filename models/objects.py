@@ -61,12 +61,12 @@ def bigscreen(name, seat):
             "mixed": False, "party": True}
 
 
-def keyboard(name, at, hits, blocks, zone=None, color=BEIGE):
+def keyboard(name, at, hits, blocks, zone=None, color=BEIGE, power=None):
     origin = P.scene(*at)
     foot = (0, DESK - origin[1], -0.64 - origin[2])
     return {"id": name, "slot": "keyboard", "role": "keys", "origin": origin, "hits": hits,
             "blocks": [(*b, color) for b in blocks], "pivot": foot, "foot": foot, "grab": "upright", "rests": True,
-            "mixed": True, "party": True, "zone": zone}
+            "mixed": True, "party": True, "zone": zone, "power": power}
 
 
 def towards_eyes(x, y, z):
@@ -122,6 +122,9 @@ OBJECTS = [
     {"id": "csdb", "model": "cartridge", "role": "cartridge", "label": "CSDb", "start": {"at": (0.42, DESK, -0.58)},
      "hits": [[(-0.03425, 0.0, -0.0445), (0.03425, 0.02, 0.0445)]], "grab": "hand", "rests": True, "mixed": True, "party": True,
      "computers": ("c64",)},
+    {"id": "retroreplay", "model": "cartridge", "role": "cartridge", "label": "Retro Replay", "start": {"at": (0.491, DESK, -0.58)},
+     "hits": [[(-0.03425, 0.0, -0.0445), (0.03425, 0.02, 0.0445)]], "grab": "hand", "rests": True, "mixed": True, "party": True,
+     "computers": ("c64",)},
     *books(),
     {"id": "boombox", "role": "plain", "start": {"at": P.scene(*P.BOOMBOX[0]), "turn": (0, math.sin(turned), 0, math.cos(turned))},
      "hits": [[(-0.24, 0.0, -0.055), (0.24, 0.156, 0.062)], [(-0.211, 0.15, -0.036), (0.211, 0.202, -0.024)]],
@@ -165,7 +168,8 @@ OBJECTS = [
      "top": [(-0.1985, 0.102, -0.1985), (0.1985, 0.102, 0.1985)],
      "zone": {"takes": "floppy35", "at": (-0.02075, 0.07625, 0.2375), "turn": (0, 0, 0, 1), "reach": 0.06, "flip": 0.0033,
               "lock": {"at": (-0.02075, 0.07625, 0.1435), "node": "Button_Eject", "shut": (0, 0, 0, 1),
-                       "hit": {"min": (-0.007, 0.054, 0.19), "max": (0.026, 0.084, 0.212)}}}},
+                       "hit": {"min": (-0.007, 0.054, 0.19), "max": (0.026, 0.084, 0.212)}}},
+     "power": [(-0.007, 0.054, 0.19), (0.026, 0.084, 0.212)]},
     keyboard("c64", P.C64[0],
              [[(-0.204, -0.0017, -0.12), (0.204, 0.053, 0.001)], [(-0.204, -0.0017, -0.205), (0.204, 0.077, -0.12)]],
              [((-0.19, 0.005, -0.06), (0.19, 0.041, -0.012)),
@@ -175,7 +179,9 @@ OBJECTS = [
              # the case, and most of it is in there. The box, to take it out by, is over the rear of the case too.
              {"takes": "cartridge", "at": (0.12225, 0.085, -0.195), "turn": (0, 0, 0, 1), "reach": 0.12,
               "lock": {"at": (0.12225, 0.0061, -0.1905), "node": None, "shut": (0, 0, 0, 1),
-                       "hit": {"min": (0.082, 0.0, -0.245), "max": (0.163, 0.085, -0.14)}}}),
+                       "hit": {"min": (0.082, 0.0, -0.245), "max": (0.163, 0.085, -0.14)}}},
+             # The rocker switch in the right side, c64/layout.py's `SWITCH_Y`, and what is over it, as the hand comes from there.
+             power=[(0.19, 0.0, -0.17), (0.236, 0.06, -0.132)]),
     keyboard("a1200", P.A1200[0],
              [[(-0.2455, 0.0, -0.06), (0.2475, 0.031, 0.001)], [(-0.2455, 0.0, -0.12), (0.2475, 0.049, -0.06)],
               [(-0.2455, 0.0, -0.15), (0.2475, 0.058, -0.12)], [(-0.2455, 0.0, -0.2445), (0.2475, 0.073, -0.15)]],
@@ -190,12 +196,14 @@ OBJECTS = [
              {"takes": "floppy35", "at": (0.3, 0.0371, -0.185), "turn": (0.1008487, 0.6998782, 0.1008487, 0.6998782),
               "reach": 0.06, "flip": 0.0033,
               "lock": {"at": (0.196, 0.0371, -0.185), "node": "Button_Eject", "shut": (0, 0, 0, 1),
-                       "hit": {"min": (0.185, 0.02, -0.25), "max": (0.256, 0.085, -0.16)}}}),
+                       "hit": {"min": (0.185, 0.02, -0.25), "max": (0.256, 0.085, -0.16)}}},
+             power=[(0.185, 0.02, -0.25), (0.256, 0.085, -0.16)]),
     # The faceplate with its keys, and the raised part behind it.
     keyboard("spectrum", P.SPECTRUM[0],
              [[(-0.1165, 0.0, -0.1), (0.1165, 0.021, 0.0)], [(-0.1165, 0.0, -0.144), (0.1165, 0.03, -0.1)]],
              [((-0.11, 0.004, -0.1), (0.11, 0.01, -0.005)), ((-0.11, 0.004, -0.134), (0.11, 0.027, -0.107))],
-             color=BLACK),
+             # It has no switch: its power socket at the rear.
+             color=BLACK, power=[(0.083, 0.0, -0.158), (0.112, 0.036, -0.128)]),
     # The slope with its keys, the lower console keys beside them, and the flat top behind.
     keyboard("atari800xl", P.ATARI800XL[0],
              [[(-0.1875, 0.0, -0.07), (0.143, 0.055, 0.0)], [(-0.1875, 0.0, -0.125), (0.143, 0.064, -0.07)],
@@ -203,7 +211,9 @@ OBJECTS = [
                 ((0.0, 0.05, 0.043), (0.05, 0.07, 0.047), (0.07, 0.089, 0.051), (0.089, 0.107, 0.055), (0.107, 0.125, 0.059))),
               [(-0.1875, 0.0, -0.2181), (0.1875, 0.064, -0.125)]],
              [((-0.175, 0.008, -0.06), (0.175, 0.028, -0.012)), ((-0.175, 0.008, -0.125), (0.175, 0.04, -0.06)),
-              ((-0.175, 0.008, -0.205), (0.175, 0.055, -0.125))]),
+              ((-0.175, 0.008, -0.205), (0.175, 0.055, -0.125))],
+             # The switch in the rear, and the edge of the case over it.
+             power=[(-0.18, 0.0, -0.235), (-0.14, 0.072, -0.185)]),
     # The keys in three steps, the function keys' ledge, and the box behind. Its own drive, from atarist/README.md:
     # the disk lies flat, its underside at 37.45 mm, and goes in from the right; the box is around the eject button.
     keyboard("atarist", P.ATARIST[0],
@@ -217,7 +227,7 @@ OBJECTS = [
               "reach": 0.06, "flip": 0.0033,
               "lock": {"at": (0.185, 0.03745, -0.21825), "node": "Button_Eject", "shut": (0, 0, 0, 1),
                        "hit": {"min": (0.22, 0.015, -0.275), "max": (0.25, 0.04, -0.23)}}},
-             color=ST_GREY),
+             color=ST_GREY, power=[(0.22, 0.015, -0.275), (0.25, 0.04, -0.23)]),
     # A step for each row of keys, the rim behind with the locks' lights, and the cable.
     keyboard("modelm", P.MODELM[0],
              [*([(-0.2435, 0.0, -z1), (0.2435, top, -z0)] for z0, z1, top in
@@ -292,12 +302,14 @@ def finished(o):
     origin = o.get("origin", (0, 0, 0))
     move = lambda p: [a + b for a, b in zip(p, origin)]
     box = lambda b: {"min": move(b[0]), "max": move(b[1])}
-    out = {"model": o["id"], "node": None, "slot": None, "scale": 1.0, "zone": None, "label": None, "party": False, "computers": None, "top": None, **o, "origin": origin}
+    out = {"model": o["id"], "node": None, "slot": None, "scale": 1.0, "zone": None, "label": None, "party": False, "computers": None, "top": None, "power": None, **o, "origin": origin}
     out["start"] = {"at": (0, 0, 0), "turn": (0, 0, 0, 1), "scale": 1.0, **o.get("start", {})}
     out["hits"] = [box(b) for b in o["hits"]]
     out["blocks"] = [{**box(b), "color": b[2], "cell": 0.025} for b in o.get("blocks", ())]
     if o.get("top"):
         out["top"] = box(o["top"])
+    if o.get("power"):
+        out["power"] = box(o["power"])
     if zone := o.get("zone"):
         lock = zone["lock"] and {**zone["lock"], "at": move(zone["lock"]["at"]),
                                  "hit": {k: move(v) for k, v in zone["lock"]["hit"].items()},

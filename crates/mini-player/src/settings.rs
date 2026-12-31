@@ -3,6 +3,8 @@
 
 use std::sync::Mutex;
 
+use crate::platform::Platform;
+
 /// The model around the screen in VR.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Monitor {
@@ -68,6 +70,17 @@ impl Keyboard {
             Self::AtariXl => "Atari XL",
             Self::AtariSt => "Atari ST",
             Self::Pc => "IBM PS/2",
+        }
+    }
+
+    pub fn platform(self) -> Platform {
+        match self {
+            Self::C64 => Platform::C64,
+            Self::A1200 => Platform::Amiga,
+            Self::Spectrum => Platform::Spectrum,
+            Self::AtariXl => Platform::AtariXl,
+            Self::AtariSt => Platform::AtariSt,
+            Self::Pc => Platform::Dos,
         }
     }
 

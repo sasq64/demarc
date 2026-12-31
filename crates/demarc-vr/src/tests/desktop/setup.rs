@@ -481,9 +481,11 @@ fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
     save(&world, "box_close");
 
     // A holder beside it, which is there at the next start too.
-    let cartridge = world.vr.room.index(Role::Cartridge);
     let floor = Vec3::new(0.0, scene::DESK - 0.72, 0.3);
-    world.vr.room.things[cartridge].pose = Some(Pose { position: floor, ..Pose::IDENTITY });
+    for (id, x) in [("csdb", 0.0), ("retroreplay", 0.2)] {
+        let cartridge = world.vr.room.things.find(|thing| thing.object.id == id).unwrap();
+        world.vr.room.things[cartridge].pose = Some(Pose { position: floor + Vec3::X * x, ..Pose::IDENTITY });
+    }
     let spot = Vec3::new(0.45, scene::DESK, -0.5);
     world.flight.position = place.at(Vec3::new(0.3, 0.2, 0.1));
     look_at(&mut world.flight, place.at(spot));

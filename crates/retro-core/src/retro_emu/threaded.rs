@@ -114,6 +114,9 @@ pub(super) enum RetroCmd {
         drive: u32,
         image: Option<PathBuf>,
     },
+    InsertDisk {
+        image: Option<PathBuf>,
+    },
     Unload,
     Skip {
         frames: u32,
@@ -593,6 +596,7 @@ pub(super) fn apply_cmd(
             core.set_disk(no);
         }
         RetroCmd::SetFloppy { drive, image } => core.set_floppy(drive, image.as_deref()),
+        RetroCmd::InsertDisk { image } => core.insert_disk(image.as_deref()),
         RetroCmd::SetFocus { focus } => {
             core.focus(focus);
         }
@@ -656,6 +660,11 @@ impl RetroCoreThreaded {
     /// As [`RetroCoreDirect::set_floppy`].
     pub fn set_floppy(&mut self, drive: u32, image: Option<PathBuf>) {
         let _ = self.cmd_tx.send(RetroCmd::SetFloppy { drive, image });
+    }
+
+    /// As [`RetroCoreDirect::insert_disk`].
+    pub fn insert_disk(&mut self, image: Option<PathBuf>) {
+        let _ = self.cmd_tx.send(RetroCmd::InsertDisk { image });
     }
 }
 

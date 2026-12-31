@@ -4,7 +4,7 @@ use tracing::info;
 
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Kickstart {
+pub enum Kickstart {
     V12,
     V13,
     V20,

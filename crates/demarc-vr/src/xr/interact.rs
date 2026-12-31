@@ -1,6 +1,11 @@
 //! What the hands do to the things and the screens.
 
 use super::*;
+use crate::load::Boot;
+
+/// The cartridges in `objects.json`.
+const BBS: &str = "csdb";
+const RETRO_REPLAY: &str = "retroreplay";
 
 /// What an emulator's mouse counts when the one on the table moves a metre.
 const MOUSE_COUNTS: f32 = 6000.0;
@@ -195,6 +200,9 @@ impl VrApp {
             room.renderer.slide_drawers(&gfx.queue, &drawers);
         }
         let (turned, loaded) = room.advance_slots(actions.seconds);
+        if !turned.is_empty() {
+            self.player.set_first(room.first_disk());
+        }
         for owner in turned {
             let Thing { object, slot, .. } = &room.things[owner];
             if let Some(lock) = object.zone.as_ref().and_then(|zone| zone.lock.as_ref())
@@ -208,7 +216,15 @@ impl VrApp {
         for (file, image, flipped) in loaded {
             self.insert_disk(file, image, flipped);
         }
-        self.put_cartridge(room.has_cartridge());
+        let cartridge = room.cartridge();
+        self.put_cartridge(cartridge == Some(BBS));
+        let retro_replay = cartridge == Some(RETRO_REPLAY);
+        if retro_replay != std::mem::replace(&mut self.retro_replay, retro_replay)
+            && self.player.booted
+            && room.keyboard_model == Keyboard::C64
+        {
+            self.power_on(room);
+        }
         if room.second_disk() != self.player.second.as_ref() {
             self.player.set_second(room.second_disk().cloned());
         }
@@ -244,9 +260,30 @@ impl VrApp {
         controls.sizes = sizes;
     }
 
+    /// The power switch of the computer in the room.
+    fn switch_power(&mut self, room: &Room) {
+        if self.player.is_on() {
+            self.player.power_off();
+            self.sync();
+        } else if !self.shows_cartridge() {
+            self.power_on(room);
+        }
+        self.player.redraw();
+    }
+
+    fn power_on(&mut self, room: &Room) {
+        self.player.set_first(room.first_disk());
+        self.player.boot(Boot::new(room.keyboard_model.platform(), self.retro_replay));
+        self.sync();
+        self.player.ui.emulator_keys = true;
+    }
+
     /// A floppy with `file` on it went into a drive that reads this side of its disk `image`: the release
-    /// starts with that, or changes to it when it is the one running.
+    /// starts with that, or changes to it when it is the one running. A machine without a release only has it in its drive.
     fn insert_disk(&mut self, file: EmuFile, image: PathBuf, flipped: bool) {
+        if self.player.booted {
+            return;
+        }
         let index = |file: &EmuFile| disks::index(file, &image, flipped);
         if let Some(index) = self.player.ui.playing.as_ref().and_then(index)
             && let Some(core) = self.player.core.as_mut()
@@ -436,6 +473,7 @@ impl VrApp {
                 }
                 Hit::Drawer(drawer) => room.drawers[drawer].1 ^= true,
                 Hit::Latch(owner) => room.things[owner].slot.toggle(),
+                Hit::Power => self.switch_power(room),
                 Hit::Page(thing, right) => {
                     if let Some(paper) = &mut room.things[thing].paper {
                         paper.book.turn(right);
@@ -712,6 +750,7 @@ impl VrApp {
             Some((Hit::Light(light), _)) => Some(Icon::switching(room.lights[light - 1])),
             Some((Hit::Drawer(drawer), _)) => Some(Icon::turning(room.drawers[drawer].1)),
             Some((Hit::Latch(owner), _)) => room.things[owner].slot.ejects().then_some(Icon::Eject),
+            Some((Hit::Power, _)) => Some(Icon::Power),
             Some((Hit::Seat | Hit::Door, _)) => Some(Icon::GoTo),
             None | Some((Hit::Screen(..) | Hit::Thing, _)) => setup.map(Icon::changing).or_else(|| room.icon(&place, ray)),
         };

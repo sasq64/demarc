@@ -19,6 +19,7 @@ pub(super) enum Icon {
     Open,
     Close,
     Eject,
+    Power,
     LightOn,
     LightOff,
     Browse,
@@ -30,11 +31,12 @@ pub(super) enum Icon {
 }
 
 impl Icon {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::GoTo,
         Self::Open,
         Self::Close,
         Self::Eject,
+        Self::Power,
         Self::LightOn,
         Self::LightOff,
         Self::Browse,
@@ -70,6 +72,7 @@ impl Icon {
             Self::Open => Some('\u{f011d}'),
             Self::Close => Some('\u{f0120}'),
             Self::Eject => Some('\u{f01ea}'),
+            Self::Power => Some('\u{f0425}'),
             Self::LightOn => Some('\u{f06e8}'),
             Self::LightOff => Some('\u{f0e4f}'),
             Self::Browse => Some('\u{f1206}'),

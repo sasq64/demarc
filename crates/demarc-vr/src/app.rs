@@ -33,8 +33,9 @@ pub struct VrApp {
     /// Of the picture, for its light on the room.
     pub(super) colors: Option<Colors>,
     pub(super) floppies: Floppies,
-    /// What is in the port of the C64.
+    /// The BBS, while its cartridge is in the port of the C64.
     pub(super) cartridge: Option<Cartridge>,
+    pub(super) retro_replay: bool,
     /// What it asked to be put on floppies.
     pub(super) orders: Vec<Order>,
 }
@@ -57,6 +58,7 @@ impl VrApp {
             colors: None,
             floppies: Floppies::new(),
             cartridge: None,
+            retro_replay: false,
             orders: Vec::new(),
         }
     }

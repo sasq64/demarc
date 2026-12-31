@@ -311,6 +311,33 @@ impl RetroCoreDirect {
         unsafe { set_floppy(drive, path.as_ref().map_or(std::ptr::null(), |path| path.as_ptr())) }
     }
 
+    /// Put `image` in the first drive of the running machine, or empty that.
+    pub fn insert_disk(&mut self, image: Option<&Path>) {
+        if self.set_floppy_fn.is_some() {
+            return self.set_floppy(0, image);
+        }
+        let path = image.map(|path| CString::new(path.to_string_lossy().as_bytes()));
+        let Ok(path) = path.transpose() else { return };
+        let _guard = CurrentEmuGuard::enter(self);
+        let cb = &self.disk_callback;
+        unsafe {
+            cb.set_eject_state.map(|f| f(true));
+            let Some(path) = path else { return };
+            if cb.get_num_images.map_or(0, |f| f()) == 0 {
+                cb.add_image_index.map(|f| f());
+            }
+            let info = retro_game_info {
+                path: path.as_ptr(),
+                data: std::ptr::null(),
+                size: 0,
+                meta: std::ptr::null(),
+            };
+            cb.replace_image_index.map(|f| f(0, &info));
+            cb.set_image_index.map(|f| f(0));
+            cb.set_eject_state.map(|f| f(false));
+        }
+    }
+
     pub fn with_frame(&self, f: impl FnOnce(usize, usize, &[u32])) {
         f(
             self.state.frame_width,

@@ -57,6 +57,8 @@ Windows demo's findings go in the `wine-demo-debug` skill.
   every time. Flipping `--features mcp` in one target dir costs over a minute.
 - A new directory directly under `system/` is packed only when the build script reruns: `touch crates/newsys/build.rs`,
   and check `system.zip` under `target/<profile>/build/newsys-*/out/` with `unzip -l`.
+- `XDG_CACHE_HOME` set for cargo itself makes it build nearly everything again, and a build during a test run deletes the
+  binaries under it (`failed to exec`). For another cache, build first and set it on the test binary only.
 - `ButtonInput::clear()` keeps keys held: `release()` first, or a second `press()` is not `just_pressed`.
 - A test that drops a wgpu device just before the process ends crashes at random after passing; leak the device.
 - Bulk copies, not per-pixel loops, in tests over frames: a debug build took 15 minutes and looked hung.
@@ -153,6 +155,15 @@ Windows demo's findings go in the `wine-demo-debug` skill.
 - **musix.** `Could not find a plugin` also means that every plugin failed to load it. Play a whole pair (`smpl.*` and so on) and check `audio_level()` before
   adding a row to `SECONDARY_FILES`; UADE's table lists formats musix will not open.
 - `external/psid64` (C++) builds only with `-Werror` taken out of the generated Makefiles.
+- VICE's disk control takes a `.prg` or `.crt` for a cartridge: it resets, and the next eject takes out every cartridge. A `.zip` with a program crashes it.
+  Give a running C64 disk images only (`load/boot.rs`, `c64_disk`).
+- Amiberry adds a bootable `WHDSaves` drive to an `.hdf` it is given, which boots to a shell. A `.uae` config as content has only its own drives, but resets
+  what the core options set: start it with `quickstart=A1200,0`.
+- VICE and Amiberry lose a disk that is inserted before their first frames. Start them with it.
+- Test with the core that is downloaded, not only with one built here: `DEMARC_CORE_DIR` hid that the released Amiberry booted to a shell.
+- An unformatted `.hdf` without an RDB gives a "Not a DOS disk" requester, not the insert-disk screen. Kickstart only waits for a floppy when no partition is bootable.
+- Workbench 3.0's installer (`GuessBootDev`) wants a hard drive partition that was bootable at the start, with a priority over -128, and else treats the
+  Install floppy as the hard drive. Over -128 Kickstart does not wait for a floppy, so the drive's flag has to differ between the two starts.
 
 ## Wine and gamescope
 
@@ -281,6 +292,9 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - Black captures: the compositor's fade-in just after launch (check `LCnt` and `FPS` in `logcat -s VrApi`, shoot later), or
   `secure layer detected`, a system panel. A `screencap` can hold parts of two frames, so judge tearing by `Tear` in VrApi's log.
 - A gamepad over adb: `input gamepad keyevent BUTTON_A` and `input joystick motionevent MOVE 1 0` reach the VR app; `sendevent` is refused.
+- The whole view blinks black: compare the times with `dsi_display_set_mode` (a change of refresh rate) and `empty frames` in
+  `adb logcat`, recorded to a file while playing. Get those times first: I blamed the system's camera calibration, every 21 s, for blinks
+  that came with a machine's start and stop.
 - An `am start` during a Guardian dialog is lost. Start again once it is answered.
 - An app that exits at `XR session: READY`: look for an `ERROR` line first. A layer whose swapchain never had an image released
   ends it.
@@ -292,9 +306,6 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - `adb push` into a directory it has just made in `/sdcard/Android/data` can say "1 file pushed" and leave nothing: `md5sum`
   there afterwards. `run-as` cannot read those files, though the app can.
 - Gradle strips bytes appended to a `.so`, so to fake a changed library change a byte inside it.
-- The whole view blinks black: compare the times with `dsi_display_set_mode` (a change of refresh rate) and `empty frames` in
-  `adb logcat`, recorded to a file while playing. Get those times first: I blamed the system's camera calibration, every 21 s, for blinks
-  that came with a machine's start and stop.
 - Placed things keep their saved size and place: read `files/monitor.json` with `run-as` before tuning sizes.
 - Timing: pick a demo that moves, as the light is only computed when the picture changes.
 - To compare GPU times, hold the clock: `setprop debug.oculus.gpuLevel 4` and `cpuLevel 4` give 545 MHz (clear them afterwards).

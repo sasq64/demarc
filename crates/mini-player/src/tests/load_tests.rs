@@ -429,6 +429,7 @@ fn downloads_a_missing_core() {
         events: vec![],
         info: String::new(),
         picture: None,
+        booted: None,
     };
     let demo = with_core(demo).unwrap();
     assert!(retro_core::find_core(demo.platform.info().core).is_some());

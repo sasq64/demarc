@@ -733,11 +733,24 @@ impl Room {
         }
     }
 
-    /// Whether the cartridge is in the C64.
-    pub(in crate::xr) fn has_cartridge(&self) -> bool {
-        let cartridge = self.index(Role::Cartridge);
-        let owner = self.things[cartridge].inside;
-        owner.is_some_and(|owner| self.things[owner].slot.locked().is_some()) && self.is_there(cartridge)
+    /// The id of the cartridge in the C64.
+    pub(in crate::xr) fn cartridge(&self) -> Option<&'static str> {
+        let mut there = self.things.ids().filter(|&i| self.is_there(i));
+        there.find_map(|i| {
+            let Thing { object, inside, .. } = &self.things[i];
+            let is_in = object.role == Role::Cartridge && self.things[(*inside)?].slot.locked().is_some();
+            is_in.then_some(object.id.as_str())
+        })
+    }
+
+    /// The disk image in the emulated machine's first drive, and whether its back is up.
+    pub(in crate::xr) fn first_disk(&self) -> Option<(PathBuf, bool)> {
+        let mut there = self.things.ids().filter(|&i| self.is_there(i));
+        there.find_map(|i| {
+            let Thing { object, slot, .. } = &self.things[i];
+            object.zone.as_ref().filter(|zone| zone.unit == 0)?;
+            Some((self.things[slot.locked()?].media.as_ref()?.image.clone(), slot.flipped))
+        })
     }
 
     /// The disk image in the emulated machine's second drive.

@@ -16,6 +16,8 @@ mod controls;
 mod drawers;
 #[path = "desktop/floppies.rs"]
 mod floppies;
+#[path = "desktop/power.rs"]
+mod power;
 #[path = "desktop/rendering.rs"]
 mod rendering;
 #[path = "desktop/setup.rs"]

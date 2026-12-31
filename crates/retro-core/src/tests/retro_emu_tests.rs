@@ -379,8 +379,8 @@ fn led_bits_keep_state_bits() {
     assert_eq!(crate::backend::leds(s), (3, 0b101));
 }
 
-#[test]
-fn an_amiga_reads_a_floppy_in_its_second_drive() {
+/// `change` puts a floppy in the drive, which is `unit`, or takes it out.
+fn check_drive(unit: &str, change: impl Fn(&mut RetroCoreDirect, Option<&Path>)) {
     let drive = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(drive.path().join("s")).unwrap();
     std::fs::create_dir_all(drive.path().join("c")).unwrap();
@@ -397,24 +397,34 @@ fn an_amiga_reads_a_floppy_in_its_second_drive() {
         return;
     }
     let image = root("testdata/amiga/desert/disk2.adf");
-    emu.set_floppy(1, Some(&image));
+    change(&mut emu, Some(&image));
     let mut ejected = false;
     for _ in 0..3000 {
         emu.run();
         if !ejected && std::fs::metadata(drive.path().join("first")).is_ok_and(|file| file.len() > 0) {
             // Info has written all of it by then.
             (0..50).for_each(|_| emu.run());
-            emu.set_floppy(1, None);
+            change(&mut emu, None);
             ejected = true;
         }
         if drive.path().join("done").exists() {
             break;
         }
     }
-    let unit = |name: &str| {
+    let line = |name: &str| {
         let text = String::from_utf8_lossy(&std::fs::read(drive.path().join(name)).unwrap()).into_owned();
-        text.lines().find(|line| line.starts_with("DF1:")).unwrap_or_else(|| panic!("{text}")).to_owned()
+        text.lines().find(|line| line.starts_with(unit)).unwrap_or_else(|| panic!("{text}")).to_owned()
     };
-    let (first, second) = (unit("first"), unit("second"));
+    let (first, second) = (line("first"), line("second"));
     assert!(!first.contains("No disk") && second.contains("No disk"), "{first}\n{second}");
+}
+
+#[test]
+fn an_amiga_reads_a_floppy_in_its_second_drive() {
+    check_drive("DF1:", |emu, image| emu.set_floppy(1, image));
+}
+
+#[test]
+fn an_amiga_reads_a_disk_that_is_inserted_later() {
+    check_drive("DF0:", |emu, image| emu.insert_disk(image));
 }

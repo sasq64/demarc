@@ -321,6 +321,10 @@ impl VrApp {
     ) -> Result<()> {
         if crate::settings::get().keyboard != room.keyboard_model {
             self.release_keys(room, controls);
+            if self.player.booted {
+                self.player.power_off();
+                self.sync();
+            }
         }
         self.update_void(xr, room, controls)?;
         if std::mem::take(&mut self.player.imported) {

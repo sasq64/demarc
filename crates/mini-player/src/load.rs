@@ -20,9 +20,11 @@ use retro_core::backend::InputEvent;
 use crate::platform::{FALCON_PLATFORM, FASTTRACKER_CORE, PROTRACKER_CORE, Platform, atari_platform};
 use crate::roms::{MissingRoms, RomKind};
 
+mod boot;
 mod picture;
 mod platform;
 
+pub use boot::{Boot, Booted, c64_disk};
 pub use picture::*;
 use platform::*;
 
@@ -72,6 +74,8 @@ pub struct Demo {
     /// Title, author and format, a line each; empty for a release without a title.
     pub info: String,
     pub picture: Option<Picture>,
+    /// It is a machine without a release, see [`Boot`].
+    pub booted: Option<Booted>,
 }
 
 pub struct Loader {
@@ -126,6 +130,19 @@ impl Loader {
         std::thread::spawn(move || {
             let _ = tx.send(Loaded::Demo(id, prepare(file).and_then(with_core)));
         });
+    }
+
+    pub fn boot(&mut self, boot: Boot) {
+        self.current += 1;
+        let (tx, id) = (self.tx.clone(), self.current);
+        std::thread::spawn(move || {
+            let _ = tx.send(Loaded::Demo(id, boot::boot(&boot).and_then(with_core)));
+        });
+    }
+
+    /// Drop what is being loaded.
+    pub fn cancel(&mut self) {
+        self.current += 1;
     }
 
     pub fn fetch(&self, url: &'static str) {
@@ -255,14 +272,8 @@ pub fn download(
     }
 }
 
-fn prepare_with(file: EmuFile, over: Option<&Override>) -> Result<Demo> {
-    let mut meta = release_meta(&file, over);
-    let settings = crate::settings::get();
-    if !settings.fast_load {
-        meta.entry("c64_fast_load".into())
-            .or_insert_with(|| "disabled".into());
-    }
-    if settings.disk_sound {
+fn set_disk_sound(meta: &mut HashMap<String, String>) {
+    if crate::settings::get().disk_sound {
         meta.entry("vice_drive_sound_emulation".into())
             .or_insert_with(|| "20%".into());
         meta.entry("cap32_floppy_sound".into())
@@ -276,6 +287,25 @@ fn prepare_with(file: EmuFile, over: Option<&Override>) -> Result<Demo> {
             meta.insert(key.into(), "disabled".into());
         }
     }
+}
+
+/// What `work` does not say.
+fn set_defaults(platform: Platform, work: &mut WorkFile) {
+    for (key, val) in (platform.info().default_meta)() {
+        if !work.has_meta(key) {
+            work.set_meta(key, val);
+        }
+    }
+}
+
+fn prepare_with(file: EmuFile, over: Option<&Override>) -> Result<Demo> {
+    let mut meta = release_meta(&file, over);
+    let settings = crate::settings::get();
+    if !settings.fast_load {
+        meta.entry("c64_fast_load".into())
+            .or_insert_with(|| "disabled".into());
+    }
+    set_disk_sound(&mut meta);
     if settings.autoplay {
         for key in ["pt2clone_song_end", "ft2clone_song_end"] {
             meta.insert(key.into(), "shutdown".into());
@@ -296,11 +326,7 @@ fn prepare_with(file: EmuFile, over: Option<&Override>) -> Result<Demo> {
         events.extend_from_slice(&over.events);
     }
     events.extend(release_io::c64::boot_events(&work));
-    for (key, val) in (platform.info().default_meta)() {
-        if !work.has_meta(key) {
-            work.set_meta(key, val);
-        }
-    }
+    set_defaults(platform, &mut work);
     if platform == Platform::Dos {
         cap_cycles(&mut work);
     }
@@ -315,6 +341,7 @@ fn prepare_with(file: EmuFile, over: Option<&Override>) -> Result<Demo> {
         events,
         info,
         picture,
+        booted: None,
     })
 }
 
