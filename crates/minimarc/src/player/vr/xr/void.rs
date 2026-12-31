@@ -47,7 +47,7 @@ impl Void {
         };
         let objects = objects::chosen_at(Location::Room, monitor, keyboard);
         let is_part = |object: &Object| {
-            role == Role::Keys && object.top.is_some() && object.is_there(false, keyboard.id())
+            role == Role::Keys && object.top.is_some() && object.is_there(Location::Room, false, keyboard.id())
         };
         let mut own: Vec<_> =
             objects.into_iter().filter(|object| object.role == role || is_part(object)).collect();

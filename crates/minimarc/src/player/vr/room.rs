@@ -1,7 +1,6 @@
 //! The drawn room, as `models/room/pack_room.py` wrote it.
 
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result};
 use glam::Vec3;
@@ -142,8 +141,6 @@ impl Shapes {
     }
 }
 
-static LOCATION: AtomicUsize = AtomicUsize::new(0);
-
 /// Those of each `Location`.
 static SHAPES: LazyLock<[Shapes; 3]> = LazyLock::new(|| {
     let head = |file| pack::open::<Head>(file, b"ROOM").expect("the embedded room").0;
@@ -152,17 +149,8 @@ static SHAPES: LazyLock<[Shapes; 3]> = LazyLock::new(|| {
     [room.shapes, hall.shapes, floor]
 });
 
-/// Where everything is from now on.
-pub(super) fn set_location(location: Location) {
-    LOCATION.store(location as usize, Ordering::Relaxed);
-}
-
-pub(super) fn location() -> Location {
-    Location::ALL[LOCATION.load(Ordering::Relaxed)]
-}
-
-pub(super) fn shapes() -> &'static Shapes {
-    &SHAPES[LOCATION.load(Ordering::Relaxed)]
+pub(super) fn shapes(location: Location) -> &'static Shapes {
+    &SHAPES[location as usize]
 }
 
 fn head(location: Location) -> Result<(Head, &'static [u8])> {
@@ -199,13 +187,9 @@ pub(super) struct Room {
 }
 
 impl Room {
-    pub(super) fn new() -> Result<Self> {
-        Self::of(location())
-    }
-
-    fn of(location: Location) -> Result<Self> {
+    pub(super) fn new(location: Location) -> Result<Self> {
         let (head, data) = head(location)?;
-        let shapes = &SHAPES[location as usize];
+        let shapes = shapes(location);
         let part = |span| pack::part(data, span);
         let positions = part(head.vertices)?.as_chunks::<VERTEX_SIZE>().0;
         let normals = part(head.normals)?.as_chunks::<12>().0;

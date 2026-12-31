@@ -765,7 +765,7 @@ pub(in crate::player) fn run(android: &AndroidApp, app: &mut App) -> Result<()> 
             room.first_place(head);
         }
         let pointers = app.controls(&mut room, &mut controls, &mut input, &actions);
-        sound.update(&app.audio, room.heard(actions.head));
+        sound.update(&app.audio, room.heard(actions.head), room.shapes.is_hall());
         if let Some(head) = &actions.head {
             app.redraw |= room.pick_level(head);
         }

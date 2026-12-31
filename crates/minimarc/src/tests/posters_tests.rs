@@ -99,7 +99,7 @@ fn the_cache_saves_converting_again() {
 
 #[test]
 fn the_room_has_a_sheet_for_every_slot() {
-    let room = Room::new().unwrap();
+    let room = Room::new(crate::settings::Location::Room).unwrap();
     let slots = slots().unwrap();
     let (vertices, sheets) = room.sheets(&slots.iter().map(|s| s.uv).collect::<Vec<_>>());
     assert_eq!(vertices.len(), room.vertices().len());

@@ -512,7 +512,7 @@ impl<'a> World<'a> {
             self.flight.yaw += by.rotation.to_euler(glam::EulerRot::YXZ).0;
             self.seat = seat;
         }
-        self.sound.update(&app.audio, room.heard(Some(head)));
+        self.sound.update(&app.audio, room.heard(Some(head)), room.shapes.is_hall());
         let place = room.place.unwrap_or(Pose::IDENTITY);
         app.redraw |= room.pick_level(&head);
 

@@ -130,13 +130,13 @@ struct Model {
 }
 
 impl Model {
-    fn new(mixed: bool, things: &Things<Shown>) -> Self {
+    fn new(location: Location, mixed: bool, things: &Things<Shown>) -> Self {
         let started = Instant::now();
         let bodies = things.iter();
         let bodies = bodies.filter(|(_, thing)| thing.is_body() && thing.there);
         let bodies: Vec<_> = bodies.map(|(i, _)| i).collect();
         let own = bodies.iter().map(|&i| (things[i].object, &things[i].mesh));
-        let scene = Scene::new(mixed, &own.collect::<Vec<_>>());
+        let scene = Scene::new(location, mixed, &own.collect::<Vec<_>>());
         let start = |&i: &ThingId| things[i].object.start();
         let placed = Placed(bodies.iter().map(start).collect());
         let baked = scene.bake(placed.clone(), vec![Lamp::Desk; bodies.len()], scene::cores());
@@ -206,11 +206,11 @@ struct Interior {
     /// How far out each of `Shapes::drawers` is drawn, and its vertices when shut.
     drawers: Vec<(f32, Vec<u8>)>,
     /// Which one it is.
-    location: crate::settings::Location,
+    location: Location,
 }
 
 impl Interior {
-    fn new(xr: &Device, layout: &wgpu::BindGroupLayout, room: &room::Room) -> Result<Self> {
+    fn new(xr: &Device, layout: &wgpu::BindGroupLayout, room: &room::Room, location: Location) -> Result<Self> {
         let started = Instant::now();
         let load = |name: &str| astc_texture(xr, room.texture(name)?.texture(), true);
         let light = load("light")?;
@@ -242,7 +242,7 @@ impl Interior {
         let posters = posters.collect::<Result<_>>()?;
         info!("loaded the room in {:?}", started.elapsed());
         let size = (room.positions.len() * size_of::<scene::RoomLight>()) as u64;
-        let drawers = room::shapes().drawers.iter();
+        let drawers = room::shapes(location).drawers.iter();
         let shut = |[start, end]: [usize; 2]| vertices[start * room::VERTEX_SIZE..end * room::VERTEX_SIZE].to_vec();
         let drawers = drawers.map(|drawer| (0.0, shut(drawer.vertices))).collect();
         let usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
@@ -253,7 +253,7 @@ impl Interior {
             light: changing(&xr.device, size),
             textures,
             posters,
-            location: room::location(),
+            location,
         })
     }
 
@@ -541,7 +541,7 @@ impl Shown {
         }
         // The phone and a page are large and flat.
         let points = if self.object.role == Role::Ui || self.object.is_document() { 2 } else { 1 };
-        let mut light = scene::light_alone(&self.mesh, &pose, monitor, shade, mixed, points);
+        let mut light = scene::light_alone(model.scene.shapes, &self.mesh, &pose, monitor, shade, mixed, points);
         let reading = if seated || by_wall { READING_BY_WALL } else { READING };
         if let Some(pages) = self.pages.as_ref().filter(|pages| pages.light > 0.0 && !mixed) {
             light.iter_mut().for_each(|light| scene::add_light(light, reading * pages.light));
@@ -736,6 +736,7 @@ struct Pipelines {
 }
 
 pub(super) struct Renderer {
+    location: Location,
     model: Model,
     /// Unless `mixed`.
     room: Option<Interior>,
@@ -1190,7 +1191,7 @@ impl Pipelines {
 }
 
 impl Renderer {
-    pub(super) fn new(xr: &Device, mixed: bool, objects: Vec<&'static Object>) -> Result<Self> {
+    pub(super) fn new(xr: &Device, location: Location, mixed: bool, objects: Vec<&'static Object>) -> Result<Self> {
         let device = &xr.device;
         let quality = Quality::wanted(xr);
         let quad = |z: f32, margin: f32| {
@@ -1330,12 +1331,13 @@ impl Renderer {
         let computer = objects.iter().find(|object| object.role == Role::Keys);
         let computer = computer.context("no keyboard")?.id.as_str();
         for thing in things.values_mut() {
-            thing.there = thing.object.is_there(mixed, computer);
+            thing.there = thing.object.is_there(location, mixed, computer);
         }
         let eyes = [eye()?, eye()?];
         let pipelines = Pipelines::new(xr, &quality, [&layout, &texture_layout, &room_layout]);
         let mut renderer = Self {
-            model: Model::new(mixed, &things),
+            location,
+            model: Model::new(location, mixed, &things),
             room: None,
             desk_shade,
             things,
@@ -1606,6 +1608,7 @@ impl Renderer {
     pub(super) fn set_scene(
         &mut self,
         xr: &Device,
+        location: Location,
         mixed: bool,
         objects: Vec<&'static Object>,
         there: &[bool],
@@ -1620,7 +1623,8 @@ impl Renderer {
             thing.there = *there;
         }
         self.pressed = [false; 2];
-        self.model = Model::new(mixed, &self.things);
+        self.location = location;
+        self.model = Model::new(location, mixed, &self.things);
         self.load_textures(xr)?;
         self.load_room(xr)?;
         self.light_bodies(&xr.queue);
@@ -1815,9 +1819,9 @@ impl Renderer {
 
     /// Have what `scene::Scene::room` needs, and its light.
     fn load_room(&mut self, xr: &Device) -> Result<()> {
-        let here = |loaded: &Interior| loaded.location == room::location();
+        let here = |loaded: &Interior| loaded.location == self.location;
         self.room = match (self.room.take().filter(here), &self.model.scene.room) {
-            (None, Some(room)) => Some(Interior::new(xr, &self.room_layout, room)?),
+            (None, Some(room)) => Some(Interior::new(xr, &self.room_layout, room, self.location)?),
             (loaded, room) => loaded.filter(|_| room.is_some()),
         };
         self.light_room(&xr.queue);
@@ -1828,7 +1832,7 @@ impl Renderer {
     /// Draw each of the room's drawers out by that share of its way.
     pub(super) fn slide_drawers(&mut self, queue: &wgpu::Queue, out: &[f32]) {
         let Some(room) = &mut self.room else { return };
-        let drawers = room::shapes().drawers.iter().zip(out);
+        let drawers = self.model.scene.shapes.drawers.iter().zip(out);
         for ((drawer, &out), (drawn, shut)) in drawers.zip(&mut room.drawers) {
             if *drawn == out {
                 continue;
@@ -1897,7 +1901,7 @@ impl Renderer {
     pub(super) fn set_light(&mut self, patches: &scene::Patches, level: f32) {
         self.level = level;
         self.patches = *patches;
-        self.dirt_light = scene::dirt_light(patches, self.mixed, self.level);
+        self.dirt_light = self.model.scene.shapes.dirt_light(patches, self.mixed, self.level);
     }
 
     /// Draw what `views` see of the scene at `place` and of its things at `poses`, with or without
@@ -1914,7 +1918,7 @@ impl Renderer {
         let queue = &xr.queue;
         let of = |i: &usize| poses[*i].within(place);
         let shines = self.lights[WALL_LAMP - 1] && !self.mixed;
-        let nearest = |i: usize| Lamp::nearest(of(&i).at(self.things.values()[i].object.bounds().middle()), shines);
+        let nearest = |i: usize| Lamp::nearest(self.model.scene.shapes, of(&i).at(self.things.values()[i].object.bounds().middle()), shines);
         let lamps: Vec<_> = (0..self.things.len()).map(nearest).collect();
         let bodies: Vec<_> = self.model.bodies.iter().map(|&body| self.things.position(body)).collect();
         let own = bodies.iter().map(|&i| lamps[i]).collect();
@@ -1956,7 +1960,7 @@ impl Renderer {
         let (patches, night) = scene::shine(&self.patches, self.mixed);
         let mean = patches.iter().sum::<Vec3>() / patches.len() as f32;
         let patches = patches.map(|p| p.extend(0.0));
-        let shapes = room::shapes();
+        let shapes = self.model.scene.shapes;
         let table = shapes.table();
         let raw = self.patches.iter().sum::<Vec3>() / self.patches.len() as f32;
         let hall = (raw * shapes.big).extend(shapes.is_hall() as u32 as f32);
@@ -1969,7 +1973,7 @@ impl Renderer {
         let read = |thing: &Shown| {
             thing.pages.as_ref().filter(|_| self.seated && !self.mixed).map_or(0.0, |pages| pages.light)
         };
-        let wall_lamp = Lamp::Wall.bulb().at;
+        let wall_lamp = Lamp::Wall.bulb(shapes).at;
         // As it was last lit.
         let by_wall = |i: usize| {
             let body = bodies.iter().position(|&body| body == i);

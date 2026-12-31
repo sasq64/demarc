@@ -128,7 +128,7 @@ fn a_release_comes_on_its_systems_medium_and_is_there_with_every_computer() {
         assert!(object.is_medium());
         for keyboard in Keyboard::ALL {
             for mixed in [false, true] {
-                assert!(object.is_there(mixed, keyboard.id()), "{platform}");
+                assert!(object.is_there(crate::settings::Location::Room, mixed, keyboard.id()), "{platform}");
             }
         }
     }

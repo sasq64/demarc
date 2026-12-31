@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn the_room_is_whole() {
-    let room = Room::new().unwrap();
+    let room = Room::new(Location::Room).unwrap();
     // As the shader has it.
     assert_eq!(room.head.light_max, 4.0);
     let indices = room.indices().as_chunks::<2>().0.iter();
@@ -23,7 +23,7 @@ fn the_room_is_whole() {
 /// So that it stays light enough for the headset.
 #[test]
 fn the_room_is_not_too_heavy() {
-    let room = Room::new().unwrap();
+    let room = Room::new(Location::Room).unwrap();
     assert!(room.indices().len() / 6 < 62_000 && room.positions.len() < 55_000);
     let names = room.head.textures.keys();
     let textures: Vec<_> = names.map(|name| room.texture(name).unwrap()).collect();
@@ -41,7 +41,7 @@ fn the_room_is_not_too_heavy() {
 /// triangle has, with its front first on the way out.
 #[test]
 fn the_drawers_come_out_into_the_room() {
-    let room = Room::new().unwrap();
+    let room = Room::new(Location::Room).unwrap();
     let shapes = &SHAPES[Location::Room as usize];
     assert_eq!(shapes.drawers.len(), 6);
     let indices = room.indices().as_chunks::<2>().0.iter();
@@ -72,7 +72,7 @@ fn the_drawers_come_out_into_the_room() {
 
 #[test]
 fn smoothing_evens_out_and_keeps_what_is_even() {
-    let room = Room::new().unwrap();
+    let room = Room::new(Location::Room).unwrap();
     let even = room.smooth(vec![[0.5]; room.lit], 3);
     assert!(even.iter().all(|v| (v[0] - 0.5).abs() < 1e-4));
     let noise = (0..room.lit).map(|i| [(i % 2) as f32]).collect();
@@ -84,7 +84,7 @@ fn smoothing_evens_out_and_keeps_what_is_even() {
 #[test]
 fn the_hall_is_whole_and_not_too_heavy() {
     for location in [Location::Tower, Location::Floor] {
-        let room = Room::of(location).unwrap();
+        let room = Room::new(location).unwrap();
         assert!(room.by_map);
         assert_eq!(room.head.light_max, 4.0);
         let indices = room.indices().as_chunks::<2>().0.iter();

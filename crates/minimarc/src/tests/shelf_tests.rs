@@ -10,7 +10,7 @@ fn bounds(size: Vec3) -> Bounds {
 
 #[test]
 fn holders_fill_the_shelves_from_the_left() {
-    let shapes = room::shapes();
+    let shapes = room::shapes(crate::settings::Location::Room);
     let case = bookcase(shapes).unwrap();
     let mut taken: Vec<Bounds> = Vec::new();
     while let Some(at) = free(shapes, &ORDER, Vec3::new(HOLDER.z, HOLDER.y, HOLDER.x), &taken) {
@@ -127,7 +127,7 @@ fn floppies_lean_apart_and_stay_in_their_box() {
 
 #[test]
 fn boxes_stand_on_the_shelf_over_the_desk_and_books_do_not() {
-    let shapes = room::shapes();
+    let shapes = room::shapes(crate::settings::Location::Room);
     let (top, space) = (shapes.box_shelf.unwrap(), wall(shapes).unwrap());
     // Over the desk, above the eyes and at the wall behind the monitor.
     let desk = shapes.table();

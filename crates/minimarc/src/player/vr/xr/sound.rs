@@ -173,7 +173,7 @@ pub(super) struct Sound {
 }
 
 impl Sound {
-    pub(super) fn update(&mut self, audio: &AudioSink, heard: Option<[Heard; 2]>) {
+    pub(super) fn update(&mut self, audio: &AudioSink, heard: Option<[Heard; 2]>, is_hall: bool) {
         let rate = audio.sample_rate() as u32;
         let heard = heard.filter(|_| crate::settings::get().spatial_audio && rate > 0);
         let Some(heard) = heard else {
@@ -182,7 +182,7 @@ impl Sound {
             }
             return;
         };
-        let scene = Scene::new(heard, crate::player::vr::room::shapes().is_hall());
+        let scene = Scene::new(heard, is_hall);
         if let Some(shared) = self.scene.as_ref().filter(|_| rate == self.rate) {
             *shared.lock().unwrap() = scene;
             return;

@@ -605,7 +605,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     run(&mut world, 2);
     click(&mut world);
     run(&mut world, 2);
-    let eyes = crate::player::vr::room::shapes().reading.as_ref().unwrap().eyes;
+    let eyes = world.room.shapes.reading.as_ref().unwrap().eyes;
     assert!(world.room.seated && world.room.lights[1]);
     assert!(world.flight.position.distance(eyes) < 0.3, "{}", world.flight.position);
     save(&world, "reading");
@@ -820,7 +820,7 @@ fn the_drawn_room_from_all_sides() {
     crate::settings::set(settings);
     let objects = objects::chosen(settings.monitor, settings.keyboard);
     let started = Instant::now();
-    let mut renderer = Renderer::new(&device, false, objects.clone()).unwrap();
+    let mut renderer = Renderer::new(&device, Location::Room, false, objects.clone()).unwrap();
     println!("loaded in {:?}", started.elapsed());
     let place = Pose::IDENTITY;
     let poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
@@ -929,7 +929,7 @@ fn the_desks_shadows_follow_their_setting() {
     let usual = crate::settings::Settings { mixed_reality: false, ..Default::default() };
     crate::settings::set(usual);
     let objects = objects::chosen(usual.monitor, usual.keyboard);
-    let mut renderer = Renderer::new(&device, false, objects.clone()).unwrap();
+    let mut renderer = Renderer::new(&device, Location::Room, false, objects.clone()).unwrap();
     let poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
     let up = TAN_UP;
     let side = up * SIZE.0 as f32 / SIZE.1 as f32;
@@ -972,7 +972,7 @@ fn the_render_settings_change_what_is_drawn() {
     let (device, _) = device().expect("no GPU");
     let usual = crate::settings::Settings::default();
     let objects = objects::chosen(usual.monitor, usual.keyboard);
-    let mut renderer = Renderer::new(&device, false, objects.clone()).unwrap();
+    let mut renderer = Renderer::new(&device, Location::Room, false, objects.clone()).unwrap();
     let poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
     let up = TAN_UP;
     let side = up * SIZE.0 as f32 / SIZE.1 as f32;
@@ -1017,7 +1017,7 @@ fn how_long_the_things_take() {
     device.size = (2184, 2288);
     for mixed in [true, false] {
         let objects = objects::chosen(Monitor::Commodore, Keyboard::C64);
-        let mut renderer = Renderer::new(&device, mixed, objects.clone()).unwrap();
+        let mut renderer = Renderer::new(&device, Location::Room, mixed, objects.clone()).unwrap();
         renderer.set_light(&[Vec3::new(0.2, 0.3, 0.9); 12], 1.0);
         let poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
         for (role, from) in [(Role::Keys, Vec3::new(0.0, 0.25, 0.15)), (Role::Screen, Vec3::new(0.0, 0.05, 0.4))] {
@@ -1059,7 +1059,7 @@ fn how_long_the_things_take() {
 fn a_carried_monitor_lights_the_floppies_in_turns() {
     let (device, _) = device().expect("no GPU");
     let objects = objects::chosen(Monitor::Commodore, Keyboard::C64);
-    let mut renderer = Renderer::new(&device, false, objects.clone()).unwrap();
+    let mut renderer = Renderer::new(&device, Location::Room, false, objects.clone()).unwrap();
     let mut poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
     let made = Made::new(made::Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], crate::FONT, &[]).unwrap();
     for i in 0..40 {
@@ -1098,7 +1098,7 @@ fn the_computers_lamps_go_on_and_off() {
         (Keyboard::Pc, &["LED_Power", "LED_Disk"]),
     ] {
         let objects = objects::chosen(Monitor::Commodore, keyboard);
-        let mut renderer = Renderer::new(&device, false, objects.clone()).unwrap();
+        let mut renderer = Renderer::new(&device, Location::Room, false, objects.clone()).unwrap();
         renderer.set_light(&[Vec3::ZERO; 12], 1.0);
         let mut poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
         if keyboard == Keyboard::Pc {
@@ -1169,7 +1169,7 @@ fn a_click_slides_a_drawer_out_and_in() {
     };
     run(&mut world, 25);
     let place = world.room.place.unwrap();
-    let drawers = &crate::player::vr::room::shapes().drawers;
+    let drawers = &world.room.shapes.drawers;
     assert_eq!(drawers.len(), 6);
     world.room.lights[1] = true;
     world.app.redraw();
@@ -1256,7 +1256,7 @@ fn things_lie_in_the_drawers() {
         run(world, 40);
         assert_eq!(world.room.drawers[drawer].0, opens as u32 as f32);
     };
-    let drawers = &crate::player::vr::room::shapes().drawers;
+    let drawers = &world.room.shapes.drawers;
     let mouse = world.room.index(Role::Mouse);
     let stick = world.room.index(Role::Joystick);
     let keys = world.room.index(Role::Keys);
@@ -1424,7 +1424,7 @@ fn things_lie_in_the_drawers() {
 
 #[test]
 fn drawers_are_in_the_order_of_the_room() {
-    let shapes = crate::player::vr::room::shapes();
+    let shapes = crate::player::vr::room::shapes(Location::Room);
     let night = shapes.nightstand.unwrap();
     assert_eq!(shapes.drawers.len(), 6);
     for (i, own) in shapes.drawers.iter().enumerate() {
@@ -1504,7 +1504,7 @@ fn files_are_where_their_things_are() {
     let paper = paper.unwrap();
     // Let go over it.
     let drop = |world: &mut World, thing: ThingId, to: Place| {
-        let shapes = crate::player::vr::room::shapes();
+        let shapes = world.room.shapes;
         let at = match to {
             Place::Desk => DOCUMENTS + Vec3::Y * 0.1,
             Place::NightStand => shapes.nightstand.unwrap().middle().with_y(shapes.nightstand.unwrap().max.y + 0.1),
@@ -1600,7 +1600,7 @@ fn things_lie_on_the_nightstand() {
         world.room.reset(last(&world));
     }
     let place = world.room.place.unwrap();
-    let top = crate::player::vr::room::shapes().nightstand.unwrap();
+    let top = world.room.shapes.nightstand.unwrap();
     let mouse = world.room.index(Role::Mouse);
     // Pointed at from over the bed's end, with what a hand has from the desk.
     let put = |world: &mut World, thing: ThingId, x: f32, z: f32| {
@@ -1626,7 +1626,7 @@ fn things_lie_on_the_nightstand() {
     world.room.tidy();
     assert!(world.room.rest(&place, mouse).is_near(&was));
     // The mouse slides on it, not off it.
-    let to = scene::slide(place.find(was.position), Vec3::new(3.0, 0.0, 2.0), false);
+    let to = world.room.shapes.slide(place.find(was.position), Vec3::new(3.0, 0.0, 2.0), false);
     assert!((to.x - top.max.x).abs() < 1e-4 && near(to.y, top.max.y));
 
     world.flight.position = place.at(top.middle() + Vec3::new(-0.15, 0.55, -0.45));
@@ -1664,10 +1664,9 @@ fn the_party_from_its_seats() {
     for location in [Location::Tower, Location::Floor] {
         settings.location = location;
         crate::settings::set(settings);
-        crate::player::vr::room::set_location(location);
         let objects = objects::chosen_at(location, settings.monitor, settings.keyboard);
         let started = Instant::now();
-        let mut renderer = Renderer::new(&device, false, objects.clone()).unwrap();
+        let mut renderer = Renderer::new(&device, location, false, objects.clone()).unwrap();
         println!("{location:?} loaded in {:?}", started.elapsed());
         let poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
         let screen = poses[objects.iter().position(|o| o.role == Role::Screen).unwrap()];
@@ -1745,7 +1744,7 @@ fn a_made_floppy_lies_on_the_desk() {
     settings.mixed_reality = false;
     crate::settings::set(settings);
     let objects = objects::chosen(settings.monitor, settings.keyboard);
-    let mut renderer = Renderer::new(&device, false, objects.clone()).unwrap();
+    let mut renderer = Renderer::new(&device, Location::Room, false, objects.clone()).unwrap();
     let lines = ["Edge of Disgrace", "Booze Design", "C64  Demo  2008"].map(String::from);
     let made = Made::new(made::Kind::Floppy525, [0; 3], LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
     let floppy = made.object(0);
@@ -2364,7 +2363,7 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
     }
 
     // And over the edge, with its middle still on the desk.
-    let edge = super::super::room::shapes().table().max.z;
+    let edge = world.room.shapes.table().max.z;
     let over = Pose { position: Vec3::new(-0.45, scene::DESK + 0.1, edge - 0.005), ..Pose::IDENTITY };
     let (center, _) = world.room.spot(&place, b, &over).unwrap();
     assert!((center.y - (edge + 0.05 - 0.13335 / 2.0)).abs() < 2e-3, "{center} {edge}");
@@ -4977,7 +4976,7 @@ fn the_beam_shows_what_a_click_does() {
         let i = world.room.index(role);
         world.room.pose(&place, i).at(world.room.things[i].object.bounds().middle())
     };
-    let shapes = crate::player::vr::room::shapes();
+    let shapes = world.room.shapes;
     let reading = shapes.reading.as_ref().unwrap();
     let night = place.at(shapes.lights[3].hit.as_ref().unwrap().middle());
     world.room.lights = [true, false, true];
@@ -5101,8 +5100,7 @@ fn the_doors_go_to_the_party_and_back() {
     };
     run(&mut world, 5);
     let doors = |location| {
-        crate::player::vr::room::set_location(location);
-        crate::player::vr::room::shapes().doors.iter().map(|door| door.middle()).collect::<Vec<_>>()
+        crate::player::vr::room::shapes(location).doors.iter().map(|door| door.middle()).collect::<Vec<_>>()
     };
     let exits = doors(Location::Tower);
     let [door] = doors(Location::Room)[..] else { panic!("one door") };

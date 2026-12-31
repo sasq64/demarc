@@ -63,7 +63,7 @@ fn the_drive_and_the_mouse_come_with_their_computers() {
     for keyboard in Keyboard::ALL {
         let objects = chosen(Monitor::Commodore, keyboard);
         let there = |id: &str, mixed| {
-            objects.iter().find(|o| o.id == id).unwrap().is_there(mixed, keyboard.id())
+            objects.iter().find(|o| o.id == id).unwrap().is_there(Location::Room, mixed, keyboard.id())
         };
         assert_eq!(there("1541", false), keyboard == Keyboard::C64);
         assert!(!there("1541", true));

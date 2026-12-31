@@ -190,15 +190,15 @@ impl Object {
         self.start().rotation * over
     }
 
-    /// Whether it is drawn and taken where the app is now, with the keyboard `computer`.
-    pub(super) fn is_there(&self, mixed: bool, computer: &str) -> bool {
+    /// Whether it is drawn and taken at `location`, with the keyboard `computer`.
+    pub(super) fn is_there(&self, location: Location, mixed: bool, computer: &str) -> bool {
         if self.computers.as_ref().is_some_and(|own| !own.iter().any(|id| id == computer)) {
             return false;
         }
         if mixed {
             self.mixed
         } else {
-            self.party || !super::room::shapes().is_hall()
+            self.party || location == Location::Room
         }
     }
 

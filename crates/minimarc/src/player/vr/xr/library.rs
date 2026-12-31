@@ -120,7 +120,7 @@ impl Room {
 
     fn add_rack(&mut self, xr: &Device, object: Object, made: &Made, size: Vec3, rack: Rack) -> Result<ThingId> {
         let on_wall = rack.disks.as_ref().and_then(|_| {
-            shelf::on_wall(super::super::room::shapes(), &object.bounds(), &self.shelved())
+            shelf::on_wall(self.shapes, &object.bounds(), &self.shelved())
         });
         let in_case = || Some(shelf::holder(self.free_place(&shelf::ORDER, Vec3::new(size.z, size.y, size.x))?, size));
         let at = on_wall.or_else(in_case).context("no room on the shelves")?;
@@ -325,7 +325,7 @@ impl Room {
 
     /// See `shelf::free`. What is taken from its place keeps that until it is put elsewhere.
     fn free_place(&self, order: &[usize], size: Vec3) -> Option<Vec3> {
-        shelf::free(super::super::room::shapes(), order, size, &self.shelved())
+        shelf::free(self.shapes, order, size, &self.shelved())
     }
 
     /// The boxes around what has a place on a shelf.
@@ -550,7 +550,7 @@ impl Room {
         if !self.has_bookcase() || (paper.is_none() && rack.is_none()) {
             return None;
         }
-        let case = shelf::target(super::super::room::shapes(), self.things[thing].shelf.as_ref())?;
+        let case = shelf::target(self.shapes, self.things[thing].shelf.as_ref())?;
         let inner = ray.within(place);
         let distance = scene::hit_box(case.min, case.max, 0.0, inner)? * place.scale;
         // What stands on the shelves is behind its front.
@@ -685,7 +685,7 @@ impl Room {
     /// The place that `thing` lies on, or would at `at`.
     pub(super) fn place_at(&self, place: &Pose, thing: ThingId, at: &Pose) -> Place {
         let ground = self.ground_under(place, thing, at);
-        let night = super::super::room::shapes().nightstand;
+        let night = self.shapes.nightstand;
         let is_night = night.zip(ground.space).is_some_and(|(night, space)| night.min == space.min);
         match ground.drawer {
             Some(drawer) => Place::Drawer(drawer),
@@ -740,7 +740,7 @@ impl Room {
             return;
         }
         let bounds = object.bounds();
-        let shapes = super::super::room::shapes();
+        let shapes = self.shapes;
         // Others are found only in a drawer that is out.
         let mut drawers = vec![(0.0, false); shapes.drawers.len()];
         let space = match own {

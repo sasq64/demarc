@@ -12,6 +12,7 @@ use super::model_keys::unshifted;
 use super::objects::{self, Bounds, Hold, Object, Role};
 use super::pace::Pace;
 use super::panel::{Grab, Panel, Pose, Ray, in_front, inside};
+use super::room::Shapes;
 use super::things::{ThingId, Things};
 use super::zone::Slot;
 use super::*;
@@ -1097,6 +1098,7 @@ struct Room {
     monitor_model: Monitor,
     keyboard_model: Keyboard,
     location: Location,
+    shapes: &'static Shapes,
     /// Why a file could not be moved.
     failed: Option<String>,
     /// The Local folder.
@@ -1173,7 +1175,6 @@ impl Room {
             monitor, keyboard, ..
         } = crate::settings::get();
         let location = Self::wanted_location(mixed);
-        super::room::set_location(location);
         let objects = objects::chosen_at(location, monitor, keyboard);
         let things = objects.iter().map(|object| Thing::new(object));
         let mut room = Self {
@@ -1189,6 +1190,7 @@ impl Room {
             monitor_model: monitor,
             keyboard_model: keyboard,
             location,
+            shapes: super::room::shapes(location),
             failed: None,
             local: crate::paths::local_dir(),
             running: None,
@@ -1217,7 +1219,7 @@ impl Room {
             drawn_level: 0,
             picture_size: crt::PIXELS,
             sizes: Default::default(),
-            renderer: Renderer::new(xr, mixed, objects)?,
+            renderer: Renderer::new(xr, location, mixed, objects)?,
         };
         room.add_library(xr);
         let floppies: Vec<_> = Place::all().flat_map(|place| disks::all(&place.dir(&room.local))).collect();
@@ -1262,7 +1264,7 @@ impl Room {
             // What was left on the bed is not in the hall.
             self.forget_places();
             self.location = location;
-            super::room::set_location(location);
+            self.shapes = super::room::shapes(location);
         }
         let objects = objects::chosen_at(location, monitor, keyboard);
         for (thing, object) in self.things.values_mut().iter_mut().zip(&objects) {
@@ -1274,7 +1276,7 @@ impl Room {
         }
         self.mixed = mixed;
         let there: Vec<_> = self.things.ids().map(|i| self.is_there(i)).collect();
-        self.renderer.set_scene(xr, mixed, objects, &there)?;
+        self.renderer.set_scene(xr, location, mixed, objects, &there)?;
         Ok(true)
     }
 
@@ -1307,7 +1309,7 @@ impl Room {
         self.things[thing].drawer = at.and_then(|at| {
             let middle = at.at(self.things[thing].object.bounds().middle());
             let is_in = |space: &Bounds| middle.cmpge(space.min).all() && middle.cmple(space.max).all();
-            let mut drawers = super::room::shapes().drawers.iter();
+            let mut drawers = self.shapes.drawers.iter();
             Some((drawers.position(|drawer| is_in(&drawer.inside))?, at))
         });
         self.things[thing].pose = saved.filter(|_| self.things[thing].drawer.is_none());
@@ -1318,7 +1320,7 @@ impl Room {
         let is_same =
             |thing: &&Thing| thing.object.is_made() && thing.object.model == made.kind.model();
         let object = made.object(self.things.values().iter().filter(is_same).count());
-        let there = object.is_there(self.mixed, self.keyboard_model.id());
+        let there = object.is_there(self.location, self.mixed, self.keyboard_model.id());
         let thing = self.things.new_id();
         self.renderer.add(xr, thing, object, made, there)?;
         let own = Thing {
@@ -1339,7 +1341,7 @@ impl Room {
             id.push('-');
         }
         let object = document_object(id, book.bounds());
-        let there = object.is_there(self.mixed, self.keyboard_model.id());
+        let there = object.is_there(self.location, self.mixed, self.keyboard_model.id());
         let shape = book.shape();
         let thing = self.things.new_id();
         self.renderer
@@ -1535,7 +1537,7 @@ impl Room {
         let shows = |owner: ThingId| {
             self.things[owner].object.zone.is_some() || self.is_near(owner) && self.is_filled(owner)
         };
-        object.is_there(self.mixed, self.keyboard_model.id())
+        object.is_there(self.location, self.mixed, self.keyboard_model.id())
             && (!self.on_shelf(thing) || self.has_bookcase())
             && drawer.is_none_or(|(drawer, _)| self.has_bookcase() && self.way_out(drawer) > 0.0)
             && inside.is_none_or(|owner| (shows(owner) || fall.is_some()) && self.is_there(owner))
@@ -1612,13 +1614,13 @@ impl Room {
 
     /// Where the space in a drawer is, if it is all the way out.
     fn drawer_space(&self, drawer: usize) -> Option<Bounds> {
-        let own = &super::room::shapes().drawers[drawer];
+        let own = &self.shapes.drawers[drawer];
         let is_out = !self.mixed && self.drawers.get(drawer) == Some(&(1.0, true));
         is_out.then(|| Bounds { min: own.inside.min + own.slide, max: own.inside.max + own.slide })
     }
 
     fn open_drawers(&self) -> impl Iterator<Item = Ground> {
-        (0..super::room::shapes().drawers.len()).filter_map(|i| {
+        (0..self.shapes.drawers.len()).filter_map(|i| {
             let space = self.drawer_space(i)?;
             Some(Ground { drawer: Some(i), space: Some(space), height: space.min.y })
         })
@@ -1629,7 +1631,7 @@ impl Room {
         if self.mixed {
             return Some(Ground::ENDLESS);
         }
-        let top = scene::top_under(at);
+        let top = self.shapes.top_under(at);
         if let Some(top) = top.filter(|top| at.y >= top.min.y) {
             return Some(Ground::top(top));
         }
@@ -1660,7 +1662,7 @@ impl Room {
         let all: Vec<_> = if self.mixed {
             vec![Ground::ENDLESS]
         } else {
-            scene::tops().map(Ground::top).chain(self.open_drawers()).collect()
+            self.shapes.tops().map(Ground::top).chain(self.open_drawers()).collect()
         };
         let hits = all.into_iter().filter_map(|own| {
             let distance = (ray.from.y - own.height) / -ray.dir.y;
@@ -1680,7 +1682,7 @@ impl Room {
 
     /// Whether the front or the floor of a drawer that is out hides what a ray gets to at `distance`, as the scene has it.
     fn behind_drawer(&self, distance: f32, ray: Ray) -> bool {
-        let drawers = super::room::shapes().drawers.iter().enumerate();
+        let drawers = self.shapes.drawers.iter().enumerate();
         let mut out = drawers.map(|(i, own)| (own, own.slide * self.way_out(i))).filter(|(_, out)| *out != Vec3::ZERO);
         out.any(|(own, out)| {
             let before = |min: Vec3, max: Vec3| {
@@ -1897,7 +1899,7 @@ impl Room {
                 .collect()
         };
         let (stacked, mut solid) = (footprints(stacked), footprints(solid));
-        let shapes = super::room::shapes();
+        let shapes = self.shapes;
         let size = (bounds.max - bounds.min) * at.scale / 2.0;
         let over = Vec3::splat(OVERHANG.min(size.x.min(size.z) * OVERHANG_PART)).with_y(0.0);
         // Not into a wall.
@@ -1987,7 +1989,7 @@ impl Room {
         let mut stack = self.stack(place, center, drawer, thing);
         stack.extend(at.map(|at| (thing, at)));
         let height = || self.ground_under(place, thing, &self.rest(place, thing)).height;
-        let mut height = drawer.map_or_else(height, |own| super::room::shapes().drawers[own].inside.min.y);
+        let mut height = drawer.map_or_else(height, |own| self.shapes.drawers[own].inside.min.y);
         for (i, mut at) in stack {
             let object = self.things[i].object;
             at.position.y += height - at.at(object.foot(at.rotation)).y;
@@ -2004,7 +2006,7 @@ impl Room {
         }
         let from = self.pose(place, thing);
         let shut = drawer.map(|own| {
-            let out = super::room::shapes().drawers[own].slide * self.way_out(own);
+            let out = self.shapes.drawers[own].slide * self.way_out(own);
             (own, Pose { position: at.position - out, ..*at })
         });
         let own = &mut self.things[thing];
@@ -2194,7 +2196,7 @@ impl Room {
             return zone.held(&self.pose(place, owner), &self.things[owner].slot);
         }
         if let Some((drawer, shut)) = drawer {
-            let out = super::room::shapes().drawers.get(*drawer).map_or(Vec3::ZERO, |own| own.slide);
+            let out = self.shapes.drawers.get(*drawer).map_or(Vec3::ZERO, |own| own.slide);
             let position = shut.position + out * self.way_out(*drawer);
             return place.put(&Pose { position, ..*shut });
         }
@@ -2220,7 +2222,7 @@ impl Room {
         let at = place.find(foot);
         let at = match self.ground(at) {
             Some(own) if own.drawer.is_some() => at.with_y(at.y.max(own.height)),
-            _ => scene::keep_above(at),
+            _ => self.shapes.keep_above(at),
         };
         let position = held.position + place.at(at) - foot;
         Pose { position, ..held }
@@ -2395,7 +2397,7 @@ impl Room {
             return None;
         }
         let inner = ray.within(place);
-        let distance = scene::hit_lamp(inner)? * place.scale;
+        let distance = self.shapes.hit_lamp(inner)? * place.scale;
         (!self.hidden(place, None, distance, ray)).then_some(distance)
     }
 
@@ -2404,7 +2406,7 @@ impl Room {
         if self.mixed || self.void.is_some() {
             return None;
         }
-        let reading = super::room::shapes().reading.as_ref()?;
+        let reading = self.shapes.reading.as_ref()?;
         let hit = if self.seated {
             reading.desk
         } else {
@@ -2420,7 +2422,7 @@ impl Room {
         if self.mixed || self.void.is_some() {
             return None;
         }
-        let shapes = super::room::shapes();
+        let shapes = self.shapes;
         let inner = ray.within(place);
         let hit = |min, max| scene::hit_box(min, max, 0.0, inner);
         let doors = shapes.doors.iter().filter_map(|door| hit(door.min, door.max));
@@ -2451,7 +2453,7 @@ impl Room {
 
     /// Where the space is for the seat one is in, also after a view reset.
     fn seat(&self) -> Pose {
-        match &super::room::shapes().reading {
+        match &self.shapes.reading {
             Some(reading) if self.seated => {
                 let rotation = Quat::from_rotation_y(reading.turn.to_radians());
                 Pose::IDENTITY.within(&Pose {
@@ -2474,7 +2476,7 @@ impl Room {
             return None;
         }
         let inner = ray.within(place);
-        let lights = super::room::shapes().lights.iter().enumerate();
+        let lights = self.shapes.lights.iter().enumerate();
         let hits = lights.filter_map(|(i, light)| {
             let hit = light.hit?;
             Some((
@@ -2492,7 +2494,7 @@ impl Room {
             return None;
         }
         let inner = ray.within(place);
-        let shapes = super::room::shapes();
+        let shapes = self.shapes;
         let hits = shapes.drawers.iter().enumerate().filter_map(|(i, drawer)| {
             let out = drawer.slide * self.way_out(i);
             let (min, max) = (drawer.hit.min + out, drawer.hit.max + out);
@@ -2509,7 +2511,7 @@ impl Room {
     /// Move the drawers on, and say how far out each is drawn.
     fn advance_drawers(&mut self, seconds: f32) -> Vec<f32> {
         self.drawers
-            .resize(super::room::shapes().drawers.len(), (0.0, false));
+            .resize(self.shapes.drawers.len(), (0.0, false));
         for (out, opens) in &mut self.drawers {
             let step = seconds / DRAWER_TIME;
             *out = (*out + if *opens { step } else { -step }).clamp(0.0, 1.0);
@@ -2616,7 +2618,7 @@ impl Room {
         let Some((owner, _)) = last.zone else {
             let own = self.things[thing].shelf.as_ref();
             let case =
-                super::shelf::target(super::room::shapes(), own).filter(|_| self.has_bookcase())?;
+                super::shelf::target(self.shapes, own).filter(|_| self.has_bookcase())?;
             let ray = ray.within(place);
             return scene::hit_box(case.min, case.max, margin, ray).map(|_| *last);
         };
@@ -3001,7 +3003,7 @@ impl App {
             let level = if room.mixed {
                 // Squared, for steps that look even.
                 (room.brightness as f32 / 100.0).powi(2)
-            } else if super::room::shapes().is_hall() {
+            } else if room.shapes.is_hall() {
                 1.0
             } else {
                 room.lamp as u32 as f32 * LAMP_LEVEL.powi(2)
@@ -3863,7 +3865,7 @@ impl App {
         let index = room.index(Role::Mouse);
         let mouse = room.rest(place, index);
         room.things[index].fall = None;
-        let at = scene::slide(place.find(mouse.position), place.find(to), room.mixed);
+        let at = room.shapes.slide(place.find(mouse.position), place.find(to), room.mixed);
         let position = place.at(at);
         let moved = mouse.find(position) * MOUSE_COUNTS;
         self.move_mouse(moved.x as f64, moved.z as f64);
