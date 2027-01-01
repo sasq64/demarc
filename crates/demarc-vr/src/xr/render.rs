@@ -410,7 +410,7 @@ impl Renderer {
             room: None,
             desk_shade,
             things,
-            hole: buffer(device, &hole(scene::PHONE_SCREEN), wgpu::BufferUsages::VERTEX),
+            hole: buffer(device, &hole(scene::PHONE_SCREEN, SCREEN_UP), wgpu::BufferUsages::VERTEX),
             panes: Vec::new(),
             pane_corners: changing(device, PANES * 4 * 20),
             pointed: None,
@@ -1236,10 +1236,12 @@ impl Renderer {
                             thing.draw_ghost(&mut pass, &self.pipelines.ghost, textures);
                         }
                     }
-                    pass.set_bind_group(0, &eye.bind_group, &own(phone + 1));
                     pass.set_pipeline(&self.pipelines.hole);
-                    pass.set_vertex_buffer(0, self.hole.slice(..));
-                    pass.draw(0..4, 0..1);
+                    if self.things.values()[phone].there {
+                        pass.set_bind_group(0, &eye.bind_group, &own(phone + 1));
+                        pass.set_vertex_buffer(0, self.hole.slice(..));
+                        pass.draw(0..4, 0..1);
+                    }
                     if !self.panes.is_empty() {
                         pass.set_bind_group(0, &eye.bind_group, &own(0));
                         pass.set_vertex_buffer(0, self.pane_corners.slice(..));
@@ -1337,7 +1339,7 @@ impl Renderer {
         let things = &self.shown[self.shown.len().saturating_sub(self.showing)..];
         let (at, buttons) = (void.thing(), void.buttons());
         let panel = Pose { position: buttons.center, rotation: buttons.rotation, scale: 1.0 };
-        let hole = buffer(&xr.device, &hole(buttons.size - VOID_INSET), wgpu::BufferUsages::VERTEX);
+        let hole = buffer(&xr.device, &hole(buttons.size - VOID_INSET, Quat::IDENTITY), wgpu::BufferUsages::VERTEX);
         for (eye, view) in self.eyes.iter_mut().zip(views) {
             let matrix = scene::view_projection(view.position, view.rotation, view.tan, NEAR);
             let size = scene::SCREEN_SIZE;

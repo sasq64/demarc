@@ -204,8 +204,7 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
     Only boxes count, and none may stand in another: it goes to the nearest free spot. Documents, floppies and tapes stack, centred
     (`Room::restack`), by size from the lowest up (`Layer`): documents of any size, 5.25" floppies, 3.5" ones and tapes. The mouse or
     joystick can be on documents, with nothing on it (`Object::carries`). One that does not fit as it is turned lies along the stack. Things may stick out 5 cm over the
-    edge (`OVERHANG`), not into a wall. Anywhere else a thing goes back to where it was taken. The phone
-    (`rests` is false) stays in the air. In mixed reality the desk has no end, and the monitor stays where it is let go.
+    edge (`OVERHANG`), not into a wall. Anywhere else a thing goes back to where it was taken. In mixed reality the desk has no end, and the monitor stays where it is let go.
   - **Floppies and the joystick come into the hand** (`Hold::Hand`, `Controls::carried`, 2026-12-26, only tried in the desktop
     window's tests): where the grip pose is, turned as the aim pose (`Grab::in_hand`). The rest stays at a distance.
     - Let go over the desk a floppy falls. Before it has arrived in the hand it goes back to where it was taken, and 30 cm
@@ -423,16 +422,17 @@ the Mixed Reality setting off, the dark room is.
 ### The phone (built 2026-12-23, only seen in the desktop window)
 
 The UI is on the screen of a phone, as large as a large iPhone (78x163 mm), which
-starts to the right of the monitor and nearer. It took
+starts in the desk's top drawer (`drawer` in `objects.py`, `Room::start_drawer`, 2027-01-01), and left of the keyboard in mixed
+reality and the hall, which have no drawers. It took
 the place of a tablet, whose model (`models/tablet.blend`) is no longer used.
 
 - `models/phone.blend`, written to `phone.bin` by `export.py` as the first 1084 was: no textures, the material's viewport colour goes into the vertices. The origin is the middle of the
-  screen, which has to be `PHONE_SCREEN`. The glass has an opening there: it would flicker against the hole.
+  screen, which has to be `PHONE_SCREEN`. `pack_objects.py` lays it on its back: the screen faces +Y (`SCREEN_UP`). The glass has an opening there: it would flicker against the hole.
 - The text has the same size on the desktop as in the headset (`UI_POINT`).
-- The grip picks it up as it does the monitor, with the stick too, but it turns every way with the
-  hand (`Grab::free`). It can be moved in the dark room as well.
-- Its `Thing::pose` is where it is, `None` until something is moved: then it is beside the monitor. Clicking the
-  stick puts it back there. Its place is kept in `<data>/phone.json`, in mixed reality.
+- The grip takes it into the hand as it does a floppy, and it falls when it is let go (2027-01-01, only tried in the desktop window's tests).
+- Clicking the stick puts it back where it starts. Its place is kept in `<data>/phone.json`.
+- In a shut drawer its hole is closed and nothing touches its screen, but the layer stays (`Room::screens`). Tracked hands do not grip, nor
+  open a drawer: with them alone it cannot be taken out.
 - The UI's layer is under the room, seen through a hole, as the picture is, so that the monitor can hide it.
   `Room::screens` has the two in order.
 - Its light is worked out when it moves (`scene::light_alone`), without bounces, and with one shade for all of it (`Scene::shade`).
@@ -487,7 +487,6 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
   (`Medium::image`, `Player::side`), if it has that many. When it is the release that is running, only the disk is
   changed. Opening the latch stops nothing.
 - Not done: the red light, tracked hands (they do not grip), keeping what is in it.
-- The phone starts in front of it, as seen from the seat.
 - **To check in the headset:** that `reach` (6 cm, from the floppy's middle) is right, that the latch and the
   A1200's small eject button are easy to hit, how turning a floppy over feels, and that a release of two disks
   starts from its back.

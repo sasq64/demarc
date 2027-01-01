@@ -182,7 +182,7 @@ impl Room {
             },
             ui: Panel {
                 center: Vec3::ZERO,
-                rotation: Quat::IDENTITY,
+                rotation: render::SCREEN_UP,
                 size: scene::PHONE_SCREEN,
             },
             floating: None,

@@ -802,6 +802,8 @@ impl VrApp {
             return;
         };
         let dialog = room.dialog().map(|_| Screen::Dialog);
+        let has_ui = room.void.is_some() || room.is_there(room.index(Role::Ui));
+        let ui = has_ui.then_some(Screen::Ui);
         let keyboard = room.pose_of(&place, Role::Keys);
         for (i, now) in actions.hands.iter().enumerate() {
             let last = std::mem::replace(&mut controls.tips[i], now.tip);
@@ -848,7 +850,7 @@ impl VrApp {
                 && controls.keys[i].is_none()
                 && let Some(last) = last
             {
-                let touched = dialog.into_iter().chain([Screen::Ui]).find_map(|screen| {
+                let touched = dialog.into_iter().chain(ui).find_map(|screen| {
                     let panel = room.panel(&place, screen);
                     let ((uv, height), (from, above)) = (panel.find(tip), panel.find(last));
                     let start = from.lerp(uv, above / (above - height));

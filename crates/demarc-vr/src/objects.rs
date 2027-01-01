@@ -122,6 +122,8 @@ pub(super) struct Object {
     pub(super) switch: Option<Switch>,
     /// Of a waste bin, what is thrown in it: its mouth is the top.
     pub(super) bin: Option<Bounds>,
+    /// The one of `Shapes::drawers` that it starts in, where there are any.
+    pub(super) drawer: Option<usize>,
 }
 
 /// What is in the room with these settings, always as many and in the same order.
@@ -172,6 +174,7 @@ impl Object {
             power: None,
             switch: None,
             bin: None,
+            drawer: None,
         }
     }
 

@@ -131,6 +131,17 @@ fn left<'a>(world: &'a mut World, role: Role) -> &'a mut Option<Pose> {
     &mut world.vr.room.things[i].pose
 }
 
+/// Have the phone in the air beside the monitor, turned to the eyes.
+fn show_phone(world: &mut World) {
+    let position = Vec3::new(0.21, -0.14, -0.34);
+    let turn = Panel::facing_eyes(position, Vec2::ONE).rotation;
+    let place = world.vr.room.place.unwrap();
+    let phone = world.vr.room.index(Role::Ui);
+    world.vr.room.things[phone].drawer = None;
+    let pose = Pose { position, rotation: turn * render::SCREEN_UP.inverse(), scale: 1.0 };
+    world.vr.room.things[phone].pose = Some(place.put(&pose));
+}
+
 fn holds(world: &World, role: Role) -> bool {
     held(world) == Some(world.vr.room.index(role))
 }

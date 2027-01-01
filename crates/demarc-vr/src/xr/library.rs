@@ -774,9 +774,11 @@ impl Room {
         self.move_file(thing, &Place::Desk.dir(&self.local));
     }
 
-    /// Have `thing`, if it lies by itself, on the place where its files are.
+    /// Have `thing`, if it lies by itself, on the place where its files are, or in the drawer it starts in.
     pub(super) fn settle(&mut self, thing: ThingId) {
-        let Some((place, own)) = self.place.zip(self.file_place(thing)).filter(|_| self.has_bookcase()) else { return };
+        let has_start = self.start_drawer(thing).is_some();
+        let own = self.file_place(thing).or_else(|| self.start_drawer(thing));
+        let Some((place, own)) = self.place.zip(own).filter(|_| self.has_bookcase()) else { return };
         let Thing { inside, carried, object, .. } = &self.things[thing];
         let start = object.start();
         if inside.is_some() || *carried || !self.is_loose(thing) {
@@ -803,7 +805,12 @@ impl Room {
         };
         self.things[thing].drawer = None;
         let has_landed = space.is_some_and(|space| {
-            let middle = space.middle().with_y(space.min.y + (bounds.max.y - bounds.min.y) / 2.0);
+            let half = (bounds.max - bounds.min) / 2.0;
+            let mut middle = space.middle().with_y(space.min.y + half.y);
+            if has_start {
+                // In the front corner, with room for a document beside it.
+                (middle.x, middle.z) = (space.min.x + half.x, space.max.z - half.z);
+            }
             let position = middle - start.rotation * bounds.middle();
             self.things[thing].pose = Some(place.put(&Pose { position, ..start }));
             let was = std::mem::replace(&mut self.drawers, drawers);

@@ -110,12 +110,12 @@ def read_glb(path, apart, tinted, dark):
 
 
 def read_bin(path):
-    """What crates/demarc-vr/models/export.py wrote. It has no textures: the colours are what it shines."""
+    """What crates/demarc-vr/models/export.py wrote, laid on its back. It has no textures: the colours are what it shines."""
     raw, mesh = open(path, "rb").read(), Mesh()
     vertices, _ = np.frombuffer(raw[:8], "<u4")
     v = np.frombuffer(raw[8:8 + vertices * 36], "<f4").reshape(-1, 9)
     none = np.zeros((len(v), 4))
-    mesh.add("", (0, 0, 0), (0, 0, 0, 1), v[:, :3], v[:, 3:6], none, none[:, :2], v[:, 6:], np.frombuffer(raw[8 + vertices * 36:], "<u2"))
+    mesh.add("", (0, 0, 0), (0, 0, 0, 1), v[:, [0, 2, 1]] * (1, 1, -1), v[:, [3, 5, 4]] * (1, 1, -1), none, none[:, :2], v[:, 6:], np.frombuffer(raw[8 + vertices * 36:], "<u2"))
     return mesh, {}
 
 

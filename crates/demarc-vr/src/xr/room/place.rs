@@ -199,12 +199,20 @@ impl Room {
         self.things[thing].on = None;
         self.things[thing].fall = None;
         if let Some(place) = self.place
+            && self.start_drawer(thing).is_none()
             && self.is_over_desk(&place, thing)
         {
             self.land(&place, thing);
             self.things[thing].fall = None;
         }
         self.settle(thing);
+    }
+
+    /// The drawer that `thing` starts in, if it was not put anywhere.
+    pub(in crate::xr) fn start_drawer(&self, thing: ThingId) -> Option<Place> {
+        let Thing { object, pose, drawer, .. } = &self.things[thing];
+        let is_put = pose.is_some() || drawer.is_some();
+        object.drawer.filter(|_| !is_put && self.has_bookcase()).map(Place::Drawer)
     }
 
     /// Have `thing` go from where it is to `to`, and fall there.
@@ -592,7 +600,7 @@ impl Room {
         self.things.ids().collect::<Vec<_>>().into_iter().for_each(|thing| self.settle(thing));
         if self.mixed {
             // There are no drawers to get them from.
-            for thing in [Role::Keys, Role::Mouse].map(|role| self.index(role)) {
+            for thing in [Role::Keys, Role::Mouse, Role::Ui].map(|role| self.index(role)) {
                 if self.things[thing].drawer.is_some() {
                     self.reset(thing);
                 }

@@ -50,7 +50,8 @@ impl Room {
             is_seen.then_some((Hit::Screen(screen, uv), distance))
         };
         let emulator = hit(Screen::Emulator).filter(|_| self.picture && self.void.is_none());
-        hit(Screen::Ui).into_iter().chain(emulator).min_by(|a, b| a.1.total_cmp(&b.1))
+        let in_sight = self.void.is_some() || self.hit(place, self.index(Role::Ui), 0.0, ray).is_some();
+        hit(Screen::Ui).filter(|_| in_sight).into_iter().chain(emulator).min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
     /// The first of the desk, the nightstand and the open drawers that a ray gets to, how far that is and where, as

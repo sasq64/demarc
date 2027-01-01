@@ -69,12 +69,6 @@ def keyboard(name, at, hits, blocks, zone=None, color=BEIGE, power=None, switch=
             "mixed": True, "party": True, "zone": zone, "power": power, "switch": switch}
 
 
-def towards_eyes(x, y, z):
-    pitch, yaw = math.atan2(y, math.hypot(x, z)) / 2, math.atan2(-x, -z) / 2
-    a, b, c, d = math.sin(yaw), math.cos(yaw), math.sin(pitch), math.cos(pitch)
-    return [b * c, a * d, -a * c, b * d]
-
-
 def books():
     """Each of the file's nodes, where it is in the room."""
     raw = open(os.path.join(HERE, "books/books.glb"), "rb").read()
@@ -103,13 +97,13 @@ def recorder_zone():
 
 
 turned = math.radians(P.BOOMBOX[1]) / 2
-PHONE_AT = (0.21, -0.14, -0.34)  # beside the monitor, and nearer
+PHONE_AT = (-0.34, DESK + 0.0112, -0.58)  # left of the keyboard, where there are no drawers
 # Models that are not in the room for now.
 LEFT_OUT = ("boombox", "books")
 
 OBJECTS = [
-    {"id": "phone", "role": "ui", "start": {"at": PHONE_AT, "turn": towards_eyes(*PHONE_AT)},
-     "hits": [[(-0.0394, -0.082, -0.0112), (0.0394, 0.082, 0.0001)]], "grab": "free", "rests": False, "mixed": True,
+    {"id": "phone", "role": "ui", "start": {"at": PHONE_AT}, "drawer": 0,
+     "hits": [[(-0.0394, -0.0112, -0.082), (0.0394, 0.0001, 0.082)]], "grab": "hand", "rests": True, "mixed": True,
      "party": True},
     {"id": "mouse", "role": "mouse", "start": {"at": (0.3, DESK, -0.56)},
      "hits": [[(-0.0348, 0.0, -0.0555), (0.0348, 0.0321, 0.0555)]], "foot": (0, 0, 0), "grab": "upright",
@@ -308,7 +302,7 @@ def finished(o):
     origin = o.get("origin", (0, 0, 0))
     move = lambda p: [a + b for a, b in zip(p, origin)]
     box = lambda b: {"min": move(b[0]), "max": move(b[1])}
-    out = {"model": o["id"], "node": None, "slot": None, "scale": 1.0, "zone": None, "label": None, "party": False, "computers": None, "top": None, "power": None, "switch": None, "bin": None, **o, "origin": origin}
+    out = {"model": o["id"], "node": None, "slot": None, "scale": 1.0, "zone": None, "label": None, "party": False, "computers": None, "top": None, "power": None, "switch": None, "bin": None, "drawer": None, **o, "origin": origin}
     out["start"] = {"at": (0, 0, 0), "turn": (0, 0, 0, 1), "scale": 1.0, **o.get("start", {})}
     out["hits"] = [box(b) for b in o["hits"]]
     out["blocks"] = [{**box(b), "color": b[2], "cell": 0.025} for b in o.get("blocks", ())]

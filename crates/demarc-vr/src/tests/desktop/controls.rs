@@ -46,6 +46,8 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
         }
         image
     };
+    run(&mut world, 1);
+    show_phone(&mut world);
     run(&mut world, 25);
     save(&world, "start");
 
@@ -99,7 +101,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     assert!(bar > 0.0 && world.app.player.ui.key_bar_height() == bar);
     assert!(!world.app.player.ui.takes_input());
     let phone = world.vr.room.pose_of(&world.vr.room.place.unwrap(), Role::Ui);
-    let head = std::mem::replace(&mut world.flight.position, phone.at(Vec3::Z * 0.2));
+    let head = std::mem::replace(&mut world.flight.position, phone.at(Vec3::Y * 0.2));
     look_at(&mut world.flight, phone.position);
     run(&mut world, 3);
     save(&world, "key_bar");
@@ -124,7 +126,7 @@ fn the_crosshair_clicks_in_the_ui_and_carries_the_monitor() {
     assert!(!world.app.player.ui.takes_input());
     click(&mut world);
     assert!(world.app.player.ui.takes_input());
-    world.flight.position = phone.at(Vec3::new(0.12, 0.06, -0.2));
+    world.flight.position = phone.at(Vec3::new(0.12, -0.2, -0.06));
     look_at(&mut world.flight, phone.position);
     run(&mut world, 3);
     save(&world, "phone_back");
@@ -534,6 +536,8 @@ fn a_finger_touches_the_phone_and_the_keys_only() {
     for _ in 0..5 {
         world.frame(&shot.view, PERIOD).unwrap();
     }
+    show_phone(&mut world);
+    world.frame(&shot.view, PERIOD).unwrap();
     let place = world.vr.room.place.unwrap();
     let step = |world: &mut World, tip: Option<Vec3>| {
         let hand = Hand {
@@ -658,7 +662,7 @@ fn a_finger_touches_the_phone_and_the_keys_only() {
     assert_eq!(shoot(&mut world, Some(-0.03)), without);
 
     let room = &world.vr.room;
-    assert!(room.things.values().iter().all(|thing| thing.pose.is_none()));
+    assert!(room.things.values().iter().all(|thing| thing.pose.is_none() || thing.object.role == Role::Ui));
 }
 
 /// Needs a GPU. `MINIMARC_SHOTS` is a directory for pictures of it.
@@ -966,6 +970,7 @@ fn what_is_let_go_falls_stacks_goes_back_or_is_gone() {
         }
     };
     let left = |aim: Pose| Hand { aim: Some(aim), palm: Some(aim.position), tracked: true, ..Hand::default() };
+    show_phone(&mut world);
     let phone = world.vr.room.panel(&place, Screen::Ui);
     let front = Pose {
         position: phone.center + phone.rotation * Vec3::Z * 0.2,
@@ -1526,15 +1531,22 @@ fn the_grip_moves_things_and_the_stick_projects_them() {
         world.vr.room.things[thing].fall = None;
     }
 
-    // The phone slides instead, and stays where it is let go.
+    // The phone comes into the hand, and lies on the desk with its screen up when it is put there.
+    show_phone(&mut world);
     let phone = world.vr.room.index(Role::Ui);
-    let aim = take(&mut world, phone, 20);
-    let near = at(&world, phone).position.distance(aim.position);
-    does(&mut world, aim, true, Vec2::Y, 20);
-    let away = at(&world, phone);
-    assert!(away.position.distance(aim.position) > near * 1.2 && ghosts(&world).is_empty());
-    does(&mut world, aim, false, Vec2::ZERO, 20);
-    assert!(held(&world).is_none() && at(&world, phone).is_near(&away));
+    take(&mut world, phone, 40);
+    assert!(world.vr.controls.carried[0].is_some());
+    does(&mut world, far, true, Vec2::ZERO, 20);
+    assert!(at(&world, phone).position.distance(far.position) < 0.3);
+    does(&mut world, far, true, Vec2::Y, 1);
+    does(&mut world, far, true, Vec2::ZERO, 40);
+    let out = at(&world, phone);
+    does(&mut world, far, false, Vec2::ZERO, 60);
+    let lies = at(&world, phone);
+    assert!(held(&world).is_none() && same(&lies, &out));
+    assert!((lies.rotation * Vec3::Y).y > 0.999 && (lies.position.y - scene::DESK - 0.0112).abs() < 1e-3);
+    world.vr.room.reset(phone);
+    assert_eq!(world.vr.room.drawer_of(phone), Some(0));
 
     // The joystick stays in the hand, and its stick does not send it out.
     let joystick = world.vr.room.index(Role::Joystick);
@@ -1706,6 +1718,7 @@ fn the_beam_shows_what_a_click_does() {
     let reading = shapes.reading.as_ref().unwrap();
     let night = place.at(shapes.lights[3].hit.as_ref().unwrap().middle());
     world.vr.room.lights = [true, false, true];
+    show_phone(&mut world);
     let cases = [
         ("light", night, Some(Icon::LightOff)),
         ("mouse", middle(&world, Role::Mouse), Some(Icon::Mouse)),

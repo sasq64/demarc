@@ -34,6 +34,7 @@ fn a_terminal_on_the_monitor() {
         look_at(&mut world.flight, panel.center);
     };
     world.app.pages.open_ssh();
+    show_phone(&mut world);
     close_to(&mut world, Screen::Ui, 0.14);
     run(&mut world, 5);
     save(&world, "ssh_page");

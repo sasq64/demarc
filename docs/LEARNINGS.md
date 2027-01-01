@@ -370,6 +370,7 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - `Room::take_up` runs before `carried` is set: what falls off a thing that is taken still finds it solid, unless it is marked carried meanwhile (`shed`).
 - `Room::reset` and `let_go` put whatever is over the desk's footprint on its top, also from under it: what stands on the floor
   there is an object with `rests` false and no `hits`, so that it is not carried (the waste bin).
+- `Mesh.add` in `pack_objects.py` only notes a part's turn, for its keys: the vertices it gets have to be turned already.
 - A prop shot between the monitor and the drive is nearly black, as is all there: I took it for its double-sided material. Judge a prop's colour left of the keyboard.
 
 ## Blender models

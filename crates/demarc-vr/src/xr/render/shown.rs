@@ -384,11 +384,15 @@ pub(super) fn note(text: &str) -> Picture {
     Picture { size: NOTE_PIXELS, pixels: with_levels(pixels, width, height) }
 }
 
-/// The corners of a hole for the UI: the phone's screen, or the setup picker's buttons.
-pub(super) fn hole(size: Vec2) -> Vec<u8> {
+/// How the phone's screen is turned in its model.
+pub(in crate::xr) const SCREEN_UP: Quat = Quat::from_xyzw(-std::f32::consts::FRAC_1_SQRT_2, 0.0, 0.0, std::f32::consts::FRAC_1_SQRT_2);
+
+/// The corners of a hole for the UI, turned by `turn`: the phone's screen, or the setup picker's buttons.
+pub(super) fn hole(size: Vec2, turn: Quat) -> Vec<u8> {
     let corners = [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)].map(|(x, y)| {
         let at = Vec2::new(x, y) * (size - HOLE_INSET);
-        [at.x, at.y, 0.0, at.x, at.y]
+        let corner = turn * at.extend(0.0);
+        [corner.x, corner.y, corner.z, at.x, at.y]
     });
     floats(corners.into_iter().flatten())
 }

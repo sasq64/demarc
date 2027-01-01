@@ -39,7 +39,7 @@ pub(super) const GLASS_DEPTH: f32 = 0.004;
 /// It goes on into the frame, which hides its edges.
 pub(super) const GLASS_MARGIN: f32 = 0.003;
 
-/// The middle of it is where the phone's model starts.
+/// The middle of it is where the phone's model starts, which has it facing up.
 pub(super) const PHONE_SCREEN: Vec2 = Vec2::new(0.071, 0.1538);
 /// How far a button of the mouse turns when it is down.
 pub(super) const MOUSE_PRESS: f32 = -1.6 * std::f32::consts::PI / 180.0;

@@ -516,3 +516,74 @@ fn things_lie_on_the_nightstand() {
     run(&mut world, 5);
     save(&world, "keys_alone");
 }
+
+/// Needs a GPU. The phone starts in the top drawer of the desk, and on the desk where there is none. It is used
+/// only while it can be seen.
+#[test]
+#[ignore]
+fn the_phone_starts_in_the_top_drawer() {
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    settings.location = Location::Room;
+    crate::settings::set(settings);
+    let dir = tempfile::tempdir().unwrap();
+    crate::paths::set_local_dir(dir.path().join("local"));
+    let mut app = VrApp::new(Vec::new(), None);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    let save = |world: &World, name: &str| {
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            shot.read(&world.device).save(Path::new(&dir).join(format!("phone_{name}.png"))).unwrap();
+        }
+    };
+    run(&mut world, 2);
+    let place = world.vr.room.place.unwrap();
+    let phone = world.vr.room.index(Role::Ui);
+    let on_screen = |world: &World| {
+        let panel = world.vr.room.panel(&place, Screen::Ui);
+        let from = panel.center + panel.rotation * Vec3::Z * 0.3;
+        let hit = world.vr.room.pick(&place, Ray::new(from, (panel.center - from).normalize()), true);
+        matches!(hit, Some((Hit::Screen(Screen::Ui, _), _)))
+    };
+    assert_eq!(world.vr.room.drawer_of(phone), Some(0));
+    assert!(!world.vr.room.is_there(phone) && !on_screen(&world));
+    let look = |world: &mut World| {
+        let at = world.vr.room.panel(&place, Screen::Ui).center;
+        world.flight.position = at + Vec3::new(0.0, 0.4, 0.15);
+        look_at(&mut world.flight, at);
+    };
+    world.vr.room.drawers[0].1 = true;
+    run(&mut world, 40);
+    look(&mut world);
+    run(&mut world, 5);
+    save(&world, "drawer");
+    assert!(world.vr.room.is_there(phone) && on_screen(&world));
+
+    // Taken and let go nowhere, it goes back there.
+    let home = world.vr.room.take_up(&place, phone);
+    world.vr.room.things[phone].pose = Some(Pose { position: Vec3::new(0.0, 0.0, 1.0), ..home });
+    world.vr.room.drop_from_hand(&place, phone, home);
+    run(&mut world, 40);
+    assert_eq!(world.vr.room.drawer_of(phone), Some(0));
+    world.vr.room.forget_places();
+    world.vr.room.tidy();
+    assert_eq!(world.vr.room.drawer_of(phone), Some(0));
+
+    settings.location = Location::Tower;
+    crate::settings::set(settings);
+    run(&mut world, 5);
+    look(&mut world);
+    run(&mut world, 5);
+    save(&world, "hall");
+    assert!(world.vr.room.drawer_of(phone).is_none() && world.vr.room.is_there(phone) && on_screen(&world));
+    settings.location = Location::Room;
+    crate::settings::set(settings);
+    run(&mut world, 5);
+    assert_eq!(world.vr.room.drawer_of(phone), Some(0));
+}

@@ -306,11 +306,11 @@ fn the_phone_is_lit_by_the_screen_it_faces() {
     let shine = |rotation| {
         let pose = Pose {
             position: SCREEN_CENTER + Vec3::Z * 0.4,
-            rotation,
+            rotation: rotation * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
             scale: 1.0,
         };
         let light = light_alone(shapes(), &phone, &pose, &Pose::IDENTITY, OPEN, false, 2);
-        let glass = phone.normals.iter().position(|n| n.z > 0.99).unwrap();
+        let glass = phone.normals.iter().position(|n| n.y > 0.99).unwrap();
         let screen: f32 = light[glass][..PATCH_COUNT].iter().map(|v| *v as f32).sum();
         screen / 65535.0 * SCREEN_GAIN
     };
@@ -447,10 +447,10 @@ fn the_mouse_slides_as_far_as_the_table_goes() {
 fn the_phones_screen_is_on_its_front() {
     let phone = mesh(Role::Ui);
     for at in &phone.positions {
-        assert!(at.z < 1e-4, "{at} covers the screen");
+        assert!(at.y < 1e-4, "{at} covers the screen");
         assert!(
             a(Role::Ui)
-                .hit(0.0, Ray::new(Vec3::new(at.x, at.y, 1.0), Vec3::NEG_Z))
+                .hit(0.0, Ray::new(at.with_y(1.0), Vec3::NEG_Y))
                 .is_some()
         );
     }
