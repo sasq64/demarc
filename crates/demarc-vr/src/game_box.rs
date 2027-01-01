@@ -34,8 +34,6 @@ enum Part {
     Tray,
     /// The flap, the lid or the cover.
     Lid,
-    /// The spine of a book type.
-    Spine,
 }
 
 /// A piece of cardboard, as it is when the box is shut.
@@ -55,6 +53,8 @@ pub(super) struct GameBox {
     kind: BoxType,
     /// How wide, thick and high it is on its back.
     size: Vec3,
+    /// From its left, top, right and bottom to where things lie in it.
+    margins: [f32; 4],
     slabs: Vec<Slab>,
 }
 
@@ -105,9 +105,11 @@ fn axes(side: usize) -> (Vec3, Vec3) {
 
 impl GameBox {
     /// One of that width, height and depth.
-    pub(super) fn new(kind: BoxType, [width, height, depth]: [f32; 3]) -> Self {
+    pub(super) fn new(kind: BoxType, [width, height, depth]: [f32; 3], margins: [f32; 4]) -> Self {
         let size = Vec3::new(width, depth, height);
-        let mut own = Self { kind, size, slabs: Vec::new() };
+        // At least all walls of the tray.
+        let margins = margins.map(|own| own.max(2.0 * WALL + GAP));
+        let mut own = Self { kind, size, margins, slabs: Vec::new() };
         let (low, high) = own.hull();
         let all = SIDES.map(Some);
         match kind {
@@ -126,14 +128,12 @@ impl GameBox {
                 own.add_tray(low + Vec3::new(WALL + GAP, 0.0, WALL + GAP), (high - WALL - GAP).with_y(top));
                 let start = own.slabs.len();
                 own.add(Part::Lid, low.with_y(top), high, all);
-                own.add_walls(Part::Lid, low, high.with_y(top));
+                own.add_walls(Part::Lid, (low, high.with_y(top)), (low + WALL, high - WALL));
                 own.slabs[start].prints[1] = Some(Side::Inside);
             }
             BoxType::Book => {
                 let top = high.y - WALL;
-                own.add_tray(low + Vec3::X * WALL, high.with_y(top));
-                // Up to the cover's corner, so that there is no gap when it is open.
-                own.add(Part::Spine, low, high.with_x(low.x + WALL), all);
+                own.add_tray(low, high.with_y(top));
                 let start = own.slabs.len();
                 own.add(Part::Lid, low.with_y(top), high, all);
                 own.slabs[start].prints[1] = Some(Side::Inside);
@@ -167,10 +167,9 @@ impl GameBox {
         self.slabs.push(Slab { part, min, max, prints });
     }
 
-    /// The four walls around a space from `low` to `high`.
-    fn add_walls(&mut self, part: Part, low: Vec3, high: Vec3) {
+    /// The four walls from `low` to `high` around the space from `a` to `b`.
+    fn add_walls(&mut self, part: Part, (low, high): (Vec3, Vec3), (a, b): (Vec3, Vec3)) {
         let all = SIDES.map(Some);
-        let (a, b) = (low + WALL, high - WALL);
         self.add(part, low, high.with_x(a.x), all);
         self.add(part, low.with_x(b.x), high, all);
         self.add(part, low.with_x(a.x), high.with_x(b.x).with_z(a.z), all);
@@ -180,7 +179,14 @@ impl GameBox {
     /// One that is open upwards.
     fn add_tray(&mut self, low: Vec3, high: Vec3) {
         self.add(Part::Tray, low, high.with_y(WALL), SIDES.map(Some));
-        self.add_walls(Part::Tray, low.with_y(WALL), high);
+        self.add_walls(Part::Tray, (low.with_y(WALL), high), self.space());
+    }
+
+    /// Where things lie in it.
+    fn space(&self) -> (Vec3, Vec3) {
+        let (low, high) = self.hull();
+        let [left, top, right, bottom] = self.margins;
+        (low + Vec3::new(left, 0.0, top), high - Vec3::new(right, 0.0, bottom))
     }
 
     /// From the box on its back to its own frame.
@@ -213,8 +219,7 @@ impl GameBox {
     /// What its cover lies on when it is open, in its own frame.
     pub(super) fn beside(&self) -> Option<Bounds> {
         let Bounds { min, max } = self.bounds();
-        let wide = self.size.x + self.size.y;
-        let beside = Bounds { min: min.with_x(min.x - wide), max: max.with_x(min.x) };
+        let beside = Bounds { min: min.with_x(min.x - self.size.x), max: max.with_x(min.x) };
         (self.kind == BoxType::Book).then_some(beside)
     }
 
@@ -248,14 +253,12 @@ impl GameBox {
                 let down = smooth(0.82, 1.0, open);
                 moved(Vec3::Y * mix(up, WALL, down))
             }
-            (BoxType::Book, Part::Spine | Part::Lid) => {
-                let angle = PI * smooth(0.0, 1.0, open);
-                let spine = about(low, Quat::from_rotation_z((angle - FRAC_PI_2).max(0.0)));
-                if part == Part::Spine {
-                    return spine;
-                }
-                let corner = Vec3::new(low.x, high.y, 0.0);
-                spine.put(&about(corner, Quat::from_rotation_z(angle.min(FRAC_PI_2))))
+            (BoxType::Book, Part::Lid) => {
+                // Down until its far edge is on what the box lies on.
+                let hinge = Vec3::new(low.x, high.y - WALL, 0.0);
+                let edge = Vec2::new(self.size.x, WALL);
+                let slope = (hinge.y / edge.length()).min(1.0).asin() - edge.y.atan2(edge.x);
+                about(hinge, Quat::from_rotation_z((PI + slope) * smooth(0.0, 1.0, open)))
             }
             _ => Pose::IDENTITY,
         }
@@ -311,8 +314,9 @@ impl GameBox {
     /// Where these are in it, and how thick all are of their own thickness to fit.
     pub(super) fn slots(&self, items: &[Item]) -> (Vec<Slot>, f32) {
         let is_simple = self.kind == BoxType::Simple;
-        // All walls of the tray, also behind a spine.
-        let inner = self.size - 2.0 * (2.0 * WALL + GAP);
+        let (low, high) = self.space();
+        let inner = (high - low).with_y(self.size.y - 2.0 * (2.0 * WALL + GAP));
+        let middle = (low + high) / 2.0;
         let room = Vec2::new(inner.x, inner.z) - 2.0 * MARGIN;
         struct Lying {
             item: usize,
@@ -362,7 +366,7 @@ impl GameBox {
             .collect();
         let floor = 2.0 * WALL;
         let mut slots: Vec<_> = all.iter().map(|own| {
-            let corner = own.at - spread[own.layer] / 2.0;
+            let corner = Vec2::new(middle.x, middle.z) + own.at - spread[own.layer] / 2.0;
             let bottom = inner.z / 2.0 - own.size.z;
             let min = Vec3::new(
                 corner.x,

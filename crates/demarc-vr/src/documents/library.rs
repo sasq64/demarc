@@ -9,7 +9,7 @@ use toml::{Table, Value};
 
 use super::Look;
 use super::art::{Package, is_package};
-use crate::files::{CONTAINER, is_hidden};
+use crate::files::{self, CONTAINER, is_hidden};
 use crate::made::Kind;
 
 /// What the Local folder has for all documents.
@@ -181,21 +181,26 @@ pub struct Holder {
     pub font: usize,
 }
 
-/// The directories in `dir` that are not hidden, by name.
+/// The directories in `dir` that are not hidden, by name. One with only directories in it is a group, and has those
+/// in its place.
 pub fn directories(dir: &Path) -> Vec<PathBuf> {
     let dirs = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|file| file.path());
     let mut dirs: Vec<_> = dirs.filter(|path| path.is_dir() && !is_hidden(path)).collect();
     dirs.sort();
-    dirs
+    let inside = |dir: PathBuf| {
+        let inner = if files::visible(&dir).is_empty() { directories(&dir) } else { Vec::new() };
+        if inner.is_empty() { vec![dir] } else { inner }
+    };
+    dirs.into_iter().flat_map(inside).collect()
 }
 
-/// The directories in `parent`, each of them a holder or a box for disks.
+/// The directories in `parent` and its groups, each of them a holder or a box for disks.
 pub fn holders(parent: &Path) -> Vec<Holder> {
     let all = directories(parent).into_iter().filter(|dir| !is_package(&read(&dir.join(CONTAINER))));
     all.map(holder).collect()
 }
 
-/// The boxes of games in `parent`.
+/// The boxes of games in `parent` and its groups.
 pub fn packages(parent: &Path) -> Vec<Package> {
     let all = directories(parent).into_iter().filter(|dir| is_package(&read(&dir.join(CONTAINER))));
     let read = |dir: PathBuf| {

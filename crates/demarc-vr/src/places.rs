@@ -57,6 +57,21 @@ pub fn trash(local: &Path) -> PathBuf {
     local.join(TRASH)
 }
 
+/// A number for the directory `dir` of a holder or a box, by its path in `parent`.
+pub fn hash(parent: &Path, dir: &Path) -> u32 {
+    crc32fast::hash(dir.strip_prefix(parent).unwrap_or(dir).as_os_str().as_encoded_bytes())
+}
+
+/// Delete the directories from `dir` up to `parent` that have nothing in them.
+pub fn prune(parent: &Path, dir: &Path) {
+    let groups = dir.ancestors().take_while(|dir| *dir != parent && dir.starts_with(parent));
+    for group in groups {
+        if std::fs::remove_dir(group).is_err() {
+            return;
+        }
+    }
+}
+
 /// Move the directory `dir` into `to`, under a name that nothing there has. Its new path.
 pub fn move_dir(dir: &Path, to: &Path) -> Result<PathBuf> {
     let name = dir.file_name().context("no name")?.to_string_lossy();

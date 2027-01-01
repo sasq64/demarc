@@ -165,12 +165,14 @@ fn read_document(n: usize) {
         assert_eq!(at(&world), Some(4));
     }
     assert!(world.vr.room.renderer.keep_pages(thing, &pages).is_empty());
-    world.flight.stick.x = -NOTCH;
-    run(&mut world, 40);
+    let leaves = world.vr.room.things[thing].paper.as_ref().unwrap().book.last();
+    if leaves > 1 {
+        world.flight.stick.x = -NOTCH;
+        run(&mut world, 40);
+    }
     assert_eq!(at(&world), first);
 
     // The stick up looks for a page further on, faster than it turns them, and down for one before.
-    let leaves = world.vr.room.things[thing].paper.as_ref().unwrap().book.leaves();
     let mut look_for = |way: f32, frames: u32, name: &str| {
         for _ in 0..frames {
             world.flight.stick.y = way * PERIOD.as_secs_f32();
@@ -298,7 +300,8 @@ fn read_document(n: usize) {
     while world.vr.room.things[thing].paper.as_ref().unwrap().moves() {
         run(&mut world, 1);
     }
-    assert_eq!(at(&world), None);
+    let count = world.vr.room.things[thing].paper.as_ref().unwrap().book.pages();
+    assert_eq!(at(&world), Some(2 * leaves).filter(|page| *page < count));
     save(&world, &format!("document{n}_last"));
     for _ in 0..leaves + 1 {
         world.vr.room.things[thing].paper.as_mut().unwrap().book.turn(false);

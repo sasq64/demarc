@@ -594,7 +594,7 @@ impl Controls {
             {
                 let (book, way) = (&mut paper.book, now.stick.y.signum());
                 if leafs {
-                    let leaves = book.leaves() as f32;
+                    let leaves = book.last() as f32;
                     let part = ((y - DEAD_ZONE) / (1.0 - DEAD_ZONE)).min(1.0);
                     let step =
                         part * part * LEAF_SPEED.0.max(LEAF_SPEED.1 * leaves) * actions.seconds;

@@ -163,12 +163,31 @@ fn the_pages_go_from_the_first_to_the_last() {
         book.turn(true);
     }
     settle(&mut book);
-    assert_eq!(seen(&book), [None; 4]);
+    assert_eq!(seen(&book), [Some(3), Some(4), None, None]);
     for _ in 0..9 {
         book.turn(false);
     }
     settle(&mut book);
     assert!(book.is_at_cover() && book.open == 0.0 && !book.is_closed());
+}
+
+#[test]
+fn nothing_empty_comes_after_the_last_page() {
+    for (pages, is_magazine, end) in [
+        (163, false, [Some(161), Some(162)]),
+        (164, false, [Some(161), Some(162)]),
+        (48, true, [Some(47), None]),
+        (49, true, [Some(47), Some(48)]),
+    ] {
+        let mut book = opened(pages, is_magazine);
+        book.jump(1000);
+        settle(&mut book);
+        book.turn(true);
+        settle(&mut book);
+        assert_eq!([Part::Left, Part::Front].map(|part| book.page(part)), end, "{pages}");
+        // Only where there is no page is there no paper.
+        assert_eq!(book.halves()[1].1 || book.leaf() < book.leaves(), end[1].is_some(), "{pages}");
+    }
 }
 
 #[test]
@@ -258,7 +277,7 @@ fn it_jumps_once_the_pages_are_there() {
     book.jump(1000);
     book.is_open = false;
     book.advance(0.01, |_| false);
-    assert_eq!((book.is_jumping(), book.target()), (false, 150));
+    assert_eq!((book.is_jumping(), book.target()), (false, 149));
 }
 
 #[test]

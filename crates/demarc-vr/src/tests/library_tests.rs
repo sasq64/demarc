@@ -68,6 +68,19 @@ fn each_directory_is_a_holder() {
 }
 
 #[test]
+fn a_directory_of_directories_is_a_group() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["Z", "Sink/90s", "Sink/80s/inner", "Sink/Deep/x", "Amiga", "Sink.b", "Games/Zork"] {
+        std::fs::create_dir_all(dir.path().join(name)).unwrap();
+    }
+    std::fs::write(dir.path().join("Sink/80s/1.pdf"), "").unwrap();
+    std::fs::write(dir.path().join("Games/Zork/container.toml"), "type = \"book\"\nsize = [180, 230, 35]").unwrap();
+    let all: Vec<_> = holders(dir.path()).into_iter().map(|h| h.dir.strip_prefix(dir.path()).unwrap().to_owned()).collect();
+    assert_eq!(all, ["Amiga", "Sink/80s", "Sink/90s", "Sink/Deep/x", "Sink.b", "Z"].map(PathBuf::from));
+    assert_eq!(packages(dir.path()).len(), 1);
+}
+
+#[test]
 fn a_design_is_written_and_read_back() {
     let dir = tempfile::tempdir().unwrap();
     let parent = dir.path();

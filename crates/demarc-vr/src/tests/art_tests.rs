@@ -35,10 +35,11 @@ fn is_near(a: [u8; 4], b: [u8; 4]) -> bool {
 
 #[test]
 fn sides_without_art_are_as_the_front_is_there() {
-    let toml = "type = \"book\"\nsize = [180, 230, 35]\ncolor = \"#102030\"\n[front]\nimage = \"a.png\"";
+    let toml = "type = \"book\"\nsize = [180, 230, 35]\nmargins = [20, 25, 20, 25]\ncolor = \"#102030\"\n[front]\nimage = \"a.png\"";
     let (_dir, package) = made(toml, &[("a.png", png())]);
     let package = package.unwrap();
     assert!(package.kind == BoxType::Book && package.size == [0.18, 0.23, 0.035]);
+    assert!(package.margins == [0.02, 0.025, 0.02, 0.025]);
     let art = package.art();
     assert!(is_near(at(&art, Some(Side::Front), 0.2, 0.5), RED) && is_near(at(&art, Some(Side::Front), 0.8, 0.5), BLUE));
     for (side, color) in [(Side::Left, RED), (Side::Back, RED), (Side::Right, BLUE), (Side::Top, [127, 0, 127, 255])] {
@@ -107,6 +108,9 @@ fn a_bad_one_is_left_out() {
         "type = \"bag\"\nsize = [180, 230, 35]",
         "type = \"book\"\nsize = [180, 230, 3]",
         "type = \"book\"\nsize = [180, 230, 35]\nfrnt = 1",
+        "type = \"book\"\nsize = [180, 230, 35]\nmargins = [90, 20, 85, 20]",
+        "type = \"book\"\nsize = [180, 230, 35]\nmargins = [-1, 20, 20, 20]",
+        "type = \"simple\"\nsize = [180, 230, 35]\nmargins = [20, 20, 20, 20]",
     ] {
         assert!(made(toml, &[]).1.is_err(), "{toml}");
     }

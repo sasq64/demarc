@@ -17,8 +17,9 @@ const GAP: f32 = 0.003;
 const INSET: f32 = 0.012;
 /// How high the space over the shelf on the wall is.
 const WALL_ROOM: f32 = 0.3;
-/// The shelves from the lowest up, the first to be filled first: those of holders and boxes, and of books.
-pub(super) const ORDER: [usize; 5] = [3, 2, 1, 0, 4];
+/// The shelves from the lowest up, the first to be filled first: those of holders, of boxes and of books.
+pub(super) const HOLDERS: [usize; 5] = [3, 2, 1, 0, 4];
+pub(super) const BOXES: [usize; 5] = [0, 1, 2, 3, 4];
 pub(super) const BOOKS: [usize; 5] = [4, 3, 2, 1, 0];
 
 /// How wide, high and deep a holder is.

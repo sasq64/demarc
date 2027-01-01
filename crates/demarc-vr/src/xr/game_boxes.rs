@@ -101,11 +101,11 @@ impl Room {
     }
 
     fn add_package(&mut self, xr: &Device, package: &Package, art: Art) -> Result<()> {
-        let model = GameBox::new(package.kind, package.size);
-        let at = self.free_place(&shelf::BOOKS, shelf::standing(model.size())).context("no room in the bookcase")?;
+        let model = GameBox::new(package.kind, package.size, package.margins);
+        let at = self.free_place(&shelf::BOXES, shelf::standing(model.size())).context("no room in the bookcase")?;
         let at = model.standing(&shelf::book(at, model.size()));
-        let name = package.dir.file_name().unwrap_or_default().as_encoded_bytes();
-        let id = format!("{}-game-{:08x}", Object::MADE, crc32fast::hash(name));
+        let name = crate::places::hash(&crate::places::book_case(&self.local), &package.dir);
+        let id = format!("{}-game-{name:08x}", Object::MADE);
         let object: &'static Object = Box::leak(Box::new(Object::game_box(id, model.bounds())));
         let Art { picture, regions } = art;
         let mut disks: Vec<Disk> = Vec::new();

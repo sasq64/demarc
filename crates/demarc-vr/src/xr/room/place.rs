@@ -817,6 +817,11 @@ impl Room {
             let is_in = |&i: &ThingId| self.things[i].inside == Some(thing) && !self.things[i].carried;
             anyhow::ensure!(inside.iter().all(is_in), "Put everything back in it first");
             places::move_dir(&rack.dir, &to)?;
+            if let Some(group) = rack.dir.parent() {
+                for parent in [places::book_case(&self.local), places::shelf(&self.local)] {
+                    places::prune(&parent, group);
+                }
+            }
         } else if let Some(disk) = media {
             disks::move_to(disk, &to)?;
             let name = disk.name.clone();

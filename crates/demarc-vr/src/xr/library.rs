@@ -92,7 +92,7 @@ impl Room {
     }
 
     fn add_holder(&mut self, xr: &Device, holder: &library::Holder) -> Result<ThingId> {
-        let name = crc32fast::hash(holder.dir.file_name().unwrap_or_default().as_encoded_bytes());
+        let name = places::hash(&places::book_case(&self.local), &holder.dir);
         let id = format!("{}-holder-{name:08x}", Object::MADE);
         let waiting = documents::files(&holder.dir).len();
         let rack = Rack::new(holder.dir.clone(), waiting, None);
@@ -114,8 +114,8 @@ impl Room {
                 disks.push(self.named(disk, &disks));
             }
         }
-        let name = own.dir.file_name().unwrap_or_default().as_encoded_bytes();
-        let id = format!("{}-box-{:08x}", Object::MADE, crc32fast::hash(name));
+        let name = places::hash(&places::shelf(&self.local), &own.dir);
+        let id = format!("{}-box-{name:08x}", Object::MADE);
         let waiting = disks.len();
         let disks = Some(DiskBox { disks, ..Default::default() });
         let rack = Rack::new(own.dir.clone(), waiting, disks);
@@ -126,7 +126,8 @@ impl Room {
         let on_wall = rack.disks.as_ref().and_then(|_| {
             shelf::on_wall(self.shapes, &object.bounds(), &self.shelved())
         });
-        let in_case = || Some(shelf::holder(self.free_place(&shelf::ORDER, Vec3::new(size.z, size.y, size.x))?, size));
+        let order = if rack.disks.is_some() { &shelf::BOXES } else { &shelf::HOLDERS };
+        let in_case = || Some(shelf::holder(self.free_place(order, Vec3::new(size.z, size.y, size.x))?, size));
         let at = on_wall.or_else(in_case).context("no room on the shelves")?;
         let object: &'static Object = Box::leak(Box::new(object));
         let thing = self.things.new_id();

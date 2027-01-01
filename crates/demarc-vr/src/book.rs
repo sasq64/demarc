@@ -254,8 +254,15 @@ impl Book {
         self.pages
     }
 
-    pub(super) fn leaves(&self) -> usize {
+    fn leaves(&self) -> usize {
         self.pages.div_ceil(2)
+    }
+
+    /// How many leaves can be turned, for no empty page to come after the last one. The back of a book, the outside
+    /// of its cover, is not turned to.
+    pub(super) fn last(&self) -> usize {
+        let last = if self.is_magazine { self.pages / 2 } else { self.pages.saturating_sub(1) / 2 };
+        last.max(1)
     }
 
     /// How wide, thick and high it is, closed.
@@ -367,9 +374,9 @@ impl Book {
 
     /// Turn a leaf, or back. It may still be turning others.
     pub(super) fn turn(&mut self, next: bool) {
-        let leaves = self.leaves();
+        let last = self.last();
         let goal = self.jump.as_mut().unwrap_or(&mut self.goal);
-        *goal = if next { (*goal + 1).min(leaves) } else { goal.saturating_sub(1) };
+        *goal = if next { (*goal + 1).min(last) } else { goal.saturating_sub(1) };
     }
 
     /// How many leaves are to be turned in the end.
@@ -379,7 +386,7 @@ impl Book {
 
     /// Open it with `leaf` of them turned.
     pub(super) fn jump(&mut self, leaf: usize) {
-        let leaf = leaf.min(self.leaves());
+        let leaf = leaf.min(self.last());
         if self.jump.is_none() && leaf.abs_diff(self.goal) <= 1 {
             self.goal = leaf;
         } else {

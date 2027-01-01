@@ -58,6 +58,8 @@ struct Container {
     r#type: BoxType,
     /// Its width, height and depth in mm.
     size: [f32; 3],
+    /// From its left, top, right and bottom to where things lie in it, in mm.
+    margins: Option<[f32; 4]>,
     color: Option<String>,
     contents: Option<Vec<String>>,
     front: Option<Table>,
@@ -130,6 +132,8 @@ pub struct Package {
     pub kind: BoxType,
     /// Its width, height and depth in metres.
     pub size: [f32; 3],
+    /// From its left, top, right and bottom to where things lie in it, in metres. With 0 it is its cardboard.
+    pub margins: [f32; 4],
     color: Rgba<u8>,
     contents: Option<Vec<String>>,
     /// In the order of `Side::ALL`.
@@ -144,15 +148,20 @@ pub(super) fn is_package(table: &Table) -> bool {
 impl Package {
     pub fn read(dir: PathBuf) -> Result<Self> {
         let table = super::library::read(&dir.join(CONTAINER));
-        let Container { r#type, size, color: own, contents, front, back, left, right, top, bottom, inside } =
+        let Container { r#type, size, margins, color: own, contents, front, back, left, right, top, bottom, inside } =
             table.try_into()?;
         let size = size.map(|mm| mm / 1000.0);
         ensure!(size.iter().all(|v| (SIZES.0..=SIZES.1).contains(v)), "size: each is from 10 to 600 mm");
+        let margins = margins.unwrap_or_default().map(|mm| mm / 1000.0);
+        ensure!(r#type != BoxType::Simple || margins == [0.0; 4], "margins: not with a flap");
+        ensure!(margins.iter().all(|v| *v >= 0.0), "margins: none is less than 0");
+        let is_open = (0..2).all(|i| size[i] - margins[i] - margins[i + 2] >= SIZES.0);
+        ensure!(is_open, "margins: at least 10 mm must be left");
         let warn = |e: anyhow::Error| tracing::warn!("{}: {e:#}", dir.display());
         let prints = [left, front, right, back, inside, top, bottom];
         let prints = prints.map(|own| Print::parse(own?).inspect_err(|e| tracing::warn!("{}: {e:#}", dir.display())).ok());
         let own = own.and_then(|own| color(&own).map_err(warn).ok());
-        Ok(Self { kind: r#type, size, color: own.unwrap_or(CARDBOARD), contents, prints, dir })
+        Ok(Self { kind: r#type, size, margins, color: own.unwrap_or(CARDBOARD), contents, prints, dir })
     }
 
     /// What is in it: what it says, or else all there is.

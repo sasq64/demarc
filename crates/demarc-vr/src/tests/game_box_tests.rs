@@ -18,7 +18,7 @@ fn lying(item: &Item, slot: &Slot) -> (Vec3, Vec3) {
 #[test]
 fn a_shut_one_is_as_large_as_it_says() {
     for kind in KINDS {
-        let own = GameBox::new(kind, SIZE);
+        let own = GameBox::new(kind, SIZE, [0.0; 4]);
         let Bounds { min, max } = own.bounds();
         let shape = own.shape(0.0, &Regions::default());
         let all = || shape.positions.iter().copied();
@@ -33,7 +33,7 @@ fn a_shut_one_is_as_large_as_it_says() {
 #[test]
 fn its_triangles_face_as_their_normals_however_far_it_is_open() {
     for kind in KINDS {
-        let own = GameBox::new(kind, SIZE);
+        let own = GameBox::new(kind, SIZE, [0.0; 4]);
         let count = own.shape(0.0, &Regions::default()).positions.len();
         for open in [0.0, 0.3, 0.5, 0.8, 1.0] {
             let shape = own.shape(open, &Regions::default());
@@ -54,7 +54,7 @@ fn its_triangles_face_as_their_normals_however_far_it_is_open() {
 #[test]
 fn a_ray_hits_what_is_seen() {
     for kind in KINDS {
-        let own = GameBox::new(kind, SIZE);
+        let own = GameBox::new(kind, SIZE, [0.0; 4]);
         let middle = own.bounds().middle();
         let down = Ray { from: middle + Vec3::Y, dir: Vec3::NEG_Y };
         let shut = own.hit(0.0, down).unwrap();
@@ -69,7 +69,7 @@ fn a_ray_hits_what_is_seen() {
 #[test]
 fn an_open_one_lies_on_what_it_stood_on() {
     for kind in KINDS {
-        let own = GameBox::new(kind, SIZE);
+        let own = GameBox::new(kind, SIZE, [0.0; 4]);
         for open in [0.0, 0.5, 1.0] {
             let shape = own.shape(open, &Regions::default());
             let low = shape.positions.iter().map(|at| at.y).fold(f32::MAX, f32::min);
@@ -78,12 +78,24 @@ fn an_open_one_lies_on_what_it_stood_on() {
     }
     // The cover lies beside the tray, the lid under it.
     let wide = |kind| {
-        let shape = GameBox::new(kind, SIZE).shape(1.0, &Regions::default());
+        let shape = GameBox::new(kind, SIZE, [0.0; 4]).shape(1.0, &Regions::default());
         let xs = || shape.positions.iter().map(|at| at.x);
         (xs().fold(f32::MAX, f32::min), xs().fold(f32::MIN, f32::max))
     };
     assert!(wide(BoxType::Book).0 < -0.25 && wide(BoxType::Book).1 < 0.091);
     assert!(wide(BoxType::Lid).0 > -0.095 && wide(BoxType::Lid).1 < 0.095);
+}
+
+#[test]
+fn an_open_cover_slopes_from_the_top_of_the_spine_to_the_table() {
+    let own = GameBox::new(BoxType::Book, SIZE, [0.0; 4]);
+    let cover = own.slabs.iter().find(|slab| slab.part == Part::Lid).unwrap();
+    let pose = own.part(Part::Lid, 1.0);
+    let (near, far) = (pose.at(cover.min), pose.at(cover.max));
+    assert!((near - Vec3::new(-0.09, SIZE[2] - WALL, -0.115)).length() < 1e-4, "{near}");
+    assert!(far.y.abs() < 1e-4 && far.x < -0.26, "{far}");
+    // The spine stays on the tray.
+    assert!(own.slabs.iter().any(|slab| slab.part == Part::Tray && slab.prints[2] == Some(Side::Left)));
 }
 
 #[test]
@@ -95,7 +107,7 @@ fn things_lie_apart_in_it() {
         item(Vec3::new(0.03, 0.01, 0.03)),
     ];
     for kind in KINDS {
-        let own = GameBox::new(kind, SIZE);
+        let own = GameBox::new(kind, SIZE, [0.0; 4]);
         let (slots, squeeze) = own.slots(&items);
         assert!(slots.len() == items.len() && squeeze == 1.0);
         let all: Vec<_> = items.iter().zip(&slots).map(|(item, slot)| lying(item, slot)).collect();
@@ -110,11 +122,40 @@ fn things_lie_apart_in_it() {
 }
 
 #[test]
+fn things_lie_inside_its_margins() {
+    let margins = [0.02, 0.01, 0.03, 0.04];
+    let items = [item(Vec3::new(0.3, 0.005, 0.4)), item(Vec3::new(0.05, 0.003, 0.05)), item(Vec3::new(0.12, 0.003, 0.05))];
+    for kind in [BoxType::Lid, BoxType::Book] {
+        let own = GameBox::new(kind, SIZE, margins);
+        let (low, high) = own.hull();
+        let [left, top, right, bottom] = margins;
+        let (low, high) = (low + Vec3::new(left, 0.0, top), high - Vec3::new(right, 0.0, bottom));
+        let (slots, _) = own.slots(&items);
+        for (item, slot) in items.iter().zip(&slots) {
+            let (a, b) = lying(item, slot);
+            assert!(a.cmpgt(low).all() && b.cmplt(high).all(), "{kind:?} {a} {b}");
+        }
+        // The tray is solid up to there, and as high as its walls.
+        let trays = || own.slabs.iter().filter(|slab| slab.part == Part::Tray);
+        let depth = |x: f32, z: f32| {
+            let ray = Ray { from: Vec3::new(x, 1.0, z), dir: Vec3::NEG_Y };
+            1.0 - trays().filter_map(|slab| hit_box(slab.min, slab.max, 0.0, ray)).fold(f32::MAX, f32::min)
+        };
+        let frame = SIZE[2] - WALL;
+        for (x, z) in [(low.x, 0.0), (high.x, 0.0), (0.0, low.z), (0.0, high.z)] {
+            let out = Vec2::new(x, z).normalize() * 0.001;
+            assert!((depth(x + out.x, z + out.y) - frame).abs() < 1e-4, "{kind:?} {x} {z}");
+            assert!((depth(x - out.x, z - out.y) - WALL).abs() < 1e-4, "{kind:?} {x} {z}");
+        }
+    }
+}
+
+#[test]
 fn what_is_too_large_or_too_thick_is_made_to_fit() {
     let large = [item(Vec3::new(0.3, 0.005, 0.4))];
     let thick = [item(Vec3::new(0.15, 0.03, 0.2)), item(Vec3::new(0.15, 0.03, 0.2))];
     for kind in KINDS {
-        let own = GameBox::new(kind, SIZE);
+        let own = GameBox::new(kind, SIZE, [0.0; 4]);
         let (slots, _) = own.slots(&large);
         assert!(slots[0].pose.scale < 0.6);
         let (a, b) = lying(&large[0], &slots[0]);
@@ -127,7 +168,7 @@ fn what_is_too_large_or_too_thick_is_made_to_fit() {
 
 #[test]
 fn what_is_behind_comes_up_higher_out_of_a_flap() {
-    let own = GameBox::new(BoxType::Simple, SIZE);
+    let own = GameBox::new(BoxType::Simple, SIZE, [0.0; 4]);
     let items = [item(Vec3::new(0.14, 0.004, 0.2)), item(Vec3::new(0.13, 0.004, 0.19))];
     let (slots, _) = own.slots(&items);
     let top = |i: usize, open: f32| {
@@ -145,7 +186,7 @@ fn what_is_behind_comes_up_higher_out_of_a_flap() {
 
 #[test]
 fn a_lid_covers_the_sides_whole() {
-    let own = GameBox::new(BoxType::Lid, SIZE);
+    let own = GameBox::new(BoxType::Lid, SIZE, [0.0; 4]);
     let (low, high) = own.hull();
     for y in [0.02, 0.5, 0.98] {
         let at = low.lerp(high, 0.5).with_y(high.y * y);

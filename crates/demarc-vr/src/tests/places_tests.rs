@@ -101,3 +101,19 @@ fn the_trash_takes_files_and_directories_until_it_is_emptied() {
     // There is none to empty.
     empty_trash(local).unwrap();
 }
+
+#[test]
+fn a_group_goes_with_the_last_that_was_in_it() {
+    let dir = tree(&["BookCase/A/80s/1.pdf", "BookCase/A/90s/1.pdf"]);
+    let case = book_case(dir.path());
+    let group = case.join("A");
+    assert_ne!(hash(&case, &group.join("80s")), hash(&case, &case.join("B/80s")));
+    for (name, stays) in [("80s", true), ("90s", false)] {
+        move_dir(&group.join(name), &trash(dir.path())).unwrap();
+        prune(&shelf(dir.path()), &group);
+        prune(&case, &group);
+        assert_eq!(group.exists(), stays);
+    }
+    prune(&case, &case);
+    assert!(case.exists());
+}

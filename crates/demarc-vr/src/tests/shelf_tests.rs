@@ -13,7 +13,7 @@ fn holders_fill_the_shelves_from_the_left() {
     let shapes = room::shapes(crate::settings::Location::Room);
     let case = bookcase(shapes).unwrap();
     let mut taken: Vec<Bounds> = Vec::new();
-    while let Some(at) = free(shapes, &ORDER, Vec3::new(HOLDER.z, HOLDER.y, HOLDER.x), &taken) {
+    while let Some(at) = free(shapes, &HOLDERS, Vec3::new(HOLDER.z, HOLDER.y, HOLDER.x), &taken) {
         let own = around(&holder(at, HOLDER), &bounds(HOLDER));
         assert!((own.max - at).abs().max_element() < HOLDER.y + 1e-3 && (own.max.z - at.z).abs() < 1e-4);
         assert!(own.min.cmpge(case.min).all() && own.max.cmple(case.max).all());
@@ -33,15 +33,16 @@ fn holders_fill_the_shelves_from_the_left() {
     taken.truncate(13);
     let mut both = taken.clone();
     for _ in 0..2 {
-        let at = free(shapes, &ORDER, Vec3::new(BOX_35.size.z, BOX_35.size.y, BOX_35.size.x), &both).unwrap();
+        let at = free(shapes, &BOXES, Vec3::new(BOX_35.size.z, BOX_35.size.y, BOX_35.size.x), &both).unwrap();
         let own = around(&holder(at, BOX_35.size), &bounds(BOX_35.size));
         assert!(own.min.cmpge(case.min).all() && own.max.cmple(case.max).all());
         assert!(both.iter().all(|o| own.max.cmple(o.min + 1e-4).any() || own.min.cmpge(o.max - 1e-4).any()));
+        assert!(own.min.y < both[..13].iter().map(|o| o.min.y).fold(f32::MAX, f32::min));
         both.push(own);
     }
     // A place that is given up is the next one's.
     let gone = taken.remove(2);
-    let at = free(shapes, &ORDER, Vec3::new(HOLDER.z, HOLDER.y, HOLDER.x), &taken).unwrap();
+    let at = free(shapes, &HOLDERS, Vec3::new(HOLDER.z, HOLDER.y, HOLDER.x), &taken).unwrap();
     assert!((at.z - gone.max.z).abs() < 1e-3 && (at.y - gone.min.y).abs() < 1e-3);
     // Books go on the others too.
     taken.push(gone);

@@ -499,6 +499,7 @@ A place in the room is a directory, and putting a thing somewhere moves its file
     layout.toml                       how books and magazines look, by patterns (see Documents)
     BookCase/x.pdf                    books on the shelves
     BookCase/<holder>/                a magazine holder, with a `container.toml` and its magazines
+    BookCase/<group>/<holder>/        the same, next to the others of its group; also games, and boxes in Shelf
     BookCase/<game>/                  the box of a game, if its `container.toml` has a `type` (see Game boxes)
     Shelf/<box>/                      a disk box, with a `container.toml` and its floppies
     Desk/, Desk/Drawer1..3/           what lies there: floppies, PDFs and comics. Drawer1 is the top one
@@ -566,8 +567,10 @@ A comic, `.cbz` or `.cbr`, goes wherever a `.pdf` does.
   text_direction = "down"   # from top to bottom, the default; "across" has each word on a line
   color = "#a02020"         # one of `made::PLASTICS` without
   ```
+- **A directory with only directories in it is a group** (`library::directories`): those are holders, side by side where the group's name comes. Groups can be
+  in groups. When its last holder goes in the bin the group is deleted.
 - **Holders** are placed by name from the left, on the fourth shelf, then those below and the top one last, eight a shelf: 40 of them. What gets no place is left out, with a warning in the log.
-- **Books** go on the top shelf first, then on those below.
+- **Books** go on the top shelf first, then on those below, and boxes, of games or for disks, on the lowest first, then on those above.
 - **The grip takes a holder** into the hand. It can stand on the desk, where it is at the next start too; let go elsewhere, or aimed at the
   bookcase, it goes to its own place there, which is kept free.
 - **In the bookcase it is `Shell_Far` with stand-ins** for its magazines. Its PDFs are opened when it is first taken, with covers of 512 pixels,
@@ -654,12 +657,13 @@ at the shelf it stands on to go back (`shelf::target`). The shelf is 0.38 deep, 
 
 ### Game boxes (built 2027-01-01, only seen in pictures from the test)
 
-A directory in `Local/BookCase` whose `container.toml` has a `type` is the box of a game, which stands on a shelf with the books. `documents/art.rs` reads it and
+A directory in `Local/BookCase` whose `container.toml` has a `type` is the box of a game, which stands on the lowest shelf with room. `documents/art.rs` reads it and
 makes its art, `game_box.rs` has its shape, how it opens and where things lie in it, `prop.rs` the 3D models and `xr/game_boxes.rs` the rest:
 
 ```toml
 type = "book"             # "simple": a flap at its top; "lid": one that comes off; "book": a cover
 size = [180, 230, 35]     # its width, height and depth in mm, each from 10 to 600. Required
+margins = [20, 20, 20, 20]  # for a lid or a cover: from its left, top, right and bottom to where things lie, in mm. 0 without
 color = "#808080"         # the cardboard: its inside, and a front without art
 contents = ["manual.pdf", "zork.d64", "coin.glb"]   # only these; without, all there is
 
@@ -679,8 +683,8 @@ text = "ZORK I"
   down as a text does. All around a box with a lid both are read with the front up.
 - What is in it: documents, disk images and props, `.glb` files in metres, of at most 0.5 m and 65,535 corners of triangles. Only their base colour is used.
   A document that is only there for the art is kept out with `contents`.
-- **The trigger opens and shuts it** on the desk or in the other hand, also when it is on something in it. It shuts on its way to the shelf. A lid goes under the tray, and a cover to
-  the left, or only past upright when something lies there.
+- **The trigger opens and shuts it** on the desk or in the other hand, also when it is on something in it. It shuts on its way to the shelf. A lid goes under the tray, and a cover, which is the front without the spine, slopes
+  from the top of the spine to the table at the left, or is only past upright when something lies there.
 - **What is in it is its own for good** (`Thing::home`): its files never move. It can lie on the desk or be in a drive. Let go elsewhere it goes back, also far under the
   desk, and at the next start it is in the box. Nothing else goes in.
 - Each thing has its own slot, the largest lowest or furthest back. What is too large is smaller while it is in the box, and documents that are too thick together are thinner.
