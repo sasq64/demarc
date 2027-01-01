@@ -260,6 +260,20 @@ impl VrApp {
         controls.sizes = sizes;
     }
 
+    /// Do what a click on `control` does.
+    fn work(&mut self, room: &mut Room, controls: &mut Controls, control: Control) {
+        match control {
+            Control::Lamp => room.lamp ^= true,
+            Control::Light(light) => room.lights[light - 1] ^= true,
+            Control::Drawer(drawer) => room.drawers[drawer].1 ^= true,
+            Control::Latch(owner) => room.things[owner].slot.toggle(),
+            Control::Power => self.switch_power(room),
+            Control::Seat => controls.seat = Some(room.change_seat()),
+            Control::Door => room.go_through_door(),
+        }
+        self.player.redraw();
+    }
+
     /// The power switch of the computer in the room.
     fn switch_power(&mut self, room: &Room) {
         if self.player.is_on() {
@@ -268,7 +282,6 @@ impl VrApp {
         } else if !self.shows_cartridge() {
             self.power_on(room);
         }
-        self.player.redraw();
     }
 
     fn power_on(&mut self, room: &Room) {
@@ -452,7 +465,7 @@ impl VrApp {
         if pointer.is_some() || controls.window.is_some() {
             return pointer;
         }
-        let hand = &controls.hands[controls.active];
+        let down = controls.hands[controls.active].down;
         let palm = Pose {
             position: now.palm.unwrap_or(aim.position),
             ..aim
@@ -460,27 +473,18 @@ impl VrApp {
         let ray = aim.ray();
         let hit = room.pick(&place, ray, !busy);
         // What the trigger works by itself.
-        if pulled && let Some((hit, _)) = hit {
-            pulled = false;
-            match hit {
-                Hit::Lamp => {
-                    room.lamp ^= true;
-                    self.player.redraw();
-                }
-                Hit::Light(light) => {
-                    room.lights[light - 1] ^= true;
-                    self.player.redraw();
-                }
-                Hit::Drawer(drawer) => room.drawers[drawer].1 ^= true,
-                Hit::Latch(owner) => room.things[owner].slot.toggle(),
-                Hit::Power => self.switch_power(room),
-                Hit::Page(thing, right) => {
-                    if let Some(paper) = &mut room.things[thing].paper {
-                        paper.book.turn(right);
-                    }
-                }
-                Hit::Key(_) | Hit::Seat | Hit::Door | Hit::Screen(..) | Hit::Thing => pulled = true,
+        match hit {
+            Some((Hit::Control(control), _)) if pulled && !control.is_way() => {
+                pulled = false;
+                self.work(room, controls, control);
             }
+            Some((Hit::Page(thing, right), _)) if pulled => {
+                pulled = false;
+                if let Some(paper) = &mut room.things[thing].paper {
+                    paper.book.turn(right);
+                }
+            }
+            _ => {}
         }
         if pulled && room.hits(&place, Role::Joystick, ray) {
             let joystick = room.index(Role::Joystick);
@@ -507,7 +511,7 @@ impl VrApp {
         if let Some(owner) = controls.browse {
             let shown = room
                 .shown_in_box(owner)
-                .filter(|_| hand.down && room.can_browse(owner));
+                .filter(|_| down && room.can_browse(owner));
             if grips[controls.active] && shown.is_some() {
                 (taken, controls.browse) = (shown, None);
             } else if let Some(shown) = shown {
@@ -594,17 +598,9 @@ impl VrApp {
             self.player.redraw();
             return None;
         }
-        match hit {
-            Some((Hit::Seat, _)) if pulled => {
-                controls.seat = Some(room.change_seat());
-                self.player.redraw();
-                return None;
-            }
-            Some((Hit::Door, _)) if pulled => {
-                room.go_through_door();
-                return None;
-            }
-            _ => {}
+        if pulled && let Some((Hit::Control(control), _)) = hit {
+            self.work(room, controls, control);
+            return None;
         }
         let nearest = room.nearest(&place, None, GRIP_MARGIN, ray);
         if let Some(thing) = taken.or(nearest.map(|(thing, _)| thing).filter(|_| gripped)) {
@@ -678,7 +674,7 @@ impl VrApp {
         }
         room.renderer.pointed_part = match hit {
             Some((Hit::Key(key), _)) => Some((room.index(Role::Keys), render::PointedPart::Key(key))),
-            Some((Hit::Latch(owner), _)) => {
+            Some((Hit::Control(Control::Latch(owner)), _)) => {
                 let lock = room.things[owner].object.zone.as_ref().and_then(|zone| zone.lock.as_ref());
                 lock.and_then(|lock| Some((owner, render::PointedPart::Node(lock.node.as_deref()?))))
             }
@@ -687,7 +683,7 @@ impl VrApp {
         // The trigger's before the grip's.
         let has_part = room.renderer.pointed_part.is_some();
         let ejected = match hit {
-            Some((Hit::Latch(owner), _)) => room.things[owner].slot.holds(),
+            Some((Hit::Control(Control::Latch(owner)), _)) => room.things[owner].slot.holds(),
             _ => None,
         };
         room.renderer.pointed = ejected.or(nearest.map(|(thing, _)| thing)).filter(|_| !has_part);
@@ -718,7 +714,7 @@ impl VrApp {
             }
         }
         if let Some(screen) = controls.held {
-            if !hand.down {
+            if !down {
                 controls.held = None;
                 self.xr_touch(input, screen, TouchPhase::Ended, pos);
             } else if pos != controls.pos {
@@ -746,12 +742,7 @@ impl VrApp {
         let icon = match hit {
             _ if controls.held.is_some() => None,
             Some((Hit::Key(_) | Hit::Page(..), _)) => None,
-            Some((Hit::Lamp, _)) => Some(Icon::switching(room.lamp)),
-            Some((Hit::Light(light), _)) => Some(Icon::switching(room.lights[light - 1])),
-            Some((Hit::Drawer(drawer), _)) => Some(Icon::turning(room.drawers[drawer].1)),
-            Some((Hit::Latch(owner), _)) => room.things[owner].slot.ejects().then_some(Icon::Eject),
-            Some((Hit::Power, _)) => Some(Icon::Power),
-            Some((Hit::Seat | Hit::Door, _)) => Some(Icon::GoTo),
+            Some((Hit::Control(control), _)) => room.control_icon(control),
             None | Some((Hit::Screen(..) | Hit::Thing, _)) => setup.map(Icon::changing).or_else(|| room.icon(&place, ray)),
         };
         let distance = on

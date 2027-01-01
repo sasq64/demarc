@@ -16,17 +16,9 @@ const HAND_REACH: f32 = 0.08;
 #[derive(Clone, Copy)]
 pub(in crate::xr) enum Hit {
     Key(usize),
-    Lamp,
-    /// By its switch, of `Shapes::lights`.
-    Light(usize),
-    Drawer(usize),
-    Latch(ThingId),
-    /// The switch of a computer.
-    Power,
+    Control(Control),
     /// Of an open book, and whether a click turns to the next one.
     Page(ThingId, bool),
-    Seat,
-    Door,
     /// With where on it, 0 to 1.
     Screen(Screen, Vec2),
     /// Any other thing, see `Room::nearest`.
@@ -36,30 +28,19 @@ pub(in crate::xr) enum Hit {
 impl Room {
     /// What the beam is on, and how far away. A page only if `pages`.
     pub(in crate::xr) fn pick(&self, place: &Pose, ray: Ray, pages: bool) -> Option<(Hit, f32)> {
-        let key = || self.hit_key(place, ray).map(|(key, distance)| (Hit::Key(key), distance));
-        let lamp = || Some((Hit::Lamp, self.hit_lamp(place, ray)?));
-        let light = || self.hit_switch(place, ray).map(|(light, distance)| (Hit::Light(light), distance));
-        let drawer = || self.hit_drawer(place, ray).map(|(drawer, distance)| (Hit::Drawer(drawer), distance));
-        let latch = || self.hit_latch(place, ray).map(|(owner, distance)| (Hit::Latch(owner), distance));
-        let power = || Some((Hit::Power, self.hit_power(place, ray)?));
+        if let Some((key, distance)) = self.hit_key(place, ray) {
+            return Some((Hit::Key(key), distance));
+        }
+        let control = self.hit_control(place, ray);
+        // One can read before a way out.
         let page = || {
             let (thing, right, distance) = self.hit_page(place, ray).filter(|_| pages)?;
             Some((Hit::Page(thing, right), distance))
         };
-        let seat = || Some((Hit::Seat, self.hit_seat(place, ray)?));
-        let door = || Some((Hit::Door, self.hit_door(place, ray)?));
-        let thing = || Some((Hit::Thing, self.nearest(place, None, 0.0, ray)?.1));
-        key()
-            .or_else(lamp)
-            .or_else(light)
-            .or_else(drawer)
-            .or_else(latch)
-            .or_else(power)
-            .or_else(page)
-            .or_else(seat)
-            .or_else(door)
+        let page = if control.is_none_or(|(control, _)| control.is_way()) { page() } else { None };
+        page.or(control.map(|(control, distance)| (Hit::Control(control), distance)))
             .or_else(|| self.hit_screen(place, ray))
-            .or_else(thing)
+            .or_else(|| Some((Hit::Thing, self.nearest(place, None, 0.0, ray)?.1)))
     }
 
     fn hit_screen(&self, place: &Pose, ray: Ray) -> Option<(Hit, f32)> {
@@ -212,86 +193,6 @@ impl Room {
         let distance = distance * keyboard.scale;
         let hidden = self.hidden(place, Some(Role::Keys), distance, ray);
         (!hidden).then_some((key, distance))
-    }
-
-    /// How far along a ray the desk lamp is, if nothing is before it.
-    pub(in crate::xr) fn hit_lamp(&self, place: &Pose, ray: Ray) -> Option<f32> {
-        if self.mixed || self.void.is_some() {
-            return None;
-        }
-        let inner = ray.within(place);
-        let distance = self.shapes.hit_lamp(inner)? * place.scale;
-        (!self.hidden(place, None, distance, ray)).then_some(distance)
-    }
-
-    /// How far along a ray the other seat is: the spot to read at, or from there the desk.
-    pub(in crate::xr) fn hit_seat(&self, place: &Pose, ray: Ray) -> Option<f32> {
-        if self.mixed || self.void.is_some() {
-            return None;
-        }
-        let reading = self.shapes.reading.as_ref()?;
-        let hit = if self.seated {
-            reading.desk
-        } else {
-            reading.hit
-        };
-        let inner = ray.within(place);
-        let distance = scene::hit_box(hit.min, hit.max, 0.0, inner)? * place.scale;
-        (!self.hidden(place, None, distance, ray)).then_some(distance)
-    }
-
-    /// How far along a ray a door is: to the party, or from there an exit.
-    pub(in crate::xr) fn hit_door(&self, place: &Pose, ray: Ray) -> Option<f32> {
-        if self.mixed || self.void.is_some() {
-            return None;
-        }
-        let shapes = self.shapes;
-        let inner = ray.within(place);
-        let hit = |min, max| scene::hit_box(min, max, 0.0, inner);
-        let doors = shapes.doors.iter().filter_map(|door| hit(door.min, door.max));
-        let distance = doors.min_by(f32::total_cmp)?;
-        let mut blocks = shapes.blocks.iter().filter_map(|block| hit(block.min, block.max));
-        let is_behind = blocks.any(|other| other < distance);
-        let distance = distance * place.scale;
-        (!is_behind && !self.hidden(place, None, distance, ray)).then_some(distance)
-    }
-
-    /// The light of `Shapes::lights` whose switch a ray gets to, and how far that is.
-    pub(in crate::xr) fn hit_switch(&self, place: &Pose, ray: Ray) -> Option<(usize, f32)> {
-        if self.mixed || self.void.is_some() {
-            return None;
-        }
-        let inner = ray.within(place);
-        let lights = self.shapes.lights.iter().enumerate();
-        let hits = lights.filter_map(|(i, light)| {
-            let hit = light.hit?;
-            Some((
-                i,
-                scene::hit_box(hit.min, hit.max, 0.0, inner)? * place.scale,
-            ))
-        });
-        let (light, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
-        (!self.hidden(place, None, distance, ray)).then_some((light, distance))
-    }
-
-    /// The drawer of the room whose front a ray gets to, and how far that is.
-    pub(in crate::xr) fn hit_drawer(&self, place: &Pose, ray: Ray) -> Option<(usize, f32)> {
-        if self.mixed || self.void.is_some() {
-            return None;
-        }
-        let inner = ray.within(place);
-        let shapes = self.shapes;
-        let hits = shapes.drawers.iter().enumerate().filter_map(|(i, drawer)| {
-            let out = drawer.slide * self.way_out(i);
-            let (min, max) = (drawer.hit.min + out, drawer.hit.max + out);
-            Some((i, scene::hit_box(min, max, 0.0, inner)?))
-        });
-        let (drawer, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
-        let blocks = shapes.blocks.iter();
-        let behind = blocks.filter_map(|block| scene::hit_box(block.min, block.max, 0.0, inner));
-        let is_behind = behind.fold(f32::MAX, f32::min) < distance - 0.001;
-        let distance = distance * place.scale;
-        (!is_behind && !self.hidden(place, None, distance, ray)).then_some((drawer, distance))
     }
 
     /// The thing with an open zone that takes `thing` when it is carried to `held`, whether
@@ -483,45 +384,6 @@ impl Room {
             zone: None,
             shelf: None,
         })
-    }
-
-    /// The thing whose latch a ray gets to before anything else, and how far that is.
-    pub(in crate::xr) fn hit_latch(&self, place: &Pose, ray: Ray) -> Option<(ThingId, f32)> {
-        let things = self.things.iter();
-        let hits = things.filter_map(|(i, thing)| {
-            let lock = thing.object.zone.as_ref()?.lock.as_ref()?;
-            // A port has nothing to open or shut.
-            if lock.node.is_none() && !thing.slot.ejects() {
-                return None;
-            }
-            if thing.object.ejects_by_power() && thing.slot.holds().is_none() {
-                return None;
-            }
-            if self.void.is_some() || !self.is_there(i) {
-                return None;
-            }
-            let pose = self.pose(place, i);
-            let inner = ray.within(&pose);
-            let distance =
-                scene::hit_box(lock.hit.min, lock.hit.max, 0.0, inner)? * pose.scale;
-            (!self.hidden(place, None, distance, ray)).then_some((i, distance))
-        });
-        hits.min_by(|a, b| a.1.total_cmp(&b.1))
-    }
-
-    /// How far along a ray the computer's power switch is, if nothing is before it.
-    pub(in crate::xr) fn hit_power(&self, place: &Pose, ray: Ray) -> Option<f32> {
-        let hits = self.things.iter().filter_map(|(i, thing)| {
-            let power = thing.object.power?;
-            let ejects = thing.object.ejects_by_power() && thing.slot.holds().is_some();
-            if ejects || self.void.is_some() || !self.is_there(i) {
-                return None;
-            }
-            let pose = self.pose(place, i);
-            let distance = scene::hit_box(power.min, power.max, 0.0, ray.within(&pose))? * pose.scale;
-            (!self.hidden(place, None, distance, ray)).then_some(distance)
-        });
-        hits.min_by(f32::total_cmp)
     }
 
     /// Whether a ray gets to what has that `role` before anything else.

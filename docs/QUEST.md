@@ -113,7 +113,7 @@ the tests and the 2D panel; not looked at on a phone, iOS or the desktop.
   other seat or through a door, open or close a drawer or a disk box, eject a disk, turn a light on or off, go through the disks of a box or the
   magazines of a holder, size the picture (the stick), change the
   monitor (the trigger beside the picture, or anywhere on it when that is off) or the keyboard (beside the keys), slide the mouse, play the joystick. There is none while one goes through a box, to read the labels.
-- **The trigger on the room's door goes to the party, on the tower, and on an exit there back to the room** (`Room::hit_door`, `doors` in the packs,
+- **The trigger on the room's door goes to the party, on the tower, and on an exit there back to the room** (`Room::hit_control`, `doors` in the packs,
   2026-12-30, only tried in the desktop window's tests). It changes the settings' Location, so it is kept.
 - **The grip takes a thing, and letting go of it lets go of that** (`Press`, 2026-12-28, only tried in the desktop window's tests). A click, shorter than
   `AIM_DELAY`, takes it for good: then the end of the next press lets it go. The joystick and documents (`Room::uses_stick`) always stay in the hand: a later
@@ -228,12 +228,12 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
 - **The trigger on the desk lamp turns it off and on** (`Room::lamp`, `scene::hit_lamp`), until the next start. The stick
   dims it or makes it brighter meanwhile (`Room::lamp_level`). Off, there is the
   street's light and the screen's. Nothing is baked anew: its channel of the lightmap is left out, and the lamp's light on the objects is left out by the shader.
-- **The trigger on the wall lamp or the window light's shade switches that** (`Room::lights`, `Room::hit_switch`, the boxes of `LIGHTS`). The wall lamp
+- **The trigger on the wall lamp or the window light's shade switches that** (`Room::lights`, `Room::hit_control`, the boxes of `LIGHTS`). The wall lamp
   starts off. The street's light has no switch. What can be moved gets the window light
   (`scene::from_window`) in the fourth part of its vertices' `ambient`: baked with bounces if it throws shadows, else with `WINDOW_AROUND` for those.
   How bright it is comes from `NIGHT_WATTS` in `models/room/plan.py` with the pack, so change that only with a new bake of the room.
   **To check in the headset:** that they are easy to hit from the seat, and whether the alpha's light bands.
-- **The trigger on a drawer's front slides it out, and back in** (`Room::drawers`, `Room::hit_drawer`, `Renderer::slide_drawers`): three in the
+- **The trigger on a drawer's front slides it out, and back in** (`Room::drawers`, `Room::hit_control`, `Renderer::slide_drawers`): three in the
   desk and three in the nightstand by the bed, `shapes.drawers` of `room.pack`. A drawer is a range of the room's vertices, written anew as it
   moves. Its inside has the lightmap of when it alone is out, its front that of when shut; the screen's light on it stays as when shut, and
   it throws no shadow when out. **To check in the headset:** hitting the fronts from the seat and from the bed.
@@ -247,7 +247,7 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
   only counts while it is on: else the desk lamp's faint light off the walls is all there is by the nightstand, as before. What has blocks (keyboard,
   drive, monitor) is baked anew when its lamp changes. Things throw no shadow on the nightstand from the wall lamp, as its lightmap has none of them.
   **To check in the headset:** what is carried changes lamp halfway, which should not show.
-- **The trigger on the bed seats one on its edge to read** (`Room::hit_seat`, `Room::change_seat`, `READ_HIT` in `plan.py`; the chair
+- **The trigger on the bed seats one on its edge to read** (`Room::hit_control`, `Room::change_seat`, `READ_HIT` in `plan.py`; the chair
   that stood there is left out since 2026-12-27), with the wall lamp on, and the
   trigger on the desk from there takes one back. The space moves, as for the stick's turn (`Controls::seat`, `Spaces::set_turned`), so what is in
   the hand comes along and the rest stays. A view reset puts one back in the seat one is in (`Room::seat`); Mixed Reality or another setup leaves it. Not in the hall.
@@ -473,7 +473,7 @@ An Amiga's tank mouse, `models/a1352/a1352.glb` in the repo's root, starts on th
 - **A drop zone** (`zone.rs`, `zone` in `models/objects.py`) is where an object takes those of another model:
   carried within `reach` of it, the thing snaps to the zone's place and turn (`Room::drop_zone`). Let go there it stays. Any object can have one.
 - **With a `lock`** it then slides in and the latch, a node of the model, turns shut (`Slot`). In there it goes along
-  with its owner (`Thing::inside`) and cannot be gripped. The trigger on the latch (`Room::hit_latch`) opens it and
+  with its owner (`Thing::inside`) and cannot be gripped. The trigger on the latch (`Control::Latch`) opens it and
   slides the thing back out to where it snapped, to be taken; it falls when its owner is carried away. An empty latch just turns, and a shut one takes nothing.
 - The drive takes a made 5.25" floppy, label last. Its red light is off (`DARK` in `pack_objects.py`).
 - **The A1200 takes a 3.5" floppy** in its own drive, from the right, shutter first. Its latch is the

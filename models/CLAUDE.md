@@ -99,7 +99,7 @@ window wall, Z up, origin in the middle of the floor.
   are `POSTERS` in `plan.py`; adding or moving one needs the full shell build.
 - **A drawer:** a node `Drawer_*` under a root that is in `DRAWERS` in `plan.py`, with its origin on its front, sliding along
   `DRAWER_WAY`. `build_room.py` bakes its inside with it alone pulled out and the rest with all shut; `pack_room.py` writes its
-  vertices, its way and its front's box as `shapes.drawers`, which `Renderer::slide_drawers` and `Room::hit_drawer` read.
+  vertices, its way and its front's box as `shapes.drawers`, which `Renderer::slide_drawers` and `Room::hit_control` read.
 - **Light:** the lights are made in `build_room.py` (`Light_Lamp`,
   `Light_Street`, `Light_Read`, `Light_Night`, `Light_Screen`), each with a grey lightmap of its
   own and its colour in `LIGHT_COLORS` in `plan.py`. A node that glows with its light goes in `GLOWS`. The lamp's and the street lantern's places

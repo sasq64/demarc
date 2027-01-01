@@ -107,7 +107,7 @@ fn the_cartridge_starts_the_bbs_and_comes_out_again() {
     save(&world, "cart_out");
     // An empty port is only a part of the case.
     let hidden = Ray::new(at(&world, c64).at(hit.max + Vec3::Y * 0.01), Vec3::NEG_Y);
-    assert!(world.vr.room.hit_latch(&place, hidden).is_none());
+    assert!(world.vr.room.hit_control(&place, hidden).is_none());
 
     // Another computer gives it back.
     world.vr.room.insert(c64, cartridge, false);

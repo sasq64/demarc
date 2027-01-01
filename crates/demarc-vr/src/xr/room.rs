@@ -3,11 +3,13 @@
 use super::*;
 
 mod books;
+mod control;
 mod hit;
 mod place;
 mod save;
 
 pub(super) use books::*;
+pub(super) use control::*;
 pub(super) use hit::*;
 pub(super) use place::*;
 pub(super) use save::*;
