@@ -61,12 +61,12 @@ def bigscreen(name, seat):
             "mixed": False, "party": True}
 
 
-def keyboard(name, at, hits, blocks, zone=None, color=BEIGE, power=None):
+def keyboard(name, at, hits, blocks, zone=None, color=BEIGE, power=None, switch=None):
     origin = P.scene(*at)
     foot = (0, DESK - origin[1], -0.64 - origin[2])
     return {"id": name, "slot": "keyboard", "role": "keys", "origin": origin, "hits": hits,
             "blocks": [(*b, color) for b in blocks], "pivot": foot, "foot": foot, "grab": "upright", "rests": True,
-            "mixed": True, "party": True, "zone": zone, "power": power}
+            "mixed": True, "party": True, "zone": zone, "power": power, "switch": switch}
 
 
 def towards_eyes(x, y, z):
@@ -217,7 +217,9 @@ OBJECTS = [
              [((-0.175, 0.008, -0.06), (0.175, 0.028, -0.012)), ((-0.175, 0.008, -0.125), (0.175, 0.04, -0.06)),
               ((-0.175, 0.008, -0.205), (0.175, 0.055, -0.125))],
              # The switch in the rear, and the edge of the case over it.
-             power=[(-0.18, 0.0, -0.235), (-0.14, 0.072, -0.185)]),
+             power=[(-0.18, 0.0, -0.235), (-0.14, 0.072, -0.185)],
+             # By `ROCKER_TURN` in atari800xl/layout.py.
+             switch={"node": "Power_Switch", "on": (0.1422896, 0, 0, 0.9898252)}),
     # The keys in three steps, the function keys' ledge, and the box behind. Its own drive, from atarist/README.md:
     # the disk lies flat, its underside at 37.45 mm, and goes in from the right; the box is around the eject button.
     keyboard("atarist", P.ATARIST[0],
@@ -306,7 +308,7 @@ def finished(o):
     origin = o.get("origin", (0, 0, 0))
     move = lambda p: [a + b for a, b in zip(p, origin)]
     box = lambda b: {"min": move(b[0]), "max": move(b[1])}
-    out = {"model": o["id"], "node": None, "slot": None, "scale": 1.0, "zone": None, "label": None, "party": False, "computers": None, "top": None, "power": None, "bin": None, **o, "origin": origin}
+    out = {"model": o["id"], "node": None, "slot": None, "scale": 1.0, "zone": None, "label": None, "party": False, "computers": None, "top": None, "power": None, "switch": None, "bin": None, **o, "origin": origin}
     out["start"] = {"at": (0, 0, 0), "turn": (0, 0, 0, 1), "scale": 1.0, **o.get("start", {})}
     out["hits"] = [box(b) for b in o["hits"]]
     out["blocks"] = [{**box(b), "color": b[2], "cell": 0.025} for b in o.get("blocks", ())]

@@ -71,6 +71,14 @@ struct Start {
     scale: f32,
 }
 
+/// A node that is off as the model has it.
+#[derive(Debug, Deserialize)]
+pub(super) struct Switch {
+    pub(super) node: String,
+    /// How it is turned when on.
+    pub(super) on: Quat,
+}
+
 #[derive(Debug, Deserialize)]
 pub(super) struct Object {
     pub(super) id: String,
@@ -110,6 +118,8 @@ pub(super) struct Object {
     pub(super) top: Option<Bounds>,
     /// What a ray hits its power switch by.
     pub(super) power: Option<Bounds>,
+    /// The part of it that moves with that.
+    pub(super) switch: Option<Switch>,
     /// Of a waste bin, what is thrown in it: its mouth is the top.
     pub(super) bin: Option<Bounds>,
 }
@@ -160,6 +170,7 @@ impl Object {
             zone: None,
             top: None,
             power: None,
+            switch: None,
             bin: None,
         }
     }

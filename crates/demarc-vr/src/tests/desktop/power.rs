@@ -38,6 +38,26 @@ impl Desk<'_> {
         self.run(2);
     }
 
+    /// How far on the switch that moves is drawn.
+    fn switched(&self) -> Option<f32> {
+        let room = &self.world.vr.room;
+        let moves = |i: &ThingId| room.is_there(*i) && room.things[*i].object.switch.is_some();
+        room.renderer.switched(room.things.ids().find(moves)?)
+    }
+
+    fn look_from_behind(&mut self) {
+        let room = &self.world.vr.room;
+        let place = room.place.unwrap();
+        let own = |i: &ThingId| room.is_there(*i) && room.things[*i].object.switch.is_some();
+        let computer = room.things.ids().find(own).unwrap();
+        let power = room.things[computer].object.power.unwrap();
+        let pose = room.pose(&place, computer);
+        let at = pose.at(power.middle().with_z(power.middle().z + 0.02));
+        self.world.flight.position = pose.at(power.middle() + Vec3::new(-0.1, 0.06, -0.12));
+        look_at(&mut self.world.flight, at);
+        self.run(2);
+    }
+
     fn click(&mut self) {
         self.world.flight.select = true;
         self.run(2);
@@ -241,10 +261,26 @@ fn the_other_computers_start_and_go_off_with_the_keyboard() {
             desk.look_at_switch();
             desk.save(&format!("{name}_switch"));
             assert_eq!(icon(&mut desk.world), Some(Icon::Power), "{name}");
+            let moves = keyboard == Keyboard::AtariXl;
+            assert_eq!(desk.switched(), moves.then_some(0.0), "{name}");
             desk.click();
+            desk.run(20);
+            assert_eq!(desk.switched(), moves.then_some(1.0), "{name}");
+            if moves {
+                desk.look_from_behind();
+                desk.save(&format!("{name}_on"));
+            }
             desk.wait_for(400);
             desk.look_at_screen();
             desk.save(name);
+            if moves {
+                desk.look_at_switch();
+                desk.click();
+                desk.run(20);
+                assert!(!desk.world.app.player.is_on() && desk.switched() == Some(0.0));
+                desk.look_from_behind();
+                desk.save(&format!("{name}_off"));
+            }
         }
     });
 }

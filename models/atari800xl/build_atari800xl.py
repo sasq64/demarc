@@ -248,26 +248,27 @@ def body():
     # parallel bus cover
     a, b, c, d = L.PBI
     ex.append(prism("e", rect(a, b, c, d), py - 12, py + 1.8, "y", "cover"))
-    # TV socket and the switch's rocker
+    # TV socket
     x, z, r = L.TV
     ex.append(prism("e", circle(x, z, r - 0.9, 14), py - 4.9, py - 0.4, "y", "red", smooth=True, cap0=False))
-    a, b, c, d = L.SWITCH
-    vs = [(a + 1, py - 4.9, c + 1), (b - 1, py - 4.9, c + 1), (b - 1, py - 4.9, d - 1), (a + 1, py - 4.9, d - 1),
-          (a + 1, py + 0.3, c + 1), (b - 1, py + 0.3, c + 1), (b - 1, py + 2.6, d - 1), (a + 1, py + 2.6, d - 1)]
-    ex.append(new_obj("e", vs, [(4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], "black"))
     for x, y in L.FEET:
         ex.append(prism("e", circle(x, y, L.FOOT_R, 16), L.BOTTOM_Z + 0.3, 0.0, "z", "rubber", smooth=True, cap0=False))
     ob = join(ex, "Atari800XL_Body")
-    me = ob.data
-    bm = bmesh.new()
-    bm.from_mesh(me)
-    bmesh.ops.triangulate(bm, faces=bm.faces)
-    bm.to_mesh(me)
-    bm.free()
-    me.polygons.foreach_set("use_smooth", [True] * len(me.polygons))
-    me.set_sharp_from_angle(angle=math.radians(28))
+    a, b, c, d = L.SWITCH
+    lo, hi = L.ROCKER
+    vs = [(a + 1, py - 4.9, c + 1), (b - 1, py - 4.9, c + 1), (b - 1, py - 4.9, d - 1), (a + 1, py - 4.9, d - 1),
+          (a + 1, py + lo, c + 1), (b - 1, py + lo, c + 1), (b - 1, py + hi, d - 1), (a + 1, py + hi, d - 1)]
+    rocker = new_obj("Power_Switch", vs, [(4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], "black")
+    for me in (ob.data, rocker.data):
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        bmesh.ops.triangulate(bm, faces=bm.faces)
+        bm.to_mesh(me)
+        bm.free()
+        me.polygons.foreach_set("use_smooth", [True] * len(me.polygons))
+        me.set_sharp_from_angle(angle=math.radians(28))
     led = dome("LED_Power", L.LED[2], 0.35, "led")
-    return ob, led
+    return ob, rocker, led
 
 
 # ---------------------------------------------------------------- keys
@@ -512,11 +513,11 @@ def empty(name, parent, m=None):
 def geo():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.scene.unit_settings.system = "METRIC"
-    b, led = body()
+    b, rocker, led = body()
     root = empty("Atari800XL", None)
     kb = empty("Keyboard", root, KEYPLANE)
     con = empty("Console", root, BEZEL)
-    b.parent = led.parent = root
+    b.parent = rocker.parent = led.parent = root
     led.location = (BEZEL @ Vector((L.LED[0], L.LED[1], L.STRIP_H))) / 1000
     led.rotation_euler = (L.TILT, 0, 0)
     keys = []
@@ -530,7 +531,7 @@ def geo():
         k.parent = con
         k.location = (sum(L.CON_X) / 2000, u / 1000, 0)
         keys.append(k)
-    obs = [b, led] + keys
+    obs = [b, rocker, led] + keys
     for o in obs:
         o.data.transform(Matrix.Scale(0.001, 4))
     unwrap(obs)
@@ -547,6 +548,9 @@ def geo():
         np.save(os.path.join(WORK, "ao.npy"), np.ones((2048, 2048), np.float32))
     else:
         bake_ao(obs)
+    # The textures go by where its faces are on the machine, so its origin comes last.
+    rocker.location = Vector(L.ROCKER_PIVOT) / 1000
+    rocker.data.transform(Matrix.Translation(-rocker.location))
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(WORK, "geo.blend"))
 
 

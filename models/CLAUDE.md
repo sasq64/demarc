@@ -25,7 +25,7 @@ Blender bakes and cloth.
 | `magholder` | magazine holder for 13 A4 magazines: `Shell` (tinted, slots as holes) or `Shell_Far` (36 triangles, slots painted), `Label` on the tall end, `Standin` and `Slot_First`, `Slot_Last` as the disk boxes | in `packs/`, one for each directory of the Local folder's `Books` (`xr/library.rs`) |
 | `rq2102` | Panasonic RQ-2102 cassette recorder: `Lid` turns, six `Key_*` press, `Volume`, `Handle`, `Tape_Slot` is where the `media` cassette lies; the door's pane is the blended `window` and left out of the pack | in `packs/`, there with the `spectrum`; its `zone` takes a cassette, which turns with the door (`hinge`) |
 | `spectrum` | ZX Spectrum 48K, 40 `Key_*` under `Keyboard` | in `packs/` |
-| `atari800xl` | Atari 800XL, 57 `Key_*` under `Keyboard` and five under `Console`, `LED_Power` | in `packs/`; the settings' "Atari XL" |
+| `atari800xl` | Atari 800XL, 57 `Key_*` under `Keyboard` and five under `Console`, `LED_Power`, `Power_Switch` turns | in `packs/`; the settings' "Atari XL" |
 | `atarist` | Atari 1040STF, British keys: 85 `Key_*` under `Keyboard` and `Key_F1`-`Key_F10` under `Function`, `LED_Power`, `LED_Floppy`, `Button_Eject` and `Drive_Flap` at the drive in its right side | in `packs/`; the settings' "Atari ST", there for Atari ST releases; its `zone` in `objects.py` takes a 3.5" floppy |
 | `ps2_55sx` | IBM PS/2 Model 55 SX, 406 x 397 x 102: `Power_Switch` turns, `Button_Eject`, `LED_Power`, `LED_Disk`, `Disk_Slot` and `Disk` at the 3.5" drive in its front; the top is flat at 101 mm for a monitor | in `packs/`, there with the `modelm`; its `top` in `objects.py` is where the monitor stands, its `zone` takes a 3.5" floppy |
 | `modelm` | IBM Model M (1391401, US, 101 keys): `Key_*` under `Keyboard`, each with its own tilt on the curved bed, `LED_Num`, `LED_Caps`, `LED_Scroll` | in `packs/`; the settings' "IBM PS/2" |
@@ -154,6 +154,7 @@ with the same packages, after a model's build). `MODELS` in it has the files. Wh
 An object's `zone` is where it takes those of another model, which snap to it when carried near (`zone.rs`); its
 `lock` is how they slide in and which node is the latch. Places are in the object's own axes.
 `power` is the box of a computer's switch, the same as the lock's `hit` where the eject button is that.
+`switch` is the node that moves with it, off as it is in the file, and how it is turned when on.
 
 To add an object: its `.glb` in `MODELS`, an entry in `objects.py` (run both), and its name in `FILES` in
 `pack.rs`. With `blocks`, boxes inside its surface, it throws shadows and bounces light (`trace` and `blocked`

@@ -7,8 +7,8 @@ The home computer of 1983, as the PAL machine: a TV socket and no channel switch
 
 | | |
 |---|---|
-| Triangles | 7,074 (57 keys: 4,674, 5 console keys: 90, case: 2,212, LED: 98) |
-| Meshes / materials | 64 / 1 opaque (`Atari800XL`) and the LED's (`LED_Power`, same textures, emissive) |
+| Triangles | 7,074 (57 keys: 4,674, 5 console keys: 90, case: 2,202, rocker: 10, LED: 98) |
+| Meshes / materials | 65 / 1 opaque (`Atari800XL`) and the LED's (`LED_Power`, same textures, emissive) |
 | Textures | 4096 base color, 2048 normal, 2048 occlusion-roughness-metallic |
 | Units | metres, real size: 375 x 218 x 60 mm, the 60 from the table with the feet; the keys reach 64 mm |
 
@@ -19,6 +19,7 @@ The origin is on the table under the middle of the front edge, as the C64's.
     Atari800XL
     ├── Atari800XL_Body   case, cartridge door, badge, sockets, bus cover, the two fixed metal blocks, feet
     ├── LED_Power         2 mm across the radius, nearly flush in its dark red window; lit in the file, by its own material's emissive factor
+    ├── Power_Switch      the rocker in the rear, off in the file: turn it by `ROCKER_TURN` in `layout.py` about X for on
     ├── Keyboard          the plane the keys stand on, tilted 9.5 degrees
     │   └── Key_A ...     57 keys, unrotated and unscaled
     └── Console           the bezel's plane, tilted 11.75 degrees
@@ -44,9 +45,9 @@ the badge, whose lettering is metal too. Sockets and pins are not.
 
     ./build.sh                      # atari800xl.blend and atari800xl.glb, about 4 minutes
     blender -b --python-exit-code 1 -P verify.py
-    blender -b -t 5 -P render.py -- out.png three [press] [all] [eevee] [grey] [nonormal] [s=0.75] [cam=photo_cameras.json:evan]
+    blender -b -t 5 -P render.py -- out.png three [on] [press] [all] [eevee] [grey] [nonormal] [s=0.75] [cam=photo_cameras.json:evan]
 
-Views: `top three evan rear ports right under keys keysr console badge door
+Views: `top three evan rear ports switch right under keys keysr console badge door
 corner low`, and without perspective `side front back plan`.
 
 Sizes are in `layout.py`, colours and every legend in `make_textures.py`. The

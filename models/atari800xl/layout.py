@@ -133,6 +133,9 @@ MONITOR = (-8.0, 22.0, 8.5)  # x, z, radius
 TV = (-59.0, 22.0, 5.0)
 POWER = (-130.0, 22.0, 8.5)
 SWITCH = (-165.5, -154.0, 12.0, 30.0)
+ROCKER = (0.3, 2.6)  # how far its lower and its upper edge stand off the rear panel when off
+ROCKER_PIVOT = (sum(SWITCH[:2]) / 2, DEPTH - REAR_IN - 2.0, sum(SWITCH[2:]) / 2)
+ROCKER_TURN = 2 * math.atan((ROCKER[1] - ROCKER[0]) / (SWITCH[3] - SWITCH[2] - 2))  # to on
 
 # ---------------------------------------------------------------- right end
 JOY_PANEL = (82.0, 152.0, 9.0, 29.0, 1.5)  # y0, y1, z0, z1, depth

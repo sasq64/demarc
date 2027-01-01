@@ -199,6 +199,7 @@ impl VrApp {
                 .as_ref()
                 .map_or(0, |core| retro_core::backend::leds(Backend::state(core)).1);
             room.renderer.light_leds(&gfx.queue, leds);
+            room.renderer.move_switch(&gfx.queue, actions.seconds, self.player.is_on());
         }
         room.advance_falls(actions.seconds);
         room.advance_books(actions.seconds);

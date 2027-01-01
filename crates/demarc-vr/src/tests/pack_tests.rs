@@ -71,6 +71,21 @@ fn the_computers_lamps_are_packed_lit() {
 }
 
 #[test]
+fn a_switch_is_a_part_of_its_computer() {
+    let objects = chosen(Monitor::Commodore, Keyboard::AtariXl);
+    let object = objects.iter().find(|o| o.switch.is_some()).unwrap();
+    let (switch, power) = (object.switch.as_ref().unwrap(), object.power.unwrap());
+    let mesh = Mesh::new(object).unwrap();
+    let part = mesh.parts.iter().find(|part| part.name == switch.node).unwrap();
+    for turn in [Quat::IDENTITY, switch.on] {
+        for at in &mesh.positions[part.range()] {
+            let at = part.position + turn * (*at - part.position);
+            assert!(at.cmpge(power.min).all() && at.cmple(power.max).all(), "{at}");
+        }
+    }
+}
+
+#[test]
 fn a_broken_pack_is_an_error() {
     let file = FILES[0].1;
     for file in [&file[..3], &file[..6], &file[..100]] {

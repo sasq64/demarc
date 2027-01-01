@@ -14,6 +14,9 @@ const SHINE_NEAR: f32 = 0.5;
 /// The larger, the faster a key gets where it goes.
 pub(super) const KEY_SPEED: f32 = 45.0;
 
+/// How long a power switch takes, in seconds.
+pub(super) const SWITCH_TIME: f32 = 0.08;
+
 /// The computers' nodes for what VICE and amiberry number so.
 pub(super) const LEDS: [&str; 3] = ["LED_Power", "LED_Floppy", "LED_HardDisk"];
 /// Amiberry's number for DF0, the other drives after it: the one of `LED_Floppy` is any of them.
@@ -108,6 +111,8 @@ pub(super) struct Shown {
     pub(super) positions: wgpu::Buffer,
     /// Which of `LEDS` are on, once that is known.
     pub(super) leds: Option<u16>,
+    /// How far on its power switch is, of 1, once that is known.
+    pub(super) switched: Option<f32>,
     pub(super) surface: wgpu::Buffer,
     /// Those of `mesh`, then the same but its label's again, what has metal in it last.
     pub(super) indices: wgpu::Buffer,
@@ -175,6 +180,7 @@ impl Shown {
                 vertex | wgpu::BufferUsages::COPY_DST,
             ),
             leds: None,
+            switched: None,
             surface: buffer(device, &mesh.surface, vertex | wgpu::BufferUsages::COPY_DST),
             indices: buffer(
                 device,

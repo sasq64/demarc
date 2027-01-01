@@ -526,6 +526,27 @@ impl Renderer {
         }
     }
 
+    /// Move the computer's power switch to where it is when `on`, or off.
+    pub(super) fn move_switch(&mut self, queue: &wgpu::Queue, seconds: f32, on: bool) {
+        let goal = on as i32 as f32;
+        let mut moved = Vec::new();
+        for (thing, shown) in self.things.iter_mut() {
+            let Some(switch) = shown.object.switch.as_ref().filter(|_| shown.switched != Some(goal)) else { continue };
+            let step = seconds / SWITCH_TIME;
+            let now = shown.switched.map_or(goal, |at| at + (goal - at).clamp(-step, step));
+            shown.switched = Some(now);
+            moved.push((thing, switch, now));
+        }
+        for (thing, switch, now) in moved {
+            self.turn_part(queue, thing, &switch.node, Quat::IDENTITY.slerp(switch.on.normalize(), now));
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn switched(&self, thing: ThingId) -> Option<f32> {
+        self.things.get(thing)?.switched
+    }
+
     /// Light the lamps of the computer that are in `on`, by the core's numbers, and put out its others.
     pub(super) fn light_leds(&mut self, queue: &wgpu::Queue, on: u16) {
         let is_second = |thing: &Shown| thing.object.zone.as_ref().is_some_and(|zone| zone.unit == 1);

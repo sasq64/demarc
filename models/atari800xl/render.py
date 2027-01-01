@@ -1,5 +1,5 @@
 """Render atari800xl.glb re-imported, so what is judged is what ships.
-  blender -b -t 5 -P render.py -- <out.png> <view> [press] [all] [eevee] [grey] [nonormal] [s=scale] [cam=<json>:<name>]"""
+  blender -b -t 5 -P render.py -- <out.png> <view> [on] [press] [all] [eevee] [grey] [nonormal] [s=scale] [cam=<json>:<name>]"""
 
 import json
 import math
@@ -32,6 +32,9 @@ if "nonormal" in opts:
         for l in list(nt.links):
             if l.to_socket.name == "Normal":
                 nt.links.remove(l)
+if "on" in opts:
+    bpy.data.objects["Power_Switch"].rotation_mode = "XYZ"
+    bpy.data.objects["Power_Switch"].rotation_euler.x = L.ROCKER_TURN
 if "press" in opts:
     for i, o in enumerate(x for x in bpy.data.objects if x.name.startswith("Key_")):
         if "all" in opts or i % 3 == 0:
@@ -51,6 +54,7 @@ VIEWS = {
     "evan": ((0.30, -0.50, 0.42), (0.0, 0.10, 0.02), 70),  # replaced by cam=photo_cameras.json:evan
     "rear": ((-0.25, 0.75, 0.30), (0, 0.12, 0.02), 70),
     "ports": ((0.10, 0.52, 0.10), (0.03, 0.2, 0.025), 50),
+    "switch": ((-0.26, 0.36, 0.10), (-0.16, 0.217, 0.022), 85),
     "right": ((0.62, 0.02, 0.16), (0.16, 0.11, 0.025), 60),
     "under": ((0.0, 0.109, -1.0), (0, 0.109, 0), 85),
     "keys": ((-0.14, -0.10, 0.22), (-0.09, 0.085, 0.05), 50),
@@ -113,7 +117,7 @@ def area(p, t, size, e):
     o.rotation_euler = (Vector(t) - Vector(p)).to_track_quat("-Z", "Y").to_euler()
 
 
-rear = view in ("rear", "ports", "back", "corner")
+rear = view in ("rear", "switch", "ports", "back", "corner")
 if view == "under":
     area((0.0, 0.1, -1.2), (0, 0.1, 0), 1.2, 14)
 else:
