@@ -284,10 +284,11 @@ fn a_carried_monitor_lights_the_floppies_in_turns() {
 #[ignore]
 fn the_computers_lamps_go_on_and_off() {
     let (device, _) = device().expect("no GPU");
-    for (keyboard, lamps) in [
-        (Keyboard::C64, &["LED_Power"][..]),
-        (Keyboard::A1200, &["LED_Power", "LED_Floppy", "LED_HardDisk"]),
-        (Keyboard::Pc, &["LED_Power", "LED_Disk"]),
+    for (keyboard, id, lamps) in [
+        (Keyboard::C64, "c64", &[("LED_Power", 0)][..]),
+        (Keyboard::A1200, "a1200", &[("LED_Power", 0), ("LED_Floppy", 3), ("LED_HardDisk", 2)]),
+        (Keyboard::A1200, "a1010", &[("Led_Drive", 4)]),
+        (Keyboard::Pc, "ps2_55sx", &[("LED_Power", 0), ("LED_Disk", 1)]),
     ] {
         let objects = objects::chosen(Monitor::Commodore, keyboard);
         let mut renderer = Renderer::new(&device, Location::Room, false, objects.clone()).unwrap();
@@ -296,14 +297,13 @@ fn the_computers_lamps_go_on_and_off() {
         if keyboard == Keyboard::Pc {
             poses[objects.iter().position(|object| object.role == Role::Screen).unwrap()].position.y += 0.102;
         }
-        let id = if keyboard == Keyboard::Pc { "ps2_55sx" } else { keyboard.id() };
         let own = objects.iter().position(|object| object.id == id).unwrap();
         let mesh = crate::pack::Mesh::new(objects[own]).unwrap();
-        for (i, lamp) in lamps.iter().enumerate() {
-            let part = mesh.parts.iter().find(|part| part.name == *lamp).unwrap().range();
+        for &(lamp, i) in lamps {
+            let part = mesh.parts.iter().find(|part| part.name == lamp).unwrap().range();
             let at = mesh.positions[part.clone()].iter().sum::<Vec3>() / part.len() as f32;
             let at = poses[own].at(at);
-            let mut flight = Flight { position: at + if keyboard == Keyboard::Pc { Vec3::new(0.0, 0.05, 0.15) } else { Vec3::new(0.0, 0.12, 0.05) }, ..Default::default() };
+            let mut flight = Flight { position: at + if id == "ps2_55sx" || id == "a1010" { Vec3::new(0.0, 0.05, 0.15) } else { Vec3::new(0.0, 0.12, 0.05) }, ..Default::default() };
             look_at(&mut flight, at);
             let side = TAN_UP * SIZE.0 as f32 / SIZE.1 as f32;
             let view = render::View {

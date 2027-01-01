@@ -16,6 +16,8 @@ pub(super) const KEY_SPEED: f32 = 45.0;
 
 /// The computers' nodes for what VICE and amiberry number so.
 pub(super) const LEDS: [&str; 3] = ["LED_Power", "LED_Floppy", "LED_HardDisk"];
+/// Amiberry's number for DF0, the other drives after it: the one of `LED_Floppy` is any of them.
+pub(super) const AMIGA_DF0: usize = 3;
 
 /// Where something and the monitor are, and its shade with the bodies at `placed`.
 pub(super) struct Lit {

@@ -31,6 +31,7 @@ LABEL = "_label"  # a material that ends so has its picture made at runtime: its
 CLEAR = "_lid"  # a material without textures that ends so is seen through: its part is <node>_Clear, its colour what it shines
 LAMP = "LED_"  # nodes that are switched at runtime: packed with the glow they have when on
 DARK = ("Led_Drive",)  # nodes whose own glow is left out: lights that are off
+LAMP_IN = ("a1010",)  # the models whose DARK nodes are switched at runtime too
 APART = ("books",)  # each node is an object, and stays around its own origin
 
 
@@ -54,7 +55,7 @@ def product(a, b):
             aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz)
 
 
-def read_glb(path, apart, tinted):
+def read_glb(path, apart, tinted, dark):
     glb, mesh, textured, found = Glb(path), Mesh(tinted), [], []
 
     def walk(nodes, quat, at):
@@ -82,7 +83,7 @@ def read_glb(path, apart, tinted):
                     a = {"TANGENT": np.zeros((len(a["POSITION"]), 4)), "TEXCOORD_0": np.zeros((len(a["POSITION"]), 2)), **a}
                 tangent = np.hstack([a["TANGENT"][:, :3] @ r.T, a["TANGENT"][:, 3:]])
                 found.append((2 if LABEL in material["name"] else int(clear), name, p, q, a["POSITION"] @ r.T + move, a["NORMAL"] @ r.T, tangent, a["TEXCOORD_0"],
-                              (0, 0, 0) if node["name"] in DARK else glow, glb.array(prim["indices"])))
+                              (0, 0, 0) if node["name"] in dark else glow, glb.array(prim["indices"])))
             walk(node.get("children", ()), q, p)
 
     walk(glb.doc["scenes"][0]["nodes"], (0, 0, 0, 1), np.zeros(3))
@@ -125,7 +126,7 @@ def half(image):
 
 def pack(name):
     path = os.path.join(HERE, MODELS[name])
-    mesh, images = read_bin(path) if path.endswith(".bin") else read_glb(path, name in APART, TINTED_IN.get(name, ()))
+    mesh, images = read_bin(path) if path.endswith(".bin") else read_glb(path, name in APART, TINTED_IN.get(name, ()), () if name in LAMP_IN else DARK)
     v, data = np.vstack(mesh.vertices), Data()
     assert len(v) < 65536
     unit = lambda a: np.round(np.clip(np.hstack([a, np.zeros((len(a), 4 - a.shape[1]))]), -1, 1) * 32767).astype("<i2")

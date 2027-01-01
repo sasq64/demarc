@@ -527,13 +527,20 @@ impl Renderer {
 
     /// Light the lamps of the computer that are in `on`, by the core's numbers, and put out its others.
     pub(super) fn light_leds(&mut self, queue: &wgpu::Queue, on: u16) {
-        let has_lamps = |thing: &&mut Shown| thing.object.role == Role::Keys || thing.object.top.is_some();
+        let is_second = |thing: &Shown| thing.object.zone.as_ref().is_some_and(|zone| zone.unit == 1);
+        let has_lamps = |thing: &&mut Shown| thing.object.role == Role::Keys || thing.object.top.is_some() || is_second(thing);
         for computer in self.things.values_mut().iter_mut().filter(has_lamps).filter(|thing| thing.leds != Some(on)) {
             computer.leds = Some(on);
-            for part in computer.mesh.parts.iter().filter(|part| part.name.starts_with("LED_")) {
-                // The PS/2's is its floppy drive's.
-                let name = if part.name == "LED_Disk" { "LED_Floppy" } else { &part.name };
-                let led = LEDS.iter().position(|own| *own == name);
+            let (amiga, second) = (computer.object.id == "a1200", is_second(computer));
+            let is_lamp = |part: &&pack::Part| part.name.starts_with("LED_") || second && part.name == "Led_Drive";
+            for part in computer.mesh.parts.iter().filter(is_lamp) {
+                let led = match part.name.as_str() {
+                    "Led_Drive" => Some(AMIGA_DF0 + 1),
+                    "LED_Floppy" if amiga => Some(AMIGA_DF0),
+                    // The PS/2's is its floppy drive's.
+                    "LED_Disk" => Some(1),
+                    name => LEDS.iter().position(|own| *own == name),
+                };
                 let Range { start, end } = part.range();
                 let own = start * pack::SURFACE_SIZE..end * pack::SURFACE_SIZE;
                 let mut surface = computer.mesh.surface[own.clone()].to_vec();

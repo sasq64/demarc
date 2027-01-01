@@ -357,6 +357,8 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - A test that sets no Local folder has the user's own (`~/.local/share/demarc/local`): make nothing there from `Room::new`.
 - `room.pack` can be rebuilt by another session while tests run. When a picture test fails, compare its time with the pack's first.
 - A binary that nextest runs can be replaced by another cargo build: every test then fails in 3 ms with "failed to exec".
+- A lamp that `light_leds` switches needs its glow in the pack: `pack_objects.py` leaves it out of the drives' `Led_Drive` (`DARK`)
+  but for the models in `LAMP_IN`. The core's LED numbers differ: amiberry's 1 is any drive, DF0 to DF3 are 3 to 6.
 
 - A new thing that starts on the desk takes a spot that the ignored `desktop::` tests, and the user's own things, count on as free (left of the
   keyboard above all). Run those before and after. `./local` changes their results too: run them where there is none.
