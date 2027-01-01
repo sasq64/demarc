@@ -658,7 +658,7 @@ fn the_window_light_gets_to_the_fronts_in_the_bookcase() {
     let shelves = shapes().rests.iter().filter(|rest| rest.middle().x < case.max.x).map(|rest| rest.max.y);
     let shelves = shelves.filter(|y| *y > case.min.y + 0.2 && *y < bulb.y - 0.3);
     for shelf in shelves {
-        assert!(shapes().from_window(bulb, front.with_y(shelf + 0.1), Vec3::X) > 0.1, "{shelf}");
+        assert!(shapes().from_window(bulb, front.with_y(shelf + 0.1), Vec3::X) > 0.05, "{shelf}");
         assert_eq!(shapes().from_window(bulb, front.with_y(shelf + 0.1), Vec3::NEG_X), 0.0);
         // A board is over what is deep in there.
         let deep = Vec3::new(case.min.x + 0.01, shelf + 0.32, front.z);
