@@ -253,7 +253,7 @@ impl VrApp {
             };
             room.renderer.set_light(&patches, level);
             room.renderer.lights = room.lights;
-            room.renderer.seated = room.seated;
+            room.renderer.seated = room.reads();
             Ok(())
         })?;
         if let Some(perf) = self.player.perf.as_mut() {

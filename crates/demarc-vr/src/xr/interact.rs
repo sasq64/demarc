@@ -283,7 +283,7 @@ impl VrApp {
                 }
                 self.pages.open_dialog(Dialog::confirm("Empty Trash?", PageRequest::EmptyTrash));
             }
-            Control::Seat => controls.seat = Some(room.change_seat()),
+            Control::Seat(to) => controls.seat = Some(room.change_seat(to)),
             Control::Door => room.go_through_door(),
         }
         self.player.redraw();

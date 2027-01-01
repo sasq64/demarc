@@ -582,6 +582,29 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - Many numbered faces: a sheet with a copy per face, that face up, from straight above, reads them all in one render. `verify.py` does
   not read the texture, so a mirrored layout passes it.
 
+- Seven furniture agents for the rec room (2027-01): Bing gave decoys from the first query and DuckDuckGo's `i.js` a challenge, for all of
+  them. What worked: auctionet's own search page (`auctionet.com/sv/search?is=ended&q=...`, `medium_` to `large_` in the image URL, often
+  a true side view), Openverse for Flickr photos, and a web search restricted to radiomuseum.org for a TV's size. "Side view" of generic
+  furniture finds nothing: name a maker and model, or ask the user for the photo. The sofa and the TV came back without a side photo.
+- I cited a pattern I had not read ("an emissive colour as the walllamp does": it has none) and gave numbers that did not add up (a
+  pendant's chain, rim and shade height). Grep the pattern and add up the sizes before a brief goes out.
+- A dark wood that matches across models: the desk's pine through `stain()` in `recroom/shell_textures.py`, or a painted texture scaled
+  so that its mean is the agreed sRGB (`rectables/layout.py`, `BASE`). The desk's `Wood` runs without a board layout with a stub `layout`.
+- Stripes (corduroy) show facets: a roll needs about 10° a segment. A `verify.py` check that looks for vertices in the middle of a board
+  finds none; cast a ray at the face. `render.py`'s `grey` copied from `shelf` (`links.clear()`) renders black: link the BSDF again.
+- A part whose nodes hang under a root empty: place them by name after `view_layer.update()`, not only the parentless ones.
+
+- A seat or a door yields to every other control on the ray, also one behind it (`hit_control` sorts by kind before
+  distance): the waste bin under the desk took the clicks on the desk chair. What takes one somewhere should be a
+  box with nothing clickable behind it from where it is pointed at; the desk's way back is the whole desk.
+- `Shapes::rests` are the library's shelves; what a dropped thing falls on is `Shapes::tops` (desk, nightstand, `tables`).
+  Adding a rest did not make a table take things, and the data-only test I wrote did not show it: test the drop path.
+- A fixed ambient for a light was wrong twice (too weak to see, and the same at every table): measure it from the
+  lightmap on the top the thing stands on, and look at a render with that light alone before saying it works.
+- The renderer's lamp `level` is 0.16 when the desk lamp is on (`LAMP_LEVEL` squared), not 1: test it against 0.
+- A test helper that called a toggle twice (`change_seat`) breaks silently when the toggle gets an argument: grep the
+  ignored GPU tests too, and run them, before calling a signature change done.
+
 **Lightmaps** (`models/room`, `models/party`)
 
 - Finish and count the parts first (`pack_room.py` prints what `room_tests.rs` limits), then a trial bake (4 minutes), then the full one (16).

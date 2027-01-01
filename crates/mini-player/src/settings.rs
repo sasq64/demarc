@@ -134,26 +134,34 @@ pub enum Location {
     Tower,
     /// At a table among the others there.
     Floor,
+    /// At the desk in a basement's rec room.
+    RecRoom,
 }
 
 impl Location {
-    pub const ALL: [Self; 3] = [Self::Room, Self::Tower, Self::Floor];
+    pub const ALL: [Self; 4] = [Self::Room, Self::Tower, Self::Floor, Self::RecRoom];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Room => "Room",
             Self::Tower => "Party, on the tower",
             Self::Floor => "Party, on the floor",
+            Self::RecRoom => "Rec room",
         }
     }
 
     /// What has the picture there, in `models/objects.json`, if not the monitor.
     pub fn screen(self) -> Option<&'static str> {
         match self {
-            Self::Room => None,
+            Self::Room | Self::RecRoom => None,
             Self::Tower => Some("bigscreen"),
             Self::Floor => Some("bigscreen_floor"),
         }
+    }
+
+    /// A room with the desk and what is on it.
+    pub fn has_desk(self) -> bool {
+        matches!(self, Self::Room | Self::RecRoom)
     }
 
     /// The one `by` places further on, around the end.

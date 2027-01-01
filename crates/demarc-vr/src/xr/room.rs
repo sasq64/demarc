@@ -89,6 +89,8 @@ pub(super) struct Room {
     pub(super) drawers: Vec<(f32, bool)>,
     /// One sits where one reads, not at the desk.
     pub(super) seated: bool,
+    /// Which of `Shapes::seats` that is, or was last.
+    pub(super) sit: usize,
     /// Where the scene is, once the head has been found. In the real room it
     /// goes with the monitor.
     pub(super) place: Option<Pose>,
@@ -162,6 +164,7 @@ impl Room {
             lights: [true, false, true],
             drawers: Vec::new(),
             seated: false,
+            sit: 0,
             place: None,
             things: things.collect(),
             place_file: None,
@@ -474,23 +477,29 @@ impl Room {
     pub(super) fn go_through_door(&self) {
         let mut settings = crate::settings::get();
         settings.location = match self.location {
-            Location::Room => Location::Tower,
-            Location::Tower | Location::Floor => Location::Room,
+            Location::Room => Location::RecRoom,
+            Location::Tower | Location::Floor | Location::RecRoom => Location::Room,
         };
         crate::settings::set(settings);
     }
 
     /// Sit down in the other seat, with the wall lamp on where one reads. Where the space is then, as it sees the
     /// one that has the scene's origin at its own.
-    pub(super) fn change_seat(&mut self) -> Pose {
-        self.seated ^= true;
-        self.lights[1] |= self.seated;
+    pub(super) fn change_seat(&mut self, to: Option<usize>) -> Pose {
+        self.seated = to.is_some();
+        self.sit = to.unwrap_or(self.sit);
+        self.lights[1] |= self.reads();
         self.seat()
+    }
+
+    /// One sits where the lamp beside it is what one reads by.
+    pub(super) fn reads(&self) -> bool {
+        self.seated && self.shapes.seats().nth(self.sit).is_some_and(|seat| seat.lamp)
     }
 
     /// Where the space is for the seat one is in, also after a view reset.
     pub(super) fn seat(&self) -> Pose {
-        match &self.shapes.reading {
+        match self.shapes.seats().nth(self.sit) {
             Some(reading) if self.seated => {
                 let rotation = Quat::from_rotation_y(reading.turn.to_radians());
                 Pose::IDENTITY.within(&Pose {
@@ -499,7 +508,7 @@ impl Room {
                     scale: 1.0,
                 })
             }
-            _ if !self.mixed && self.location == Location::Room => Pose::IDENTITY.within(&Pose {
+            _ if !self.mixed && self.location.has_desk() => Pose::IDENTITY.within(&Pose {
                 position: DESK_EYES,
                 ..Pose::IDENTITY
             }),
@@ -514,6 +523,11 @@ impl Room {
         let ui = self.panel(place, Screen::Ui);
         let mut screens = Vec::new();
         if self.picture && self.void.is_none() {
+            // A television in the room has it too, behind everything else.
+            if let Some(tv) = self.shapes.tv.as_ref().filter(|_| !self.mixed) {
+                let size = scene::SCREEN_SIZE * OVERSCAN;
+                screens.push((Screen::Emulator, tv.pose(place).panel(&Panel { size, ..self.emulator })));
+            }
             screens.push((Screen::Emulator, self.whole_screen(place)));
         }
         if self.ui_drawn {

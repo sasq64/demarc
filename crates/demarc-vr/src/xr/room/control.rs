@@ -16,16 +16,16 @@ pub(in crate::xr) enum Control {
     Power,
     /// The waste bin, which is emptied.
     Trash,
-    /// The other seat: the spot to read at, or from there the desk.
-    Seat,
-    /// To the party, or from there an exit.
+    /// Another seat, of `Shapes::seats`, or the desk.
+    Seat(Option<usize>),
+    /// To the rec room, or from there its stair; an exit of the party.
     Door,
 }
 
 impl Control {
     /// It takes one elsewhere, and what is before or in it goes first.
     pub(in crate::xr) fn is_way(self) -> bool {
-        matches!(self, Self::Seat | Self::Door)
+        matches!(self, Self::Seat(_) | Self::Door)
     }
 
     /// The furniture can hide it.
@@ -80,9 +80,12 @@ impl Room {
             let out = drawer.slide * self.way_out(i);
             (Control::Drawer(i), Bounds { min: drawer.hit.min + out, max: drawer.hit.max + out })
         });
-        let seat = shapes.reading.as_ref().map(|own| if self.seated { own.desk } else { own.hit });
+        let taken = self.seated.then_some(self.sit);
+        let seats = shapes.seats().enumerate().filter(|&(i, _)| taken != Some(i));
+        let seats = seats.map(|(i, seat)| (Control::Seat(Some(i)), seat.hit));
+        let desk = taken.and_then(|i| shapes.seats().nth(i)).map(|seat| (Control::Seat(None), seat.desk));
         let doors = shapes.doors.iter().map(|door| (Control::Door, *door));
-        let boxes = lights.chain(drawers).chain(seat.map(|hit| (Control::Seat, hit))).chain(doors);
+        let boxes = lights.chain(drawers).chain(seats).chain(desk).chain(doors);
         let hits = boxes.filter_map(|(control, hit)| Some((control, scene::hit_box(hit.min, hit.max, 0.0, ray)?)));
         let lamp = shapes.hit_lamp(ray).map(|distance| (Control::Lamp, distance));
         lamp.into_iter().chain(hits).collect()
@@ -110,7 +113,7 @@ impl Room {
             Control::Latch(owner) => return self.things[owner].slot.ejects().then_some(Icon::Eject),
             Control::Power => Icon::Power,
             Control::Trash => Icon::Trash,
-            Control::Seat | Control::Door => Icon::GoTo,
+            Control::Seat(_) | Control::Door => Icon::GoTo,
         })
     }
 }

@@ -151,6 +151,11 @@ def steps():
     out.append(Step("party.pack", ["party/party.pack"], [sys.executable, "party/pack_party.py"],
                     lambda: hashed(["party/party.glb", *lights, "party/plan.py", "party/pack_party.py", "pack.py"]), {"party"}))
 
+    # The rec room's parts and its bake are built by hand, see recroom/README.md.
+    lights = [f"recroom/textures/recroom_light_{k}.png" for k in ("lamp", "tv", "sofa", "room")]
+    out.append(Step("recroom.pack", ["recroom/recroom.pack"], [sys.executable, "recroom/pack_recroom.py"],
+                    lambda: hashed(["recroom/recroom.glb", *lights, "recroom/plan.py", "recroom/pack_recroom.py", "pack.py"]), set()))
+
     for name, path in MODELS.items():
         out.append(Step(f"{name}.pack", [f"packs/{name}.pack"], [sys.executable, "pack_objects.py", name],
                         lambda path=path: hashed([path, "pack_objects.py", "pack.py"]), {owner[path]} if path in owner else set()))

@@ -324,5 +324,9 @@ vr-room:
 vr-party:
     {{PACK_PY}} models/party/pack_party.py
 
+# Pack recroom.glb into recroom.pack.
+vr-recroom:
+    {{PACK_PY}} models/recroom/pack_recroom.py
+
 # Pack everything that minimarc's VR mode reads from models/.
-vr-pack: vr-objects vr-room vr-party
+vr-pack: vr-objects vr-room vr-party vr-recroom

@@ -356,7 +356,7 @@ impl Renderer {
         let eye = || -> Result<Eye> {
             let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("eye"),
-                size: STRIDE * (objects.len() as u64 + 4 + SPARE),
+                size: STRIDE * (objects.len() as u64 + 5 + SPARE),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -864,7 +864,7 @@ impl Renderer {
     fn hang(&mut self, xr: &Device) -> Result<()> {
         let (Some(interior), Some(room)) = (&self.room, &self.model.scene.room) else { return Ok(()) };
         let Some(board) = self.things.values().iter().find(|thing| thing.object.notes.is_some()) else { return Ok(()) };
-        if self.location != Location::Room {
+        if !self.location.has_desk() {
             return Ok(());
         }
         let board = board.object.start();
@@ -1142,7 +1142,8 @@ impl Renderer {
         let levels = std::iter::once(self.level).chain(self.lights.map(|on| on as u32 as f32));
         let mut lamps = [Vec4::ZERO; 4];
         for ((lamp, light), level) in lamps.iter_mut().zip(&shapes.lights).zip(levels) {
-            *lamp = (light.color * level).extend(0.0);
+            let color = light.picture.map_or(light.color, |gain| light.color * raw * gain);
+            *lamp = (color * level).extend(0.0);
         }
         // How much of the lamp's light on each is the wall lamp's instead.
         let read = |thing: &Shown| {
@@ -1159,11 +1160,21 @@ impl Renderer {
         let share = |i: usize| (by_wall(i), read(&self.things.values()[i]));
         let wall_level = self.lights[WALL_LAMP - 1] as u32 as f32;
         // The street's.
-        let night = night * self.lights[0] as u32 as f32;
+        let has_street = shapes.lights.get(1).is_some_and(|light| light.picture.is_none());
+        let night = night * (self.lights[0] && has_street) as u32 as f32;
+        // What the lights that are on leave on what is at a top, and how much of the desk lamp's gets there.
+        let around = |top: usize| {
+            let others = shapes.lights.iter().zip(&lamps).skip(1);
+            let others = others.map(|(light, lamp)| lamp.truncate() * light.ambient.get(top).copied().unwrap_or(0.0));
+            let own = &shapes.lights.first().map_or(&[][..], |light| &light.ambient[..]);
+            let share = own.get(top).zip(own.first()).map_or(1.0, |(at, desk)| (at / desk.max(1e-6)).min(1.0));
+            (others.sum::<Vec3>() * (!self.mixed) as u32 as f32, share)
+        };
         let place_of = |id: ThingId| self.things.position(id);
         let pointed = self.pointed.map(place_of);
         let pointed_part = self.pointed_part.map(|(id, part)| (place_of(id), part));
         let desk = [table.min.with_y(table.max.y), table.max - table.min].map(|v| v.extend(0.0));
+        let tv = shapes.tv.as_ref().map(|tv| tv.pose(place));
         for (eye, view) in self.eyes.iter_mut().zip(views) {
             let matrix = scene::view_projection(view.position, view.rotation, view.tan, NEAR);
             let size = scene::SCREEN_SIZE;
@@ -1187,7 +1198,11 @@ impl Renderer {
                 .chain(pointed_part.map(|(i, _)| highlight(i)));
             let ghosts = self.ghosts.iter().map(|(id, pose)| (pose, highlit(place_of(*id))));
             let part = pointed_part.map(|(i, _)| (&poses[i], highlit(i)));
+            let tv_slot = 1 + poses.len() + self.ghosts.len() + pointed_part.iter().count();
+            let plain = (Vec3::ONE.extend(0.0), (false, 0.0));
             let places = std::iter::once(place).chain(poses).zip(tints).chain(ghosts).chain(part);
+            let places = places.chain(tv.as_ref().map(|pose| (pose, plain)));
+            let highlights = highlights.chain(tv.as_ref().map(|_| (1.0, 1.0)));
             for ((pose, (tint, (by_wall, read))), (highlight, screen_highlight)) in places.zip(highlights) {
                 let own = Mat4::from_scale_rotation_translation(
                     Vec3::splat(pose.scale),
@@ -1203,7 +1218,8 @@ impl Renderer {
                     pose.within(place).rotation.inverse() * FROM
                 };
                 let level = if by_wall { 1.0 } else { read };
-                let level = self.level + (wall_level - self.level) * level;
+                let (around, share) = around(shapes.nearest_top(place.find(pose.position)));
+                let level = self.level * share + (wall_level - self.level * share) * level;
                 let screen_at = pose.find(screen_middle);
                 uniforms.extend_from_slice(bytemuck::bytes_of(&Uniforms {
                     view_projection: matrix * own,
@@ -1212,7 +1228,7 @@ impl Renderer {
                     dirt_light: self.dirt_light.extend(level),
                     patches,
                     desk,
-                    night: night.extend(0.0),
+                    night: (night + around).extend(0.0),
                     towards: from.extend(0.0),
                     tint,
                     bulb: bulb.extend(highlight + (1.0 - highlight) * read),
@@ -1310,6 +1326,11 @@ impl Renderer {
                     if !shapes.is_hall() {
                         pass.set_pipeline(&self.pipelines.panel);
                         pass.draw(4..8, 0..1);
+                    }
+                    if tv.is_some() {
+                        pass.set_bind_group(0, &eye.bind_group, &own(tv_slot));
+                        pass.set_pipeline(&self.pipelines.glass);
+                        pass.draw(0..4, 0..1);
                     }
                     for (i, thing) in things().filter(there) {
                         if let Some(lid) = thing.mesh.part("Lid_Clear") {

@@ -200,7 +200,8 @@ fn read_document(n: usize) {
     // Where one sits to read the wall lamp is what it is read by, and not the desk's.
     let (position, yaw) = (world.flight.position, world.flight.yaw);
     let sit = |world: &mut World| {
-        let seat = world.vr.room.change_seat();
+        let to = (!world.vr.room.seated).then_some(0);
+        let seat = world.vr.room.change_seat(to);
         assert_eq!(world.vr.room.seat(), seat);
         world.vr.controls.seat = Some(seat);
         run(world, 3);

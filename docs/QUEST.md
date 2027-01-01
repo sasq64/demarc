@@ -113,8 +113,8 @@ the tests and the 2D panel; not looked at on a phone, iOS or the desktop.
   other seat or through a door, open or close a drawer or a disk box, eject a disk, turn a light on or off, go through the disks of a box or the
   magazines of a holder, size the picture (the stick), change the
   monitor (the trigger beside the picture, or anywhere on it when that is off) or the keyboard (beside the keys), slide the mouse, play the joystick. There is none while one goes through a box, to read the labels.
-- **The trigger on the room's door goes to the party, on the tower, and on an exit there back to the room** (`Room::hit_control`, `doors` in the packs,
-  2026-12-30, only tried in the desktop window's tests). It changes the settings' Location, so it is kept.
+- **The trigger on the room's door goes to the rec room, and on the stair there or an exit of the party back to the room** (`Room::hit_control`, `doors` in the packs,
+  2026-12-30, the rec room 2027-01-01, only tried in the desktop window's tests). It changes the settings' Location, so it is kept. The party is reached by the settings.
 - **The grip takes a thing, and letting go of it lets go of that** (`Press`, 2026-12-28, only tried in the desktop window's tests). A click, shorter than
   `AIM_DELAY`, takes it for good: then the end of the next press lets it go. The joystick and documents (`Room::uses_stick`) always stay in the hand: a later
   click drops them. A controller that goes idle leaves what it has where it is, until it is back.
@@ -333,6 +333,28 @@ on the floor. Mixed reality is always the room.
 - `the_party_from_its_seats` in `tests/desktop/rendering.rs` (ignored) saves pictures of it to `MINIMARC_SHOTS`.
 - **To check in the headset:** all of it: the frame rate with 69k triangles, the loading time, the picture's size,
   the sound's level, and that the APK, 31 MB larger, still installs.
+
+### The rec room (built 2027-01-01, only seen in screenshots of the desktop renderer)
+
+`Location::RecRoom`, the basement of `models/recroom`, through the room's door; its stair leads back.
+
+- The desk is the room's, at the same place from the seat (`Location::has_desk`): what stands on it, its drawers, the
+  lamp, the bin and the corkboard are there. Places are not saved there, and the library and the boxes are not there.
+- `Shapes::sits` are more seats, the sofa and the chairs at the table (`Control::Seat`, `Room::sit`); only the sofa's
+  has a lamp to read by (`Room::reads`). A seat yields to any other control on the ray, so from the desk the first
+  chair is behind the sofa's lamp.
+- `Shapes::tv` shows the monitor's picture: a second emulator layer (`Room::screens`) behind a hole of its own in the
+  room (`tv_slot` in `Renderer::draw`), at `Television::pose`.
+- Lights: `Room::lamp` is the desk lamp; of `Room::lights` the first is the television's, which has the picture's
+  mean colour (`Light::picture`) and no switch, then the sofa's lamp and the rest by the wall switch. `Light::at` is
+  where the last is for what is on the desk. A light's `ambient` has, for each of `Shapes::tops`, what its lightmap has on
+  that top times `AMBIENT` in the plan: what moves about has that of the nearest top (`Shapes::nearest_top`) when the
+  light is on, flat and with nothing to bake (`around` in `Renderer::draw`), and the desk lamp's light by the same share.
+  A pack with these has no window light and no second bulb.
+- Things are put down on the game table, the coffee table and the end table (`Shapes::tables`, in `Shapes::tops`).
+- `the_rec_room_from_its_seats` (`tests/desktop/rendering.rs`) and `the_rec_room_has_seats_a_switch_and_a_television`
+  (`tests/desktop/setup.rs`), both ignored, save pictures of it to `MINIMARC_SHOTS`.
+- **To check in the headset:** all of it: the frame rate with 66k triangles, two layers with the picture, the APK 25 MB larger.
 
 ### The C64 (built 2026-12-23, only seen in the desktop window)
 

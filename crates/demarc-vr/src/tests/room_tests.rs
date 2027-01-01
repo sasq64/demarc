@@ -108,11 +108,53 @@ fn the_hall_is_whole_and_not_too_heavy() {
     }
 }
 
+/// The rec room has the room's desk where that is from its seat, with its drawers and lamp, and more places to sit.
+#[test]
+fn the_rec_room_has_the_desk_of_the_room() {
+    let (room, rec) = (&SHAPES[0], &SHAPES[3]);
+    let (desk, table) = (room.table(), rec.table());
+    assert!(!rec.is_hall());
+    assert!((table.min - desk.min).abs().max_element() < 1e-3 && (table.max - desk.max).abs().max_element() < 1e-3);
+    assert!((rec.bulb.at - room.bulb.at).length() < 1e-3);
+    assert_eq!(rec.drawers.len(), 3);
+    for (own, other) in rec.drawers.iter().zip(&room.drawers) {
+        assert!((own.hit.min - other.hit.min).abs().max_element() < 2e-3, "{:?} {:?}", own.hit.min, other.hit.min);
+        assert!((own.slide - other.slide).length() < 1e-4);
+    }
+    // The desk lamp, the television, which has no switch, the lamp by the sofa and the rest by the switch on the wall.
+    let lights: Vec<_> = rec.lights.iter().map(|light| (light.hit.is_some(), light.picture.is_some())).collect();
+    assert_eq!(lights, [(false, false), (false, true), (true, false), (true, false)]);
+    // Each has what it leaves on the desk and on the three tables; the sofa's most on the table beside it.
+    assert!(rec.window_light().is_none() && rec.wall_bulb.is_none());
+    assert!(rec.lights.iter().all(|light| light.ambient.len() == 4));
+    let sofa = &rec.lights[2].ambient;
+    assert!(sofa[3] > 3.0 * sofa[0] && sofa[0] > 0.0, "{sofa:?}");
+    // The sofa, where its lamp goes on, and the four chairs at the table; each is sat on inside what is pointed at.
+    assert_eq!(rec.seats().map(|seat| seat.lamp).collect::<Vec<_>>(), [true, false, false, false, false]);
+    for seat in rec.seats() {
+        let eyes = seat.eyes;
+        assert!(seat.hit.min.x < eyes.x && eyes.x < seat.hit.max.x && seat.hit.min.z < eyes.z && eyes.z < seat.hit.max.z);
+        assert!(rec.room.min.cmplt(eyes).all() && rec.room.max.cmpgt(eyes).all());
+    }
+    // Things are put down on the three tables: what is let go over one falls on it.
+    assert_eq!(rec.tables.len(), 3);
+    for table in &rec.tables {
+        let top = rec.top_under(table.middle() + Vec3::Y * 0.3).unwrap();
+        assert!((top.max.y - table.max.y).abs() < 1e-5 && top.max.y < rec.room.max.y - 1.0);
+    }
+    // The stair is the way out.
+    assert_eq!(rec.doors.len(), 1);
+    // The television is seen from the sofa: it faces that, a few metres off.
+    let tv = rec.tv.as_ref().unwrap();
+    let sofa = rec.seats().next().unwrap().eyes;
+    assert!((1.5..3.0).contains(&(sofa.x - tv.middle.x)) && (sofa.z - tv.middle.z).abs() < 0.3);
+}
+
 /// As the room's desk is from its seat, so that what stands on that stands on these.
 #[test]
 fn every_seat_has_its_table_where_the_desk_is() {
     let desk = SHAPES[0].table();
-    for seat in &SHAPES[1..] {
+    for seat in &SHAPES[1..3] {
         let table = seat.table();
         assert!(seat.is_hall() && seat.sky.is_some());
         assert!((table.max.y - desk.max.y).abs() < 1e-4);

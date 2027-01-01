@@ -597,7 +597,7 @@ fn a_click_on_the_monitor_or_the_keyboard_changes_it() {
     }
 }
 
-/// Needs a GPU. The door of the room goes to the party, and each exit there back.
+/// Needs a GPU. The door of the room goes to the rec room, its stair and each exit of the party back.
 #[test]
 #[ignore]
 fn the_doors_go_to_the_party_and_back() {
@@ -631,15 +631,26 @@ fn the_doors_go_to_the_party_and_back() {
     };
     let exits = doors(Location::Tower);
     let [door] = doors(Location::Room)[..] else { panic!("one door") };
+    let [stair] = doors(Location::RecRoom)[..] else { panic!("one stair") };
     assert_eq!(exits.len(), 6);
+    world.flight.position = door + Vec3::new(0.0, 0.3, -1.8);
+    look_at(&mut world.flight, door);
+    run(&mut world, 2);
+    save(&world, "room");
+    assert_eq!(icon(&mut world), Some(Icon::GoTo));
+    click(&mut world);
+    assert_eq!(world.vr.room.location, Location::RecRoom);
+    world.flight.position = Vec3::ZERO;
+    look_at(&mut world.flight, stair);
+    run(&mut world, 2);
+    save(&world, "stair");
+    assert_eq!(icon(&mut world), Some(Icon::GoTo));
+    click(&mut world);
+    assert_eq!(world.vr.room.location, Location::Room);
     for (i, exit) in exits.into_iter().enumerate() {
-        world.flight.position = door + Vec3::new(0.0, 0.3, -1.8);
-        look_at(&mut world.flight, door);
-        run(&mut world, 2);
-        save(&world, "room");
-        assert_eq!(icon(&mut world), Some(Icon::GoTo));
-        click(&mut world);
-        assert_eq!(world.vr.room.location, Location::Tower);
+        settings.location = Location::Tower;
+        crate::settings::set(settings);
+        run(&mut world, 3);
         world.flight.position = Vec3::Y * 0.6;
         look_at(&mut world.flight, exit);
         run(&mut world, 2);
@@ -647,5 +658,83 @@ fn the_doors_go_to_the_party_and_back() {
         assert_eq!(icon(&mut world), Some(Icon::GoTo), "{i}");
         click(&mut world);
         assert_eq!(world.vr.room.location, Location::Room, "{i}");
+    }
+}
+
+/// Needs a GPU. In the rec room a click on the sofa or a chair seats one there, the switch on the wall has the
+/// room's lights, and the television has the monitor's picture.
+#[test]
+#[ignore]
+fn the_rec_room_has_seats_a_switch_and_a_television() {
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    (settings.mixed_reality, settings.location) = (false, Location::RecRoom);
+    crate::settings::set(settings);
+    let dir = tempfile::tempdir().unwrap();
+    crate::paths::set_local_dir(dir.path().join("local"));
+    let mut app = VrApp::new(Vec::new(), None);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+        }
+    };
+    let save = |world: &World, name: &str| {
+        if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+            shot.read(&world.device).save(Path::new(&dir).join(format!("rec_{name}.png"))).unwrap();
+        }
+    };
+    let click = |world: &mut World, at: Vec3| {
+        look_at(&mut world.flight, at);
+        run(world, 2);
+        world.flight.select = true;
+        run(world, 2);
+        world.flight.select = false;
+        run(world, 3);
+    };
+    run(&mut world, 5);
+    let shapes = crate::room::shapes(Location::RecRoom);
+    let seats: Vec<_> = shapes.seats().collect();
+    let desk = world.flight.position;
+    assert_eq!(world.vr.room.lights, [true, false, true]);
+    save(&world, "desk");
+
+    click(&mut world, seats[0].hit.middle());
+    assert!(world.vr.room.seated && world.vr.room.lights[1]);
+    assert!(world.flight.position.distance(seats[0].eyes) < 0.3, "{}", world.flight.position);
+    let tv = shapes.tv.as_ref().unwrap();
+    look_at(&mut world.flight, tv.middle);
+    world.vr.room.picture = true;
+    let place = world.vr.room.place.unwrap();
+    let screens = world.vr.room.screens(&place);
+    let pictures: Vec<_> = screens.iter().filter(|(screen, _)| *screen == Screen::Emulator).collect();
+    assert_eq!(pictures.len(), 2);
+    let panel = &pictures[0].1;
+    assert!(panel.center.distance(place.at(tv.middle)) < 2e-3, "{}", panel.center);
+    assert!((panel.size.x / tv.size.x - 1.0).abs() < 0.1 && (panel.rotation * Vec3::Z).x > 0.99);
+    run(&mut world, 2);
+    save(&world, "tv");
+
+    for (i, seat) in seats.iter().enumerate().skip(1) {
+        click(&mut world, seat.hit.middle());
+        assert!(world.vr.room.seated && world.vr.room.sit == i && !world.vr.room.reads(), "{i}");
+        assert!(world.flight.position.distance(seat.eyes) < 0.3, "{i} {}", world.flight.position);
+        save(&world, &format!("chair{i}"));
+    }
+    click(&mut world, shapes.lights[3].hit.unwrap().middle());
+    assert_eq!(world.vr.room.lights, [true, true, false]);
+    save(&world, "switched");
+    // The desk takes one back from each.
+    for i in 0..seats.len() {
+        // By way of the sofa: its lamp is before a chair as the desk has them.
+        click(&mut world, seats[0].hit.middle());
+        if i > 0 {
+            click(&mut world, seats[i].hit.middle());
+        }
+        assert!(world.vr.room.seated && world.vr.room.sit == i, "{i}");
+        // The monitor, over what else is at the desk.
+        let back = seats[i].desk.middle().with_y(seats[i].desk.max.y - 0.05);
+        click(&mut world, back);
+        assert!(!world.vr.room.seated && world.flight.position.distance(desk) < 1e-3, "{i}");
     }
 }

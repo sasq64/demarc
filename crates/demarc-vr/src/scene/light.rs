@@ -79,7 +79,8 @@ const WINDOW_AROUND: f32 = 0.08;
 impl Shapes {
     /// Where the window light is.
     pub(crate) fn window_light(&self) -> Option<Vec3> {
-        Some(self.lights.get(WINDOW_LIGHT)?.hit?.middle())
+        let light = self.lights.get(WINDOW_LIGHT).filter(|light| light.ambient.is_empty())?;
+        light.at.or(light.hit.map(|hit| hit.middle()))
     }
 
     fn window_brightness(&self) -> f32 {

@@ -99,7 +99,7 @@ if [[ "$FLAVOR" == quest ]]; then
     PACKS=android/app/src/quest/assets/packs
     rm -rf "$PACKS"
     mkdir -p "$PACKS"
-    cp models/packs/*.pack models/room/room.pack models/party/party.pack "$PACKS/"
+    cp models/packs/*.pack models/room/room.pack models/party/party.pack models/recroom/recroom.pack "$PACKS/"
     # Part of room.pack.
     rm -f "$PACKS"/{books,boombox}.pack
 fi

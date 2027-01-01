@@ -3,17 +3,20 @@
 use std::sync::LazyLock;
 
 use anyhow::{Context, Result};
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use serde::Deserialize;
 
 use super::objects::Bounds;
 use super::pack::{self, Image, Inflated, Span, vector};
-use super::scene::Block;
+use super::panel::Pose;
+use super::scene::{Block, SCREEN_CENTER, SCREEN_SIZE};
 use crate::settings::Location;
 
 static PACK: LazyLock<&[u8]> = LazyLock::new(|| pack::packed!("room", "room"));
 /// The hall of `models/party/pack_party.py`, with a seat for each `Location` there.
 static PARTY: LazyLock<&[u8]> = LazyLock::new(|| pack::packed!("party", "party"));
+/// The basement of `models/recroom/pack_recroom.py`.
+static REC_ROOM: LazyLock<&[u8]> = LazyLock::new(|| pack::packed!("recroom", "recroom"));
 
 /// What a vertex has: its position, the texture's u and v, and the lightmap's
 /// as two 16 bit fractions.
@@ -51,6 +54,15 @@ pub(super) struct Light {
     pub(super) color: Vec3,
     /// Of the window light: how bright it is at a metre.
     pub(super) brightness: Option<f32>,
+    /// Where that light is, if not at what switches it.
+    #[serde(default)]
+    pub(super) at: Option<Vec3>,
+    /// How much of it is on what is on each of `Shapes::tops`, which is then all that it does to what moves about.
+    #[serde(default)]
+    pub(super) ambient: Vec<f32>,
+    /// It is a screen's, and has its picture's colour times this.
+    #[serde(default)]
+    pub(super) picture: Option<f32>,
     /// What is pointed at to switch it.
     pub(super) hit: Option<Bounds>,
 }
@@ -65,6 +77,22 @@ pub(super) struct Reading {
     pub(super) turn: f32,
     /// What is pointed at from there to get back.
     pub(super) desk: Bounds,
+    /// The lamp beside it goes on for who sits down, and is what one reads by.
+    #[serde(default = "yes")]
+    pub(super) lamp: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A screen in the drawn room that shows the monitor's picture too.
+#[derive(Deserialize)]
+pub(super) struct Television {
+    pub(super) middle: Vec3,
+    pub(super) size: glam::Vec2,
+    /// Of what it faces about the vertical, in degrees, from the monitor's.
+    pub(super) turn: f32,
 }
 
 /// A drawer of the furniture, which slides.
@@ -109,6 +137,14 @@ pub(super) struct Shapes {
     pub(super) lamp: Vec<Rod>,
     pub(super) lamp_foot: Bounds,
     pub(super) reading: Option<Reading>,
+    /// More such places.
+    #[serde(default)]
+    pub(super) sits: Vec<Reading>,
+    /// More tops that things are put down on, as the nightstand's.
+    #[serde(default)]
+    pub(super) tables: Vec<Bounds>,
+    #[serde(default)]
+    pub(super) tv: Option<Television>,
     /// The lightmap's red, green, blue and alpha: the desk lamp, the street, and what else can be switched.
     /// A hall has none, and its lightmap is the light.
     #[serde(default)]
@@ -130,9 +166,23 @@ pub(super) struct Shapes {
     pub(super) big: f32,
 }
 
+impl Television {
+    /// Where the monitor's picture would be, and how large, to be this one's.
+    pub(super) fn pose(&self, place: &Pose) -> Pose {
+        let scale = place.scale * self.size.x / SCREEN_SIZE.x;
+        let rotation = place.rotation * Quat::from_rotation_y(self.turn.to_radians());
+        Pose { position: place.at(self.middle) - rotation * (SCREEN_CENTER * scale), rotation, scale }
+    }
+}
+
 impl Shapes {
     pub(super) fn table(&self) -> &Block {
         &self.blocks[0]
+    }
+
+    /// Where else one sits, besides the desk.
+    pub(super) fn seats(&self) -> impl Iterator<Item = &Reading> {
+        self.reading.iter().chain(&self.sits)
     }
 
     /// A party's hall, lit by its lightmaps alone.
@@ -142,11 +192,11 @@ impl Shapes {
 }
 
 /// Those of each `Location`.
-static SHAPES: LazyLock<[Shapes; 3]> = LazyLock::new(|| {
+static SHAPES: LazyLock<[Shapes; 4]> = LazyLock::new(|| {
     let head = |file| pack::open::<Head>(file, b"ROOM").expect("the embedded room").0;
-    let (room, hall) = (head(*PACK), head(*PARTY));
+    let (room, hall, rec_room) = (head(*PACK), head(*PARTY), head(*REC_ROOM));
     let [floor] = hall.seats.try_into().ok().expect("a seat on the floor");
-    [room.shapes, hall.shapes, floor]
+    [room.shapes, hall.shapes, floor, rec_room.shapes]
 });
 
 pub(super) fn shapes(location: Location) -> &'static Shapes {
@@ -154,7 +204,11 @@ pub(super) fn shapes(location: Location) -> &'static Shapes {
 }
 
 fn head(location: Location) -> Result<(Head, &'static [u8])> {
-    let file = if location == Location::Room { *PACK } else { *PARTY };
+    let file = match location {
+        Location::Room => *PACK,
+        Location::Tower | Location::Floor => *PARTY,
+        Location::RecRoom => *REC_ROOM,
+    };
     pack::open(file, b"ROOM")
 }
 

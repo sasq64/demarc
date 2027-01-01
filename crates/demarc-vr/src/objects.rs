@@ -261,7 +261,7 @@ impl Object {
         if mixed {
             self.mixed
         } else {
-            self.party || location == Location::Room
+            self.party || location.has_desk()
         }
     }
 

@@ -53,7 +53,14 @@ impl Shapes {
     pub(super) fn tops(&self) -> impl Iterator<Item = Bounds> + use<> {
         let table = self.table();
         let desk = Bounds { min: table.min, max: table.max.with_y(DESK) };
-        std::iter::once(desk).chain(self.nightstand)
+        std::iter::once(desk).chain(self.nightstand).chain(self.tables.clone())
+    }
+
+    /// Which of them is nearest to `at`, seen from above.
+    pub(super) fn nearest_top(&self, at: Vec3) -> usize {
+        let away = |top: &Bounds| (at.clamp(top.min, top.max) - at).with_y(0.0).length_squared();
+        let tops = self.tops().map(|top| away(&top)).enumerate();
+        tops.min_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |(i, _)| i)
     }
 
     /// The one that what is let go at `at` falls on.

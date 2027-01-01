@@ -36,6 +36,8 @@ Blender bakes and cloth.
 | `objects.py` | what stands in the room and is not baked: boxes, places, how each is carried | `objects.json`, embedded by `objects.rs` |
 | `room` | shell, posters, and the assembled `room.glb` with lightmaps | `room.pack`, read by `room.rs` |
 | `party`, `bigscreen` | another room, a demo party's hall at night, and its screen; all of the hall is made by `party/build_party.py`, lightmap layout included | `party/party.pack`, written by `party/pack_party.py` and read by `room.rs`, and `packs/bigscreen.pack`; the settings' Location chooses it, see `party/README.md` |
+| `recroom` | a third room, a 1980s basement rec room of 7.6 x 5.2 m: its shell, `plan.py`, and the assembled `recroom.glb` with four grey lightmaps (`build_recroom.py`, the bake of `room/build_room.py`) | `recroom/recroom.pack`, written by `recroom/pack_recroom.py` and read by `room.rs`: the settings' Location "Rec room", through the standard room's door; see `recroom/README.md` |
+| `sofa`, `rectables`, `recchair`, `gameshelf`, `tv27`, `reclamps`, `painting` | the rec room's furniture: a corduroy sofa, four walnut-stained tables in one file, a pine chair, a games shelf, a 26" Grundig television with a `Screen`, four lamps and a framed painting with its lamp, each lamp with a `*_Glow` | baked into `recroom/recroom.glb` with `desk`, `lamp` and `bookcase` |
 
 Each directory has a README with its nodes, sizes and how to pose or press
 things. `room/README.md` has the lightmap formula, `room/SHELL.md` the shell.

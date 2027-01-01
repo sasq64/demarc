@@ -330,6 +330,72 @@ fn the_computers_lamps_go_on_and_off() {
     }
 }
 
+/// Needs a GPU. The rec room from its desk and its seats, in `MINIMARC_SHOTS`: with its lights on, and by its
+/// television alone, which lights the sofa then.
+#[test]
+#[ignore]
+fn the_rec_room_from_its_seats() {
+    use crate::settings::Location;
+    let (device, _) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    (settings.mixed_reality, settings.location) = (false, Location::RecRoom);
+    crate::settings::set(settings);
+    let objects = objects::chosen_at(Location::RecRoom, settings.monitor, settings.keyboard);
+    let mut renderer = Renderer::new(&device, Location::RecRoom, false, objects.clone()).unwrap();
+    let poses: Vec<_> = objects.iter().map(|object| object.start()).collect();
+    let shapes = crate::room::shapes(Location::RecRoom);
+    let tv = shapes.tv.as_ref().unwrap().middle;
+    let seats: Vec<_> = shapes.seats().map(|seat| seat.eyes).collect();
+    let views = [
+        ("desk", Vec3::ZERO, Vec3::new(0.0, -0.3, -0.8)),
+        ("behind", Vec3::ZERO, Vec3::new(2.0, -0.4, 3.0)),
+        ("keys", Vec3::new(0.0, -0.1, -0.3), Vec3::new(0.0, -0.45, -0.62)),
+        ("sofa", seats[0], tv),
+        ("sofa_left", seats[0], Vec3::new(3.0, -0.3, 3.5)),
+        ("chair", seats[1], Vec3::new(5.0, -0.5, 0.86)),
+        ("corner", Vec3::new(6.4, 0.45, -1.0), Vec3::new(1.0, -0.5, 2.8)),
+    ];
+    let white = Vec3::new(0.8, 0.8, 0.9);
+    // The television's light, the lamp by the sofa and the room's; the desk lamp, and the picture's colour.
+    let lights = [("lit", [true, false, true], 1.0, white), ("tv", [true, false, false], 0.0, white),
+                  ("dark", [true, false, false], 0.0, Vec3::ZERO), ("sofa", [true, true, false], 0.0, Vec3::ZERO), ("room", [true, false, true], 0.0, Vec3::ZERO)];
+    let mut sums = std::collections::HashMap::new();
+    for (light, on, lamp, patch) in lights {
+        renderer.lights = on;
+        renderer.set_light(&[patch; 12], lamp);
+        for (name, from, to) in views {
+            let mut flight = Flight { position: from, ..Default::default() };
+            look_at(&mut flight, to);
+            let up = TAN_UP;
+            let side = up * SIZE.0 as f32 / SIZE.1 as f32;
+            let view = render::View {
+                position: from,
+                rotation: Quat::from_euler(glam::EulerRot::YXZ, flight.yaw, flight.pitch, 0.0),
+                tan: [-side, side, up, -up],
+            };
+            // The bodies' light is baked on a thread.
+            for _ in 0..30 {
+                renderer.draw(&device, std::slice::from_ref(&view), &Pose::IDENTITY, &poses, false, false).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            device.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let image = read(renderer.targets().next().unwrap().image.texture(), &device);
+            if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+                image.save(Path::new(&dir).join(format!("recroom_{name}_{light}.png"))).unwrap();
+            }
+            let sum: u64 = image.pixels().map(|p| p.0[..3].iter().map(|&c| c as u64).sum::<u64>()).sum();
+            sums.insert((name, light), sum);
+        }
+    }
+    for (name, ..) in views {
+        assert!(sums[&(name, "lit")] > 3 * sums[&(name, "dark")], "{name}");
+    }
+    assert!(sums[&("sofa", "tv")] > 2 * sums[&("sofa", "dark")]);
+    assert!(sums[&("sofa_left", "sofa")] > 2 * sums[&("sofa_left", "dark")]);
+    // The sofa's lamp alone lights what is on the desk too.
+    assert!(sums[&("keys", "sofa")] > 2 * sums[&("keys", "dark")]);
+}
+
 /// Needs a GPU. The party's hall from each of its seats, in `MINIMARC_SHOTS`.
 #[test]
 #[ignore]
