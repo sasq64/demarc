@@ -16,6 +16,8 @@ mod controls;
 mod drawers;
 #[path = "desktop/floppies.rs"]
 mod floppies;
+#[path = "desktop/game_boxes.rs"]
+mod game_boxes;
 #[path = "desktop/power.rs"]
 mod power;
 #[path = "desktop/rendering.rs"]
@@ -24,6 +26,8 @@ mod rendering;
 mod setup;
 #[path = "desktop/terminal.rs"]
 mod terminal;
+#[path = "desktop/trash.rs"]
+mod trash;
 
 const SIZE: (u32, u32) = (960, 600);
 const PERIOD: Duration = Duration::from_millis(20);
@@ -106,6 +110,19 @@ fn read(texture: &wgpu::Texture, device: &Device) -> image::RgbaImage {
         .unwrap();
     let data = buffer.slice(..).get_mapped_range().unwrap().to_vec();
     image::RgbaImage::from_raw(SIZE.0, SIZE.1, data).unwrap()
+}
+
+/// Click on the dialog in the room, at a part of its size.
+fn click_dialog(world: &mut World, shot: &Shot, uv: Vec2) {
+    let at = world.vr.room.dialog().expect("no dialog").at(uv);
+    look_at(&mut world.flight, at);
+    for select in [false, true, false] {
+        world.flight.select = select;
+        for _ in 0..3 {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    }
 }
 
 /// Where a thing was left.

@@ -169,12 +169,13 @@ fn the_create_page_makes_and_changes() {
     let pages = std::cell::RefCell::new(VrPages::default());
     let draw = |ui: &mut Ui, events| {
         let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 1040.0))),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(DIALOG_WIDTH, 1100.0))),
             events,
             ..Default::default()
         };
-        let mut out = ui.ctx.clone().run_ui(input, |egui_ui| {
-            ui.draw(egui_ui.ctx(), &mut *pages.borrow_mut());
+        let ctx = pages.borrow().dialog_ctx().clone();
+        let mut out = ctx.run_ui(input, |egui_ui| {
+            pages.borrow_mut().draw_in_room(ui, egui_ui.ctx());
         });
         out.textures_delta.clear();
         out.shapes
@@ -205,9 +206,9 @@ fn the_create_page_makes_and_changes() {
     pages.borrow_mut().open_create(None, Design::default());
     // All of it is on the page.
     let all = ["What", "Color", "Label Type", "Label Color", "Label Text", "Font", "Create"];
-    assert!(all.iter().all(|label| place(&mut ui, label).max.y < 1040.0 && place(&mut ui, label).max.x < 480.0));
+    assert!(all.iter().all(|label| place(&mut ui, label).max.y < 1100.0 && place(&mut ui, label).max.x < DIALOG_WIDTH));
     click(&mut ui, "Magazine Holder");
-    assert!(place(&mut ui, "Create").max.y < 1040.0);
+    assert!(place(&mut ui, "Create").max.y < 1100.0);
     click(&mut ui, "Horizontal");
     click(&mut ui, "Across");
     // The second colour, and the third ink.
@@ -220,13 +221,12 @@ fn the_create_page_makes_and_changes() {
     click_at(&mut ui, pos);
     assert!(ui.soft_keyboard);
     // It stays closed until the field is clicked again.
-    ui.soft_keyboard_closed();
+    pages.borrow_mut().stop_typing(&mut ui);
     draw(&mut ui, vec![]);
     assert!(!ui.soft_keyboard);
     click_at(&mut ui, pos);
     assert!(ui.soft_keyboard);
     draw(&mut ui, vec![egui::Event::Text("Zzap 1986".into())]);
-    click(&mut ui, "Plain");
     click(&mut ui, "Mononoki");
     assert!(pages.borrow().requests.is_empty());
     click(&mut ui, "Create");
@@ -261,7 +261,7 @@ fn the_create_page_makes_and_changes() {
         let floppy = Design { what: What::Medium(kind), text: "Game\nGroup\n#1".into(), ..Design::default() };
         pages.borrow_mut().open_create(Some(image.clone()), floppy.clone());
         assert_eq!((has(&mut ui, "Color"), has(&mut ui, "What")), (has_color, false));
-        assert!(has(&mut ui, &floppy.text) && place(&mut ui, "Change").max.y < 1040.0);
+        assert!(has(&mut ui, &floppy.text) && place(&mut ui, "Change").max.y < 1100.0);
         click(&mut ui, "Vertical");
         let title = place(&mut ui, "Label Text").left_bottom() + egui::vec2(300.0, 25.0);
         click_at(&mut ui, title);
@@ -279,5 +279,58 @@ fn the_create_page_makes_and_changes() {
         assert_eq!((own.as_ref(), design), (Some(&image), changed));
     }
     pages.borrow_mut().open_create(None, Design::default());
+    click(&mut ui, "Cancel");
+    assert!(!pages.borrow().has_create() && pages.borrow().requests.is_empty());
+    pages.borrow_mut().open_create(None, Design::default());
     assert!(pages.borrow_mut().close_create(&mut ui) && !pages.borrow_mut().close_create(&mut ui) && pages.borrow().requests.is_empty());
+}
+
+#[test]
+fn a_dialog_asks_only_for_what_yes_stands_for() {
+    let mut ui = vr_ui();
+    let pages = std::cell::RefCell::new(VrPages::default());
+    let draw = |ui: &mut Ui, events| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(DIALOG_WIDTH, 1100.0))),
+            events,
+            ..Default::default()
+        };
+        let ctx = pages.borrow().dialog_ctx().clone();
+        let mut out = ctx.run_ui(input, |egui_ui| {
+            pages.borrow_mut().draw_in_room(ui, egui_ui.ctx());
+        });
+        out.textures_delta.clear();
+        out.shapes
+    };
+    let click = |ui: &mut Ui, label: &str| {
+        draw(ui, vec![]);
+        let pos = draw(ui, vec![]).iter().rev().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect().center()),
+            _ => None,
+        });
+        let pos = pos.unwrap_or_else(|| panic!("no {label}"));
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        draw(ui, vec![egui::Event::PointerMoved(pos), press(true)]);
+        draw(ui, vec![press(false)]);
+        draw(ui, vec![]);
+    };
+    let open = || pages.borrow_mut().open_dialog(Dialog::confirm("Empty Trash?", PageRequest::EmptyTrash));
+    open();
+    click(&mut ui, "No");
+    assert!(!pages.borrow().is_open() && pages.borrow().requests.is_empty());
+    open();
+    assert!(pages.borrow_mut().close(&mut ui) && pages.borrow().requests.is_empty());
+    // The one that is opened takes the other's place.
+    pages.borrow_mut().open_create(None, Default::default());
+    assert!(pages.borrow().has_create() && !pages.borrow().has_dialog());
+    open();
+    assert!(!pages.borrow().has_create() && pages.borrow().has_dialog());
+    click(&mut ui, "Yes");
+    assert!(!pages.borrow().is_open());
+    assert!(matches!(pages.borrow_mut().requests.pop(), Some(PageRequest::EmptyTrash)));
 }

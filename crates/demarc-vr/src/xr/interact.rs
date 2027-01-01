@@ -53,16 +53,24 @@ impl VrApp {
             force: None,
             id: 0,
         };
+        if screen == Screen::Dialog {
+            input.touch(self.pages.dialog_ctx(), screen, &touch);
+            self.player.redraw();
+            return;
+        }
         // The keyboard follows the last click, but not one on the key bar.
         if phase == TouchPhase::Started && self.player.ui.key_at(pos.0, pos.1).is_none() {
             self.player.ui.emulator_keys = screen == Screen::Emulator;
+            if screen != Screen::Dialog {
+                self.pages.stop_typing(&mut self.player.ui);
+            }
         }
         let for_ui = match screen {
             Screen::Ui => self.touch.ui_touch(&mut self.player, &touch),
-            Screen::Emulator | Screen::Window => None,
+            _ => None,
         };
         match for_ui {
-            Some(touch) => input.touch(&self.player.ui.ctx, &touch),
+            Some(touch) => input.touch(&self.player.ui.ctx, screen, &touch),
             None => self.touch.touch(&mut self.player, touch),
         }
         self.sync();
@@ -268,6 +276,12 @@ impl VrApp {
             Control::Drawer(drawer) => room.drawers[drawer].1 ^= true,
             Control::Latch(owner) => room.things[owner].slot.toggle(),
             Control::Power => self.switch_power(room),
+            Control::Trash => {
+                if let Some((place, bin)) = room.place.zip(room.things.find(|thing| thing.object.bin.is_some())) {
+                    room.dialog_at = room.top_of(&place, bin);
+                }
+                self.pages.open_dialog(Dialog::confirm("Empty Trash?", PageRequest::EmptyTrash));
+            }
             Control::Seat => controls.seat = Some(room.change_seat()),
             Control::Door => room.go_through_door(),
         }
@@ -461,6 +475,10 @@ impl VrApp {
                 .take_if(|hold| matches!(hold, floating::Hold::Press(_)));
             return None;
         };
+        let pointer = self.point_at_dialog(room, controls, input, &aim, pulled);
+        if pointer.is_some() {
+            return pointer;
+        }
         let pointer = self.point_at_window(room, controls, actions, &aim, (pulled, gripped));
         if pointer.is_some() || controls.window.is_some() {
             return pointer;
@@ -585,9 +603,9 @@ impl VrApp {
                 controls.browse = Some(owner);
                 return None;
             }
-            if room.is_box(thing) && !room.on_shelf(thing) {
-                if room.hits_lid(&place, thing, ray) {
-                    room.turn_lid(thing);
+            if let Some(owner) = room.opened_by(thing) {
+                if room.hits_lid(&place, owner, ray) {
+                    room.turn_lid(owner);
                 }
                 pulled = false;
             }
@@ -705,30 +723,7 @@ impl VrApp {
             let thing = nearest.map(|(thing, _)| thing);
             self.open_create(room, &place, thing, ray);
         }
-        let mut pos = on.map_or(controls.pos, |(screen, _, uv)| room.pixel(screen, uv));
-        if controls.held.is_some() && !controls.dragging {
-            let (x, y) = (pos.0 - controls.pos.0, pos.1 - controls.pos.1);
-            controls.dragging = x.hypot(y) > SLOP;
-            if !controls.dragging {
-                pos = controls.pos;
-            }
-        }
-        if let Some(screen) = controls.held {
-            if !down {
-                controls.held = None;
-                self.xr_touch(input, screen, TouchPhase::Ended, pos);
-            } else if pos != controls.pos {
-                self.xr_touch(input, screen, TouchPhase::Moved, pos);
-            }
-        } else if let Some((screen, _, _)) = on
-            && pulled
-            && controls.finger.is_none()
-        {
-            controls.held = Some(screen);
-            controls.dragging = false;
-            self.xr_touch(input, screen, TouchPhase::Started, pos);
-        }
-        controls.pos = pos;
+        self.press_screen(room, controls, input, on.map(|(screen, _, uv)| (screen, uv)), pulled);
         let on = match (on, hit) {
             (Some((screen, distance, _)), _) => Some((distance, room.panel(&place, screen).rotation)),
             (None, None | Some((Hit::Screen(..) | Hit::Thing, _))) => None,
@@ -757,7 +752,43 @@ impl VrApp {
         })
     }
 
-    /// What the fingertips do to the phone and the keyboard. They have to
+    /// Have the trigger of the active hand press what it is `on`, and where.
+    pub(super) fn press_screen(
+        &mut self,
+        room: &Room,
+        controls: &mut Controls,
+        input: &mut Input,
+        on: Option<(Screen, Vec2)>,
+        pulled: bool,
+    ) {
+        let down = controls.hands[controls.active].down;
+        let mut pos = on.map_or(controls.pos, |(screen, uv)| room.pixel(screen, uv));
+        if controls.held.is_some() && !controls.dragging {
+            let (x, y) = (pos.0 - controls.pos.0, pos.1 - controls.pos.1);
+            controls.dragging = x.hypot(y) > SLOP;
+            if !controls.dragging {
+                pos = controls.pos;
+            }
+        }
+        if let Some(screen) = controls.held {
+            if !down {
+                controls.held = None;
+                self.xr_touch(input, screen, TouchPhase::Ended, pos);
+            } else if pos != controls.pos {
+                self.xr_touch(input, screen, TouchPhase::Moved, pos);
+            }
+        } else if let Some((screen, _)) = on
+            && pulled
+            && controls.finger.is_none()
+        {
+            controls.held = Some(screen);
+            controls.dragging = false;
+            self.xr_touch(input, screen, TouchPhase::Started, pos);
+        }
+        controls.pos = pos;
+    }
+
+    /// What the fingertips do to the phone, the dialog and the keyboard. They have to
     /// come from above: one that is behind or beside a thing does not touch it.
     fn touch_things(
         &mut self,
@@ -769,14 +800,14 @@ impl VrApp {
         let Some(place) = room.place else {
             return;
         };
-        let phone = room.panel(&place, Screen::Ui);
+        let dialog = room.dialog().map(|_| Screen::Dialog);
         let keyboard = room.pose_of(&place, Role::Keys);
         for (i, now) in actions.hands.iter().enumerate() {
             let last = std::mem::replace(&mut controls.tips[i], now.tip);
             controls.dots[i] = now.tip;
             let Some(tip) = now.tip else {
                 if let Some(finger) = controls.finger.take_if(|finger| finger.hand == i) {
-                    self.xr_touch(input, Screen::Ui, TouchPhase::Cancelled, finger.pos);
+                    self.xr_touch(input, finger.screen, TouchPhase::Cancelled, finger.pos);
                 }
                 continue;
             };
@@ -790,48 +821,48 @@ impl VrApp {
             {
                 self.player.ui.emulator_keys = true;
             }
-            let (uv, height) = phone.find(tip);
             if let Some(mut finger) = controls.finger.take_if(|finger| finger.hand == i) {
+                let (screen, panel) = (finger.screen, room.panel(&place, finger.screen));
+                let (uv, height) = panel.find(tip);
                 finger.deepest = finger.deepest.max(-height);
-                let along = ((uv - finger.start) * phone.size).length();
+                let along = ((uv - finger.start) * panel.size).length();
                 if finger.offset.is_none() && along > TIP_SLOP + finger.deepest.min(SLANT) {
                     finger.offset = Some(uv - finger.start);
                 }
                 let back = finger.offset.is_none() && height > RETREAT - finger.deepest;
                 if height > LIFT || back || !inside(uv) {
-                    self.xr_touch(input, Screen::Ui, TouchPhase::Ended, finger.pos);
+                    self.xr_touch(input, screen, TouchPhase::Ended, finger.pos);
                 } else {
                     if let Some(offset) = finger.offset {
-                        let pos = room.pixel(Screen::Ui, uv - offset);
+                        let pos = room.pixel(screen, uv - offset);
                         if pos != finger.pos {
                             finger.pos = pos;
-                            self.xr_touch(input, Screen::Ui, TouchPhase::Moved, pos);
+                            self.xr_touch(input, screen, TouchPhase::Moved, pos);
                         }
                     }
                     controls.finger = Some(finger);
                 }
-            } else if height <= 0.0
-                && let Some((from, above)) = last.map(|last| phone.find(last))
-                && above > 0.0
-                && let start = from.lerp(uv, above / (above - height))
-                && inside(start)
-                && controls.finger.is_none()
+            } else if controls.finger.is_none()
                 && controls.held.is_none()
                 && controls.keys[i].is_none()
+                && let Some(last) = last
             {
-                let pos = room.pixel(Screen::Ui, start);
-                controls.finger = Some(Finger {
-                    hand: i,
-                    pos,
-                    start,
-                    deepest: -height,
-                    offset: None,
+                let touched = dialog.into_iter().chain([Screen::Ui]).find_map(|screen| {
+                    let panel = room.panel(&place, screen);
+                    let ((uv, height), (from, above)) = (panel.find(tip), panel.find(last));
+                    let start = from.lerp(uv, above / (above - height));
+                    (height <= 0.0 && above > 0.0 && inside(start)).then_some((screen, start, height))
                 });
-                self.xr_touch(input, Screen::Ui, TouchPhase::Started, pos);
+                if let Some((screen, start, height)) = touched {
+                    let pos = room.pixel(screen, start);
+                    controls.finger = Some(Finger { screen, hand: i, pos, start, deepest: -height, offset: None });
+                    self.xr_touch(input, screen, TouchPhase::Started, pos);
+                }
             }
             if let Some(finger) = controls.finger.as_ref().filter(|f| f.hand == i) {
-                let at = finger.offset.map_or(finger.start, |_| uv);
-                controls.dots[i] = Some(phone.at(at));
+                let panel = room.panel(&place, finger.screen);
+                let at = finger.offset.map_or(finger.start, |_| panel.find(tip).0);
+                controls.dots[i] = Some(panel.at(at));
                 continue;
             }
 
@@ -859,9 +890,10 @@ impl VrApp {
         }
     }
 
-    /// Open the page that makes a thing, or changes `thing`.
+    /// Open the dialog that makes a thing, or changes `thing`, over it.
     fn open_create(&mut self, room: &mut Room, place: &Pose, thing: Option<ThingId>, ray: Ray) {
         if let Some((path, design)) = room.create(place, thing, ray) {
+            room.dialog_at = thing.map_or(place.at(room.create_at), |thing| room.top_of(place, thing));
             self.pages.open_create(path, design);
             self.player.redraw();
         }

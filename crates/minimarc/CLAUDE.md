@@ -25,8 +25,11 @@ crates/mini-player/src/player/  gfx.rs (wgpu 30, CRT pass, egui pass), keys.rs, 
 crates/demarc-vr/src/           the VR app: app.rs (`VrApp`), pages.rs (its pages and settings rows), xr.rs and xr/ (the room, `xr/room/`, and what is
                                 done in it, `xr/interact.rs`), terminal.rs, scene.rs, room.rs, and more
 crates/demarc-vr/src/documents.rs, book.rs   the PDFs and comics of the Local folder in VR (bookcase, magazine holders, desk: `documents/library.rs`, `shelf.rs`, `xr/library.rs`): pages by hayro or `documents/comic.rs`, and the book they are drawn as
-crates/demarc-vr/src/pages/create.rs  the page that makes or changes a disk box or a magazine holder in VR (A on the desk or on one)
-crates/demarc-vr/src/places.rs  the Local folder's directories, each a place in the VR room, and moving files between them
+crates/demarc-vr/src/documents/art.rs, game_box.rs, prop.rs   the boxes of games in VR, and the 3D models in them (`xr/game_boxes.rs`)
+crates/demarc-vr/src/pages/create.rs  the dialog that makes or changes a disk box or a magazine holder in VR (A on the desk or on one)
+crates/demarc-vr/src/pages/dialog.rs, xr/dialog.rs  the dialogs in the VR room: one that asks something (`Dialog`), the frame of each, and the panel they are on
+crates/demarc-vr/src/places.rs  the Local folder's directories, each a place in the VR room, and moving files between them; `Trash` is what was
+                                thrown in the bin under the desk (`Room::throw_away`), which a click on it empties after asking
 crates/demarc-vr/src/disks.rs   the floppies in VR: those in the Local folder, and making them
 crates/demarc-vr/src/import.rs  floppies out of picked files, with labels from their names
 crates/demarc-vr/src/cartridge.rs  the CSDb cartridge in the C64: the BBS of `crates/bbs` on the monitor

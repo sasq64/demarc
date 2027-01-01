@@ -1,5 +1,6 @@
 //! The PDFs and comics of the Local folder, for the VR room.
 
+pub mod art;
 mod comic;
 pub mod library;
 mod spine;
@@ -26,6 +27,8 @@ use crate::files::is_document;
 /// The longer side of a page's picture, and of the covers of what is in a holder.
 const PIXELS: f32 = 1448.0;
 const SMALL_PIXELS: f32 = 512.0;
+/// And of a page that only a part is cut out of.
+const MOST_PIXELS: f32 = 4096.0;
 /// From one point to the next, in metres.
 const POINT: f32 = 0.0254 / 72.0;
 /// How high a page is at least and at most.
@@ -64,6 +67,8 @@ pub struct Look {
     pub layout: Option<Layout>,
     /// It is one, whatever the document says.
     magazine: Option<bool>,
+    /// Of a page, in millimetres, whatever the document says.
+    height: Option<f32>,
     /// The outside of the first page and of the last one.
     pub cover: Paper,
     pub pages: Paper,
@@ -95,7 +100,7 @@ impl Look {
         let mut look: Self = table.try_into()?;
         look.layout = look.layout.filter(|layout| *layout != Layout::Flat);
         let numbers = [&look.cover, &look.pages].map(|paper| [paper.thickness, paper.glossy]);
-        ensure!(numbers.iter().flatten().flatten().all(|v| v.is_finite()), "not a number");
+        ensure!(numbers.iter().flatten().chain(&[look.height]).flatten().all(|v| v.is_finite()), "not a number");
         look.spine.check()?;
         Ok(look)
     }
@@ -248,7 +253,7 @@ fn open(path: &Path, looks: &Looks, in_holder: bool, thickness: Thickness) -> Re
             (width, height) = (width.min(height), width.max(height));
             highest = FOLDED_HEIGHT;
         }
-        let high = (height * POINT).clamp(HEIGHT.0, highest);
+        let high = look.height.map_or(height * POINT, |mm| mm / 1000.0).clamp(HEIGHT.0, highest);
         let size = (high * (width / height).clamp(SHAPE.0, SHAPE.1), high);
         let cache = RenderCache::new();
         let is_magazine = look.magazine.unwrap_or_else(|| {
@@ -340,6 +345,26 @@ fn render_at<'a>(
     Ok(Picture {
         size: (width, height),
         pixels: with_levels(pixels, width, height),
+    })
+}
+
+/// The part `rect` of a page of the document at `path`, sharp enough for `size`.
+fn cut(path: &Path, page: usize, rect: [f32; 4], size: (u32, u32)) -> Result<RgbaImage> {
+    guarded(|| {
+        let source = Source::open(path)?;
+        ensure!(page < source.pages(), "it has {} pages", source.pages());
+        let sheet = source.page(page)?;
+        let (w, h) = sheet.dimensions();
+        ensure!(w > 0.0 && h > 0.0, "a page without a size");
+        let scale = (size.0 as f32 / (rect[2] * w)).max(size.1 as f32 / (rect[3] * h));
+        let scale = scale.min(MOST_PIXELS / w.max(h));
+        let all = [w, h].map(|v| ((v * scale).round() as u32).max(1));
+        let pixels = match &sheet {
+            Sheet::Pdf(page) => draw(page, &RenderCache::new(), all.into()),
+            Sheet::Picture(picture) => comic::stretch(picture, all.into())?,
+        };
+        let picture = RgbaImage::from_raw(all[0], all[1], pixels).context("as large as it was made")?;
+        Ok(art::part(&picture, rect))
     })
 }
 

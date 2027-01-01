@@ -31,6 +31,7 @@ mod files;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod gamepad;
 mod floppies;
+mod game_box;
 mod import;
 mod made;
 mod model_keys;
@@ -43,6 +44,7 @@ mod pages;
 mod panel;
 mod places;
 mod posters;
+mod prop;
 mod room;
 mod scene;
 mod shelf;

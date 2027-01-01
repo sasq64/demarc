@@ -96,6 +96,9 @@ impl Room {
         if owner.is_some_and(|owner| self.is_box(owner) && !self.is_open_box(owner)) {
             return None;
         }
+        if owner.is_some_and(|owner| self.packed(owner).is_some() && !self.is_unpacked(owner)) {
+            return None;
+        }
         let racked = owner.is_some();
         if self.void.is_some()
             || !self.is_there(thing)
@@ -123,6 +126,9 @@ impl Room {
         let ray = ray.within(&pose);
         if self.is_box(thing) {
             return Some(self.hit_box(thing, ray)?.0 * pose.scale);
+        }
+        if self.packed(thing).is_some() {
+            return Some(self.hit_packed(thing, ray)? * pose.scale);
         }
         if let Some(paper) = self.things[thing]
             .paper
@@ -167,7 +173,7 @@ impl Room {
         first(0.0).or_else(|| first(margin).filter(|_| margin > 0.0))
     }
 
-    /// Whether a thing but for `skip`, or the window, is in front of what a ray gets to at `distance`.
+    /// Whether a thing but for `skip`, or what floats, is in front of what a ray gets to at `distance`.
     pub(in crate::xr) fn hidden(
         &self,
         place: &Pose,
@@ -177,9 +183,7 @@ impl Room {
     ) -> bool {
         let nearest = self.nearest(place, skip, 0.0, ray);
         nearest.is_some_and(|(_, other)| other <= distance)
-            || self
-                .ray_to_window(ray)
-                .is_some_and(|(window, _)| window < distance)
+            || self.ray_to_pane(ray).is_some_and(|pane| pane < distance)
     }
 
     /// The keyboard's key that a ray gets to, and how far that is.
@@ -331,6 +335,7 @@ impl Room {
             stack: None,
             zone: Some((owner, flipped)),
             shelf: None,
+            trash: false,
         })
     }
 
@@ -354,6 +359,9 @@ impl Room {
             .filter_map(|i| Some((i, self.hit(place, i, 0.0, ray)?)))
             .min_by(|a, b| a.1.total_cmp(&b.1));
         if let Some(goal) = hit.and_then(|(owner, _)| self.drive_goal(place, thing, owner, held)) {
+            return Some(goal);
+        }
+        if let Some(goal) = self.bin_goal(place, thing, held, hit.map(|(_, distance)| distance), ray) {
             return Some(goal);
         }
         let ground = self.aimed_ground(ray.within(place));
@@ -383,6 +391,7 @@ impl Room {
             stack: is_on.then_some(center),
             zone: None,
             shelf: None,
+            trash: false,
         })
     }
 
@@ -398,7 +407,7 @@ impl Room {
     /// What the setup picker shows for a click on the monitor beside its picture, or on the keyboard
     /// beside its keys.
     pub(in crate::xr) fn setup(&self, place: &Pose, ray: Ray) -> Option<Setup> {
-        if self.ray_to_window(ray).is_some() {
+        if self.ray_to_pane(ray).is_some() {
             return None;
         }
         let (thing, _) = self.nearest(place, None, 0.0, ray)?;
@@ -423,7 +432,7 @@ impl Room {
 
     /// For the thing that a ray gets to, if the trigger or the stick does something with that.
     pub(in crate::xr) fn icon(&self, place: &Pose, ray: Ray) -> Option<Icon> {
-        if self.ray_to_window(ray).is_some() {
+        if self.ray_to_pane(ray).is_some() {
             return None;
         }
         let (thing, _) = self.nearest(place, None, 0.0, ray)?;
@@ -432,10 +441,11 @@ impl Room {
             Role::Screen if self.picture => Some(Icon::Resize),
             Role::Mouse if self.drawer_of(thing).is_none() => Some(Icon::Mouse),
             Role::Joystick if !own.carried => Some(Icon::Joystick),
-            _ if self.is_box(thing) && !self.on_shelf(thing) && self.hits_lid(place, thing, ray) => {
-                Some(Icon::turning(self.lid_opens(thing)))
-            }
             _ => {
+                let opened = self.opened_by(thing).filter(|&owner| self.hits_lid(place, owner, ray));
+                if let Some(owner) = opened {
+                    return Some(Icon::turning(self.lid_opens(owner)));
+                }
                 let owner = self.holder_of(thing).unwrap_or(thing);
                 let browses = self.can_browse(owner) && self.shown_in_box(owner).is_some();
                 browses.then_some(Icon::Browse)

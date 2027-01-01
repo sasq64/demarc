@@ -110,6 +110,8 @@ pub(super) struct Object {
     pub(super) top: Option<Bounds>,
     /// What a ray hits its power switch by.
     pub(super) power: Option<Bounds>,
+    /// Of a waste bin, what is thrown in it: its mouth is the top.
+    pub(super) bin: Option<Bounds>,
 }
 
 /// What is in the room with these settings, always as many and in the same order.
@@ -158,6 +160,7 @@ impl Object {
             zone: None,
             top: None,
             power: None,
+            bin: None,
         }
     }
 
@@ -184,6 +187,16 @@ impl Object {
             mixed: false,
             party: false,
             ..Self::made(id, own.kind, at, Quat::IDENTITY, min, max)
+        }
+    }
+
+    /// A box of a game. See `GameBox::hit` for what is hit.
+    pub(super) fn game_box(id: String, Bounds { min, max }: Bounds) -> Self {
+        let at = Vec3::new(-0.3, super::scene::DESK, -0.5);
+        Self {
+            mixed: false,
+            party: false,
+            ..Self::made(id, Kind::GameBox, at, Quat::IDENTITY, min, max)
         }
     }
 
@@ -257,6 +270,10 @@ impl Object {
         self.kind == Some(Kind::Holder)
     }
 
+    pub(super) fn is_game_box(&self) -> bool {
+        self.kind == Some(Kind::GameBox)
+    }
+
     pub(super) fn is_disk_box(&self) -> bool {
         self.box_model().is_some()
     }
@@ -273,7 +290,7 @@ impl Object {
             Kind::Document => Some(Layer::Document),
             Kind::Floppy525 => Some(Layer::Floppy525),
             Kind::Floppy35 | Kind::Cassette => Some(Layer::Small),
-            Kind::Cartridge | Kind::Holder | Kind::DiskBox35 | Kind::DiskBox525 => None,
+            Kind::Cartridge | Kind::Holder | Kind::DiskBox35 | Kind::DiskBox525 | Kind::GameBox | Kind::Prop => None,
         }
     }
 

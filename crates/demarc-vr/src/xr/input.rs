@@ -4,6 +4,8 @@ use super::*;
 
 pub(super) struct Input {
     events: Vec<egui::Event>,
+    /// Those of the dialog in the room.
+    dialog: Vec<egui::Event>,
     began: Instant,
 }
 
@@ -11,6 +13,7 @@ impl Input {
     pub(super) fn new() -> Self {
         Self {
             events: Vec::new(),
+            dialog: Vec::new(),
             began: Instant::now(),
         }
     }
@@ -33,8 +36,24 @@ impl Input {
         raw
     }
 
+    /// For the dialog, which has `size` points.
+    pub(super) fn take_dialog(&mut self, size: egui::Vec2) -> egui::RawInput {
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            time: Some(self.began.elapsed().as_secs_f64()),
+            events: std::mem::take(&mut self.dialog),
+            focused: true,
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn clear_dialog(&mut self) {
+        self.dialog.clear();
+    }
+
     /// A finger is the mouse too, as in egui-winit.
-    pub(super) fn touch(&mut self, ctx: &egui::Context, touch: &Touch) {
+    pub(super) fn touch(&mut self, ctx: &egui::Context, screen: Screen, touch: &Touch) {
+        let events = if screen == Screen::Dialog { &mut self.dialog } else { &mut self.events };
         let points = ctx.pixels_per_point();
         let pos = egui::pos2(
             touch.location.x as f32 / points,
@@ -46,7 +65,7 @@ impl Input {
             pressed,
             modifiers: Default::default(),
         };
-        self.events.push(egui::Event::Touch {
+        events.push(egui::Event::Touch {
             device_id: egui::TouchDeviceId(0),
             id: egui::TouchId::from(touch.id),
             phase: match touch.phase {
@@ -59,14 +78,10 @@ impl Input {
             force: None,
         });
         match touch.phase {
-            TouchPhase::Started => self
-                .events
-                .extend([egui::Event::PointerMoved(pos), button(true)]),
-            TouchPhase::Moved => self.events.push(egui::Event::PointerMoved(pos)),
-            TouchPhase::Ended => self
-                .events
-                .extend([button(false), egui::Event::PointerGone]),
-            TouchPhase::Cancelled => self.events.push(egui::Event::PointerGone),
+            TouchPhase::Started => events.extend([egui::Event::PointerMoved(pos), button(true)]),
+            TouchPhase::Moved => events.push(egui::Event::PointerMoved(pos)),
+            TouchPhase::Ended => events.extend([button(false), egui::Event::PointerGone]),
+            TouchPhase::Cancelled => events.push(egui::Event::PointerGone),
         }
     }
 
@@ -87,6 +102,10 @@ impl Input {
             PhysicalKey::Code,
         );
         app.player.redraw();
+        if app.pages.is_typing() && !is_back(physical, logical) {
+            egui_key(&mut self.dialog, code, text, modifiers, down, repeat);
+            return true;
+        }
         if app.terminal_key(code, logical, text, modifiers, down) || app.cartridge_key(code, logical, text, down) {
             return true;
         }
@@ -94,7 +113,7 @@ impl Input {
             return true;
         }
         if app.player.ui.takes_input() {
-            self.egui_key(code, text, modifiers, down, repeat);
+            egui_key(&mut self.events, code, text, modifiers, down, repeat);
         } else if let Some(code) = code
             && !repeat
         {
@@ -102,35 +121,35 @@ impl Input {
         }
         true
     }
+}
 
-    fn egui_key(
-        &mut self,
-        code: Option<KeyCode>,
-        text: Option<char>,
-        modifiers: egui::Modifiers,
-        down: bool,
-        repeat: bool,
-    ) {
-        self.events.push(egui::Event::ModifiersChanged(modifiers));
-        let name = code.map_or(String::new(), |code| format!("{code:?}"));
-        let name = name
-            .strip_prefix("Key")
-            .or(name.strip_prefix("Digit"))
-            .unwrap_or(&name);
-        if let Some(key) = egui::Key::from_name(name) {
-            self.events.push(egui::Event::Key {
-                key,
-                physical_key: Some(key),
-                pressed: down,
-                repeat,
-                modifiers,
-            });
-        }
-        if let Some(c) = text
-            && down
-            && !modifiers.ctrl
-        {
-            self.events.push(egui::Event::Text(c.to_string()));
-        }
+fn egui_key(
+    events: &mut Vec<egui::Event>,
+    code: Option<KeyCode>,
+    text: Option<char>,
+    modifiers: egui::Modifiers,
+    down: bool,
+    repeat: bool,
+) {
+    events.push(egui::Event::ModifiersChanged(modifiers));
+    let name = code.map_or(String::new(), |code| format!("{code:?}"));
+    let name = name
+        .strip_prefix("Key")
+        .or(name.strip_prefix("Digit"))
+        .unwrap_or(&name);
+    if let Some(key) = egui::Key::from_name(name) {
+        events.push(egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: down,
+            repeat,
+            modifiers,
+        });
+    }
+    if let Some(c) = text
+        && down
+        && !modifiers.ctrl
+    {
+        events.push(egui::Event::Text(c.to_string()));
     }
 }

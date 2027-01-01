@@ -1067,6 +1067,8 @@ fn a_on_a_floppy_changes_it() {
     run(&mut world, 1);
     press_a(&mut world);
     assert!(world.app.pages.close_create(&mut world.app.player.ui));
+    world.app.player.redraw();
+    run(&mut world, 1);
     world.vr.controls.cycles = Some((own, (to - world.flight.position).normalize()));
     press_a(&mut world);
     assert!(world.vr.controls.cycles.is_some() && world.app.pages.close_create(&mut world.app.player.ui));

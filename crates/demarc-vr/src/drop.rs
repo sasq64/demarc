@@ -93,6 +93,23 @@ impl Footprint {
         })
     }
 
+    /// The nearest place for its middle with all of it on `top` and clear of `others`.
+    pub(super) fn spot_on(&self, top: &Self, others: &[Self]) -> Option<Vec2> {
+        let [x, z] = top.axes();
+        let free = top.half - Vec2::new(self.extent(x), self.extent(z));
+        if free.min_element() < 0.0 {
+            return None;
+        }
+        let wanted = self.onto(top, 0.0);
+        let steps = |free: f32| (free / STEP).ceil() as i32;
+        let grid = (-steps(free.x)..=steps(free.x)).flat_map(|i| (-steps(free.y)..=steps(free.y)).map(move |j| (i, j)));
+        let along = |step: i32, free: f32| (step as f32 * STEP).clamp(-free, free);
+        let spots = grid.map(|(i, j)| top.center + x * along(i, free.x) + z * along(j, free.y));
+        let is_free = |at: &Vec2| !others.iter().any(|other| self.at(*at).overlaps(other));
+        let spots = std::iter::once(wanted).chain(spots).filter(is_free);
+        spots.min_by(|a, b| a.distance(wanted).total_cmp(&b.distance(wanted)))
+    }
+
     /// Whether all of it is on the `table`.
     fn is_inside(&self, table: &Bounds) -> bool {
         let reach = Vec2::new(self.extent(Vec2::X), self.extent(Vec2::Y)) - TOUCH;

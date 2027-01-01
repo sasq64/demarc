@@ -170,6 +170,9 @@ fn what_is_in_a_holder_is_a_magazine_with_small_covers() {
     assert_eq!(document.cover.size.1, SMALL_PIXELS as u32);
     std::fs::write(dir.path().join("layout.toml"), "[a]\npattern = \"a.pdf\"\nmagazine = true").unwrap();
     assert!(open(&path, &Looks::read(dir.path()), false, |_, _, _, _| 0.02).unwrap().is_magazine);
+    std::fs::write(dir.path().join("a.toml"), "height = 178").unwrap();
+    let size = open(&path, &Looks::read(dir.path()), false, |_, _, _, _| 0.02).unwrap().size;
+    assert!((size.1 - 0.178).abs() < 1e-6 && (size.0 - 0.178 * 595.0 / 842.0).abs() < 1e-6);
 }
 
 #[test]

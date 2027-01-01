@@ -130,3 +130,19 @@ fn everything_starts_clear_of_the_rest() {
         }
     }
 }
+
+#[test]
+fn small_things_share_a_top_without_overlap() {
+    const DIE: Bounds = Bounds { min: Vec3::new(-0.01, 0.0, -0.01), max: Vec3::new(0.01, 0.02, 0.01) };
+    let die = |x: f32, z: f32| Footprint::new(&Pose { position: Vec3::new(x, 0.0, z), ..Pose::IDENTITY }, &DIE);
+    let top = at(0.0, 0.0, 0.3);
+    assert_eq!(die(0.0, 0.0).spot_on(&top, &[]), Some(Vec2::ZERO));
+    let second = die(0.0, 0.0).spot_on(&top, &[die(0.0, 0.0)]).unwrap();
+    assert!(!die(second.x, second.y).overlaps(&die(0.0, 0.0)) && second.length() < 0.05, "{second}");
+    // From beside it, all of it is on it.
+    let edge = die(0.3, 0.0).spot_on(&top, &[]).unwrap();
+    assert!(top.grown(-0.0099).contains(edge), "{edge}");
+    let small = die(0.0, 0.0);
+    assert!(die(0.0, 0.0).spot_on(&small, &[die(0.0, 0.0)]).is_none());
+    assert!(top.spot_on(&small, &[]).is_none());
+}

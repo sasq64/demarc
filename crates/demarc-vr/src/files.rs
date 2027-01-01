@@ -29,6 +29,11 @@ pub fn is_document(path: &Path) -> bool {
     KINDS.contains(&release_io::utils::get_ext(path).as_str())
 }
 
+/// A 3D model.
+pub fn is_prop(path: &Path) -> bool {
+    release_io::utils::get_ext(path) == "glb"
+}
+
 pub fn system(extension: &str) -> Option<&'static str> {
     SYSTEMS.iter().find(|(_, all)| all.contains(&extension)).map(|(name, _)| *name)
 }

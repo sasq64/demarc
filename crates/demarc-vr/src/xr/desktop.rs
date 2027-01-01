@@ -523,6 +523,10 @@ impl<'a> World<'a> {
                         Some(window) => (&window.target, window.target.size),
                         None => continue,
                     },
+                    Screen::Dialog => match &room.dialog {
+                        Some(dialog) => (&dialog.target, dialog.size),
+                        None => continue,
+                    },
                 };
                 layers.draw(gpu, &mut pass, matrix * panel_matrix(&panel), target, size);
             }

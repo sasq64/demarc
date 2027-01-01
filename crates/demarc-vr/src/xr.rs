@@ -5,13 +5,13 @@
 
 use glam::{Quat, Vec2, Vec3};
 
-use super::book::{Book, Part, Shape};
+use super::book::{self, Book, Part, Shape};
 use super::drop::{Fall, Footprint, flat};
 use super::made::{Kind, Made};
 use super::model_keys::unshifted;
 use super::objects::{self, Bounds, Hold, Object, Role};
 use super::pace::Pace;
-use super::pages::PageRequest;
+use super::pages::{Dialog, PageRequest};
 use super::panel::{Grab, Panel, Pose, Ray, in_front, inside};
 use super::room::Shapes;
 use super::things::{ThingId, Things};
@@ -29,6 +29,7 @@ use crt::Crt;
 use desktop::{Device, Target};
 #[cfg(target_os = "android")]
 use device::{Device, Target};
+use dialog::FloatingDialog;
 use floating::Floating;
 use icons::{Icon, Icons};
 use input::Input;
@@ -44,7 +45,9 @@ mod crt;
 mod desktop;
 #[cfg(target_os = "android")]
 mod device;
+mod dialog;
 mod floating;
+mod game_boxes;
 mod hands;
 #[cfg(target_os = "android")]
 mod headset;
@@ -103,6 +106,7 @@ enum Screen {
     Ui,
     /// In the air.
     Window,
+    Dialog,
 }
 
 impl Screen {
@@ -111,7 +115,7 @@ impl Screen {
         match self {
             Self::Emulator => Some(Role::Screen),
             Self::Ui => Some(Role::Ui),
-            Self::Window => None,
+            Self::Window | Self::Dialog => None,
         }
     }
 }
@@ -258,9 +262,15 @@ impl VrApp {
         for request in requests {
             self.room_request(room, request);
         }
+        self.draw_dialog(xr, room, input)?;
         for request in std::mem::take(&mut self.pages.requests) {
             match request {
                 PageRequest::Ssh(request) => self.ssh_request(request),
+                PageRequest::EmptyTrash => {
+                    if let Err(e) = crate::places::empty_trash(&room.local) {
+                        self.player.ui.error(&format!("{e:#}"));
+                    }
+                }
                 PageRequest::Design(dir, design) => {
                     if let Err(e) = room.design(xr, dir, &design, room.create_at) {
                         self.player.ui.error(&format!("{e:#}"));
@@ -290,6 +300,7 @@ impl VrApp {
             room.save_places();
             controls.slide = None;
             controls.plays = false;
+            self.pages.stop_typing(&mut self.player.ui);
         }
         let place = last.map(|(place, _)| place).or(room.head).or(room.place);
         let void = Void::new(place.unwrap_or(Pose::IDENTITY), setup);

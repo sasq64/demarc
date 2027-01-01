@@ -5,9 +5,11 @@ use std::path::PathBuf;
 use crate::documents::library::Design;
 use crate::settings::{MSAA, REFRESH_RATES, RESOLUTIONS, Settings, Setup, Shader, step};
 use crate::ui::*;
+pub(super) use dialog::{DIALOG_WIDTH, Dialog};
 pub(super) use ssh::SshRequest;
 
 mod create;
+mod dialog;
 mod ssh;
 
 const BRIGHTNESS_STEP: i32 = 10;
@@ -18,6 +20,7 @@ pub(super) enum PageRequest {
     Ssh(SshRequest),
     /// Make this, or change the one in the directory, or the floppy with the image, to it.
     Design(Option<PathBuf>, Design),
+    EmptyTrash,
 }
 
 #[derive(Default)]
@@ -26,8 +29,11 @@ pub(super) struct VrPages {
     ssh: Option<ssh::Form>,
     /// There is a terminal.
     pub(super) ssh_open: bool,
-    /// The page that makes or changes a box or a holder, while that is open.
+    /// What makes or changes a box or a holder, while that is open. Of this and `dialog` one is, in the room.
     create: Option<create::Form>,
+    /// What is asked, until it is answered.
+    dialog: Option<Dialog>,
+    dialogs: dialog::Dialogs,
     /// How long the GPU takes, for the settings.
     pub(super) render_stats: String,
     pub(super) requests: Vec<PageRequest>,
@@ -35,25 +41,20 @@ pub(super) struct VrPages {
 
 impl VrPages {
     pub(super) fn is_open(&self) -> bool {
-        self.has_ssh() || self.has_create()
+        self.has_ssh() || self.has_create() || self.has_dialog()
     }
 
     /// Whether one was open.
     pub(super) fn close(&mut self, ui: &mut Ui) -> bool {
-        self.close_ssh(ui) || self.close_create(ui)
+        self.close_dialog() || self.close_ssh(ui) || self.close_create(ui)
     }
 }
 
 impl Pages for VrPages {
     fn draw(&mut self, ui: &mut Ui, ctx: &egui::Context) -> bool {
-        if self.has_ssh() {
-            self.draw_ssh(ui, ctx);
-        } else if self.has_create() {
-            self.draw_create(ui, ctx);
-        } else {
-            return false;
-        }
-        true
+        let is_open = self.has_ssh();
+        self.draw_ssh(ui, ctx);
+        is_open
     }
 
     fn toggles<'a>(&self, settings: &'a mut Settings) -> Vec<Toggle<'a>> {

@@ -19,6 +19,8 @@ retro-ui = { path = "../retro-ui" }
 
 anyhow.workspace = true
 egui.workspace = true
+# As `mini-player` has it.
+egui-wgpu = { version = "0.36.2", default-features = false }
 pollster.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -40,6 +42,8 @@ hrtf = "0.10"
 ab_glyph = "0.2"
 # The PDFs.
 hayro = "0.10"
+# The props in the boxes of games.
+gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
 # The comics that are a `.cbr`.
 unrar = "0.5.8"
 # `image` takes 120 ms for a page of a comic, this 15.

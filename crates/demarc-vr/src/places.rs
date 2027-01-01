@@ -10,6 +10,8 @@ use crate::files::{self, is_document, is_image};
 const BOOK_CASE: &str = "BookCase";
 /// In directories of their own the floppies of the boxes.
 const SHELF: &str = "Shelf";
+/// What was thrown in the bin, until that is emptied.
+const TRASH: &str = "Trash";
 /// How many drawers the desk has, and the nightstand.
 const DRAWERS: usize = 3;
 
@@ -49,6 +51,30 @@ pub fn book_case(local: &Path) -> PathBuf {
 
 pub fn shelf(local: &Path) -> PathBuf {
     local.join(SHELF)
+}
+
+pub fn trash(local: &Path) -> PathBuf {
+    local.join(TRASH)
+}
+
+/// Move the directory `dir` into `to`, under a name that nothing there has. Its new path.
+pub fn move_dir(dir: &Path, to: &Path) -> Result<PathBuf> {
+    let name = dir.file_name().context("no name")?.to_string_lossy();
+    std::fs::create_dir_all(to)?;
+    let names = (1..100).map(|i| if i == 1 { name.to_string() } else { format!("{name} ({i})") });
+    let free = names.map(|name| to.join(name)).find(|path| !path.exists());
+    let free = free.with_context(|| format!("{} is there already", dir.display()))?;
+    std::fs::rename(dir, &free).with_context(|| format!("Could not move {}", dir.display()))?;
+    Ok(free)
+}
+
+/// Delete all that is in the trash.
+pub fn empty_trash(local: &Path) -> Result<()> {
+    let trash = trash(local);
+    if trash.exists() {
+        std::fs::remove_dir_all(&trash).with_context(|| format!("Could not empty {}", trash.display()))?;
+    }
+    Ok(())
 }
 
 /// Make the directories that are not there yet.

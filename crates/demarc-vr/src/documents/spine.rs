@@ -10,6 +10,7 @@ use image::{Rgba, RgbaImage};
 use serde::Deserialize;
 
 use super::Picture;
+use super::art::Side;
 use crate::drawing::{draw_line, line_length, with_levels};
 
 /// How much of the spine's width a line of text has, and at most of its length.
@@ -22,14 +23,24 @@ const LONGEST: f32 = 0.92;
 pub struct Spine {
     /// As the front's edge there without one.
     bg_color: Option<String>,
-    text: Option<String>,
+    text: Option<Text>,
     text_color: Option<String>,
+    /// How high a line is at most, of the spine's width.
+    text_size: Option<f32>,
     /// A file, seen from the Local folder.
     font: Option<String>,
     /// The left, top, width and height of parts of the front, of 1, in place of a text.
     front_rects: Vec<[f32; 4]>,
     /// Rows of such parts, from the front's side to the back's.
     front_rows: Vec<Vec<[f32; 4]>>,
+}
+
+/// One text in the middle, or several from one end to the other.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(untagged)]
+enum Text {
+    One(String),
+    Parts(Vec<String>),
 }
 
 pub(super) fn color(text: &str) -> Result<Rgba<u8>> {
@@ -42,6 +53,7 @@ impl Spine {
         for text in [&self.bg_color, &self.text_color].into_iter().flatten() {
             color(text)?;
         }
+        ensure!(self.text_size.is_none_or(f32::is_finite), "spine: not a number");
         let kinds = [self.text.is_some(), !self.front_rects.is_empty(), !self.front_rows.is_empty()];
         ensure!(kinds.iter().filter(|&&is| is).count() < 2, "spine: only one of text, front_rects and front_rows");
         for rect in self.rows().flatten() {
@@ -60,21 +72,31 @@ impl Spine {
         let (width, height) = front.size;
         let pixels = front.pixels[..(width * height * 4) as usize].to_vec();
         let front = RgbaImage::from_raw(width, height, pixels)?;
-        let own = |text: &Option<String>| text.as_deref().and_then(|text| color(text).ok());
-        let back = own(&self.bg_color).unwrap_or_else(|| edge(&front));
         // Lying, with the front up.
         let size = (height, ((height as f32 * thick).round() as u32).max(1));
+        let spine = imageops::rotate90(&self.draw(dir, &front, size, edge(&front, Side::Left)));
+        let size = spine.dimensions();
+        let pixels = with_levels(spine.into_raw(), size.0, size.1);
+        Some(Picture { size, pixels })
+    }
+
+    /// It in that size, its text from left to right, on `back` unless it has a colour.
+    pub(super) fn draw(&self, dir: &Path, front: &RgbaImage, size: (u32, u32), back: Rgba<u8>) -> RgbaImage {
+        let own = |text: &Option<String>| text.as_deref().and_then(|text| color(text).ok());
+        let back = own(&self.bg_color).unwrap_or(back);
         let mut spine = RgbaImage::from_pixel(size.0, size.1, back);
         if let Some(text) = &self.text {
             let is_light = back.0[..3].iter().map(|&v| v as u32).sum::<u32>() > 3 * 128;
             let ink = own(&self.text_color).unwrap_or(Rgba(if is_light { [0, 0, 0, 255] } else { [255; 4] }));
-            write(&mut spine, text, &self.font(dir), ink);
+            let parts = match text {
+                Text::One(text) => std::slice::from_ref(text),
+                Text::Parts(parts) => parts,
+            };
+            let line = self.text_size.map_or(LINE, |size| size.clamp(0.05, 1.0));
+            write(&mut spine, parts, line, &self.font(dir), ink);
         }
-        self.copy(&mut spine, &front);
-        let spine = imageops::rotate90(&spine);
-        let size = spine.dimensions();
-        let pixels = with_levels(spine.into_raw(), size.0, size.1);
-        Some(Picture { size, pixels })
+        self.copy(&mut spine, front);
+        spine
     }
 
     fn font(&self, dir: &Path) -> FontArc {
@@ -122,30 +144,46 @@ impl Spine {
     }
 }
 
-/// The colour of the front at the spine.
-fn edge(front: &RgbaImage) -> Rgba<u8> {
-    let x = front.width() / 100;
-    let sum = (0..front.height()).fold([0; 3], |sum: [u32; 3], y| {
+/// The colour of the front at that side of it, the left one for the back.
+pub(super) fn edge(front: &RgbaImage, side: Side) -> Rgba<u8> {
+    let (width, height) = front.dimensions();
+    let (x, y) = (width / 100, height / 100);
+    let is_across = matches!(side, Side::Top | Side::Bottom);
+    let count = if is_across { width } else { height };
+    let sum = (0..count).fold([0; 3], |sum: [u32; 3], i| {
+        let (x, y) = match side {
+            Side::Top => (i, y),
+            Side::Bottom => (i, height - 1 - y),
+            Side::Right => (width - 1 - x, i),
+            _ => (x, i),
+        };
         let own = front.get_pixel(x, y).0;
         [0, 1, 2].map(|i| sum[i] + own[i] as u32)
     });
-    let [r, g, b] = sum.map(|v| (v / front.height()) as u8);
+    let [r, g, b] = sum.map(|v| (v / count) as u8);
     Rgba([r, g, b, 255])
 }
 
-/// `text` in the middle, as large as it fits.
-fn write(spine: &mut RgbaImage, text: &str, font: &FontArc, ink: Rgba<u8>) {
+/// `parts` as large as they fit: one in the middle, more from one end to the other.
+fn write(spine: &mut RgbaImage, parts: &[String], line: f32, font: &FontArc, ink: Rgba<u8>) {
     let (width, height) = (spine.width() as f32, spine.height() as f32);
-    let scale = LINE * height;
-    let scale = scale * (LONGEST * width / line_length(font, text, scale).max(1.0)).min(1.0);
+    let scale = line * height;
+    let scale = scale * (LONGEST * width / line_length(font, &parts.join("  "), scale).max(1.0)).min(1.0);
     let scaled = font.as_scaled(scale);
     let base = (height + scaled.ascent() + scaled.descent()) / 2.0;
-    let left = (width - line_length(font, text, scale)) / 2.0;
-    draw_line(font, text, scale, (left, base), spine.dimensions(), |x, y, cover| {
-        for (own, ink) in spine.get_pixel_mut(x, y).0.iter_mut().zip(ink.0) {
-            *own = (*own as f32 + (ink as f32 - *own as f32) * cover).round() as u8;
-        }
-    });
+    let long: f32 = parts.iter().map(|part| line_length(font, part, scale)).sum();
+    let (mut left, gap) = match parts.len() {
+        0 | 1 => ((width - long) / 2.0, 0.0),
+        count => ((1.0 - LONGEST) / 2.0 * width, (LONGEST * width - long) / (count - 1) as f32),
+    };
+    for part in parts {
+        draw_line(font, part, scale, (left, base), spine.dimensions(), |x, y, cover| {
+            for (own, ink) in spine.get_pixel_mut(x, y).0.iter_mut().zip(ink.0) {
+                *own = (*own as f32 + (ink as f32 - *own as f32) * cover).round() as u8;
+            }
+        });
+        left += line_length(font, part, scale) + gap;
+    }
 }
 
 #[cfg(test)]

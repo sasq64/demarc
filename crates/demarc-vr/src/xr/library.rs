@@ -1,9 +1,10 @@
 //! The bookcase: books, magazine holders and disk boxes on its shelves, and what is in those. Files go
-//! where their things are put.
+//! where their things are put. `game_boxes` has the boxes of games.
 
 use std::path::Path;
 use std::sync::mpsc::Receiver;
 
+use super::game_boxes::{self, Packed};
 use super::*;
 use crate::documents::library::What;
 use crate::documents::{by_number, library};
@@ -30,10 +31,12 @@ const BROWSE_SPEED: f32 = 12.0;
 pub(super) struct Rack {
     pub(super) dir: PathBuf,
     /// How many of its files are not there as things yet, or of its floppies.
-    waiting: usize,
+    pub(super) waiting: usize,
     /// They get ready.
     coming: Option<Receiver<Document>>,
     disks: Option<DiskBox>,
+    /// Of the box of a game.
+    pub(super) packed: Option<Packed>,
     /// The first floppy that does not lean forward, or the magazine that comes up, and the one to get to.
     at: f32,
     goal: f32,
@@ -43,14 +46,14 @@ pub(super) struct Rack {
 }
 
 impl Rack {
-    fn new(dir: PathBuf, waiting: usize, disks: Option<DiskBox>) -> Self {
-        Self { dir, waiting, coming: None, disks, at: 0.0, goal: 0.0, rises: false, up: 0.0 }
+    pub(super) fn new(dir: PathBuf, waiting: usize, disks: Option<DiskBox>) -> Self {
+        Self { dir, waiting, coming: None, disks, packed: None, at: 0.0, goal: 0.0, rises: false, up: 0.0 }
     }
 }
 
 /// What only a disk box has.
 #[derive(Default)]
-struct DiskBox {
+pub(super) struct DiskBox {
     /// How far its lid is open, and was when that was last drawn, of 1.
     lid: f32,
     drawn: f32,
@@ -82,6 +85,7 @@ impl Room {
         for path in floppies.chain(documents::files(&shelf)) {
             tracing::warn!("{} cannot be there", path.display());
         }
+        self.packages = game_boxes::packages(book_case.clone());
         let loose = Place::all().map(|place| place.dir(&self.local));
         let files = loose.chain([book_case]).flat_map(|dir| documents::files(&dir)).collect();
         self.documents = documents::load(&self.local, files, false, book::thickness);
@@ -133,6 +137,9 @@ impl Room {
 
     /// What the create dialog has for a holder or a box, and its directory.
     pub(super) fn design_of(&self, thing: ThingId) -> Option<(PathBuf, Design)> {
+        if self.packed(thing).is_some() {
+            return None;
+        }
         let rack = self.things[thing].rack.as_ref()?;
         let own = library::holder(rack.dir.clone());
         let (what, color) = match self.box_model(thing) {
@@ -233,19 +240,24 @@ impl Room {
             .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
+    /// Whether a click there opens or shuts a box. One of a game does that anywhere.
     pub(super) fn hits_lid(&self, place: &Pose, owner: ThingId, ray: Ray) -> bool {
+        if self.packed(owner).is_some() {
+            return true;
+        }
         let pose = self.pose(place, owner);
         let hit = self.hit_box(owner, ray.within(&pose));
         hit.is_some_and(|(_, is_lid)| is_lid)
     }
 
-    /// Whether the lid of a disk box is up, or on its way there.
+    /// Whether the lid of a box is up, or on its way there.
     pub(super) fn lid_opens(&self, owner: ThingId) -> bool {
-        self.disk_box(owner).is_some_and(|own| own.opens)
+        self.disk_box(owner).is_some_and(|own| own.opens) || self.opens(owner)
     }
 
-    /// Open a disk box, or shut it.
+    /// Open a box, or shut it.
     pub(super) fn turn_lid(&mut self, owner: ThingId) {
+        self.turn_cover(owner);
         if let Some(own) = self.disk_box_mut(owner) {
             own.opens ^= true;
             if !own.opens
@@ -304,6 +316,10 @@ impl Room {
             let on_shelf = self.on_shelf(owner);
             let has_landed = self.things[owner].fall.is_none();
             let shuts = self.things[owner].drawer.is_some_and(|(drawer, _)| !self.drawers.get(drawer).is_some_and(|own| own.1));
+            if self.packed(owner).is_some() {
+                self.advance_packed(owner, seconds, on_shelf || shuts, on_shelf && has_landed);
+                continue;
+            }
             let Some(own) = &mut self.things[owner].rack else { continue };
             let was = (own.at, own.up);
             if on_shelf || shuts {
@@ -339,7 +355,7 @@ impl Room {
     }
 
     /// See `shelf::free`. What is taken from its place keeps that until it is put elsewhere.
-    fn free_place(&self, order: &[usize], size: Vec3) -> Option<Vec3> {
+    pub(super) fn free_place(&self, order: &[usize], size: Vec3) -> Option<Vec3> {
         shelf::free(self.shapes, order, size, &self.shelved())
     }
 
@@ -388,7 +404,8 @@ impl Room {
     /// All floppies, also those in boxes that were not opened yet.
     pub(super) fn disks(&self) -> impl Iterator<Item = &Disk> {
         let waiting = self.things.ids().filter_map(|i| self.disk_box(i)).flat_map(|own| &own.disks);
-        self.things.values().iter().filter_map(|thing| thing.media.as_ref()).chain(waiting)
+        let packed = self.things.ids().filter_map(|i| self.packed(i)).flat_map(Packed::disks);
+        self.things.values().iter().filter_map(|thing| thing.media.as_ref()).chain(waiting).chain(packed)
     }
 
     /// `disk` with a name that neither one in the room nor one of `more` has.
@@ -408,7 +425,10 @@ impl Room {
 
     /// Whether a thing goes into a holder or a box as that is now.
     fn takes_in(&self, owner: ThingId, thing: ThingId) -> bool {
-        let Thing { object, paper, media, .. } = &self.things[thing];
+        let Thing { object, paper, media, home, .. } = &self.things[thing];
+        if home.is_some() || self.packed(owner).is_some() {
+            return *home == Some(owner) && self.is_unpacked(owner);
+        }
         let Some(rack) = &self.things[owner].rack else { return false };
         let Some(model) = self.box_model(owner) else { return paper.is_some() };
         let fits = media.is_some() && object.kind == Some(model.takes);
@@ -457,6 +477,10 @@ impl Room {
 
     /// Where these magazines stand in a holder, and how thick each is of its own thickness.
     fn stands(&self, owner: ThingId, magazines: &[ThingId]) -> (Vec<Pose>, f32) {
+        if let Some(own) = self.packed(owner) {
+            let stand = |&i: &ThingId| self.stand_packed(owner, i).unwrap_or(Pose::IDENTITY);
+            return (magazines.iter().map(stand).collect(), own.squeeze);
+        }
         let Some(rack) = &self.things[owner].rack else { return (Vec::new(), 1.0) };
         if let Some(model) = self.box_model(owner) {
             let count = magazines.len();
@@ -487,13 +511,16 @@ impl Room {
 
     /// Where `thing` would stand in a holder at its own place.
     fn stand_in(&self, owner: ThingId, thing: ThingId) -> Option<Pose> {
+        if self.packed(owner).is_some() {
+            return self.stand_packed(owner, thing);
+        }
         let all = self.inside(owner, Some(thing));
         let at = all.iter().position(|&i| i == thing)?;
         Some(self.stands(owner, &all).0[at])
     }
 
     /// Have the magazines in a holder close up, or make room.
-    fn close_up(&mut self, owner: ThingId) {
+    pub(super) fn close_up(&mut self, owner: ThingId) {
         let all = self.inside(owner, None);
         let (stands, squeeze) = self.stands(owner, &all);
         for (i, stand) in all.into_iter().zip(stands) {
@@ -521,6 +548,9 @@ impl Room {
         let middle = held.at(self.things[thing].object.bounds().middle());
         let owners = self.things.ids().filter(|&i| self.is_near(i) && self.is_there(i));
         let is_over = |i: ThingId, owner: &Pose| {
+            if self.packed(i).is_some() {
+                return self.is_over_packed(i, owner.find(middle));
+            }
             let Some(model) = self.box_model(i) else {
                 return owner.at(OPENING).distance(middle) < REACH;
             };
@@ -531,7 +561,8 @@ impl Room {
             .map(|i| (i, self.pose(place, i)))
             .filter(|(i, owner)| is_over(*i, owner) && self.takes_in(*i, thing))
             .find_map(|(i, owner)| {
-                let lifted = self.box_model(i).map_or(LIFTED, |model| model.lifted);
+                let lifted = if self.packed(i).is_some() { game_boxes::LIFTED } else { LIFTED };
+                let lifted = self.box_model(i).map_or(lifted, |model| model.lifted);
                 Some((i, over(&owner, &self.stand_added(i, thing)?, lifted)))
             })
     }
@@ -541,7 +572,7 @@ impl Room {
             return None;
         }
         let pose = self.pose(place, owner).put(&self.stand_added(owner, thing)?);
-        Some(Goal { pose, stack: None, zone: Some((owner, false)), shelf: None })
+        Some(Goal { pose, stack: None, zone: Some((owner, false)), shelf: None, trash: false })
     }
 
     /// Where `thing` goes when a ray that aims it gets to a holder, or to the bookcase before `other`.
@@ -561,8 +592,8 @@ impl Room {
         if let Some(owner) = holder {
             return self.holder_goal(place, thing, owner);
         }
-        let Thing { paper, rack, .. } = &self.things[thing];
-        if !self.has_bookcase() || (paper.is_none() && rack.is_none()) {
+        let Thing { paper, rack, home, .. } = &self.things[thing];
+        if !self.has_bookcase() || home.is_some() || (paper.is_none() && rack.is_none()) {
             return None;
         }
         let case = shelf::target(self.shapes, self.things[thing].shelf.as_ref())?;
@@ -574,7 +605,7 @@ impl Room {
             return None;
         }
         let shelf = self.book_place(thing)?;
-        Some(Goal { pose: place.put(&shelf), stack: None, zone: None, shelf: Some(shelf) })
+        Some(Goal { pose: place.put(&shelf), stack: None, zone: None, shelf: Some(shelf), trash: false })
     }
 
     /// Take a magazine out of its holder, to where it is now.
@@ -591,7 +622,7 @@ impl Room {
     }
 
     /// Whether a floppy is in a drive or the emulator has it: that has the files by their paths.
-    fn is_in_use(&self, thing: ThingId) -> bool {
+    pub(super) fn is_in_use(&self, thing: ThingId) -> bool {
         let Thing { inside, media, .. } = &self.things[thing];
         let running = self.running.as_ref().map(disks::images).unwrap_or_default();
         let runs = media.as_ref().is_some_and(|disk| running.contains(&disk.image));
@@ -628,6 +659,9 @@ impl Room {
 
     /// Have the file of `thing` in `dir`, if it has one.
     fn move_file(&mut self, thing: ThingId, dir: &Path) -> bool {
+        if self.things[thing].home.is_some() {
+            return true;
+        }
         if self.things[thing].media.is_some() {
             let moved = self.move_disk(thing, dir);
             self.failed = moved.as_ref().err().map(|e| format!("{e:#}")).or(self.failed.take());
@@ -650,7 +684,7 @@ impl Room {
     pub(super) fn fill_boxes(&mut self) {
         for i in self.things.ids().collect::<Vec<_>>() {
             let Thing { inside: None, carried: false, .. } = self.things[i] else { continue };
-            if let Some(owner) = self.box_of(i) {
+            if let Some(owner) = self.box_of(i).or(self.things[i].home) {
                 let own = &mut self.things[i];
                 (own.inside, own.out_of, own.pose, own.drawer) = (Some(owner), None, None, None);
                 self.close_up(owner);
@@ -712,7 +746,7 @@ impl Room {
     /// Have the files of `thing` where it is to lie at `at`. False if they cannot go there.
     pub(super) fn move_to_place(&mut self, place: &Pose, thing: ThingId, at: &Pose) -> bool {
         let own = &self.things[thing];
-        if own.media.is_none() && own.paper.is_none() {
+        if own.home.is_some() || own.media.is_none() && own.paper.is_none() {
             return true;
         }
         // Other rooms have only the desk.
@@ -839,9 +873,14 @@ impl Room {
     /// Open the magazines of the holders that were taken from the bookcase, and have all drawn as they are.
     pub(super) fn update_library(&mut self, xr: &Device) {
         self.move_waiting();
+        self.add_packages(xr);
         for owner in self.things.ids().collect::<Vec<_>>() {
             if self.is_box(owner) {
                 self.update_box(xr, owner);
+                continue;
+            }
+            if self.packed(owner).is_some() {
+                self.update_packed(xr, owner);
                 continue;
             }
             let near = self.is_near(owner) && self.is_there(owner);

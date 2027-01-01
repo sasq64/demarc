@@ -99,6 +99,16 @@ pub fn dimensions(picture: &RgbaImage) -> (f32, f32) {
     (high * picture.width() as f32 / picture.height() as f32, high)
 }
 
+/// The pixels of `picture` in that size.
+pub fn stretch(picture: &RgbaImage, (width, height): (u32, u32)) -> Result<Vec<u8>> {
+    let from = ImageRef::new(picture.width(), picture.height(), picture.as_raw(), PixelType::U8x4)?;
+    let mut drawn = Image::new(width, height, PixelType::U8x4);
+    let filter = ResizeAlg::Convolution(FilterType::CatmullRom);
+    let options = ResizeOptions::new().resize_alg(filter).use_alpha(false);
+    Resizer::new().resize(&from, &mut drawn, &options)?;
+    Ok(drawn.into_vec())
+}
+
 /// `picture` in the middle of a white page.
 pub fn draw(picture: &RgbaImage, (width, height): (u32, u32)) -> Result<Vec<u8>> {
     let (w, h) = (picture.width() as f32, picture.height() as f32);
@@ -110,12 +120,7 @@ pub fn draw(picture: &RgbaImage, (width, height): (u32, u32)) -> Result<Vec<u8>>
     } else {
         (((w * scale).round() as u32).clamp(1, width), ((h * scale).round() as u32).clamp(1, height))
     };
-    let from = ImageRef::new(picture.width(), picture.height(), picture.as_raw(), PixelType::U8x4)?;
-    let mut drawn = Image::new(w, h, PixelType::U8x4);
-    let filter = ResizeAlg::Convolution(FilterType::CatmullRom);
-    let options = ResizeOptions::new().resize_alg(filter).use_alpha(false);
-    Resizer::new().resize(&from, &mut drawn, &options)?;
-    let drawn = drawn.into_vec();
+    let drawn = stretch(picture, (w, h))?;
     if is_near {
         return Ok(drawn);
     }

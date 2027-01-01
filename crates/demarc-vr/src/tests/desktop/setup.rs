@@ -436,6 +436,28 @@ fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
     look_at(&mut world.flight, place.at(spot));
     press_a(&mut world);
     assert!(world.app.pages.has_create() && world.vr.room.create_at.distance(spot) < 0.01);
+    run(&mut world, 2);
+    save(&world, "dialog_from_there");
+    let panel = world.vr.room.dialog().unwrap();
+    look_at(&mut world.flight, panel.center);
+    run(&mut world, 2);
+    save(&world, "dialog");
+    // What is behind it is not pointed at, and the field gets the keys.
+    assert!(world.vr.room.renderer.pointed.is_none() && icon(&mut world).is_none());
+    click_dialog(&mut world, &shot, Vec2::new(0.5, 0.605));
+    assert!(world.app.pages.is_typing() && world.app.player.ui.soft_keyboard);
+    let World { vr, app, .. } = &mut world;
+    vr.input.press(app, None, &Key::Character("x".into()), Some('x'), Default::default(), true, false);
+    run(&mut world, 2);
+    save(&world, "dialog_typed");
+    click_dialog(&mut world, &shot, Vec2::new(0.1, 0.955));
+    assert!(!world.app.pages.has_create() && !world.app.player.ui.soft_keyboard);
+    run(&mut world, 3);
+    let typed = named(&world, "Shelf/x");
+    world.vr.room.remove(typed);
+    std::fs::remove_dir_all(local.join("Shelf/x")).unwrap();
+    look_at(&mut world.flight, place.at(spot));
+    press_a(&mut world);
     let design = Design {
         what: What::Box525,
         color: [170, 35, 35],
@@ -459,6 +481,7 @@ fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
     let red = save(&world, "box");
 
     // On it, the dialog has what it is.
+    assert!(world.vr.room.dialog().is_none());
     look_at(&mut world.flight, place.at(middle));
     run(&mut world, 1);
     assert_eq!(world.vr.room.renderer.pointed, Some(own));
@@ -466,6 +489,11 @@ fn a_on_the_desk_makes_a_box_or_a_holder_and_on_one_changes_it() {
     assert!(world.app.pages.has_create());
     let dir = local.join("Shelf/Games");
     assert_eq!(world.vr.room.design_of(own), Some((dir.clone(), design.clone())));
+    run(&mut world, 2);
+    let panel = world.vr.room.dialog().unwrap();
+    look_at(&mut world.flight, panel.center);
+    run(&mut world, 2);
+    save(&world, "dialog_change");
     assert!(world.app.pages.close_create(&mut world.app.player.ui));
     let changed = Design { color: [40, 70, 150], text: "Other".into(), label_type: LabelType::Horizontal, ..design };
     ask_page(&mut world, PageRequest::Design(Some(dir.clone()), changed.clone()));

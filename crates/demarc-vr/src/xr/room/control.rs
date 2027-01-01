@@ -14,6 +14,8 @@ pub(in crate::xr) enum Control {
     Latch(ThingId),
     /// The switch of a computer.
     Power,
+    /// The waste bin, which is emptied.
+    Trash,
     /// The other seat: the spot to read at, or from there the desk.
     Seat,
     /// To the party, or from there an exit.
@@ -28,7 +30,7 @@ impl Control {
 
     /// The furniture can hide it.
     fn is_behind_blocks(self) -> bool {
-        matches!(self, Self::Drawer(_) | Self::Door)
+        matches!(self, Self::Drawer(_) | Self::Door | Self::Trash)
     }
 }
 
@@ -40,13 +42,9 @@ impl Room {
         }
         let inner = ray.within(place);
         let fixed = if self.mixed { Vec::new() } else { self.fixtures(inner) };
-        let fixed = fixed.into_iter().filter(|&(control, distance)| {
-            let mut blocks = self.shapes.blocks.iter();
-            let hides = |block: &scene::Block| {
-                scene::hit_box(block.min, block.max, 0.0, inner).is_some_and(|own| own < distance - 0.001)
-            };
-            !control.is_behind_blocks() || !blocks.any(hides)
-        });
+        let fixed = fixed
+            .into_iter()
+            .filter(|&(control, distance)| !control.is_behind_blocks() || !self.behind_blocks(distance, inner));
         let fixed = fixed.map(|(control, distance)| (control, distance * place.scale));
         let things = self.things.ids().filter(|&i| self.is_there(i)).flat_map(|i| {
             let pose = self.pose(place, i);
@@ -54,6 +52,8 @@ impl Room {
             self.controls_of(i)
                 .filter_map(move |(control, hit)| Some((control, scene::hit_box(hit.min, hit.max, 0.0, own)? * pose.scale)))
         });
+        let things = things
+            .filter(|&(control, distance)| !control.is_behind_blocks() || !self.behind_blocks(distance / place.scale, inner));
         let mut hits: Vec<_> = fixed.chain(things).collect();
         let kind = |control: &Control| std::mem::discriminant(control);
         hits.sort_by(|(a, near), (b, far)| {
@@ -61,6 +61,14 @@ impl Room {
             if kind(a) == kind(b) { by_distance } else { a.partial_cmp(b).unwrap_or(by_distance) }
         });
         hits.into_iter().find(|&(_, distance)| !self.hidden(place, None, distance, ray))
+    }
+
+    /// Whether the furniture is before what a ray gets to at `distance`, as the scene has it.
+    pub(in crate::xr) fn behind_blocks(&self, distance: f32, ray: Ray) -> bool {
+        let hides = |block: &scene::Block| {
+            scene::hit_box(block.min, block.max, 0.0, ray).is_some_and(|own| own < distance - 0.001)
+        };
+        self.shapes.blocks.iter().any(hides)
     }
 
     /// Those of the drawn room that a ray goes through, and how far along it, as the scene has it.
@@ -89,7 +97,8 @@ impl Room {
         let latch = lock.filter(|lock| (lock.node.is_some() || slot.ejects()) && (holds || !is_shared));
         let power = object.power.filter(|_| !(holds && is_shared));
         let latch = latch.map(|lock| (Control::Latch(thing), lock.hit));
-        latch.into_iter().chain(power.map(|hit| (Control::Power, hit)))
+        let bin = object.bin.map(|hit| (Control::Trash, hit));
+        latch.into_iter().chain(power.map(|hit| (Control::Power, hit))).chain(bin)
     }
 
     /// What a click on it does.
@@ -100,6 +109,7 @@ impl Room {
             Control::Drawer(drawer) => Icon::turning(self.drawers[drawer].1),
             Control::Latch(owner) => return self.things[owner].slot.ejects().then_some(Icon::Eject),
             Control::Power => Icon::Power,
+            Control::Trash => Icon::Trash,
             Control::Seat | Control::Door => Icon::GoTo,
         })
     }

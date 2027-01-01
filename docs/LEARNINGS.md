@@ -47,6 +47,8 @@ Windows demo's findings go in the `wine-demo-debug` skill.
 - "Highlighted" about things in VR means the glow of what is pointed at until told otherwise. I took it for too much
   light on the magazine holders and dimmed the bookcase, which did not help. Ask when it happens (always, or when
   pointed at) and reproduce it before changing anything.
+- The scratch directory in `/tmp` has a quota that a copy of `local/BookCase` fills. A backup made there was empty, and copying it back emptied an untracked
+  source file: check a backup with `cmp` before the edit, and copy large folders into `target/` with `cp -r --reflink=auto`.
 
 ## Building and testing
 
@@ -354,6 +356,9 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - An object's `bounds()` is around all of its `hits`, not the first one: the TAC-2 is 41 mm high without its stick, and too high for a drawer with it.
 - A test that aims at the desk near (0.25, -0.52) with the A1200 there hits its drive, and starts a release.
 - Shoot every kind of a thing that is made, from close up: a bug in the 3.5" floppy passed a test that shot only the 5.25".
+- `cargo nextest run --workspace` in the debug profile with nothing built links six app crates at once, which swaps with 31 GB and was not done
+  in 10 minutes. `--cargo-profile release-fast` takes what the GPU tests have built.
+- An object without `hits` has empty `bounds()`: the waste bin's place is its `bin`.
 - A test that sets no Local folder has the user's own (`~/.local/share/demarc/local`): make nothing there from `Room::new`.
 - `room.pack` can be rebuilt by another session while tests run. When a picture test fails, compare its time with the pack's first.
 - A binary that nextest runs can be replaced by another cargo build: every test then fails in 3 ms with "failed to exec".
@@ -362,6 +367,10 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 
 - A new thing that starts on the desk takes a spot that the ignored `desktop::` tests, and the user's own things, count on as free (left of the
   keyboard above all). Run those before and after. `./local` changes their results too: run them where there is none.
+- `Room::take_up` runs before `carried` is set: what falls off a thing that is taken still finds it solid, unless it is marked carried meanwhile (`shed`).
+- `Room::reset` and `let_go` put whatever is over the desk's footprint on its top, also from under it: what stands on the floor
+  there is an object with `rests` false and no `hits`, so that it is not carried (the waste bin).
+- A prop shot between the monitor and the drive is nearly black, as is all there: I took it for its double-sided material. Judge a prop's colour left of the keyboard.
 
 ## Blender models
 
@@ -445,6 +454,8 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - Lights from a 40 cm model's scene overexpose furniture about threefold. A spot's watts are per angle: a narrower cone is not brighter.
 - PIL cannot `GaussianBlur` a float image; blur in numpy.
 - `build.sh` of `bookcase` and `books` calls the system `python3` too: run them under `uv run --no-project --with pillow --with numpy`.
+- Before planning a part that is baked into the room, `ls models/*/*.glb models/room/room.glb`: a checkout may have only the
+  packs, and a bake then means building every part of the room first. I had the bin built for a bake and made it an object.
 - What a build writes in `models/` (`.blend`, `.glb`, `textures/`, `renders/`) is in `.gitignore`: git brings none of it back. Copy what a build overwrites first.
 - `render.py` of the room takes `lamp=0` and the like only with `realtime`; judge one light's reach from a trial bake.
 - A monitor's first build had the tube in a deep plain funnel, three times out of three: ask for the frame's steps and the glass's

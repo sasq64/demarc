@@ -82,3 +82,22 @@ fn a_move_that_fails_leaves_all_where_it_was() {
     assert!(moved.is_err());
     assert_eq!((names(&a).len(), names(&b).len()), (2, 0));
 }
+
+#[test]
+fn the_trash_takes_files_and_directories_until_it_is_emptied() {
+    let dir = tree(&["Desk/a.adf", "Desk/a.toml", "BookCase/Zzap/container.toml", "BookCase/Zzap/1.pdf", "Shelf/Zzap/b.adf"]);
+    let local = dir.path();
+    let trash = trash(local);
+    assert_eq!(move_to(&local.join("Desk/a.adf"), &trash).unwrap(), trash.join("a.adf"));
+    assert_eq!(names(&trash), ["a.adf", "a.toml"]);
+    assert_eq!(move_dir(&local.join("BookCase/Zzap"), &trash).unwrap(), trash.join("Zzap"));
+    // Another of that name.
+    assert_eq!(move_dir(&local.join("Shelf/Zzap"), &trash).unwrap(), trash.join("Zzap (2)"));
+    assert_eq!(names(&trash.join("Zzap")), ["1.pdf", "container.toml"]);
+    assert_eq!(names(&trash.join("Zzap (2)")), ["b.adf"]);
+    assert!(!local.join("BookCase/Zzap").exists() && names(&local.join("Desk")).is_empty());
+    empty_trash(local).unwrap();
+    assert!(!trash.exists() && local.join("Desk").is_dir());
+    // There is none to empty.
+    empty_trash(local).unwrap();
+}

@@ -156,14 +156,20 @@ fn open_list(picker: &mut Picker<EmuFile>, list: navigator::ShowList) {
     picker.set_scroll(list.scroll);
 }
 
+/// An egui with the app's fonts and theme.
+pub fn styled_context() -> egui::Context {
+    let ctx = egui::Context::default();
+    ctx.options_mut(|o| o.input_options.max_click_duration = 0.4);
+    retro_ui::apply_style(&ctx, FONT.to_vec());
+    let mut theme = retro_ui::Theme::DEFAULT;
+    theme.picker.hide_list_border = true;
+    retro_ui::set_theme(&ctx, theme);
+    ctx
+}
+
 impl Ui {
     pub fn new() -> Self {
-        let ctx = egui::Context::default();
-        ctx.options_mut(|o| o.input_options.max_click_duration = 0.4);
-        retro_ui::apply_style(&ctx, FONT.to_vec());
-        let mut theme = retro_ui::Theme::DEFAULT;
-        theme.picker.hide_list_border = true;
-        retro_ui::set_theme(&ctx, theme);
+        let ctx = styled_context();
         let mut picker = Picker::default();
         let mut other = Picker::with_id("other");
         for picker in [&mut picker, &mut other] {

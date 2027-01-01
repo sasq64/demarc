@@ -8,6 +8,7 @@ use serde::Deserialize;
 use toml::{Table, Value};
 
 use super::Look;
+use super::art::{Package, is_package};
 use crate::files::{CONTAINER, is_hidden};
 use crate::made::Kind;
 
@@ -188,9 +189,20 @@ pub fn directories(dir: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// The directories in `parent`, each of them a holder or a box.
+/// The directories in `parent`, each of them a holder or a box for disks.
 pub fn holders(parent: &Path) -> Vec<Holder> {
-    directories(parent).into_iter().map(holder).collect()
+    let all = directories(parent).into_iter().filter(|dir| !is_package(&read(&dir.join(CONTAINER))));
+    all.map(holder).collect()
+}
+
+/// The boxes of games in `parent`.
+pub fn packages(parent: &Path) -> Vec<Package> {
+    let all = directories(parent).into_iter().filter(|dir| is_package(&read(&dir.join(CONTAINER))));
+    let read = |dir: PathBuf| {
+        let name = dir.display().to_string();
+        Package::read(dir).inspect_err(|e| tracing::warn!("{name}: {e:#}")).ok()
+    };
+    all.filter_map(read).collect()
 }
 
 /// What `dir` is as a holder.
@@ -262,7 +274,7 @@ pub fn create(parent: &Path, design: &Design) -> Result<PathBuf> {
     Ok(dir)
 }
 
-fn read(path: &Path) -> Table {
+pub(super) fn read(path: &Path) -> Table {
     let Ok(text) = std::fs::read_to_string(path) else { return Table::new() };
     text.parse().unwrap_or_else(|e| {
         tracing::warn!("{}: {e}", path.display());

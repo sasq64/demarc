@@ -39,6 +39,8 @@ NIGHTSTAND_TOP = (-0.514, 0.044, -1.77, -1.362, 0.57, 0.60)
 DRAWERS = {"Desk": 0.45, "Nightstand": 0.27}
 DRAWER_WAY = (0, -1, 0)
 DOOR = (0.40, 1.20, 2.03)  # x0, x1, height, on the wall at y0; closed, part of the shell
+# The waste bin, under the desk between its left legs and the knees. Origin: on the floor under its middle. Its mouth is the top of its box.
+TRASH = ((0.29, 1.25, 0.0), 0, (-0.14, 0.14, -0.14, 0.14, 0.0, 0.30))
 
 # What stands on the desk, for sizes: (origin, box). Not part of any model here.
 MONITOR = ((0.75, 1.36, 0.8945), (-0.178, 0.178, -0.01, 0.39, -0.1745, 0.144))  # origin: middle of the picture

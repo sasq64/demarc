@@ -70,6 +70,16 @@ impl Pages {
     }
 }
 
+pub(super) fn mesh_of(shape: &Shape) -> pack::Mesh {
+    pack::Mesh {
+        parts: Vec::new(),
+        positions: shape.positions.clone(),
+        normals: shape.normals.clone(),
+        surface: shape.surface.clone().into(),
+        indices: shape.indices.clone(),
+    }
+}
+
 /// The sides of a pile of sheets, seen from close up.
 pub(super) fn sheets() -> Picture {
     const SIZE: (u32, u32) = (256, 4);
@@ -112,6 +122,8 @@ pub(super) struct Shown {
     pub(super) label: Option<wgpu::BindGroup>,
     /// Of a document.
     pub(super) pages: Option<Pages>,
+    /// Of a game's box or a prop: in place of the model's textures.
+    pub(super) picture: Option<wgpu::BindGroup>,
     /// Of a magazine holder or a disk box: it is near, and which of its stand-ins are drawn.
     pub(super) rack: Option<(bool, Range<usize>)>,
 }
@@ -175,6 +187,7 @@ impl Shown {
             tint: Vec3::ONE,
             label: None,
             pages: None,
+            picture: None,
             rack: (object.is_holder() || object.is_disk_box()).then_some((false, 0..0)),
             mesh,
         }
@@ -237,8 +250,9 @@ impl Shown {
             // `READING_BY_WALL` has it.
             shade.lamp *= 1.0 - page;
         }
-        // The phone and a page are large and flat.
-        let points = if self.object.role == Role::Ui || self.object.is_document() { 2 } else { 1 };
+        // The phone and a page are large and flat, and the sides of a box.
+        let is_large = self.object.role == Role::Ui || self.object.is_document() || self.object.is_game_box();
+        let points = if is_large { 2 } else { 1 };
         let mut light = scene::light_alone(model.scene.shapes, &self.mesh, &pose, monitor, shade, mixed, points);
         let reading = if seated || by_wall { READING_BY_WALL } else { READING };
         if let Some(pages) = self.pages.as_ref().filter(|pages| pages.light > 0.0 && !mixed) {
@@ -270,6 +284,11 @@ impl Shown {
         self.set_buffers(pass);
         if let Some(pages) = &self.pages {
             return pages.draw(pass, pipelines, !self.is_stored);
+        }
+        if let Some(picture) = &self.picture {
+            pass.set_pipeline(if self.is_stored { &pipelines.page } else { &pipelines.paper });
+            pass.set_bind_group(1, picture, &[]);
+            return pass.draw_indexed(0..self.mesh.indices.len() as u32, 0, 0..1);
         }
         if textures.is_none() {
             pass.set_pipeline(&pipelines.plain);

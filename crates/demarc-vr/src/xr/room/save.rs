@@ -58,9 +58,9 @@ impl Room {
     }
 
     /// Whether where it was left is kept: what is in a holder or a box goes by its file.
-    fn keeps_place(&self, thing: ThingId) -> bool {
-        let Thing { paper, media, .. } = &self.things[thing];
-        (paper.is_none() && media.is_none()) || self.is_loose(thing)
+    pub(in crate::xr) fn keeps_place(&self, thing: ThingId) -> bool {
+        let Thing { paper, media, home, .. } = &self.things[thing];
+        home.is_none() && ((paper.is_none() && media.is_none()) || self.is_loose(thing))
     }
 
     /// The monitor has none: in the real room it is where the scene is. Nor has anything in the

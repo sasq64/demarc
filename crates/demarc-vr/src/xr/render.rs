@@ -44,6 +44,7 @@ const VOID_NIGHT: Vec3 = Vec3::splat(0.35);
 const VOID_RELIEF: f32 = 0.5;
 /// The buttons are further away than the phone, so `HOLE_INSET` is less than a pixel there.
 const VOID_INSET: f32 = 0.004;
+const PANES: u64 = 2;
 
 /// Where an eye is, and the tangents of how far it sees left, right, up and
 /// down.
@@ -170,9 +171,9 @@ pub(super) struct Renderer {
     note_corners: wgpu::Buffer,
     /// The phone's screen.
     hole: wgpu::Buffer,
-    /// The window in the air, and its corners.
-    pub(super) window: Option<Panel>,
-    window_corners: wgpu::Buffer,
+    /// What floats: the window and the dialog, `PANES` at most. And their corners.
+    pub(super) panes: Vec<Panel>,
+    pane_corners: wgpu::Buffer,
     /// The buttons of the mouse that are down.
     pressed: [bool; 2],
     /// How far the joystick's stick leans to the right and away, and how far down its buttons are, each of 1.
@@ -410,8 +411,8 @@ impl Renderer {
             desk_shade,
             things,
             hole: buffer(device, &hole(scene::PHONE_SCREEN), wgpu::BufferUsages::VERTEX),
-            window: None,
-            window_corners: changing(device, 4 * 20),
+            panes: Vec::new(),
+            pane_corners: changing(device, PANES * 4 * 20),
             pointed: None,
             pointed_part: None,
             ghosts: Vec::new(),
@@ -797,15 +798,25 @@ impl Renderer {
                 buffer(&xr.device, &shape.surface, vertex),
             ],
         };
-        let mesh = pack::Mesh {
-            parts: Vec::new(),
-            positions: shape.positions.clone(),
-            normals: shape.normals.clone(),
-            surface: shape.surface.clone().into(),
-            indices: shape.indices.clone(),
-        };
-        let shown = Shown::with_mesh(&xr.device, object, mesh);
+        let shown = Shown::with_mesh(&xr.device, object, mesh_of(shape));
         self.things.insert(id, Shown { there, pages: Some(pages), ..shown });
+        Ok(())
+    }
+
+    /// The same for something of that `shape` with one picture of its own.
+    pub(super) fn add_shape(
+        &mut self,
+        xr: &Device,
+        id: ThingId,
+        object: &'static Object,
+        shape: &Shape,
+        picture: &Picture,
+        there: bool,
+    ) -> Result<()> {
+        anyhow::ensure!(self.spare() > 0, "No room for more");
+        let picture = Some(self.picture(xr, picture.size, &picture.pixels));
+        let shown = Shown::with_mesh(&xr.device, object, mesh_of(shape));
+        self.things.insert(id, Shown { there, picture, ..shown });
         Ok(())
     }
 
@@ -841,16 +852,21 @@ impl Renderer {
         pages: [Option<usize>; Part::ALL.len()],
         light: f32,
     ) {
+        self.reshape(queue, thing, shape);
+        if let Some(own) = &mut self.things[thing].pages {
+            own.pages = pages;
+            own.light = light;
+        }
+    }
+
+    /// Have a thing in another shape with as many vertices.
+    pub(super) fn reshape(&mut self, queue: &wgpu::Queue, thing: ThingId, shape: &Shape) {
         let shown = &mut self.things[thing];
         queue.write_buffer(&shown.positions, 0, vectors(&shape.positions));
         queue.write_buffer(&shown.surface, 0, &shape.surface);
         shown.mesh.positions.clone_from(&shape.positions);
         shown.mesh.normals.clone_from(&shape.normals);
         shown.lit = None;
-        if let Some(own) = &mut shown.pages {
-            own.pages = pages;
-            own.light = light;
-        }
     }
 
     /// Keep only those pages of a document that are `wanted`. Which of them are missing.
@@ -888,7 +904,7 @@ impl Renderer {
             .things
             .values()
             .iter()
-            .filter(|thing| thing.pages.is_none())
+            .filter(|thing| thing.pages.is_none() && thing.picture.is_none())
             .map(|thing| thing.object.model.as_str())
             .collect();
         self.textures.retain(|(own, _)| models.contains(own));
@@ -1029,13 +1045,16 @@ impl Renderer {
             thing.place(queue, of(&i), lamps[i], &self.model, self.mixed, self.seated);
         }
         self.write_notes(xr, place);
-        if let Some(window) = &self.window {
-            let inset = Panel { size: window.size - VOID_INSET, ..*window };
-            let corners = [Vec2::Y, Vec2::ONE, Vec2::ZERO, Vec2::X].map(|uv| {
+        let corners = self.panes.iter().flat_map(|pane| {
+            let inset = Panel { size: pane.size - VOID_INSET, ..*pane };
+            [Vec2::Y, Vec2::ONE, Vec2::ZERO, Vec2::X].map(|uv| {
                 let at = place.find(inset.at(uv));
                 [at.x, at.y, at.z, 0.0, 0.0]
-            });
-            queue.write_buffer(&self.window_corners, 0, &floats(corners.into_iter().flatten()));
+            })
+        });
+        let corners = floats(corners.flatten());
+        if !corners.is_empty() {
+            queue.write_buffer(&self.pane_corners, 0, &corners);
         }
         let background = if self.mixed {
             wgpu::Color::TRANSPARENT
@@ -1189,7 +1208,7 @@ impl Renderer {
                     for (i, (thing, _)) in self.ghosts.iter().enumerate() {
                         let thing = &self.things[*thing];
                         let textures = textures_of(&self.textures, &thing.object.model);
-                        if textures.is_some() || thing.pages.is_some() {
+                        if textures.is_some() || thing.pages.is_some() || thing.picture.is_some() {
                             let part = GHOST;
                             pass.set_blend_constant(wgpu::Color { r: part, g: part, b: part, a: part });
                             pass.set_bind_group(0, &eye.bind_group, &own(poses.len() + 1 + i));
@@ -1200,10 +1219,12 @@ impl Renderer {
                     pass.set_pipeline(&self.pipelines.hole);
                     pass.set_vertex_buffer(0, self.hole.slice(..));
                     pass.draw(0..4, 0..1);
-                    if self.window.is_some() {
+                    if !self.panes.is_empty() {
                         pass.set_bind_group(0, &eye.bind_group, &own(0));
-                        pass.set_vertex_buffer(0, self.window_corners.slice(..));
-                        pass.draw(0..4, 0..1);
+                        pass.set_vertex_buffer(0, self.pane_corners.slice(..));
+                        for i in 0..self.panes.len() as u32 {
+                            pass.draw(4 * i..4 * i + 4, 0..1);
+                        }
                     }
                     pass.set_bind_group(0, &eye.bind_group, &own(screen + 1));
                     pass.set_pipeline(&self.pipelines.glass);

@@ -1,6 +1,7 @@
 //! The room: its things, and what it shows of them.
 
 use super::*;
+use crate::documents::art::{Art, Package};
 
 mod books;
 mod control;
@@ -47,6 +48,8 @@ pub(super) struct Thing {
     pub(super) on: Option<ThingId>,
     /// The holder it was taken from, until it is put somewhere.
     pub(super) out_of: Option<ThingId>,
+    /// The game's box that it belongs to for good. Its files stay in that.
+    pub(super) home: Option<ThingId>,
     /// Its place among the floppies of its box; those with the same go by name.
     pub(super) order: usize,
 }
@@ -68,6 +71,7 @@ impl Thing {
             stand: Pose::IDENTITY,
             on: None,
             out_of: None,
+            home: None,
             order: 0,
         }
     }
@@ -105,10 +109,15 @@ pub(super) struct Room {
     pub(super) moves: Vec<(String, PathBuf)>,
     /// The documents that get ready.
     pub(super) documents: std::sync::mpsc::Receiver<Document>,
+    /// And the boxes of games.
+    pub(super) packages: std::sync::mpsc::Receiver<(Package, Art)>,
     /// The part of the screen with the picture on it.
     pub(super) emulator: Panel,
     pub(super) ui: Panel,
     pub(super) floating: Option<Floating>,
+    pub(super) dialog: Option<FloatingDialog>,
+    /// What the next one opens over.
+    pub(super) dialog_at: Vec3,
     /// The setup picker is open.
     pub(super) void: Option<Void>,
     /// Where on the desk the create dialog was asked for, as the scene has it.
@@ -165,6 +174,7 @@ impl Room {
             running: None,
             moves: Vec::new(),
             documents: std::sync::mpsc::channel().1,
+            packages: std::sync::mpsc::channel().1,
             emulator: Panel {
                 center: scene::SCREEN_CENTER,
                 rotation: Quat::IDENTITY,
@@ -176,6 +186,8 @@ impl Room {
                 size: scene::PHONE_SCREEN,
             },
             floating: None,
+            dialog: None,
+            dialog_at: Vec3::ZERO,
             void: None,
             create_at: Vec3::ZERO,
             head: None,
@@ -297,7 +309,7 @@ impl Room {
             ..
         } = &self.things[thing];
         let shows = |owner: ThingId| {
-            self.things[owner].object.zone.is_some() || self.is_near(owner) && self.is_filled(owner)
+            self.things[owner].object.zone.is_some() || self.is_near(owner) && self.is_filled(owner) && !self.is_shut(owner)
         };
         object.is_there(self.location, self.mixed, self.keyboard_model.id())
             && (!self.on_shelf(thing) || self.has_bookcase())
@@ -305,13 +317,18 @@ impl Room {
             && inside.is_none_or(|owner| (shows(owner) || fall.is_some()) && self.is_there(owner))
     }
 
-    /// A floppy is gone for good, and its set with the last one.
-    pub(super) fn destroy(&mut self, thing: ThingId) {
+    /// Take `thing` out of the room.
+    pub(super) fn remove(&mut self, thing: ThingId) -> Thing {
         if let Some(file) = self.thing_file(&self.things[thing]) {
             let _ = std::fs::remove_file(file);
         }
-        let gone = self.things.remove(thing);
         self.renderer.remove(thing);
+        self.things.remove(thing)
+    }
+
+    /// A floppy is gone for good, and its set with the last one.
+    pub(super) fn destroy(&mut self, thing: ThingId) {
+        let gone = self.remove(thing);
         let Some(media) = gone.media else { return };
         disks::remove(&media);
     }
@@ -374,6 +391,11 @@ impl Room {
         {
             return void.buttons();
         }
+        if screen == Screen::Dialog
+            && let Some(dialog) = self.dialog()
+        {
+            return dialog;
+        }
         let (panel, role) = match screen {
             Screen::Emulator => (&self.emulator, Role::Screen),
             _ => (&self.ui, Role::Ui),
@@ -393,9 +415,12 @@ impl Room {
     /// Where a point on `screen` is, in pixels. The emulator's are left of
     /// the UI, off its key bar.
     pub(super) fn pixel(&self, screen: Screen, uv: Vec2) -> (f64, f64) {
-        let ui = self.ui_size();
+        let ui = match &self.dialog {
+            Some(dialog) if screen == Screen::Dialog => dialog.size,
+            _ => self.ui_size(),
+        };
         let (x, y) = match screen {
-            Screen::Ui | Screen::Window => (uv.x * ui.0 as f32, uv.y * ui.1 as f32),
+            Screen::Ui | Screen::Window | Screen::Dialog => (uv.x * ui.0 as f32, uv.y * ui.1 as f32),
             Screen::Emulator => ((uv.x - 2.0) * TOUCH_PIXELS.0, uv.y * TOUCH_PIXELS.1),
         };
         (x as f64, y as f64)
@@ -416,7 +441,7 @@ impl Room {
             return self.renderer.draw_void(xr, eyes, void);
         }
         let poses = self.poses(place);
-        self.renderer.window = self.window();
+        self.renderer.panes = self.window().into_iter().chain(self.dialog()).collect();
         for thing in self.things.ids().collect::<Vec<_>>() {
             let is_stored = self.holder_of(thing).is_some() || self.on_shelf(thing);
             self.renderer.set_use(thing, self.things[thing].carried, is_stored);
@@ -479,6 +504,10 @@ impl Room {
         if let Some(window) = self.window() {
             let behind = screens.iter().position(|(_, p)| !in_front(&window, p));
             screens.insert(behind.unwrap_or(screens.len()), (Screen::Window, window));
+        }
+        if let Some(dialog) = self.dialog() {
+            let before = screens.iter().position(|(_, p)| in_front(p, &dialog));
+            screens.insert(before.unwrap_or(screens.len()), (Screen::Dialog, dialog));
         }
         screens
     }

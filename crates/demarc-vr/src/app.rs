@@ -117,7 +117,9 @@ impl VrApp {
                 return true;
             }
             // The page's own.
-            if let PhysicalKey::Code(KeyCode::ArrowLeft | KeyCode::ArrowRight) = physical {
+            if self.pages.has_ssh()
+                && let PhysicalKey::Code(KeyCode::ArrowLeft | KeyCode::ArrowRight) = physical
+            {
                 return false;
             }
         }

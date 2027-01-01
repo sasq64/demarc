@@ -63,6 +63,15 @@ fn a_text_goes_down_with_its_top_to_the_front() {
 }
 
 #[test]
+fn texts_go_from_one_end_to_the_other() {
+    let spine = made("text = [\"L\", \"L\"]\ntext_color = \"#ff0000\"", 0.2);
+    let inked = |y: u32| (0..40).any(|x| spine.get_pixel(x, y).0[1] < 128);
+    let rows: Vec<_> = (0..200).filter(|&y| inked(y)).collect();
+    assert!(rows[0] < 12 && rows[rows.len() - 1] > 187, "{rows:?}");
+    assert!(!(60..140).any(inked));
+}
+
+#[test]
 fn a_spine_that_says_nothing_has_no_picture() {
     assert!(Spine::default().picture(Path::new("."), &front(), 0.1).is_none());
 }

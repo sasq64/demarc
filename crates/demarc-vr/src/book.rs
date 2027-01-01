@@ -651,7 +651,11 @@ fn normals(points: &[Vec2]) -> Vec<Vec2> {
 }
 
 impl Shape {
-    fn add(&mut self, at: Vec3, normal: Vec3, tangent: Vec3, uv: Vec2) {
+    pub(super) fn with_gloss(gloss: f32) -> Self {
+        Self { gloss, ..Self::default() }
+    }
+
+    pub(super) fn add(&mut self, at: Vec3, normal: Vec3, tangent: Vec3, uv: Vec2) {
         let (at, turn) = self.fold.map_or((at, Quat::IDENTITY), |fold| fold.place(at));
         let (normal, tangent) = (turn * normal, turn * tangent);
         let fraction = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0) as i16;

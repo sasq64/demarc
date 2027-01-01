@@ -248,7 +248,7 @@ impl Grip {
             Role::Joystick => Self::Joystick { size },
             _ if object.is_document() => Self::Book { size },
             _ if object.is_holder() => Self::Holder { size },
-            _ if object.is_disk_box() => Self::Box { size },
+            _ if object.is_disk_box() || object.is_game_box() => Self::Box { size },
             _ => Self::Disk { size },
         }
     }

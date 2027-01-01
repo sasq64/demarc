@@ -23,7 +23,7 @@ MODELS = {
     "c64": "c64/c64.glb", "a1200": "a1200/a1200.glb", "spectrum": "spectrum/spectrum.glb", "atari800xl": "atari800xl/atari800xl.glb", "atarist": "atarist/atarist.glb", "1084": "1084/1084.glb", "1702": "1702/1702.glb", "sc1224": "sc1224/sc1224.glb", "1950": "1950/1950.glb", "cm14": f"{OWN}/crt.glb", "tv": f"{OWN}/tv.glb",
     "cassette": "media/cassette.glb", "floppy525": "media/floppy525.glb", "floppy35": "media/floppy35.glb", "cartridge": "media/cartridge.glb",
     "magholder": "magholder/magholder.glb", "diskbox35": "diskbox35/diskbox35.glb", "diskbox525": "diskbox525/diskbox525.glb",
-    "1541": "1541/1541.glb", "atari1050": "atari1050/atari1050.glb", "a1010": "a1010/a1010.glb", "rq2102": "rq2102/rq2102.glb", "ps2_55sx": "ps2_55sx/ps2_55sx.glb", "modelm": "modelm/modelm.glb", "bigscreen": "bigscreen/bigscreen.glb",
+    "trashcan": "trashcan/trashcan.glb", "1541": "1541/1541.glb", "atari1050": "atari1050/atari1050.glb", "a1010": "a1010/a1010.glb", "rq2102": "rq2102/rq2102.glb", "ps2_55sx": "ps2_55sx/ps2_55sx.glb", "modelm": "modelm/modelm.glb", "bigscreen": "bigscreen/bigscreen.glb",
 }
 TINTED = ("Shell", "Shell_Far")  # the nodes whose colour is chosen at runtime: their normals' fourth number is 1
 TINTED_IN = {"diskbox35": ("Base", "Lid"), "diskbox525": ("Base", "Lid")}  # and those of one model only

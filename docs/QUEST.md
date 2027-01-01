@@ -53,7 +53,7 @@ place of OpenXR (`xr/headset.rs`). Mixed Reality shows grey for the real room.
 | The wheel, and with Shift | the picture's height and width, when the monitor is pointed at |
 | The wheel | the desk lamp's light, when it is pointed at |
 | Z and X | A and B of the controller: the left and the right button of the mouse, while it is held; Z is the joystick's fire, and X is Space while that is in the hand |
-| Middle button | A, as Z; on the desk, a disk box or a magazine holder it opens the create page, and on a floppy or a tape the one that changes that |
+| Middle button | A, as Z; on the desk, a disk box or a magazine holder it opens the create dialog, and on a floppy or a tape the one that changes that |
 | Z and the wheel | fire and the stick of the joystick, while it is held or played; the left button fires too while it is in the hand |
 | Left button, or Shift and the wheel | turn a page of the document in the hand; the wheel alone looks for a page |
 | B | Back, in the navigator |
@@ -499,6 +499,7 @@ A place in the room is a directory, and putting a thing somewhere moves its file
     layout.toml                       how books and magazines look, by patterns (see Documents)
     BookCase/x.pdf                    books on the shelves
     BookCase/<holder>/                a magazine holder, with a `container.toml` and its magazines
+    BookCase/<game>/                  the box of a game, if its `container.toml` has a `type` (see Game boxes)
     Shelf/<box>/                      a disk box, with a `container.toml` and its floppies
     Desk/, Desk/Drawer1..3/           what lies there: floppies, PDFs and comics. Drawer1 is the top one
     NightStand/, NightStand/Drawer1..3/
@@ -587,25 +588,38 @@ A comic, `.cbz` or `.cbr`, goes wherever a `.pdf` does.
 - **To check in the headset:** how the holder lies in the hand (`HOLDER_*` in `hands.rs`), whether a magazine of 5 mm is easy to point at, how
   long a holder of 400 MB takes to open, and the frame time while one is carried.
 
+### Dialogs (built 2027-01-01, only seen in pictures from the tests)
+
+What is asked in the room is not on the phone: a black panel in the air, turned to the eyes as it opens. Create and Change are over the
+spot or the thing, "Empty Trash?" is over the bin. The phone keeps the picker, the settings and Connect.
+
+- `pages/dialog.rs` and `pages/create.rs` have what is in them (`VrPages::in_room`; one at a time), drawn with an egui context of its own. `xr/dialog.rs`
+  has the panel: a layer behind a hole in the scene, as the terminal's window (`Renderer::panes`), as high as what is in it.
+- It looks as large from any distance. Rays from the eyes to all over it find what would hide it, as the desk does over the bin, and it then
+  comes closer and gets as much smaller (`Room::place_dialog`). It does not follow the head afterwards.
+- The trigger or a fingertip presses it. B, Escape, No and Cancel close it. A click in a field brings the system's keyboard, and the keys are
+  the field's until the phone or the monitor is clicked (`VrPages::is_typing`).
+- **To check in the headset:** the size of the text, that B closes it, the system's keyboard, and a fingertip on it.
+
 ### Making and changing boxes and holders (built 2026-12-29, only seen in pictures from the test)
 
-**A (X) with the beam on a free place of the desk opens the create page** in the UI (`pages/create.rs`, `Room::create`): what to make, a box for 3.5"
+**A (X) with the beam on a free place of the desk opens the create dialog** there (`pages/create.rs`, `Room::create`; see *Dialogs*): what to make, a box for 3.5"
 or 5.25" floppies or a magazine holder, its colour, the label's type (blank, or ruled with a bar down its left side or along its top), the
-label's colour, its text, for a holder its direction, and its font (`library::FONTS`: the UI's, or one of `made::HANDS`). **On a box or a holder**, or a magazine in one, the same page
+label's colour, its text, for a holder its direction, and its font (`library::FONTS`: the UI's, or one of `made::HANDS`). **On a box or a holder**, or a magazine in one, the same dialog
 has what that is, with What greyed out. Not while the mouse or the joystick is in the hand, and not in Mixed Reality or at the party.
 
 - Create makes a directory named after the text in `Local/Shelf` or `Local/BookCase` (`library::create`) with a `container.toml`, and the thing
   stands on the desk, at the free place nearest to where the beam was. It needs a free place on the shelves too, where it goes back to.
 - Change rewrites the `container.toml` (`library::write`; its comments are lost) and gives the thing a new colour and label
   (`Renderer::restyle`). The directory keeps its name.
-- **On a floppy or a tape** (2026-12-31), also one in an open box, the page changes that: its colour, but a 5.25" one is always black, and its
+- **On a floppy or a tape** (2026-12-31), also one in an open box, the dialog changes that: its colour, but a 5.25" one is always black, and its
   label, with a line for each. What differs from before goes in `[floppy]` of its `.toml` (`disks::restyle`): `color`, `label`, `label_type`,
   `label_color` and `font`. The other disks of its game stay as they are. A label that was changed goes before a picture. This works in Mixed Reality and at the party too.
 - `container.toml` has `label`, `color`, `label_type` ("blank", "vertical", "horizontal"), `label_color`, `font`, for a holder `text_direction` ("down", "across"), and for a box `size`, "3.5" or
   "5.25", which goes before what is in it.
 - A box has a colour now: `Base` and `Lid` are tinted in its pack (`TINTED_IN` in `pack_objects.py`); without one it is the model's own.
 - The ignored test `a_on_the_desk_makes_a_box...` saves pictures in `$MINIMARC_SHOTS`.
-- **To check in the headset:** that A is not pressed by accident, that the page is seen when it opens, the dropdown with the beam, and typing the text.
+- **To check in the headset:** that A is not pressed by accident, and typing the text.
 
 ### Disk boxes (built 2026-12-28, only seen in pictures from the test)
 
@@ -617,7 +631,7 @@ at the shelf it stands on to go back (`shelf::target`). The shelf is 0.38 deep, 
     Local/Shelf/<box>/                  a box, also without anything in it
     Local/Shelf/<box>/game.adf          its floppies, with their other files
 
-- `container.toml` in a box's directory gives the `label` and the rest that the create page writes. Without a colour it is the model's own.
+- `container.toml` in a box's directory gives the `label` and the rest that the create dialog writes. Without a colour it is the model's own.
 - They are there with every computer. A box is for 40 3.5" floppies or 100 5.25" ones (`shelf::BoxModel`): the size that most in its directory
   have, 3.5" when it is empty. Those of the other size are left out, with a warning in the log.
 - **The trigger opens a box** that is on the desk or in the other hand, and on the open lid shuts it. It shuts by itself on its way to its shelf. Nothing
@@ -637,6 +651,42 @@ at the shelf it stands on to go back (`shelf::target`). The shelf is 0.38 deep, 
 - The ignored test `a_box_of_c64_disks...` does so for the 5.25" one, and `a_disk_box_is_opened...` saves pictures in `$MINIMARC_SHOTS` and prints the time of a frame with a box in the hand.
 - **To check in the headset:** how the box lies in the hand, the stick's speed, whether the label can be read on the shelf, the frame time with a full
   box in the hand, and that its floppies take a few frames to be lit anew does not show.
+
+### Game boxes (built 2027-01-01, only seen in pictures from the test)
+
+A directory in `Local/BookCase` whose `container.toml` has a `type` is the box of a game, which stands on a shelf with the books. `documents/art.rs` reads it and
+makes its art, `game_box.rs` has its shape, how it opens and where things lie in it, `prop.rs` the 3D models and `xr/game_boxes.rs` the rest:
+
+```toml
+type = "book"             # "simple": a flap at its top; "lid": one that comes off; "book": a cover
+size = [180, 230, 35]     # its width, height and depth in mm, each from 10 to 600. Required
+color = "#808080"         # the cardboard: its inside, and a front without art
+contents = ["manual.pdf", "zork.d64", "coin.glb"]   # only these; without, all there is
+
+[front]
+image = "front.jpg"       # a picture in the directory
+[back]
+pdf = "manual.pdf"        # or a page of a document in it
+page = 24                 # from 1, and 1 without
+rect = [0, 0, 1, 0.5]     # for both, the part to cut out: left, top, width and height, of 1
+[left]                    # or the keys of a book's `[spine]`
+text = "ZORK I"
+```
+
+- The sides are `front`, `back`, `left`, `right`, `top`, `bottom` and `inside`, of the lid or the cover. One that is left out is as a book's spine: the colour of the
+  front at its edge, or for `inside` the cardboard's. The left side is to the room on the shelf. A picture is stretched to its side.
+  With a `bg_color` it keeps its shape instead, in the middle on that colour, which shows through where it is transparent, and on the left and right it goes from the top
+  down as a text does. All around a box with a lid both are read with the front up.
+- What is in it: documents, disk images and props, `.glb` files in metres, of at most 0.5 m and 65,535 corners of triangles. Only their base colour is used.
+  A document that is only there for the art is kept out with `contents`.
+- **The trigger opens and shuts it** on the desk or in the other hand, also when it is on something in it. It shuts on its way to the shelf. A lid goes under the tray, and a cover to
+  the left, or only past upright when something lies there.
+- **What is in it is its own for good** (`Thing::home`): its files never move. It can lie on the desk or be in a drive. Let go elsewhere it goes back, also far under the
+  desk, and at the next start it is in the box. Nothing else goes in.
+- Each thing has its own slot, the largest lowest or furthest back. What is too large is smaller while it is in the box, and documents that are too thick together are thinner.
+- The contents are read when it is first taken from the shelf, and it does not open before that is done.
+- The ignored tests in `tests/desktop/game_boxes.rs` save pictures in `$MINIMARC_SHOTS`.
+- **To check in the headset:** how it lies in the hand, how fast it opens, whether small props are easy to point at, and the frame time with an open box.
 
 ### Documents (built 2026-12-27, only seen in pictures from the test)
 
@@ -667,6 +717,7 @@ a document goes back to where it was taken.
   pattern = "dmz*pdf"       # or a list
   layout = "Datormagazin"
   magazine = true
+  height = 178              # of a page, in mm, from 150 to 300 (450 folded). That of the PDF's page without
   [dmz.cover]               # the outside of the first and the last page
   thickness = 0.25          # of a sheet, in mm. A book's covers come on top of its sheets, 1.2 without; a magazine's are two of them
   glossy = 0.4              # 0 (matte) to 1. 0.3 without, below it the ink gets greyer and the paper duller, to newsprint at 0
@@ -675,8 +726,9 @@ a document goes back to where it was taken.
   glossy = 0.1
   [dmz.spine]               # of a book. Without this it has the colours of the front's edge
   bg_color = "#009bd9"      # the average of that edge without
-  text = "The title"        # from the top down
+  text = "The title"        # from the top down. A list of them goes from one end to the other, with the space between
   text_color = "#ffffff"    # black or white without
+  text_size = 0.5           # of the spine's width, at most. 0.8 without
   font = "title.ttf"        # seen from the Local folder. The app's own without
   # Or, in place of a text, [x, y, width, height] of parts of the front, from 0 to 1. They go side by side along the
   # spine, as high as it is thick, or smaller for all to fit in its length.

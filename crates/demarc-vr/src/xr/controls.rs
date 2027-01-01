@@ -22,8 +22,9 @@ pub(super) struct Held {
     pub(super) open: bool,
 }
 
-/// A fingertip on the phone.
+/// A fingertip on the phone or the dialog.
 pub(super) struct Finger {
+    pub(super) screen: Screen,
     /// Which of `Actions::hands`.
     pub(super) hand: usize,
     /// In the UI's pixels.
@@ -196,6 +197,8 @@ pub(super) struct Goal {
     pub(super) zone: Option<(ThingId, bool)>,
     /// Its place in the bookcase, if it is there.
     pub(super) shelf: Option<Pose>,
+    /// It is thrown in the bin.
+    pub(super) trash: bool,
 }
 
 #[derive(Default)]
@@ -708,7 +711,10 @@ impl Controls {
         room.things[thing].carried = false;
         room.open_book(thing, false);
         let is_open = |(owner, _): &(ThingId, bool)| room.things[*owner].slot.is_open();
-        if let Some(target) = target {
+        if room.is_binned(place, thing, target.as_ref()) {
+            room.throw_away(place, thing, home);
+            (self.browse, self.cycles) = (None, None);
+        } else if let Some(target) = target {
             room.put(place, thing, target, home);
         } else if let Some((owner, flipped)) = zone.filter(is_open) {
             if room.things[owner].rack.is_some() {

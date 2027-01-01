@@ -693,6 +693,7 @@ pub(crate) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()> {
                 // The keyboard, which had the focus, was closed.
                 xr::SessionState::FOCUSED => {
                     app.player.ui.soft_keyboard_closed();
+                    app.pages.stop_typing(&mut app.player.ui);
                     keyboard = false;
                 }
                 // Another app or panel gets what is let go of now.
@@ -791,8 +792,9 @@ pub(crate) fn run(android: &AndroidApp, app: &mut VrApp) -> Result<()> {
                 layers.push(spaces.layer(panel, &vr.room.emulator_target, part));
                 continue;
             }
-            let (target, (w, h)) = match &vr.room.floating {
-                Some(window) if *screen == Screen::Window => (&window.target, window.target.size),
+            let (target, (w, h)) = match (&vr.room.floating, &vr.room.dialog) {
+                (Some(window), _) if *screen == Screen::Window => (&window.target, window.target.size),
+                (_, Some(dialog)) if *screen == Screen::Dialog => (&dialog.target, dialog.size),
                 _ => (&vr.room.ui_target, vr.room.ui_size()),
             };
             let layer = spaces.layer(panel, target, (0.0, 0.0, w as f32, h as f32));

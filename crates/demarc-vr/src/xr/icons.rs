@@ -28,10 +28,11 @@ pub(super) enum Icon {
     Keyboard,
     Mouse,
     Joystick,
+    Trash,
 }
 
 impl Icon {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::GoTo,
         Self::Open,
         Self::Close,
@@ -45,6 +46,7 @@ impl Icon {
         Self::Keyboard,
         Self::Mouse,
         Self::Joystick,
+        Self::Trash,
     ];
 
     /// For a click on what `is_open`.
@@ -80,6 +82,7 @@ impl Icon {
             Self::Monitor => Some('\u{f0379}'),
             Self::Keyboard => Some('\u{f030c}'),
             Self::Mouse => Some('\u{f037d}'),
+            Self::Trash => Some('\u{f06cc}'),
             Self::Joystick => None,
         }
     }

@@ -31,6 +31,9 @@ pub enum Kind {
     DiskBox525,
     /// A PDF or a comic, which is never `Made`. Its model has no file: see `book`.
     Document,
+    /// A box of a game, and a 3D model that is in one. They are not `Made` either.
+    GameBox,
+    Prop,
 }
 
 impl Kind {
@@ -45,6 +48,8 @@ impl Kind {
             Self::DiskBox35 => "diskbox35",
             Self::DiskBox525 => "diskbox525",
             Self::Document => "document",
+            Self::GameBox => "gamebox",
+            Self::Prop => "prop",
         }
     }
 
@@ -57,7 +62,7 @@ impl Kind {
             Self::Cartridge => (54.3, 13.2),
             Self::Holder => (50.0, 150.0),
             Self::DiskBox35 | Self::DiskBox525 => (80.0, 40.0),
-            Self::Document => unreachable!("it has no label"),
+            Self::Document | Self::GameBox | Self::Prop => unreachable!("it has no label"),
         }
     }
 
@@ -92,7 +97,7 @@ impl Kind {
             Self::Holder => super::shelf::HOLDER,
             Self::DiskBox35 => super::shelf::BOX_35.size,
             Self::DiskBox525 => super::shelf::BOX_525.size,
-            Self::Document => unreachable!("each has its own"),
+            Self::Document | Self::GameBox | Self::Prop => unreachable!("each has its own"),
         }
     }
 }

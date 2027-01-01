@@ -4,6 +4,8 @@ use super::*;
 
 /// How far under the desk's top a floppy is let go to be thrown away.
 const THROWN: f32 = 0.3;
+/// How far over the mouth of the bin a hand lets go for it to fall in.
+const BIN_REACH: f32 = 0.3;
 /// Seconds a drawer takes to slide out.
 const DRAWER_TIME: f32 = 0.5;
 
@@ -55,7 +57,7 @@ impl Room {
     /// Whether that is all of them.
     pub(in crate::xr) fn bring_back(&mut self, id: &str) -> bool {
         let is_own = |thing: &Thing| {
-            thing.inside.is_none() && thing.media.as_ref().is_some_and(|disk| disk.id == id)
+            thing.inside.is_none() && thing.home.is_none() && thing.media.as_ref().is_some_and(|disk| disk.id == id)
         };
         let own: Vec<_> = self.things.ids()
             .filter(|&i| is_own(&self.things[i]))
@@ -124,7 +126,7 @@ impl Room {
         if over && self.land(&place, thing) {
             return;
         }
-        if !over && destroy && object.is_medium() {
+        if !over && destroy && object.is_medium() && self.things[thing].home.is_none() {
             self.destroy(thing);
         } else {
             self.reset(thing);
@@ -227,7 +229,8 @@ impl Room {
             self.restack(place, center, drawer, thing, Some(at));
         } else {
             self.move_to(place, thing, &at, drawer);
-            if let Some(owner) = self.desktop_under(place, thing, &at) {
+            let owner = self.desktop_under(place, thing, &at).or_else(|| self.book_under(place, thing, &at, drawer));
+            if let Some(owner) = owner {
                 self.stand_on(place, owner, thing, &at);
             }
         }
@@ -243,6 +246,58 @@ impl Room {
         let center = Footprint::new(at, &object.bounds()).center;
         self.desktops()
             .find(|&i| self.footprint(place, i).grown(TOP_MARGIN).contains(center))
+    }
+
+    /// The book or magazine that `thing`, a prop, is over at `at`, as the scene has it: the top of what lies there.
+    fn book_under(&self, place: &Pose, thing: ThingId, at: &Pose, drawer: Option<usize>) -> Option<ThingId> {
+        let object = self.things[thing].object;
+        if object.kind != Some(Kind::Prop) {
+            return None;
+        }
+        let center = Footprint::new(at, &object.bounds()).center;
+        let height = |i: &ThingId| self.rest(place, *i).within(place).at(self.things[*i].object.bounds().middle()).y;
+        let under = self.things.ids()
+            .filter(|&i| i != thing && self.is_solid(i) && self.drawer_of(i) == drawer)
+            .filter(|&i| self.footprint(place, i).contains(center));
+        let top = under.max_by(|a, b| height(a).total_cmp(&height(b)))?;
+        self.things[top].object.is_document().then_some(top)
+    }
+
+    /// Where `thing`, over the book `owner` at `at`, stands on that clear of what else does, and its middle.
+    fn on_book(&self, place: &Pose, owner: ThingId, thing: ThingId, at: &Pose) -> Option<(Vec2, Pose)> {
+        let object = self.things[thing].object;
+        let (cover, bounds) = (self.things[owner].object.bounds(), object.bounds());
+        let under = self.rest(place, owner).within(place);
+        let mut at = Pose { rotation: flat(at.rotation, false), ..*at };
+        let others: Vec<_> = self.things.ids()
+            .filter(|&i| i != thing && self.things[i].on == Some(owner))
+            .map(|i| self.footprint(place, i))
+            .collect();
+        let center = Footprint::new(&at, &bounds).spot_on(&Footprint::new(&under, &cover), &others)?;
+        let middle = at.at(bounds.middle());
+        at.position += Vec3::new(center.x - middle.x, 0.0, center.y - middle.z);
+        let top = under.at(cover.middle()).y + self.thickness(owner, &under) / 2.0;
+        at.position.y += top - at.at(object.foot(at.rotation)).y;
+        Some((center, at))
+    }
+
+    /// Whether something stands on it.
+    fn is_laden(&self, thing: ThingId) -> bool {
+        self.things.values().iter().any(|own| own.on == Some(thing))
+    }
+
+    /// The props on `thing` fall to what is under it.
+    fn shed(&mut self, place: &Pose, thing: ThingId) {
+        let is_on = |own: &Thing| own.on == Some(thing) && own.object.kind == Some(Kind::Prop);
+        let props: Vec<_> = self.things.ids().filter(|&i| is_on(&self.things[i])).collect();
+        let was = std::mem::replace(&mut self.things[thing].carried, true);
+        for prop in props {
+            let at = self.rest(place, prop);
+            let own = &mut self.things[prop];
+            (own.on, own.drawer, own.pose) = (None, None, Some(at));
+            self.let_go(prop, false);
+        }
+        self.things[thing].carried = was;
     }
 
     fn desktops(&self) -> impl Iterator<Item = ThingId> {
@@ -386,6 +441,12 @@ impl Room {
         if let Some(owner) = self.desktop_under(place, thing, &at) {
             return self.on_top(place, owner, thing, &at);
         }
+        if let Some(owner) = self.book_under(place, thing, &at, ground.drawer)
+            && let Some(spot) = self.on_book(place, owner, thing, &at)
+            && has_room(spot.1.at(object.foot(spot.1.rotation)).y)
+        {
+            return Some(spot);
+        }
 
         let others: Vec<_> = self.things.ids()
             .filter(|&i| i != thing && self.is_solid(i) && self.drawer_of(i) == ground.drawer)
@@ -395,7 +456,7 @@ impl Room {
             let own = self.things[i].object;
             let at = self.rest(place, i).within(place);
             let top = at.at(own.bounds().middle()).y + self.thickness(i, &at) / 2.0;
-            own.carries(object) && self.mouth_of(place, i).is_none() && has_room(top)
+            own.carries(object) && !self.is_laden(i) && self.mouth_of(place, i).is_none() && has_room(top)
         };
         let (free, full): (Vec<_>, Vec<_>) = others.into_iter().partition(|&(i, _)| takes(i));
         let is_in = |own: &Footprint, (i, other): &(ThingId, Footprint)| {
@@ -620,6 +681,7 @@ impl Room {
         }
         let home = self.rest(place, thing);
         self.lift(place, thing);
+        self.shed(place, thing);
         self.take_out(place, thing);
         let own = &mut self.things[thing];
         if own.on.take().is_some() | own.drawer.take().is_some() {
@@ -694,7 +756,86 @@ impl Room {
     pub(in crate::xr) fn is_thrown(&self, place: &Pose, thing: ThingId, held: &Pose) -> bool {
         let floppy = self.things[thing].object.is_medium();
         let in_drawer = self.ground_under(place, thing, held).drawer.is_some();
-        floppy && !in_drawer && place.find(held.position).y < scene::DESK - THROWN
+        floppy && self.things[thing].home.is_none() && !in_drawer && place.find(held.position).y < scene::DESK - THROWN
+    }
+
+    /// The waste bin, if there is one, as the scene has it.
+    fn bin(&self) -> Option<Bounds> {
+        let (thing, own) = self.things.iter().find_map(|(i, thing)| Some((i, thing.object.bin?)))?;
+        let at = self.things[thing].object.start();
+        self.is_there(thing).then(|| Bounds { min: at.at(own.min), max: at.at(own.max) })
+    }
+
+    /// Whether it can be thrown away: what was made of files, and is no part of a game's box.
+    fn can_bin(&self, thing: ThingId) -> bool {
+        let Thing { object, home, .. } = &self.things[thing];
+        object.is_made() && home.is_none()
+    }
+
+    /// Into the bin, if a ray gets to that before the furniture and anything at `before`.
+    pub(in crate::xr) fn bin_goal(
+        &self,
+        place: &Pose,
+        thing: ThingId,
+        held: &Pose,
+        before: Option<f32>,
+        ray: Ray,
+    ) -> Option<Goal> {
+        let bin = self.bin().filter(|_| self.can_bin(thing))?;
+        let inner = ray.within(place);
+        let distance = scene::hit_box(bin.min, bin.max, 0.0, inner)?;
+        if self.behind_blocks(distance, inner) || before.is_some_and(|before| before < distance * place.scale) {
+            return None;
+        }
+        let mut at = held.within(place);
+        let mouth = bin.middle().with_y(bin.max.y);
+        at.position = mouth - at.rotation * self.things[thing].object.bounds().middle() * at.scale;
+        Some(Goal { pose: place.put(&at), stack: None, zone: None, shelf: None, trash: true })
+    }
+
+    /// Whether `thing` goes in the bin when it is let go: it is aimed there, or the hand has it over its mouth.
+    pub(in crate::xr) fn is_binned(&self, place: &Pose, thing: ThingId, target: Option<&Goal>) -> bool {
+        if let Some(target) = target {
+            return target.trash;
+        }
+        let Some(bin) = self.bin().filter(|_| self.can_bin(thing)) else { return false };
+        let middle = self.rest(place, thing).at(self.things[thing].object.bounds().middle());
+        let at = place.find(middle);
+        let (low, high) = (bin.min, bin.max.with_y(bin.max.y + BIN_REACH));
+        at.cmpge(low).all() && at.cmple(high).all()
+    }
+
+    /// Move the files of `thing`, and of what is in it, to the trash, and take them out of the room.
+    fn bin_files(&mut self, thing: ThingId) -> Result<()> {
+        let to = places::trash(&self.local);
+        let owned = |other: &Thing| [other.inside, other.home, other.out_of].contains(&Some(thing));
+        let inside: Vec<_> = self.things.iter().filter(|(_, other)| owned(other)).map(|(i, _)| i).collect();
+        let in_use = inside.iter().chain([&thing]).any(|&i| self.is_in_use(i));
+        anyhow::ensure!(!in_use, "It is in use");
+        let Thing { rack, media, paper, .. } = &self.things[thing];
+        if let Some(rack) = rack {
+            let is_in = |&i: &ThingId| self.things[i].inside == Some(thing) && !self.things[i].carried;
+            anyhow::ensure!(inside.iter().all(is_in), "Put everything back in it first");
+            places::move_dir(&rack.dir, &to)?;
+        } else if let Some(disk) = media {
+            disks::move_to(disk, &to)?;
+            let name = disk.name.clone();
+            self.moves.retain(|(own, _)| *own != name);
+        } else if let Some(paper) = paper {
+            places::move_to(&paper.path, &to)?;
+        }
+        for gone in inside.into_iter().chain([thing]) {
+            self.remove(gone);
+        }
+        Ok(())
+    }
+
+    /// Throw `thing` in the bin, or have it go back to `home` when its files cannot be moved.
+    pub(in crate::xr) fn throw_away(&mut self, place: &Pose, thing: ThingId, home: Pose) {
+        if let Err(e) = self.bin_files(thing) {
+            self.failed = Some(format!("{e:#}"));
+            self.go_home(place, thing, home);
+        }
     }
 
     /// What was let go in the zone of `owner` slides in, if that locks.
