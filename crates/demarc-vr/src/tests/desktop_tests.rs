@@ -18,6 +18,8 @@ mod drawers;
 mod floppies;
 #[path = "desktop/game_boxes.rs"]
 mod game_boxes;
+#[path = "desktop/notes.rs"]
+mod notes;
 #[path = "desktop/power.rs"]
 mod power;
 #[path = "desktop/rendering.rs"]

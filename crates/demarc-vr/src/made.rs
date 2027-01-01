@@ -34,6 +34,8 @@ pub enum Kind {
     /// A box of a game, and a 3D model that is in one. They are not `Made` either.
     GameBox,
     Prop,
+    /// On the notice board, and not `Made`.
+    Note,
 }
 
 impl Kind {
@@ -50,6 +52,7 @@ impl Kind {
             Self::Document => "document",
             Self::GameBox => "gamebox",
             Self::Prop => "prop",
+            Self::Note => "note",
         }
     }
 
@@ -62,7 +65,7 @@ impl Kind {
             Self::Cartridge => (54.3, 13.2),
             Self::Holder => (50.0, 150.0),
             Self::DiskBox35 | Self::DiskBox525 => (80.0, 40.0),
-            Self::Document | Self::GameBox | Self::Prop => unreachable!("it has no label"),
+            Self::Document | Self::GameBox | Self::Prop | Self::Note => unreachable!("it has no label"),
         }
     }
 
@@ -97,7 +100,7 @@ impl Kind {
             Self::Holder => super::shelf::HOLDER,
             Self::DiskBox35 => super::shelf::BOX_35.size,
             Self::DiskBox525 => super::shelf::BOX_525.size,
-            Self::Document | Self::GameBox | Self::Prop => unreachable!("each has its own"),
+            Self::Document | Self::GameBox | Self::Prop | Self::Note => unreachable!("each has its own"),
         }
     }
 }
@@ -279,13 +282,13 @@ const HANDS: [&[u8]; 3] = [
 ];
 
 /// What the `font`th of `library::FONTS` is.
-fn font(font: usize) -> &'static [u8] {
+pub(super) fn font(font: usize) -> &'static [u8] {
     font.checked_sub(1).and_then(|hand| HANDS.get(hand)).map_or(crate::FONT, |font| *font)
 }
 
 /// The `pick`th of `HANDS` that has every letter of `lines`, or the UI's font when none does, by
 /// its place in `library::FONTS`.
-fn hand(lines: &[&str], pick: usize) -> usize {
+pub(super) fn hand(lines: &[&str], pick: usize) -> usize {
     let writes = |&i: &usize| {
         let Ok(font) = FontRef::try_from_slice(font(i)) else {
             return false;

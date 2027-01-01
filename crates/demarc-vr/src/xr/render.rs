@@ -17,11 +17,13 @@ use crate::{pack, posters, room};
 use crate::settings::Shader;
 use objects::{Object, Role};
 
+mod hung;
 mod interior;
 mod pipelines;
 mod shown;
 mod uniforms;
 
+use hung::Hung;
 use interior::*;
 use pipelines::*;
 pub(super) use shown::*;
@@ -732,7 +734,7 @@ impl Renderer {
 
     /// How many more things can be made.
     pub(super) fn spare(&self) -> usize {
-        let made = self.things.values().iter().filter(|thing| thing.object.is_made());
+        let made = self.things.values().iter().filter(|thing| thing.object.is_made() || thing.object.kind == Some(Kind::Note));
         SPARE as usize - made.count()
     }
 
@@ -841,6 +843,46 @@ impl Renderer {
         Ok(())
     }
 
+    /// The same for a note on the notice board.
+    pub(super) fn add_note(
+        &mut self,
+        xr: &Device,
+        id: ThingId,
+        object: &'static Object,
+        shape: &Shape,
+        picture: &Picture,
+        there: bool,
+    ) -> Result<()> {
+        anyhow::ensure!(self.spare() > 0, "No room for more");
+        let color = texture(xr, picture.size, wgpu::TextureFormat::Rgba8UnormSrgb, &picture.pixels);
+        let shown = Shown::with_mesh(&xr.device, object, mesh_of(shape));
+        self.things.insert(id, Shown { there, color: Some(color), ..shown });
+        self.hang(xr)
+    }
+
+    /// Have what hangs on the wall ready for the room that is loaded.
+    fn hang(&mut self, xr: &Device) -> Result<()> {
+        let (Some(interior), Some(room)) = (&self.room, &self.model.scene.room) else { return Ok(()) };
+        let Some(board) = self.things.values().iter().find(|thing| thing.object.notes.is_some()) else { return Ok(()) };
+        if self.location != Location::Room {
+            return Ok(());
+        }
+        let board = board.object.start();
+        for thing in self.things.values_mut().iter_mut().filter(|thing| thing.object.hangs() && thing.hung.is_none()) {
+            let color = match &thing.color {
+                Some(color) => color.clone(),
+                None => {
+                    let images = pack::Images::new(&thing.object.model)?.context("no textures")?;
+                    astc_texture(xr, images.textures()[0], true)?
+                }
+            };
+            let hung = Hung::new(xr, &self.room_layout, interior, room, thing, &board, &color)?;
+            hung.light(&xr.queue, &self.model.baked.room);
+            (thing.hung, thing.color) = (Some(hung), Some(color));
+        }
+        Ok(())
+    }
+
     /// Draw a thing, or do not.
     pub(super) fn set_there(&mut self, thing: ThingId, there: bool) {
         self.things[thing].there = there;
@@ -925,7 +967,7 @@ impl Renderer {
             .things
             .values()
             .iter()
-            .filter(|thing| thing.pages.is_none() && thing.picture.is_none())
+            .filter(|thing| thing.pages.is_none() && thing.picture.is_none() && !thing.object.hangs())
             .map(|thing| thing.object.model.as_str())
             .collect();
         self.textures.retain(|(own, _)| models.contains(own));
@@ -942,10 +984,15 @@ impl Renderer {
     /// Have what `scene::Scene::room` needs, and its light.
     fn load_room(&mut self, xr: &Device) -> Result<()> {
         let here = |loaded: &Interior| loaded.location == self.location;
-        self.room = match (self.room.take().filter(here), &self.model.scene.room) {
+        let loaded = self.room.take().filter(here);
+        if loaded.is_none() {
+            self.things.values_mut().iter_mut().for_each(|thing| thing.hung = None);
+        }
+        self.room = match (loaded, &self.model.scene.room) {
             (None, Some(room)) => Some(Interior::new(xr, &self.room_layout, room, self.location)?),
             (loaded, room) => loaded.filter(|_| room.is_some()),
         };
+        self.hang(xr)?;
         self.light_room(&xr.queue);
         self.light_desk(&xr.queue);
         Ok(())
@@ -980,6 +1027,9 @@ impl Renderer {
         if let Some(room) = &self.room {
             let light = bytemuck::cast_slice(&self.model.baked.room);
             queue.write_buffer(&room.light, 0, light);
+            for hung in self.things.values().iter().filter_map(|thing| thing.hung.as_ref()) {
+                hung.light(queue, &self.model.baked.room);
+            }
         }
     }
 
@@ -1185,7 +1235,7 @@ impl Renderer {
                     let held = things().filter(|(_, thing)| thing.is_held);
                     let large = things().filter(|(_, thing)| !thing.is_held && thing.is_body());
                     let small = things().filter(|(_, thing)| !thing.is_held && !thing.is_body());
-                    let there = |(_, thing): &(usize, &Shown)| thing.there;
+                    let there = |(_, thing): &(usize, &Shown)| thing.there && !thing.object.hangs();
                     for (i, thing) in held.chain(large).chain(small).filter(there) {
                         let textures = textures_of(&self.textures, &thing.object.model);
                         let pipelines = &self.pipelines.object;
@@ -1225,16 +1275,19 @@ impl Renderer {
                             pass.set_bind_group(1, textures, &[]);
                             pass.draw_indexed(sheet.clone(), 0, 0..1);
                         }
+                        for (_, thing) in things().filter(|(_, thing)| thing.there) {
+                            if let Some(hung) = &thing.hung {
+                                hung.draw(&mut pass, thing);
+                            }
+                        }
                     }
                     for (i, (thing, _)) in self.ghosts.iter().enumerate() {
                         let thing = &self.things[*thing];
                         let textures = textures_of(&self.textures, &thing.object.model);
-                        if textures.is_some() || thing.pages.is_some() || thing.picture.is_some() {
-                            let part = GHOST;
-                            pass.set_blend_constant(wgpu::Color { r: part, g: part, b: part, a: part });
-                            pass.set_bind_group(0, &eye.bind_group, &own(poses.len() + 1 + i));
-                            thing.draw_ghost(&mut pass, &self.pipelines.ghost, textures);
-                        }
+                        let part = GHOST;
+                        pass.set_blend_constant(wgpu::Color { r: part, g: part, b: part, a: part });
+                        pass.set_bind_group(0, &eye.bind_group, &own(poses.len() + 1 + i));
+                        thing.draw_ghost(&mut pass, &self.pipelines.ghost, textures);
                     }
                     pass.set_pipeline(&self.pipelines.hole);
                     if self.things.values()[phone].there {

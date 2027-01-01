@@ -42,6 +42,10 @@ DOOR = (0.40, 1.20, 2.03)  # x0, x1, height, on the wall at y0; closed, part of 
 # The waste bin, under the desk between its left legs and the knees. Origin: on the floor under its middle. Its mouth is the top of its box.
 TRASH = ((0.29, 1.25, 0.0), 0, (-0.14, 0.14, -0.14, 0.14, 0.0, 0.30))
 
+# The notice board on the window wall, under the shelf and between its brackets. Origin: on the wall, behind its middle; it reaches to -Y.
+CORKBOARD = ((0.75, 1.80, 1.15), 0, (-0.40, 0.40, -0.016, 0.0, -0.25, 0.25))
+CORK = (-0.378, 0.378, -0.008, -0.228, 0.228)  # where notes go on it, from its origin: x0, x1, y, z0, z1
+
 # What stands on the desk, for sizes: (origin, box). Not part of any model here.
 MONITOR = ((0.75, 1.36, 0.8945), (-0.178, 0.178, -0.01, 0.39, -0.1745, 0.144))  # origin: middle of the picture
 C64 = ((0.75, 1.10, 0.7216), (-0.203, 0.203, 0.0, 0.205, 0.0, 0.075))  # origin: middle of its front edge

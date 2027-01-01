@@ -123,6 +123,10 @@ OBJECTS = [
     {"id": "trashcan", "role": "plain", "start": {"at": P.scene(*P.TRASH[0])}, "hits": [],
      "bin": [(P.TRASH[2][0], P.TRASH[2][4], -P.TRASH[2][3]), (P.TRASH[2][1], P.TRASH[2][5], -P.TRASH[2][2])],
      "grab": "upright", "rests": False, "mixed": False},
+    # The notice board. It is not carried; `notes` is its cork.
+    {"id": "corkboard", "role": "plain", "start": {"at": P.scene(*P.CORKBOARD[0])}, "hits": [],
+     "notes": [(P.CORK[0], P.CORK[3], -P.CORK[2]), (P.CORK[1], P.CORK[4], -P.CORK[2])],
+     "grab": "upright", "rests": False, "mixed": False},
     *books(),
     {"id": "boombox", "role": "plain", "start": {"at": P.scene(*P.BOOMBOX[0]), "turn": (0, math.sin(turned), 0, math.cos(turned))},
      "hits": [[(-0.24, 0.0, -0.055), (0.24, 0.156, 0.062)], [(-0.211, 0.15, -0.036), (0.211, 0.202, -0.024)]],
@@ -302,7 +306,7 @@ def finished(o):
     origin = o.get("origin", (0, 0, 0))
     move = lambda p: [a + b for a, b in zip(p, origin)]
     box = lambda b: {"min": move(b[0]), "max": move(b[1])}
-    out = {"model": o["id"], "node": None, "slot": None, "scale": 1.0, "zone": None, "label": None, "party": False, "computers": None, "top": None, "power": None, "switch": None, "bin": None, "drawer": None, **o, "origin": origin}
+    out = {"model": o["id"], "node": None, "slot": None, "scale": 1.0, "zone": None, "label": None, "party": False, "computers": None, "top": None, "power": None, "switch": None, "bin": None, "notes": None, "drawer": None, **o, "origin": origin}
     out["start"] = {"at": (0, 0, 0), "turn": (0, 0, 0, 1), "scale": 1.0, **o.get("start", {})}
     out["hits"] = [box(b) for b in o["hits"]]
     out["blocks"] = [{**box(b), "color": b[2], "cell": 0.025} for b in o.get("blocks", ())]
@@ -312,6 +316,8 @@ def finished(o):
         out["power"] = box(o["power"])
     if o.get("bin"):
         out["bin"] = box(o["bin"])
+    if o.get("notes"):
+        out["notes"] = box(o["notes"])
     if zone := o.get("zone"):
         lock = zone["lock"] and {**zone["lock"], "at": move(zone["lock"]["at"]),
                                  "hit": {k: move(v) for k, v in zone["lock"]["hit"].items()},

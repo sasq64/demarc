@@ -35,6 +35,7 @@ mod game_box;
 mod import;
 mod made;
 mod model_keys;
+mod note;
 mod objects;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod pace;

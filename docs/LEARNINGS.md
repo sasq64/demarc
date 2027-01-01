@@ -371,6 +371,10 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
 - `Room::reset` and `let_go` put whatever is over the desk's footprint on its top, also from under it: what stands on the floor
   there is an object with `rests` false and no `hits`, so that it is not carried (the waste bin).
 - `Mesh.add` in `pack_objects.py` only notes a part's turn, for its keys: the vertices it gets have to be turned already.
+- What hangs on a wall must not be lit as an object is: the lamp does not reach it, so it was far darker than the wall, and the highlight of the
+  screen, which faces away, lay all over it. `xr/render/hung.rs` gives it the light of the wall behind it.
+- Most parts of the room have no `.glb` in a fresh checkout, and baking one more part in needs all of them and the 15 minute bake: check
+  `models/*/*.glb` before choosing between baked and an object.
 - A prop shot between the monitor and the drive is nearly black, as is all there: I took it for its double-sided material. Judge a prop's colour left of the keyboard.
 
 ## Blender models

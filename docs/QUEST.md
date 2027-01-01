@@ -654,6 +654,19 @@ at the shelf it stands on to go back (`shelf::target`). The shelf is 0.38 deep, 
 - **To check in the headset:** how the box lies in the hand, the stick's speed, whether the label can be read on the shelf, the frame time with a full
   box in the hand, and that its floppies take a few frames to be lit anew does not show.
 
+### The notice board (built 2027-01-01, only seen in pictures from the test)
+
+A cork board in a frame of light birch (`models/corkboard`) on the wall behind the desk, under the shelf and between its brackets.
+It is an object that is not carried, as the waste bin, and there in the drawn room only. It starts with one note, "Settings", which does nothing yet.
+
+- **`Room::add_note(xr, text)`** puts a yellow post-it on it at any time, at the first free of 28 places from the upper left
+  (`note::place`), each a little askew. The text is wrapped and as large as fits (`note::picture`); too much of it, or a full board, is an error.
+  `Room::remove` takes one away. They are not kept for the next start.
+- **It is drawn as the wall is** (`xr/render/hung.rs`): each vertex has the place in the lightmap, and the screen's light, of the
+  wall's triangle behind it, so that lamps and shadows are the wall's. That leaves out relief and highlights, which is why
+  the frame's relief is painted in its texture. A note cannot be made to glow yet when pointed at.
+- **To check in the headset:** whether the notes can be read from the seat.
+
 ### Game boxes (built 2027-01-01, only seen in pictures from the test)
 
 A directory in `Local/BookCase` whose `container.toml` has a `type` is the box of a game, which stands on the lowest shelf with room. `documents/art.rs` reads it and

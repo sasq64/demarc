@@ -129,6 +129,9 @@ pub(super) struct Shown {
     pub(super) pages: Option<Pages>,
     /// Of a game's box or a prop: in place of the model's textures.
     pub(super) picture: Option<wgpu::BindGroup>,
+    /// Of what hangs on the wall: its picture, and how it is drawn in the room that is loaded.
+    pub(super) color: Option<wgpu::TextureView>,
+    pub(super) hung: Option<Hung>,
     /// Of a magazine holder or a disk box: it is near, and which of its stand-ins are drawn.
     pub(super) rack: Option<(bool, Range<usize>)>,
 }
@@ -194,6 +197,8 @@ impl Shown {
             label: None,
             pages: None,
             picture: None,
+            color: None,
+            hung: None,
             rack: (object.is_holder() || object.is_disk_box()).then_some((false, 0..0)),
             mesh,
         }
@@ -227,7 +232,7 @@ impl Shown {
     /// Light it where it is, in the scene, if it is not a body.
     /// `by` is its lamp.
     pub(super) fn place(&mut self, queue: &wgpu::Queue, pose: Pose, by: Lamp, model: &Model, mixed: bool, seated: bool) {
-        if self.is_body() || !self.there {
+        if self.is_body() || !self.there || self.object.hangs() {
             return;
         }
         let placed = &model.placed;

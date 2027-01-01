@@ -31,6 +31,7 @@ Blender bakes and cloth.
 | `modelm` | IBM Model M (1391401, US, 101 keys): `Key_*` under `Keyboard`, each with its own tilt on the curved bed, `LED_Num`, `LED_Caps`, `LED_Scroll` | in `packs/`; the settings' "IBM PS/2" |
 | `dice` | six RPG dice of a 16 mm set, `D4` to `D20`, numbers in the textures; `dice.blend` has them cut in (`High`) | not in `packs/`: `props/d4.glb` .. `d20.glb`, one die each, go in a game's box in the Local folder (`prop.rs`) |
 | `trashcan` | a red sheet steel waste bin, 300 high and 270 across, one node `TrashCan` | in `packs/`, under the desk at `TRASH` in `plan.py`; not carried, its `bin` in `objects.py` is what things are thrown in (`Room::throw_away`) |
+| `corkboard` | a cork notice board in a light birch frame, 800 x 500 x 16, one node `CorkBoard` | in `packs/`, on the wall behind the desk at `CORKBOARD` in `plan.py`; not carried, its `notes` in `objects.py` is the cork that post-it notes go on (`Room::add_note`), and it is lit as the wall behind it (`hung.rs`) |
 | `packs` | what can be moved, one file a model, written by `pack_objects.py` | read by `pack.rs`; an asset of the APK, embedded on the desktop |
 | `objects.py` | what stands in the room and is not baked: boxes, places, how each is carried | `objects.json`, embedded by `objects.rs` |
 | `room` | shell, posters, and the assembled `room.glb` with lightmaps | `room.pack`, read by `room.rs` |

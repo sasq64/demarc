@@ -122,6 +122,8 @@ pub(super) struct Object {
     pub(super) switch: Option<Switch>,
     /// Of a waste bin, what is thrown in it: its mouth is the top.
     pub(super) bin: Option<Bounds>,
+    /// Of a notice board, its cork.
+    pub(super) notes: Option<Bounds>,
     /// The one of `Shapes::drawers` that it starts in, where there are any.
     pub(super) drawer: Option<usize>,
 }
@@ -174,6 +176,7 @@ impl Object {
             power: None,
             switch: None,
             bin: None,
+            notes: None,
             drawer: None,
         }
     }
@@ -212,6 +215,23 @@ impl Object {
             party: false,
             ..Self::made(id, Kind::GameBox, at, Quat::IDENTITY, min, max)
         }
+    }
+
+    /// A note on the notice board, at `pose`. It is not carried.
+    pub(super) fn note(id: String, pose: Pose) -> Self {
+        Self {
+            hits: Vec::new(),
+            grab: Hold::Upright,
+            rests: false,
+            mixed: false,
+            party: false,
+            ..Self::made(id, Kind::Note, pose.position, pose.rotation, Vec3::ZERO, Vec3::ZERO)
+        }
+    }
+
+    /// On the wall, for good.
+    pub(super) fn hangs(&self) -> bool {
+        self.notes.is_some() || self.kind == Some(Kind::Note)
     }
 
     pub(super) fn is_made(&self) -> bool {
@@ -304,7 +324,7 @@ impl Object {
             Kind::Document => Some(Layer::Document),
             Kind::Floppy525 => Some(Layer::Floppy525),
             Kind::Floppy35 | Kind::Cassette => Some(Layer::Small),
-            Kind::Cartridge | Kind::Holder | Kind::DiskBox35 | Kind::DiskBox525 | Kind::GameBox | Kind::Prop => None,
+            Kind::Cartridge | Kind::Holder | Kind::DiskBox35 | Kind::DiskBox525 | Kind::GameBox | Kind::Prop | Kind::Note => None,
         }
     }
 

@@ -40,6 +40,8 @@ pub(super) struct Interior {
     pub(super) drawers: Vec<(f32, Vec<u8>)>,
     /// Which one it is.
     pub(super) location: Location,
+    /// Its lightmaps.
+    maps: [wgpu::TextureView; 2],
 }
 
 impl Interior {
@@ -49,17 +51,8 @@ impl Interior {
         let light = load("light")?;
         // A hall has no lamp to turn off.
         let night = load("night").unwrap_or_else(|_| light.clone());
-        let group = |color: &wgpu::TextureView| {
-            let entry = |binding, view| wgpu::BindGroupEntry {
-                binding,
-                resource: wgpu::BindingResource::TextureView(view),
-            };
-            xr.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("room"),
-                layout,
-                entries: &[entry(0, color), entry(1, &light), entry(2, &night)],
-            })
-        };
+        let maps = [light, night];
+        let group = |color: &wgpu::TextureView| textures(xr, layout, color, &maps);
         let textures = room.surfaces().iter();
         let textures = textures.map(|surface| Ok(group(&load(&surface.texture)?)));
         let textures = textures.collect::<Result<_>>()?;
@@ -87,7 +80,13 @@ impl Interior {
             textures,
             posters,
             location,
+            maps,
         })
+    }
+
+    /// Those for something with that `color` and the room's light.
+    pub(super) fn textures(&self, xr: &Device, layout: &wgpu::BindGroupLayout, color: &wgpu::TextureView) -> wgpu::BindGroup {
+        textures(xr, layout, color, &self.maps)
     }
 
     /// The parts of `indices` that are not a picture's.
@@ -100,6 +99,23 @@ impl Interior {
         let ends = sheets.into_iter().map(|s| s.start).chain([end]);
         starts.zip(ends).map(|(start, end)| start..end)
     }
+}
+
+fn textures(
+    xr: &Device,
+    layout: &wgpu::BindGroupLayout,
+    color: &wgpu::TextureView,
+    [light, night]: &[wgpu::TextureView; 2],
+) -> wgpu::BindGroup {
+    let entry = |binding, view| wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::TextureView(view),
+    };
+    xr.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("room"),
+        layout,
+        entries: &[entry(0, color), entry(1, light), entry(2, night)],
+    })
 }
 
 pub(super) fn astc_texture(xr: &Device, from: pack::Texture, srgb: bool) -> Result<wgpu::TextureView> {
