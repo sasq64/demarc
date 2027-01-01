@@ -569,6 +569,14 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
   black; a floor plane in the occlusion bake blackens an underside on 1 mm feet.
 - The glTF exporter writes a texture entry per material: compare materials by image, not by texture index.
 
+- Numerals cut in High and painted in Low (`dice`): Blender's text `size` is not PIL's em (a digit 0.488 high against 0.688), and PIL's
+  `font.getbbox` is the advance box: size both by one glyph's ink height and centre on the ink (`Image.getbbox()`). Start the painted
+  wall at the mask's 0.5 level, or the numerals are 0.14 mm fatter a side than the cut. Text to mesh needs `remove_doubles` before `MANIFOLD`.
+- A rounded convex solid as the sharp one plus a ball (faces moved out by r, cylinder strips, sphere patches, the ball's normals) needs
+  no bevel modifier, and its sizes over the rounded body are exact. Say whether a size is over the rounded body: a d4's tips lose 2.3 mm.
+- Many numbered faces: a sheet with a copy per face, that face up, from straight above, reads them all in one render. `verify.py` does
+  not read the texture, so a mirrored layout passes it.
+
 **Lightmaps** (`models/room`, `models/party`)
 
 - Finish and count the parts first (`pack_room.py` prints what `room_tests.rs` limits), then a trial bake (4 minutes), then the full one (16).
