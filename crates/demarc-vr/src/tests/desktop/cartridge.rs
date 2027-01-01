@@ -44,7 +44,7 @@ fn the_cartridge_starts_the_bbs_and_comes_out_again() {
     };
     run(&mut world, 10);
     let place = world.vr.room.place.unwrap();
-    let (cartridge, c64) = (world.vr.room.index(Role::Cartridge), world.vr.room.index(Role::Keys));
+    let (cartridge, c64) = (world.vr.room.things.find(|thing| thing.object.kind == Some(Kind::Cartridge)).unwrap(), world.vr.room.index(Role::Keys));
     let at = |world: &World, thing: ThingId| world.vr.room.pose(&place, thing);
     let zone = world.vr.room.things[c64].object.zone.as_ref().unwrap();
     let mouth = zone.pose(&at(&world, c64), 0.0, false);

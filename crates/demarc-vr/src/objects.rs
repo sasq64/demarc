@@ -7,7 +7,9 @@ use serde::Deserialize;
 
 use super::panel::{Pose, Ray};
 use super::scene::{Block, hit_box};
+use super::shelf::BoxModel;
 use super::zone::Zone;
+use crate::made::Kind;
 use crate::settings::{Keyboard, Location, Monitor};
 
 const FILE: &str = include_str!("../../../models/objects.json");
@@ -25,8 +27,6 @@ pub(super) enum Role {
     Keys,
     Mouse,
     Joystick,
-    /// For the port of the C64.
-    Cartridge,
     Plain,
 }
 
@@ -80,6 +80,7 @@ pub(super) struct Object {
     /// One of those with the same is there, as the settings have it.
     pub(super) slot: Option<String>,
     pub(super) role: Role,
+    pub(super) kind: Option<Kind>,
     /// What is on the label of a cartridge.
     pub(super) label: Option<String>,
     start: Start,
@@ -132,19 +133,15 @@ impl Object {
     /// What the id of one that was made at runtime starts with.
     pub(super) const MADE: &str = "made";
 
-    /// The model of a PDF, which has no file: see `book`.
-    pub(super) const DOCUMENT: &str = "document";
-
-    pub(super) const HOLDER: &str = "magholder";
-
-    /// One that is carried every way, of all of `model`, with one box.
-    pub(super) fn made(id: String, model: &str, at: Vec3, turn: Quat, min: Vec3, max: Vec3) -> Self {
+    /// One that is carried every way, of all of its model, with one box.
+    pub(super) fn made(id: String, kind: Kind, at: Vec3, turn: Quat, min: Vec3, max: Vec3) -> Self {
         Self {
             id,
-            model: model.to_owned(),
+            model: kind.model().to_owned(),
             node: None,
             slot: None,
             role: Role::Plain,
+            kind: Some(kind),
             label: None,
             start: Start { at, turn, scale: 1.0 },
             origin: Vec3::ZERO,
@@ -175,18 +172,18 @@ impl Object {
             hits: vec![end, low],
             mixed: false,
             party: false,
-            ..Self::made(id, Self::HOLDER, at, Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2), -half, half)
+            ..Self::made(id, Kind::Holder, at, Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2), -half, half)
         }
     }
 
     /// A box for floppies. See `BoxModel::hits` for what is hit.
-    pub(super) fn disk_box(id: String, own: &super::shelf::BoxModel) -> Self {
+    pub(super) fn disk_box(id: String, own: &BoxModel) -> Self {
         let at = Vec3::new(-0.3, super::scene::DESK, -0.5);
         let Bounds { min, max } = own.shut;
         Self {
             mixed: false,
             party: false,
-            ..Self::made(id, own.model, at, Quat::IDENTITY, min, max)
+            ..Self::made(id, own.kind, at, Quat::IDENTITY, min, max)
         }
     }
 
@@ -248,29 +245,35 @@ impl Object {
 
     /// A floppy or a tape.
     pub(super) fn is_medium(&self) -> bool {
-        self.model.starts_with("floppy") || self.model == "cassette"
+        matches!(self.kind, Some(Kind::Cassette | Kind::Floppy525 | Kind::Floppy35))
     }
 
     /// A PDF.
     pub(super) fn is_document(&self) -> bool {
-        self.model == Self::DOCUMENT
+        self.kind == Some(Kind::Document)
     }
 
     pub(super) fn is_holder(&self) -> bool {
-        self.model == Self::HOLDER
+        self.kind == Some(Kind::Holder)
     }
 
     pub(super) fn is_disk_box(&self) -> bool {
-        super::shelf::disk_box(&self.model).is_some()
+        self.box_model().is_some()
+    }
+
+    pub(super) fn box_model(&self) -> Option<&'static BoxModel> {
+        super::shelf::disk_box(self.kind?)
     }
 
     pub(super) fn layer(&self) -> Option<Layer> {
-        match self.role {
-            Role::Mouse | Role::Joystick => Some(Layer::Controller),
-            _ if self.is_document() => Some(Layer::Document),
-            _ if self.model == "floppy525" => Some(Layer::Floppy525),
-            _ if self.is_medium() => Some(Layer::Small),
-            _ => None,
+        if matches!(self.role, Role::Mouse | Role::Joystick) {
+            return Some(Layer::Controller);
+        }
+        match self.kind? {
+            Kind::Document => Some(Layer::Document),
+            Kind::Floppy525 => Some(Layer::Floppy525),
+            Kind::Floppy35 | Kind::Cassette => Some(Layer::Small),
+            Kind::Cartridge | Kind::Holder | Kind::DiskBox35 | Kind::DiskBox525 => None,
         }
     }
 

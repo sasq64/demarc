@@ -113,12 +113,12 @@ fn floppies_lean_apart_and_stay_in_their_box() {
                     // The one behind is wholly behind the back of the one before it.
                     let (from, to) = (two[0][0], two[0][1]);
                     let out = (to - from).perp().normalize();
-                    assert!(two[1].iter().all(|p| (*p - from).dot(out) > -1e-4), "{} {count} {at}", own.model);
+                    assert!(two[1].iter().all(|p| (*p - from).dot(out) > -1e-4), "{:?} {count} {at}", own.kind);
                 }
                 // Over the front wall, the back one and the floor.
                 for p in all.iter().flatten() {
-                    assert!(p.y > floor && p.x > back, "{} {count} {at} {p}", own.model);
-                    assert!(p.y > height || p.x < wall + slope * (p.y - floor), "{} {count} {at} {p}", own.model);
+                    assert!(p.y > floor && p.x > back, "{:?} {count} {at} {p}", own.kind);
+                    assert!(p.y > height || p.x < wall + slope * (p.y - floor), "{:?} {count} {at} {p}", own.kind);
                 }
             }
         }

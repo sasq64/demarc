@@ -51,7 +51,7 @@ pub(in crate::xr) const DOCUMENTS: Vec3 = Vec3::new(0.5, scene::DESK, -0.5);
 fn document_object(id: String, size: Vec3) -> &'static Object {
     let half = Vec3::new(size.x, 0.0, size.z) / 2.0;
     let max = half.with_y(size.y);
-    let object = Object::made(id, Object::DOCUMENT, DOCUMENTS, Quat::IDENTITY, -half, max);
+    let object = Object::made(id, Kind::Document, DOCUMENTS, Quat::IDENTITY, -half, max);
     Box::leak(Box::new(object))
 }
 

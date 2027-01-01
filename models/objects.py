@@ -119,10 +119,10 @@ OBJECTS = [
               [(-0.007, 0.055, -0.007), (0.007, 0.08, 0.007)], [(-0.0175, 0.08, -0.0175), (0.0175, 0.1162, 0.0175)]],
      "foot": (0, 0, 0), "grab": "hand", "rests": True, "mixed": False, "party": True},
     # A cartridge for the C64's `zone`; what is in it is in cartridge.rs.
-    {"id": "csdb", "model": "cartridge", "role": "cartridge", "label": "CSDb", "start": {"at": (0.42, DESK, -0.58)},
+    {"id": "csdb", "model": "cartridge", "role": "plain", "kind": "cartridge", "label": "CSDb", "start": {"at": (0.42, DESK, -0.58)},
      "hits": [[(-0.03425, 0.0, -0.0445), (0.03425, 0.02, 0.0445)]], "grab": "hand", "rests": True, "mixed": True, "party": True,
      "computers": ("c64",)},
-    {"id": "retroreplay", "model": "cartridge", "role": "cartridge", "label": "Retro Replay", "start": {"at": (0.491, DESK, -0.58)},
+    {"id": "retroreplay", "model": "cartridge", "role": "plain", "kind": "cartridge", "label": "Retro Replay", "start": {"at": (0.491, DESK, -0.58)},
      "hits": [[(-0.03425, 0.0, -0.0445), (0.03425, 0.02, 0.0445)]], "grab": "hand", "rests": True, "mixed": True, "party": True,
      "computers": ("c64",)},
     *books(),

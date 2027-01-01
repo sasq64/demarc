@@ -75,7 +75,7 @@ impl Room {
         let things = self.things.ids().filter(|&i| self.keeps_place(i));
         let shut = |thing: &Thing| Some(self.place?.put(&thing.drawer?.1));
         // It comes out at the next start.
-        let is_in_port = |thing: &Thing| thing.object.role == Role::Cartridge && thing.inside.is_some();
+        let is_in_port = |thing: &Thing| thing.object.kind == Some(Kind::Cartridge) && thing.inside.is_some();
         let things = things.map(|i| &self.things[i]);
         let left = |thing: &Thing| shut(thing).or(thing.pose.filter(|_| !is_in_port(thing)));
         let things = things.map(|thing| (self.thing_file(thing), left(thing)));

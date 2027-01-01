@@ -283,7 +283,7 @@ impl Shown {
                 false => &["Shell_Far"],
             };
             let shell = shell.iter().filter_map(|node| self.mesh.part(node));
-            let each = shelf::disk_box(&self.object.model).map_or(STANDIN, |own| own.standin);
+            let each = self.object.box_model().map_or(STANDIN, |own| own.standin);
             let magazines = self.mesh.part("Standin").map(|all| {
                 let at = |i: usize| (all.start + i as u32 * each).min(all.end);
                 at(magazines.start)..at(magazines.end)

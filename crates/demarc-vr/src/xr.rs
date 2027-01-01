@@ -7,7 +7,7 @@ use glam::{Quat, Vec2, Vec3};
 
 use super::book::{Book, Part, Shape};
 use super::drop::{Fall, Footprint, flat};
-use super::made::Made;
+use super::made::{Kind, Made};
 use super::model_keys::unshifted;
 use super::objects::{self, Bounds, Hold, Object, Role};
 use super::pace::Pace;

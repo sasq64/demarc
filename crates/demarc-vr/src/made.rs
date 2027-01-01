@@ -7,6 +7,7 @@ use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use anyhow::{Context, Result};
 use database::emu_file::EmuFile;
 use glam::{Quat, Vec3};
+use serde::Deserialize;
 
 use super::objects::Object;
 use crate::disks::Disk;
@@ -14,8 +15,9 @@ use crate::documents::library::{self, Design, Holder, LabelType, TextDirection, 
 use crate::drawing::{draw_line, line_length, with_levels};
 use crate::platform::{Medium, Platform};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(dead_code)]
+/// What a thing is, for what it goes on and in.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
     Cassette,
     Floppy525,
@@ -27,6 +29,8 @@ pub enum Kind {
     DiskBox35,
     /// Of 5.25" floppies.
     DiskBox525,
+    /// A PDF or a comic, which is never `Made`. Its model has no file: see `book`.
+    Document,
 }
 
 impl Kind {
@@ -37,9 +41,10 @@ impl Kind {
             Self::Floppy525 => "floppy525",
             Self::Floppy35 => "floppy35",
             Self::Cartridge => "cartridge",
-            Self::Holder => Object::HOLDER,
-            Self::DiskBox35 => super::shelf::BOX_35.model,
-            Self::DiskBox525 => super::shelf::BOX_525.model,
+            Self::Holder => "magholder",
+            Self::DiskBox35 => "diskbox35",
+            Self::DiskBox525 => "diskbox525",
+            Self::Document => "document",
         }
     }
 
@@ -52,6 +57,7 @@ impl Kind {
             Self::Cartridge => (54.3, 13.2),
             Self::Holder => (50.0, 150.0),
             Self::DiskBox35 | Self::DiskBox525 => (80.0, 40.0),
+            Self::Document => unreachable!("it has no label"),
         }
     }
 
@@ -86,6 +92,7 @@ impl Kind {
             Self::Holder => super::shelf::HOLDER,
             Self::DiskBox35 => super::shelf::BOX_35.size,
             Self::DiskBox525 => super::shelf::BOX_525.size,
+            Self::Document => unreachable!("each has its own"),
         }
     }
 }
@@ -357,15 +364,13 @@ impl Made {
 
     /// A disk box with its label on one line.
     pub(super) fn disk_box(holder: &Holder, own: &super::shelf::BoxModel) -> Result<Self> {
-        let is_big = own.model == super::shelf::BOX_525.model;
-        let kind = if is_big { Kind::DiskBox525 } else { Kind::DiskBox35 };
         let (style, ink, font) = print(holder);
-        Self::new(kind, holder.color.unwrap_or([255; 3]), style, ink, font, &[holder.label.clone()])
+        Self::new(own.kind, holder.color.unwrap_or([255; 3]), style, ink, font, &[holder.label.clone()])
     }
 
     /// Whether what `of` makes goes in such a disk box.
     pub(super) fn fits_box(disk: &Disk, own: &super::shelf::BoxModel) -> bool {
-        comes_on(&disk.file).model() == own.takes
+        comes_on(&disk.file) == own.takes
     }
 
     /// How `disk` looks: what the user chose, and by its release for the rest. On a ruled label is the
@@ -433,7 +438,7 @@ impl Made {
             Some(disk) => format!("{}-{}", Object::MADE, disk.name),
             None => format!("{}{count}", Object::MADE),
         };
-        Box::leak(Box::new(Object::made(id, self.kind.model(), at, turn, -half, half.with_y(size.y))))
+        Box::leak(Box::new(Object::made(id, self.kind, at, turn, -half, half.with_y(size.y))))
     }
 }
 

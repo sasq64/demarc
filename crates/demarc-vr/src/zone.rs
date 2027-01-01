@@ -9,6 +9,7 @@ use serde::Deserialize;
 use super::objects::Bounds;
 use super::panel::Pose;
 use super::things::ThingId;
+use crate::made::Kind;
 
 /// How long a thing takes to slide in, and the latch to turn.
 const SLIDE_TIME: f32 = 0.4;
@@ -17,8 +18,7 @@ const LATCH_TIME: f32 = 0.25;
 /// All places are in the object's own frame.
 #[derive(Debug, Deserialize)]
 pub(super) struct Zone {
-    /// The model of what it takes.
-    pub(super) takes: String,
+    pub(super) takes: Kind,
     at: Vec3,
     turn: Quat,
     /// How near that has to be.

@@ -8,6 +8,7 @@ use glam::{Mat3, Quat, Vec3};
 use super::objects::Bounds;
 use super::panel::Pose;
 use super::room::Shapes;
+use crate::made::Kind;
 
 /// How thick the bookcase's boards are.
 const BOARD: f32 = 0.018;
@@ -37,9 +38,9 @@ const LEAN: f32 = 30.0 * PI / 180.0;
 
 /// A model of a disk box, all as that has it.
 pub(super) struct BoxModel {
-    pub(super) model: &'static str,
-    /// The model of its floppies, and how many it holds.
-    pub(super) takes: &'static str,
+    pub(super) kind: Kind,
+    /// Its floppies, and how many it holds.
+    pub(super) takes: Kind,
     pub(super) room: usize,
     /// How wide, high and deep it is, shut, and where that is.
     pub(super) size: Vec3,
@@ -63,8 +64,8 @@ pub(super) struct BoxModel {
 }
 
 pub(super) static BOX_35: BoxModel = BoxModel {
-    model: "diskbox35",
-    takes: "floppy35",
+    kind: Kind::DiskBox35,
+    takes: Kind::Floppy35,
     room: 40,
     size: Vec3::new(0.1124, 0.112, 0.204),
     shut: Bounds { min: Vec3::new(-0.0562, 0.0, -0.0985), max: Vec3::new(0.0562, 0.112, 0.103) },
@@ -84,8 +85,8 @@ pub(super) static BOX_35: BoxModel = BoxModel {
 };
 
 pub(super) static BOX_525: BoxModel = BoxModel {
-    model: "diskbox525",
-    takes: "floppy525",
+    kind: Kind::DiskBox525,
+    takes: Kind::Floppy525,
     room: 100,
     size: Vec3::new(0.159, 0.1432, 0.359),
     shut: Bounds { min: Vec3::new(-0.0795, 0.0, -0.1725), max: Vec3::new(0.0795, 0.1432, 0.1795) },
@@ -104,9 +105,8 @@ pub(super) static BOX_525: BoxModel = BoxModel {
     standin: 36,
 };
 
-/// The disk box of which `model` is.
-pub(super) fn disk_box(model: &str) -> Option<&'static BoxModel> {
-    [&BOX_35, &BOX_525].into_iter().find(|own| own.model == model)
+pub(super) fn disk_box(kind: Kind) -> Option<&'static BoxModel> {
+    [&BOX_35, &BOX_525].into_iter().find(|own| own.kind == kind)
 }
 
 /// The bookcase, if there is one.

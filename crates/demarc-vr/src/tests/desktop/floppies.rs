@@ -189,7 +189,7 @@ fn a_floppy_put_in_upside_down_starts_its_release_with_the_disk_on_that_side() {
         let floppy = last(&world);
         let drive = world.vr.room.things.find(|thing| thing.object.id == owner).unwrap();
         let zone = world.vr.room.things[drive].object.zone.as_ref().unwrap();
-        assert_eq!(zone.takes, world.vr.room.things[floppy].object.model);
+        assert_eq!(Some(zone.takes), world.vr.room.things[floppy].object.kind);
         let at = |world: &World, thing: ThingId| world.vr.room.pose(&place, thing);
         let (mouth, inside) = (zone.pose(&at(&world, drive), 0.0, true), zone.pose(&at(&world, drive), 1.0, true));
 

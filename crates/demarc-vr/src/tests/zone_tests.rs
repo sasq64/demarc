@@ -52,7 +52,7 @@ fn the_drive_takes_a_floppy_at_its_slot() {
     let objects = chosen(Monitor::Commodore, Keyboard::C64);
     let drive = objects.iter().find(|object| object.id == "1541").unwrap();
     let zone = drive.zone.as_ref().unwrap();
-    assert_eq!(zone.takes, "floppy525");
+    assert_eq!(zone.takes, Kind::Floppy525);
     let lock = zone.lock.as_ref().unwrap();
     assert!(Mesh::new(drive).unwrap().parts.iter().any(|part| Some(&part.name) == lock.node.as_ref()));
     let owner = Pose {
@@ -98,7 +98,7 @@ fn the_a1200_takes_a_floppy_at_its_right_side() {
     let objects = chosen(Monitor::Commodore, Keyboard::A1200);
     let amiga = objects.iter().find(|object| object.id == "a1200").unwrap();
     let zone = amiga.zone.as_ref().unwrap();
-    assert_eq!(zone.takes, "floppy35");
+    assert_eq!(zone.takes, Kind::Floppy35);
     let lock = zone.lock.as_ref().unwrap();
     assert!(Mesh::new(amiga).unwrap().parts.iter().any(|part| Some(&part.name) == lock.node.as_ref()));
     let (out, inside) = (zone.pose(&Pose::IDENTITY, 0.0, false), zone.pose(&Pose::IDENTITY, 1.0, false));
@@ -121,7 +121,7 @@ fn the_st_takes_a_floppy_at_its_right_side() {
     let objects = chosen(Monitor::Commodore, Keyboard::AtariSt);
     let st = objects.iter().find(|object| object.id == "atarist").unwrap();
     let zone = st.zone.as_ref().unwrap();
-    assert_eq!(zone.takes, "floppy35");
+    assert_eq!(zone.takes, Kind::Floppy35);
     let lock = zone.lock.as_ref().unwrap();
     let mesh = Mesh::new(st).unwrap();
     assert!(mesh.parts.iter().any(|part| Some(&part.name) == lock.node.as_ref()));
@@ -143,7 +143,7 @@ fn the_pc_takes_a_floppy_at_its_front() {
     let objects = chosen(Monitor::Commodore, Keyboard::Pc);
     let pc = objects.iter().find(|object| object.id == "ps2_55sx").unwrap();
     let zone = pc.zone.as_ref().unwrap();
-    assert_eq!(zone.takes, "floppy35");
+    assert_eq!(zone.takes, Kind::Floppy35);
     let lock = zone.lock.as_ref().unwrap();
     let mesh = Mesh::new(pc).unwrap();
     assert!(mesh.parts.iter().any(|part| Some(&part.name) == lock.node.as_ref()));
@@ -163,7 +163,7 @@ fn the_recorder_shuts_its_door_on_a_cassette() {
     let objects = chosen(Monitor::Commodore, Keyboard::Spectrum);
     let recorder = objects.iter().find(|object| object.id == "rq2102").unwrap();
     let zone = recorder.zone.as_ref().unwrap();
-    assert_eq!(zone.takes, "cassette");
+    assert_eq!(zone.takes, Kind::Cassette);
     let lock = zone.lock.as_ref().unwrap();
     assert!(Mesh::new(recorder).unwrap().parts.iter().any(|part| Some(&part.name) == lock.node.as_ref()));
     // The door is up at the front until it shuts.
@@ -189,7 +189,7 @@ fn the_c64_takes_the_cartridge_from_over_its_rear() {
     let find = |id: &str| *objects.iter().find(|object| object.id == id).unwrap();
     let (c64, cartridge) = (find("c64"), find("csdb"));
     let zone = c64.zone.as_ref().unwrap();
-    assert_eq!(zone.takes, cartridge.model);
+    assert_eq!(Some(zone.takes), cartridge.kind);
     let (out, inside) = (zone.pose(&c64.start(), 0.0, false), zone.pose(&c64.start(), 1.0, false));
     let part = |pose: &Pose| {
         let Bounds { min, max } = cartridge.bounds();

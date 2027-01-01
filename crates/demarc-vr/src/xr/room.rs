@@ -251,7 +251,7 @@ impl Room {
     /// Put what was made in the room, where it starts.
     pub(super) fn add(&mut self, xr: &Device, made: &Made) -> Result<ThingId> {
         let is_same =
-            |thing: &&Thing| thing.object.is_made() && thing.object.model == made.kind.model();
+            |thing: &&Thing| thing.object.is_made() && thing.object.kind == Some(made.kind);
         let object = made.object(self.things.values().iter().filter(is_same).count());
         let there = object.is_there(self.location, self.mixed, self.keyboard_model.id());
         let thing = self.things.new_id();

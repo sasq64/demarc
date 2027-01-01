@@ -300,7 +300,7 @@ impl Room {
         if let Some((owner, pose)) = self.near_holder(place, thing, held) {
             return Some((owner, false, pose));
         }
-        let model = &self.things[thing].object.model;
+        let kind = self.things[thing].object.kind;
         let owners = self.things.iter().filter(|(i, _)| *i != thing);
         owners
             .filter(|(i, _)| self.is_there(*i))
@@ -310,7 +310,7 @@ impl Room {
                     .object
                     .zone
                     .as_ref()
-                    .filter(|zone| zone.takes == *model)?;
+                    .filter(|zone| Some(zone.takes) == kind)?;
                 let owner = self.pose(place, i);
                 let flipped = zone.flipped(&owner, held.rotation);
                 let pose = zone.pose(&owner, 0.0, flipped);
@@ -418,7 +418,7 @@ impl Room {
         let zone = object
             .zone
             .as_ref()
-            .filter(|zone| zone.takes == self.things[thing].object.model)?;
+            .filter(|zone| Some(zone.takes) == self.things[thing].object.kind)?;
         let mut others = self.things.ids().filter(|&i| i != thing && self.is_solid(i));
         if !slot.is_open() || others.any(|i| self.mouth_of(place, i) == Some(owner)) {
             return None;

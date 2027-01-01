@@ -97,12 +97,12 @@ impl Room {
     /// The thing whose latch has let go of `thing`, while that is still at its mouth.
     pub(in crate::xr) fn mouth_of(&self, place: &Pose, thing: ThingId) -> Option<ThingId> {
         let at = self.rest(place, thing);
-        let model = &self.things[thing].object.model;
+        let kind = self.things[thing].object.kind;
         self.things.ids()
             .filter(|&owner| self.is_there(owner))
             .find(|&owner| {
                 let zone = self.things[owner].object.zone.as_ref();
-                zone.filter(|zone| zone.takes == *model)
+                zone.filter(|zone| Some(zone.takes) == kind)
                     .is_some_and(|zone| {
                         let owner = self.rest(place, owner);
                         [false, true]
@@ -725,7 +725,7 @@ impl Room {
         for owner in self.things.ids().collect::<Vec<_>>() {
             let Thing { object, slot, .. } = &self.things[owner];
             let Some((zone, held)) = object.zone.as_ref().zip(slot.holds()) else { continue };
-            if zone.takes != self.things[held].object.model {
+            if Some(zone.takes) != self.things[held].object.kind {
                 self.things[owner].slot = Slot::default();
                 self.things[held].inside = None;
                 self.things[held].pose = None;
@@ -738,7 +738,7 @@ impl Room {
         let mut there = self.things.ids().filter(|&i| self.is_there(i));
         there.find_map(|i| {
             let Thing { object, inside, .. } = &self.things[i];
-            let is_in = object.role == Role::Cartridge && self.things[(*inside)?].slot.locked().is_some();
+            let is_in = object.kind == Some(Kind::Cartridge) && self.things[(*inside)?].slot.locked().is_some();
             is_in.then_some(object.id.as_str())
         })
     }

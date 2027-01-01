@@ -136,7 +136,7 @@ impl Room {
         let rack = self.things[thing].rack.as_ref()?;
         let own = library::holder(rack.dir.clone());
         let (what, color) = match self.box_model(thing) {
-            Some(model) if model.model == shelf::BOX_525.model => (What::Box525, own.color),
+            Some(model) if model.kind == Kind::DiskBox525 => (What::Box525, own.color),
             Some(_) => (What::Box35, own.color),
             None => (What::Holder, Some(crate::made::holder_color(&own))),
         };
@@ -213,7 +213,7 @@ impl Room {
     }
 
     fn box_model(&self, owner: ThingId) -> Option<&'static shelf::BoxModel> {
-        shelf::disk_box(&self.things[owner].object.model)
+        self.things[owner].object.box_model()
     }
 
     pub(super) fn is_box(&self, thing: ThingId) -> bool {
@@ -411,7 +411,7 @@ impl Room {
         let Thing { object, paper, media, .. } = &self.things[thing];
         let Some(rack) = &self.things[owner].rack else { return false };
         let Some(model) = self.box_model(owner) else { return paper.is_some() };
-        let fits = media.is_some() && object.model == model.takes;
+        let fits = media.is_some() && object.kind == Some(model.takes);
         let others = self.things.ids().filter(|&i| i != thing && self.box_of(i) == Some(owner)).count();
         fits && self.is_open_box(owner) && rack.waiting == 0 && others < model.room
     }

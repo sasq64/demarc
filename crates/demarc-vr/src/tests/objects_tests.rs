@@ -82,9 +82,9 @@ fn the_drive_and_the_mouse_come_with_their_computers() {
 
 #[test]
 fn a_stack_gets_smaller_upwards() {
-    let made = |model: &str| Object::made(String::new(), model, Vec3::ZERO, Quat::IDENTITY, Vec3::ZERO, Vec3::ONE);
+    let made = |kind: Kind| Object::made(String::new(), kind, Vec3::ZERO, Quat::IDENTITY, Vec3::ZERO, Vec3::ONE);
     let [book, large, small, tape, holder] =
-        [Object::DOCUMENT, "floppy525", "floppy35", "cassette", Object::HOLDER].map(made);
+        [Kind::Document, Kind::Floppy525, Kind::Floppy35, Kind::Cassette, Kind::Holder].map(made);
     let find = |role: Role| ALL.iter().find(|o| o.role == role).unwrap();
     let (mouse, stick) = (find(Role::Mouse), find(Role::Joystick));
     let all = [&book, &large, &small, &tape, mouse, stick, &holder];
