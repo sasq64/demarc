@@ -11,6 +11,7 @@ pub(in crate::xr) struct Paper {
     /// Of a page.
     pub(in crate::xr) size: (f32, f32),
     pub(in crate::xr) layout: Option<documents::Layout>,
+    pub(in crate::xr) insert: documents::Insert,
     /// While it is open.
     pub(in crate::xr) reader: Option<Reader>,
     /// The pages that were last asked for.
@@ -78,6 +79,7 @@ impl Room {
                 path: document.path,
                 size: document.size,
                 layout: document.look.layout,
+                insert: document.look.insert,
                 reader: None,
                 wanted: Vec::new(),
                 moved: false,
@@ -163,7 +165,7 @@ impl Room {
                     paper.wanted.clear();
                 }
             } else {
-                let new = || Reader::new(paper.path.clone(), paper.size, paper.layout);
+                let new = || Reader::new(paper.path.clone(), paper.size, paper.layout, paper.insert);
                 let reader = paper.reader.get_or_insert_with(new);
                 let mut wanted = paper.book.wanted();
                 let covers = [0, paper.book.pages().saturating_sub(1)];

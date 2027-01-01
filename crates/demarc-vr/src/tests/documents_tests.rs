@@ -94,7 +94,7 @@ fn a_reader_gives_the_pages_that_are_wanted() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a.pdf");
     std::fs::write(&path, pdf(9, (595, 842), "")).unwrap();
-    let reader = Reader::new(path, (0.21, 0.297), None);
+    let reader = Reader::new(path, (0.21, 0.297), None, Insert::default());
     reader.want(vec![4, 99, 2]);
     let wait = std::time::Duration::from_secs(30);
     for (page, grey) in [(4, 102), (2, 51)] {
@@ -121,12 +121,42 @@ fn a_file_says_how_it_looks() {
         "layout = \"x\"",
         "[pages]\nglossy = \"x\"",
         "[pages]\nglossy = nan",
+        "insert_page = -1",
+        "insert_page = \"1,x\"",
+        "insert_page = \"1,2,3\"",
         "[container]\ncolor = \"x\"",
         "[spine]\nbg_color = \"x\"",
         "[spine]\nfront_rects = [[0.5, 0, 0.6, 1]]",
         "[spine]\ntext = \"x\"\nfront_rects = [[0, 0, 1, 1]]",
     ] {
         assert!(parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn white_pages_are_inserted() {
+    let parse = |text: &str| Look::parse(text.parse().unwrap()).unwrap().insert;
+    assert_eq!(parse(""), Insert { start: 0, count: 0 });
+    assert_eq!(parse("insert_page = 1"), Insert { start: 1, count: 1 });
+    assert_eq!(parse("insert_page = \"3, 2\""), Insert { start: 3, count: 2 });
+    // After the last one.
+    assert_eq!([2, 3, 4].map(|index| parse("insert_page = \"9,2\"").source(index, 3)), [Some(2), None, None]);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.pdf");
+    std::fs::write(&path, pdf(4, (595, 842), "")).unwrap();
+    std::fs::write(dir.path().join("a.toml"), "insert_page = \"1,2\"").unwrap();
+    let document = open(&path, &Looks::read(dir.path()), false, |_, _, _, _| 0.02).unwrap();
+    assert_eq!(document.pages, 6);
+    assert_eq!(at(&document.cover, 0.5, 0.8), [0, 0, 0, 255]);
+    assert_eq!(at(&document.back, 0.5, 0.8), [77, 77, 77, 255]);
+    let reader = Reader::new(path, document.size, None, document.look.insert);
+    reader.want(vec![0, 1, 2, 3, 5, 6]);
+    for (page, grey) in [(0, 0), (1, 255), (2, 255), (3, 25), (5, 76)] {
+        let (index, picture) = reader.pages.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+        assert_eq!(index, page);
+        let shade = at(&picture, 0.5, 0.8)[0];
+        assert!(shade.abs_diff(grey) <= 1, "{page}: {shade}");
     }
 }
 

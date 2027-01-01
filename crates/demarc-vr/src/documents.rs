@@ -60,6 +60,35 @@ pub enum Layout {
     Flat,
 }
 
+/// White pages that the file does not have.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(try_from = "toml::Value")]
+pub struct Insert {
+    /// How many pages of the file are before them.
+    start: usize,
+    count: usize,
+}
+
+impl TryFrom<toml::Value> for Insert {
+    type Error = anyhow::Error;
+
+    /// A start, or "start,count".
+    fn try_from(value: toml::Value) -> Result<Self> {
+        let text = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+        let (start, count) = text.split_once(',').unwrap_or((&text, "1"));
+        let number = |text: &str| text.trim().parse::<u16>().with_context(|| format!("insert_page: {text:?} is not a number"));
+        Ok(Self { start: number(start)?.into(), count: number(count)?.into() })
+    }
+}
+
+impl Insert {
+    /// Which page of the file, which has `pages`, is the one at `index`. None if that is an inserted one.
+    fn source(self, index: usize, pages: usize) -> Option<usize> {
+        let start = self.start.min(pages);
+        if index < start { Some(index) } else { index.checked_sub(start + self.count).map(|after| start + after) }
+    }
+}
+
 /// What `layout.toml` says about a document.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -72,6 +101,8 @@ pub struct Look {
     /// The outside of the first page and of the last one.
     pub cover: Paper,
     pub pages: Paper,
+    #[serde(rename = "insert_page")]
+    pub insert: Insert,
     spine: Spine,
 }
 
@@ -243,7 +274,7 @@ fn open(path: &Path, looks: &Looks, in_holder: bool, thickness: Thickness) -> Re
         let source = Source::open(path)?;
         let pages = source.pages();
         ensure!(pages > 0, "no pages");
-        let (first, last) = (source.page(0)?, source.page(pages - 1)?);
+        let first = source.page(0)?;
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let look = looks.of(path);
         let (mut width, mut height) = first.dimensions();
@@ -260,7 +291,13 @@ fn open(path: &Path, looks: &Looks, in_holder: bool, thickness: Thickness) -> Re
             in_holder || look.layout.is_some() || is_magazine(source.texts(), pages)
         });
         let longest = if in_holder { SMALL_PIXELS } else { PIXELS };
-        let cover = render_at(&first, &cache, size, look.layout, longest)?;
+        let all = pages + look.insert.count;
+        let outside = |index| match look.insert.source(index, pages) {
+            Some(page) => render_at(&source.page(page)?, &cache, size, look.layout, longest),
+            None => Ok(blank(size, longest)),
+        };
+        let (cover, back) = (outside(0)?, outside(all - 1)?);
+        let pages = all;
         let thick = thickness(size, pages, is_magazine, &look);
         let spine = if is_magazine { None } else { look.spine.picture(&looks.local, &cover, thick / size.1) };
         Ok(Document {
@@ -270,7 +307,7 @@ fn open(path: &Path, looks: &Looks, in_holder: bool, thickness: Thickness) -> Re
             is_magazine,
             cover,
             spine,
-            back: render_at(&last, &cache, size, look.layout, longest)?,
+            back,
             has_small_covers: in_holder,
             look,
             path: path.to_owned(),
@@ -308,8 +345,8 @@ fn pixels(size: (f32, f32), longest: f32) -> (u32, u32) {
     ((size.0 * scale).round() as u32, (size.1 * scale).round() as u32)
 }
 
-fn blank(size: (f32, f32)) -> Picture {
-    let (width, height) = pixels(size, PIXELS);
+fn blank(size: (f32, f32), longest: f32) -> Picture {
+    let (width, height) = pixels(size, longest);
     let white = vec![255; (width * height * 4) as usize];
     Picture { size: (width, height), pixels: with_levels(white, width, height) }
 }
@@ -409,12 +446,12 @@ pub struct Reader {
 }
 
 impl Reader {
-    /// `size` and `layout` are the document's.
-    pub fn new(path: PathBuf, size: (f32, f32), layout: Option<Layout>) -> Self {
+    /// `size`, `layout` and `insert` are the document's.
+    pub fn new(path: PathBuf, size: (f32, f32), layout: Option<Layout>, insert: Insert) -> Self {
         let (wanted, requests) = channel();
         let (sender, pages) = channel();
         thread("reader", move || {
-            let read = guarded(|| read(&Source::open(&path)?, size, layout, &requests, &sender));
+            let read = guarded(|| read(&Source::open(&path)?, size, layout, insert, &requests, &sender));
             if let Err(e) = read {
                 tracing::warn!("{}: {e:#}", path.display());
             }
@@ -439,6 +476,7 @@ fn read(
     source: &Source,
     size: (f32, f32),
     layout: Option<Layout>,
+    insert: Insert,
     requests: &Receiver<Vec<usize>>,
     sender: &Sender<(usize, Picture)>,
 ) -> Result<()> {
@@ -451,12 +489,16 @@ fn read(
             continue;
         }
         let index = wanted.remove(0);
-        if index >= source.pages() {
+        if index >= source.pages() + insert.count {
             continue;
         }
-        let picture = guarded(|| render(&source.page(index)?, &cache, size, layout)).unwrap_or_else(|e| {
+        let picture = insert.source(index, source.pages()).map_or_else(
+            || Ok(blank(size, PIXELS)),
+            |page| guarded(|| render(&source.page(page)?, &cache, size, layout)),
+        );
+        let picture = picture.unwrap_or_else(|e| {
             tracing::warn!("page {}: {e:#}", index + 1);
-            blank(size)
+            blank(size, PIXELS)
         });
         // Asked for before this one gets there, which they may have too.
         loop {

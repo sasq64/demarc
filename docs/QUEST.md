@@ -717,6 +717,7 @@ a document goes back to where it was taken.
   pattern = "dmz*pdf"       # or a list
   layout = "Datormagazin"
   magazine = true
+  insert_page = 1           # a white page after that many of the file's, for the inside of a cover that it lacks. "1,2" is two of them
   height = 178              # of a page, in mm, from 150 to 300 (450 folded). That of the PDF's page without
   [dmz.cover]               # the outside of the first and the last page
   thickness = 0.25          # of a sheet, in mm. A book's covers come on top of its sheets, 1.2 without; a magazine's are two of them
