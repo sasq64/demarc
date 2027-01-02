@@ -1,5 +1,5 @@
 """Put the rec room together, bake its light and write recroom.blend and recroom.glb.
-  blender -b -t 24 --python-exit-code 1 -P build_recroom.py -- [nobake] [only=table,sofa] [size=2048] [samples=256]
+  blender -b -t 24 --python-exit-code 1 -P build_recroom.py -- [nobake] [only=room,floor] [size=2048] [samples=256]
 The bake is that of ../room/build_room.py."""
 
 import math
@@ -27,7 +27,8 @@ opt = lambda k, d: next((type(d)(o[len(k) + 1:]) for o in OPTS if o.startswith(k
 SIZE, SAMPLES = opt("size", 2048), opt("samples", 256)
 ONLY = opt("only", "").split(",") if opt("only", "") else None
 
-# Path, and where each of its root nodes goes: origin and turn about Z in degrees. None is every root.
+# Path, and where each of its root nodes goes: origin and turn about Z in degrees. None is every root; a node
+# with None for its place is left out.
 PARTS = (
     ("recroom/shell.glb", {None: ((0, 0, 0), 0)}),
     ("desk/desk.glb", {None: P.DESK}),
@@ -41,7 +42,7 @@ PARTS = (
     ("tv27/tv27.glb", {None: P.TV}),
     ("gameshelf/gameshelf.glb", {None: P.GAME_SHELF}),
     ("painting/painting.glb", {None: P.PAINTING}),
-    ("reclamps/reclamps.glb", {"Pendant": (P.PENDANT[0], 0), "Table_Lamp": (P.TABLE_LAMP[0], 0),
+    ("reclamps/reclamps.glb", {"Pendant": (P.PENDANT[0], 0), "Table_Lamp": None,
                                "Floor_Lamp": (P.FLOOR_LAMP[0], 0), "Stair_Light": (P.STAIR_LIGHT[0], 0)}),
 )
 UNLIT = {"Screen", "bulb"}
@@ -50,8 +51,8 @@ LIGHT_MAX = 4.0
 MIN_TEXELS = 4
 THIN, SMOOTH = 24, 40
 # What glows when its light is on: the node, and the light its faces then have in the lightmap.
-GLOWS = {"room": {"Pendant_Glow": 2.5, "Floor_Lamp_Glow": 3.0, "Stair_Light_Glow": 3.5, "Painting_Glow": 4.0},
-         "sofa": {"Table_Lamp_Glow": 3.0}}
+GLOWS = {"room": {"Pendant_Glow": 2.5, "Stair_Light_Glow": 3.5, "Painting_Glow": 4.0},
+         "floor": {"Floor_Lamp_Glow": 3.0}}
 # The television's picture in its own axes: middle, width, height. Its light is baked white, at this many watts.
 PICTURE, TV_WATTS = ((-0.066, -0.2165, 0.268), 0.518, 0.390), 48
 LUMA = np.array((0.2126, 0.7152, 0.0722), np.float32)
@@ -82,6 +83,10 @@ def load(path, places):
             c.objects.unlink(o)
         room.objects.link(o)
     bpy.context.view_layer.update()
+    out = {c for o in new if places.get(o.name.split(".")[0], 0) is None for c in (o, *o.children_recursive)}
+    new = [o for o in new if o not in out]
+    for o in out:
+        bpy.data.objects.remove(o)
     for o in new:
         name = o.name.split(".")[0]
         if None in places:
@@ -117,12 +122,11 @@ room_lights = [
     light("Light_Table", "POINT", P.PENDANT[1], 12, C["room"], shadow_soft_size=0.06),
     light("Light_Table_Down", "SPOT", P.PENDANT[1], 260, C["room"], (0, 0, -1), spot_size=math.radians(129), spot_blend=0.3,
           shadow_soft_size=0.05),
-    light("Light_Floor", "POINT", P.FLOOR_LAMP[1], 90, C["room"], shadow_soft_size=0.05),
     light("Light_Stair", "POINT", P.STAIR_LIGHT[1], 60, C["room"], shadow_soft_size=0.05),
     light("Light_Picture", "AREA", P.PICTURE_LIGHT, 25, (1.0, 0.85, 0.68), (0, 0.4226, -0.9063), shape="RECTANGLE", size=0.30,
           size_y=0.016),
 ]
-sofa = [light("Light_Sofa", "POINT", P.TABLE_LAMP[1], 70, C["sofa"], shadow_soft_size=0.05)]
+floor = [light("Light_Floor", "POINT", P.FLOOR_LAMP[1], 90, C["floor"], shadow_soft_size=0.05)]
 lamp = [light("Light_Lamp", "SPOT", Vector(P.DESK_LAMP[0]) + Vector(R.BULB), R.BULB_WATTS, C["lamp"], R.BULB_AIM,
               spot_size=math.radians(R.BULB_ANGLE), spot_blend=R.BULB_BLEND, shadow_soft_size=R.BULB_SIZE)]
 turn = Matrix.Translation(P.TV[0]) @ Matrix.Rotation(math.radians(P.TV[1]), 4, "Z")
@@ -399,7 +403,7 @@ def bake(name, on):
 if "nobake" not in OPTS:
     os.makedirs(os.path.join(HERE, "textures"), exist_ok=True)
     bulbs = [o for o in unlit if "bulb" in mats(o)]
-    LIGHTS = {"room": room_lights, "lamp": lamp + bulbs, "tv": tv, "sofa": sofa}
+    LIGHTS = {"room": room_lights, "lamp": lamp + bulbs, "tv": tv, "floor": floor}
     assert list(LIGHTS) == list(P.LIGHT_COLORS)
     for name, on in LIGHTS.items():
         if ONLY is None or name in ONLY:

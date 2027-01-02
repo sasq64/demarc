@@ -700,7 +700,9 @@ fn the_rec_room_has_seats_a_switch_and_a_television() {
     save(&world, "desk");
 
     click(&mut world, seats[0].hit.middle());
-    assert!(world.vr.room.seated && world.vr.room.lights[1]);
+    assert!(world.vr.room.seated && !world.vr.room.reads() && !world.vr.room.lights[1]);
+    click(&mut world, shapes.lights[2].hit.unwrap().middle());
+    assert!(world.vr.room.lights[1]);
     assert!(world.flight.position.distance(seats[0].eyes) < 0.3, "{}", world.flight.position);
     let tv = shapes.tv.as_ref().unwrap();
     look_at(&mut world.flight, tv.middle);
@@ -717,7 +719,7 @@ fn the_rec_room_has_seats_a_switch_and_a_television() {
 
     for (i, seat) in seats.iter().enumerate().skip(1) {
         click(&mut world, seat.hit.middle());
-        assert!(world.vr.room.seated && world.vr.room.sit == i && !world.vr.room.reads(), "{i}");
+        assert!(world.vr.room.seated && world.vr.room.sit == i, "{i}");
         assert!(world.flight.position.distance(seat.eyes) < 0.3, "{i} {}", world.flight.position);
         save(&world, &format!("chair{i}"));
     }
@@ -726,7 +728,7 @@ fn the_rec_room_has_seats_a_switch_and_a_television() {
     save(&world, "switched");
     // The desk takes one back from each.
     for i in 0..seats.len() {
-        // By way of the sofa: its lamp is before a chair as the desk has them.
+        // By way of the sofa: from the desk one chair is before another.
         click(&mut world, seats[0].hit.middle());
         if i > 0 {
             click(&mut world, seats[i].hit.middle());

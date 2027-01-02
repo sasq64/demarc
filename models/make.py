@@ -152,7 +152,7 @@ def steps():
                     lambda: hashed(["party/party.glb", *lights, "party/plan.py", "party/pack_party.py", "pack.py"]), {"party"}))
 
     # The rec room's parts and its bake are built by hand, see recroom/README.md.
-    lights = [f"recroom/textures/recroom_light_{k}.png" for k in ("lamp", "tv", "sofa", "room")]
+    lights = [f"recroom/textures/recroom_light_{k}.png" for k in ("lamp", "tv", "floor", "room")]
     out.append(Step("recroom.pack", ["recroom/recroom.pack"], [sys.executable, "recroom/pack_recroom.py"],
                     lambda: hashed(["recroom/recroom.glb", *lights, "recroom/plan.py", "recroom/pack_recroom.py", "pack.py"]), set()))
 

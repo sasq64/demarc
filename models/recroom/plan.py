@@ -57,7 +57,6 @@ GAME_SHELF = ((2.1, ROOM[3] - 0.22, 0.0), 0, (1.60, 0.40, 0.85))  # ../gameshelf
 
 # ../reclamps. Each lamp's origin and where its bulb is.
 PENDANT = ((2.1, 0.5, ROOM[5]), (2.1, 0.5, 1.45))  # hangs from the ceiling over the game table; its rim at 1.35
-TABLE_LAMP = ((-1.05, 0.85, 0.50), (-1.05, 0.85, 0.88))  # on the end table
 FLOOR_LAMP = ((-3.45, -2.28, 0.0), (-3.45, -2.28, 1.45))  # the corner between the bookcases
 STAIR_LIGHT = ((2.4, ROOM[2], 3.75), (2.4, ROOM[2] + 0.12, 3.75))  # on the south wall of the stair's shaft
 
@@ -69,7 +68,7 @@ PICTURE_LIGHT = (-0.45, ROOM[3] - 0.16, 2.06)  # the bulb of the lamp over it
 WARM = (1.0, 0.62, 0.32)
 # The lightmap's channels in their order, each grey, and the colour its light has. `room` is every lamp but the two
 # after it, switched as one; `tv` is the television's glow, white here and to be tinted by its picture.
-LIGHT_COLORS = {"room": WARM, "lamp": (1.0, 0.72, 0.42), "tv": (1.0, 1.0, 1.0), "sofa": WARM}
+LIGHT_COLORS = {"room": WARM, "lamp": (1.0, 0.72, 0.42), "tv": (1.0, 1.0, 1.0), "floor": WARM}
 
 # Drawers that slide: the part's root node, how far each comes out, and the way in the part's own axes.
 DRAWERS = {"Desk": 0.45}
@@ -94,10 +93,10 @@ MONITOR = (DESK[0][0], DESK[0][1] - 0.055, 0.8945)  # the middle of the picture 
 # The television's picture: its middle in the room, its width and height. It faces +X.
 TV_PICTURE = ((TV[0][0] + 0.2165, TV[0][1] - 0.066, TV[0][2] + 0.268), 0.518, 0.390)
 
-# Where else one sits: what is pointed at, the eyes, the turn of the view about Z in degrees, and whether the
-# lamp by the sofa goes on there.
+# Where else one sits: what is pointed at, the eyes, the turn of the view about Z in degrees, and whether a
+# lamp beside it goes on there.
 SITS = (
-    (around(SOFA[0], (-0.45, 0.45, -1.05, 1.05, 0.0, 0.80)), SOFA_SEAT, 90, True),
+    (around(SOFA[0], (-0.45, 0.45, -1.05, 1.05, 0.0, 0.80)), SOFA_SEAT, 90, False),
     *((around(at, (-0.23, 0.23, -0.23, 0.23, 0.0, 0.86)), (at[0], at[1], 1.18), turn, False) for at, turn in GAME_CHAIRS),
 )
 # What is pointed at to leave: the lower steps of the stair.
@@ -110,7 +109,7 @@ DESK_HIT = (DESK[0][0] - 0.70, DESK[0][0] + 0.70, DESK_CHAIR[0][1] - 0.23, DESK[
 CHANNELS = {
     "lamp": None,
     "tv": None,
-    "sofa": around(TABLE_LAMP[0], (-0.16, 0.16, -0.16, 0.16, 0.0, 0.56)),
+    "floor": around(FLOOR_LAMP[0], (-0.19, 0.19, -0.19, 0.19, 0.0, 1.56)),
     "room": around(LIGHT_SWITCH[0], (-0.06, 0.06, 0.0, 0.04, -0.08, 0.08)),
 }
 # How much of the light on a top, as its lightmap has it, is on what stands there: not all of that faces up.
@@ -123,7 +122,6 @@ TABLES = (
 )
 TV_GAIN = 1.0  # the television's light for a white picture, times its map
 ROOM_LIGHT = (PICTURE_LIGHT, 40)  # where the room's light comes from for what is on the desk, and its watts
-SOFA_BULB = (TABLE_LAMP[1], (0.0, 0.0, -1.0), 300, 0.3, 40, 0.05)  # at, aim, whole angle, blend, watts, radius
 
 # What throws the shadows and bounces of what moves, in minimarc: boxes in the room, their linear colours, and
 # the metres between the points that are lit. The first is the desk's top, which things are put down on; the last

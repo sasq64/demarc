@@ -346,19 +346,20 @@ fn the_rec_room_from_its_seats() {
     let shapes = crate::room::shapes(Location::RecRoom);
     let tv = shapes.tv.as_ref().unwrap().middle;
     let seats: Vec<_> = shapes.seats().map(|seat| seat.eyes).collect();
+    let floor = shapes.lights[2].hit.unwrap().middle();
     let views = [
         ("desk", Vec3::ZERO, Vec3::new(0.0, -0.3, -0.8)),
         ("behind", Vec3::ZERO, Vec3::new(2.0, -0.4, 3.0)),
         ("keys", Vec3::new(0.0, -0.1, -0.3), Vec3::new(0.0, -0.45, -0.62)),
         ("sofa", seats[0], tv),
-        ("sofa_left", seats[0], Vec3::new(3.0, -0.3, 3.5)),
+        ("sofa_left", seats[0], floor),
         ("chair", seats[1], Vec3::new(5.0, -0.5, 0.86)),
         ("corner", Vec3::new(6.4, 0.45, -1.0), Vec3::new(1.0, -0.5, 2.8)),
     ];
     let white = Vec3::new(0.8, 0.8, 0.9);
-    // The television's light, the lamp by the sofa and the room's; the desk lamp, and the picture's colour.
+    // The television's light, the floor lamp and the room's; the desk lamp, and the picture's colour.
     let lights = [("lit", [true, false, true], 1.0, white), ("tv", [true, false, false], 0.0, white),
-                  ("dark", [true, false, false], 0.0, Vec3::ZERO), ("sofa", [true, true, false], 0.0, Vec3::ZERO), ("room", [true, false, true], 0.0, Vec3::ZERO)];
+                  ("dark", [true, false, false], 0.0, Vec3::ZERO), ("floor", [true, true, false], 0.0, Vec3::ZERO), ("room", [true, false, true], 0.0, Vec3::ZERO)];
     let mut sums = std::collections::HashMap::new();
     for (light, on, lamp, patch) in lights {
         renderer.lights = on;
@@ -391,9 +392,9 @@ fn the_rec_room_from_its_seats() {
         assert!(sums[&(name, "lit")] > 3 * sums[&(name, "dark")], "{name}");
     }
     assert!(sums[&("sofa", "tv")] > 2 * sums[&("sofa", "dark")]);
-    assert!(sums[&("sofa_left", "sofa")] > 2 * sums[&("sofa_left", "dark")]);
-    // The sofa's lamp alone lights what is on the desk too.
-    assert!(sums[&("keys", "sofa")] > 2 * sums[&("keys", "dark")]);
+    assert!(sums[&("sofa_left", "floor")] > 2 * sums[&("sofa_left", "dark")]);
+    // The floor lamp alone lights what is on the desk too.
+    assert!(sums[&("keys", "floor")] > 2 * sums[&("keys", "dark")]);
 }
 
 /// Needs a GPU. The party's hall from each of its seats, in `MINIMARC_SHOTS`.

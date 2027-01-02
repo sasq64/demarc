@@ -45,7 +45,7 @@ w.use_nodes = True
 w.node_tree.nodes["Background"].inputs[0].default_value = (0, 0, 0, 1)
 sc.world = w
 
-for p, watt in ((P.PENDANT[1], 70), (P.TABLE_LAMP[1], 28), (P.FLOOR_LAMP[1], 40), (P.STAIR_LIGHT[1], 22)):
+for p, watt in ((P.PENDANT[1], 70), (P.FLOOR_LAMP[1], 40), (P.STAIR_LIGHT[1], 22)):
     l = bpy.data.lights.new("l", "POINT")
     l.energy, l.shadow_soft_size, l.color = watt, 0.06, (1.0, 0.72, 0.42)  # about 2700 K
     o = bpy.data.objects.new("l", l)

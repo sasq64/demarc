@@ -23,7 +23,7 @@ the north wall. In the app it is the settings' Location "Rec room", see below.
 | Television | `../tv27` | `TV`, `Screen` (not lit), `LED_Power` |
 | Games shelf | `../gameshelf` | `GameShelf` |
 | Painting with its lamp | `../painting` | `Painting`, `Painting_Glow` |
-| Lamps | `../reclamps` | `Pendant`, `Table_Lamp`, `Floor_Lamp`, `Stair_Light`, each with a `*_Glow` |
+| Lamps | `../reclamps` | `Pendant`, `Floor_Lamp`, `Stair_Light`, each with a `*_Glow`; its `Table_Lamp` is left out |
 
 The copies of a part share its material. The woods are the desk's pine and a walnut stain, sRGB #4a2c17.
 
@@ -37,8 +37,8 @@ What a wall's colour does to the light it bounces is lost.
 |---|---|---|---|
 | `lamp` | red | the desk lamp, the standard room's spot | clicked as there |
 | `tv` | green | the television's picture, white | no switch: it has the colour of the picture (`TV_GAIN`) |
-| `sofa` | blue | the table lamp on the end table | a click on it; on when one sits down on the sofa |
-| `room` | alpha | the pendant, the floor lamp, the stair's globe and the painting's lamp | the switch on the wall by the stair (`Light_Switch`) |
+| `floor` | blue | the floor lamp in the corner between the bookcases | a click on it |
+| `room` | alpha | the pendant, the stair's globe and the painting's lamp | the switch on the wall by the stair (`Light_Switch`) |
 
 A shade's own faces have the light of `GLOWS` in their map. The light near the floor lamp, the globe and the
 painting's lamp is over `LIGHT_MAX` and clips.
@@ -58,7 +58,7 @@ painting's lamp is over `LIGHT_MAX` and clips.
 - a light's `ambient`: what its map has on the desk and on each of those tops, times `AMBIENT`, which is what it
   does to what moves about there. `pack_recroom.py` prints them.
 
-The bookcase by the television is the last of `BLOCKS` and `RESTS`, for the library, which is not there yet.
+The bookcase between the desk and the television is the last of `BLOCKS` and `RESTS`: it has what the standard room's has.
 
 ## Rebuilding
 

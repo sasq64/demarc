@@ -340,13 +340,12 @@ on the floor. Mixed reality is always the room.
 
 - The desk is the room's, at the same place from the seat (`Location::has_desk`): what stands on it, its drawers, the
   lamp, the bin and the corkboard are there. Places are not saved there, and the library and the boxes are not there.
-- `Shapes::sits` are more seats, the sofa and the chairs at the table (`Control::Seat`, `Room::sit`); only the sofa's
-  has a lamp to read by (`Room::reads`). A seat yields to any other control on the ray, so from the desk the first
-  chair is behind the sofa's lamp.
+- `Shapes::sits` are more seats, the sofa and the chairs at the table (`Control::Seat`, `Room::sit`); none
+  has a lamp to read by (`Room::reads`). A seat yields to any other control on the ray.
 - `Shapes::tv` shows the monitor's picture: a second emulator layer (`Room::screens`) behind a hole of its own in the
   room (`tv_slot` in `Renderer::draw`), at `Television::pose`.
 - Lights: `Room::lamp` is the desk lamp; of `Room::lights` the first is the television's, which has the picture's
-  mean colour (`Light::picture`) and no switch, then the sofa's lamp and the rest by the wall switch. `Light::at` is
+  mean colour (`Light::picture`) and no switch, then the floor lamp in the corner, clicked itself, and the rest by the wall switch. `Light::at` is
   where the last is for what is on the desk. A light's `ambient` has, for each of `Shapes::tops`, what its lightmap has on
   that top times `AMBIENT` in the plan: what moves about has that of the nearest top (`Shapes::nearest_top`) when the
   light is on, flat and with nothing to bake (`around` in `Renderer::draw`), and the desk lamp's light by the same share.

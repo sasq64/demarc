@@ -121,16 +121,16 @@ fn the_rec_room_has_the_desk_of_the_room() {
         assert!((own.hit.min - other.hit.min).abs().max_element() < 2e-3, "{:?} {:?}", own.hit.min, other.hit.min);
         assert!((own.slide - other.slide).length() < 1e-4);
     }
-    // The desk lamp, the television, which has no switch, the lamp by the sofa and the rest by the switch on the wall.
+    // The desk lamp, the television, which has no switch, the floor lamp and the rest by the switch on the wall.
     let lights: Vec<_> = rec.lights.iter().map(|light| (light.hit.is_some(), light.picture.is_some())).collect();
     assert_eq!(lights, [(false, false), (false, true), (true, false), (true, false)]);
-    // Each has what it leaves on the desk and on the three tables; the sofa's most on the table beside it.
+    // Each has what it leaves on the desk and on the three tables; the floor lamp's most on the coffee table.
     assert!(rec.window_light().is_none() && rec.wall_bulb.is_none());
     assert!(rec.lights.iter().all(|light| light.ambient.len() == 4));
-    let sofa = &rec.lights[2].ambient;
-    assert!(sofa[3] > 3.0 * sofa[0] && sofa[0] > 0.0, "{sofa:?}");
-    // The sofa, where its lamp goes on, and the four chairs at the table; each is sat on inside what is pointed at.
-    assert_eq!(rec.seats().map(|seat| seat.lamp).collect::<Vec<_>>(), [true, false, false, false, false]);
+    let floor = &rec.lights[2].ambient;
+    assert!(floor[2] > floor[1] && floor[2] > floor[3] && floor[0] > 0.0, "{floor:?}");
+    // The sofa and the four chairs at the table, none with a lamp of its own; each is sat on inside what is pointed at.
+    assert_eq!(rec.seats().map(|seat| seat.lamp).collect::<Vec<_>>(), [false; 5]);
     for seat in rec.seats() {
         let eyes = seat.eyes;
         assert!(seat.hit.min.x < eyes.x && eyes.x < seat.hit.max.x && seat.hit.min.z < eyes.z && eyes.z < seat.hit.max.z);

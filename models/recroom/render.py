@@ -1,5 +1,5 @@
 """Render the rec room: recroom.blend with its lights, in Cycles.
-  blender -b -t 8 -P render.py -- <out dir> <view>[,<view>] [realtime] [table=1] [sofa=1] ... [s=48] [ev=0] [w=960]
+  blender -b -t 8 -P render.py -- <out dir> <view>[,<view>] [realtime] [room=1] [floor=1] ... [s=48] [ev=0] [w=960]
 With `realtime` it is recroom.glb as an engine draws it: base colour times the lightmaps, each times its light's colour."""
 
 import os
