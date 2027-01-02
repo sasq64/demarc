@@ -915,7 +915,7 @@ A setting, on.
 - **Tears** are seen as diagonal rectangles, as the panels are mounted askew: the compositor's tiles, late, from the
   frame before. Black frames make them plain. `Tear` in VrApi's log counts them, and it was 30 a second with a layer
   that came and went with the black frames and too fine a level drawn; with neither it is under 1.
-- **Brighter picture** (a setting, off) is twice the light from the CRT shader, `GAIN` in `xr/crt.wgsl`.
+- **Brighter picture**, always with the black frames' setting, is twice the light from the CRT shader, `GAIN` in `xr/crt.wgsl`.
   Bright lines have no room for that, so there the scanlines and phosphors fade instead of clipping.
   Without the CRT filter it does nothing: white is already as bright as it gets.
   The display's own brightness is not for an app to set: Horizon OS ignores a window's `screenBrightness`.

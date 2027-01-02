@@ -4,7 +4,7 @@
 
 // Leaves room for the lit phosphors to be brighter than the rest.
 const WHITE: f32 = 0.85;
-// See `Settings::bright`. Full white has no room for more than 2.
+// See `Settings::black_frames`. Full white has no room for more than 2.
 override GAIN: f32 = 1.0;
 // Pixels from one red stripe to the next on the finest level.
 const TRIAD: u32 = 6u;

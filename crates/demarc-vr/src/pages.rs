@@ -60,7 +60,6 @@ impl Pages for VrPages {
     fn toggles<'a>(&self, settings: &'a mut Settings) -> Vec<Toggle<'a>> {
         vec![
             (&mut settings.black_frames, "Black Frame Insertion", "Sharper motion at 100 and 120 Hz, but darker"),
-            (&mut settings.bright, "Brighter Picture", "Makes up for black frames, needs the CRT Filter"),
             (&mut settings.mixed_reality, "Mixed Reality", "Show the monitor in your own room"),
             (&mut settings.hand_tracking, "Hand Tracking", "Touch the phone and the keyboard with a finger"),
             (&mut settings.spatial_audio, "3D Audio", "The sound comes from the monitor"),

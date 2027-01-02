@@ -13,7 +13,7 @@ const LINE: f32 = 8.0;
 /// Frame lines per pixel from which a level is only a smaller picture.
 const SMALL: f32 = 0.75;
 
-/// What `Settings::bright` multiplies the light with.
+/// What `Settings::black_frames` multiplies the light with.
 const GAIN: f64 = 2.0;
 
 pub(super) struct Crt {
@@ -155,7 +155,7 @@ impl Crt {
     ) -> Result<()> {
         let settings = crate::settings::get();
         let crt = settings.crt;
-        let pipelines = if settings.bright {
+        let pipelines = if settings.black_frames {
             &self.bright
         } else {
             &self.normal
