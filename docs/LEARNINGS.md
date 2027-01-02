@@ -355,6 +355,7 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
   So does what is lit by a carried monitor, which is everything: 18 FPS with 40 floppies about, while the `App` time in VrApi's log stayed low.
 - An object's `bounds()` is around all of its `hits`, not the first one: the TAC-2 is 41 mm high without its stick, and too high for a drawer with it.
 - A test that aims at the desk near (0.25, -0.52) with the A1200 there hits its drive, and starts a release.
+- What goes on a stack has to be clear of all beside it on the desk, however low that is: with the C64, its drive keeps a wide box off a stack at (-0.45, -0.65).
 - Shoot every kind of a thing that is made, from close up: a bug in the 3.5" floppy passed a test that shot only the 5.25".
 - `cargo nextest run --workspace` in the debug profile with nothing built links six app crates at once, which swaps with 31 GB and was not done
   in 10 minutes. `--cargo-profile release-fast` takes what the GPU tests have built.

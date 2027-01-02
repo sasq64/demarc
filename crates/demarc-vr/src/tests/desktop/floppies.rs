@@ -1176,3 +1176,136 @@ fn things_stack_by_size() {
         shot.read(&world.device).save(Path::new(&dir).join("stack_sizes.png")).unwrap();
     }
 }
+
+/// Needs a GPU. `MINIMARC_SHOTS` is a directory for a picture of it.
+#[test]
+#[ignore]
+fn boxes_stack_with_books_on_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path();
+    for (name, count) in [("Shelf/Large", 2), ("Shelf/Small", 1)] {
+        let own = local.join(name);
+        std::fs::create_dir_all(&own).unwrap();
+        for i in 0..count {
+            let (file, size) = if count == 2 { (format!("L{i}.d64"), 174_848) } else { (format!("S{i}.adf"), 901_120) };
+            std::fs::write(own.join(file), vec![0; size]).unwrap();
+        }
+    }
+    for (name, kind) in [("Lid", "lid"), ("Book", "book"), ("Flap", "simple")] {
+        let own = local.join("BookCase").join(name);
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("container.toml"), format!("type = \"{kind}\"\nsize = [180, 230, 35]")).unwrap();
+    }
+    let desk = Place::Desk.dir(local);
+    std::fs::create_dir_all(&desk).unwrap();
+    std::fs::write(desk.join("book.pdf"), crate::documents::tests::pdf(20, (420, 595), "")).unwrap();
+    crate::paths::set_local_dir(local.into());
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    settings.mixed_reality = false;
+    settings.keyboard = Keyboard::A1200;
+    crate::settings::set(settings);
+    let mut app = VrApp::new(vec![Path::new(env!("DEMARC_ROOT")).join("testdata/demos.txt")], None);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    let all = |world: &World, is_it: &dyn Fn(&Room, ThingId) -> bool| -> Vec<ThingId> {
+        world.vr.room.things.ids().filter(|&i| is_it(&world.vr.room, i)).collect()
+    };
+    let is_game = |room: &Room, i: ThingId| room.packed(i).is_some();
+    let is_paper = |room: &Room, i: ThingId| room.things[i].paper.is_some();
+    let started = Instant::now();
+    while (all(&world, &is_game).len() < 3 || all(&world, &is_paper).is_empty()) && started.elapsed() < Duration::from_secs(60) {
+        run(&mut world, 1);
+    }
+    let high = |world: &World, i: ThingId| {
+        let bounds = world.vr.room.things[i].object.bounds();
+        bounds.max.y - bounds.min.y
+    };
+    let boxes = all(&world, &|room, i| room.is_box(i));
+    let [a, b] = boxes[..] else { panic!("{boxes:?}") };
+    let (large, small) = if high(&world, a) > high(&world, b) { (a, b) } else { (b, a) };
+    let of = |world: &World, name: &str| {
+        all(world, &is_game).into_iter().find(|&i| world.vr.room.things[i].rack.as_ref().unwrap().dir.ends_with(name)).unwrap()
+    };
+    let [lid, cover, flap] = ["Lid", "Book", "Flap"].map(|name| of(&world, name));
+    let book = all(&world, &is_paper)[0];
+    let disk = {
+        let lines = ["Edge of Disgrace"].map(String::from);
+        let made = Made::new(made::Kind::Floppy35, [0; 3], LabelType::Blank, [0; 3], crate::FONT, &lines).unwrap();
+        world.vr.room.add(&world.device, &made).unwrap();
+        last(&world)
+    };
+    let place = world.vr.room.place.unwrap();
+    let spot = Vec3::new(-0.5, scene::DESK + 0.5, -0.65);
+    let drop = |world: &mut World, thing: ThingId| {
+        let room = &mut world.vr.room;
+        room.lift(&place, thing);
+        room.things[thing].drawer = None;
+        room.things[thing].pose = Some(place.put(&Pose { position: spot, ..Pose::IDENTITY }));
+        room.let_go(thing, false);
+        run(world, 40);
+    };
+    // What lies there from the lowest up, each on the one before.
+    let stack = |world: &World| -> Vec<ThingId> {
+        let room = &world.vr.room;
+        let center = room.footprint(&place, large).center;
+        let stack = room.stack(&place, center, None, room.index(Role::Screen));
+        let mut height = scene::DESK;
+        for (i, at) in &stack {
+            let foot = at.at(room.things[*i].object.bounds().middle()).y - room.thickness(*i, at) / 2.0;
+            assert!((foot - height).abs() < 2e-4, "{foot} {height}");
+            height += room.thickness(*i, at);
+        }
+        stack.into_iter().map(|(i, _)| i).collect()
+    };
+    for thing in [large, lid, small, cover, book, disk] {
+        drop(&mut world, thing);
+    }
+    let order = [large, lid, small, cover, book, disk];
+    assert_eq!(stack(&world), order);
+    // No box goes on a book.
+    drop(&mut world, flap);
+    assert_eq!(stack(&world), order);
+    world.vr.room.tidy();
+    assert_eq!(stack(&world), order);
+    world.flight.position = place.at(Vec3::new(-0.45, 0.1, 0.1));
+    look_at(&mut world.flight, place.at(spot.with_y(scene::DESK + 0.2)));
+    run(&mut world, 3);
+    if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+        shot.read(&world.device).save(Path::new(&dir).join("stack_boxes.png")).unwrap();
+    }
+
+    // One opens only with nothing on it, and has nothing put on it then.
+    for own in [large, lid, small, cover] {
+        assert_eq!(world.vr.room.opened_by(own), None);
+    }
+    for thing in [disk, book] {
+        world.vr.room.lift(&place, thing);
+        world.vr.room.things[thing].pose = Some(place.put(&Pose { position: Vec3::new(0.5, scene::DESK, -0.5), ..Pose::IDENTITY }));
+    }
+    assert_eq!(stack(&world), order[..4]);
+    assert_eq!(world.vr.room.opened_by(cover), Some(cover));
+    assert_eq!(world.vr.room.opened_by(small), None);
+    world.vr.room.turn_lid(cover);
+    run(&mut world, 80);
+    // Its cover has no table beside it.
+    assert_eq!(world.vr.room.packed(cover).unwrap().way, crate::game_box::UPRIGHT);
+    drop(&mut world, book);
+    assert_eq!(stack(&world), order[..4]);
+    world.vr.room.turn_lid(cover);
+    run(&mut world, 80);
+    drop(&mut world, flap);
+    assert_eq!(stack(&world), [large, lid, small, cover, flap]);
+    drop(&mut world, book);
+    assert_eq!(stack(&world), [large, lid, small, cover, flap]);
+
+    // Without one from the middle the others come down.
+    world.vr.room.lift(&place, lid);
+    world.vr.room.things[lid].pose = None;
+    assert_eq!(stack(&world), [large, small, cover, flap]);
+}

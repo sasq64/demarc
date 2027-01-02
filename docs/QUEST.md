@@ -201,9 +201,10 @@ size: 1.3 times that was too large next to real things. The screen is 27x20 cm, 
     without is lit when it or the monitor moves (`scene::light_alone`), without bounces, and all of it as
     much in the shadow of the bodies and the furniture as `Scene::shade` has it.
   - **Let go over the desk it falls** (`Room::let_go`, `drop.rs`), flat and with its box's underside on the desk.
-    Only boxes count, and none may stand in another: it goes to the nearest free spot. Documents, floppies and tapes stack, centred
-    (`Room::restack`), by size from the lowest up (`Layer`): documents of any size, 5.25" floppies, 3.5" ones and tapes. The mouse or
-    joystick can be on documents, with nothing on it (`Object::carries`). One that does not fit as it is turned lies along the stack. Things may stick out 5 cm over the
+    Only boxes count, and none may stand in another: it goes to the nearest free spot. Boxes, documents, floppies and tapes stack, centred
+    (`Room::restack`), from the lowest up: disk boxes and games' boxes of any size, documents of any size, 5.25" floppies, 3.5" ones and tapes. The mouse or
+    joystick can be on boxes and documents, with nothing on it, and a game's box that stands on its narrow side on other boxes. What goes on what, and how, is in one
+    table, `Layer::rule` in `stacking.rs`, also for a monitor on a desktop and the props. A box opens only with nothing on it, and takes nothing while it is open. One that does not fit as it is turned lies along the stack. Things may stick out 5 cm over the
     edge (`OVERHANG`), not into a wall. Anywhere else a thing goes back to where it was taken. In mixed reality the desk has no end, and the monitor stays where it is let go.
   - **Floppies and the joystick come into the hand** (`Hold::Hand`, `Controls::carried`, 2026-12-26, only tried in the desktop
     window's tests): where the grip pose is, turned as the aim pose (`Grab::in_hand`). The rest stays at a distance.
@@ -717,7 +718,7 @@ text = "ZORK I"
 - What is in it: documents, disk images and props, `.glb` files in metres, of at most 0.5 m and 65,535 corners of triangles. Only their base colour is used.
   A document that is only there for the art is kept out with `contents`.
 - **The trigger opens and shuts it** on the desk or in the other hand, also when it is on something in it. It shuts on its way to the shelf. A lid goes under the tray, and a cover, which is the front without the spine, slopes
-  from the top of the spine to the table at the left, or is only past upright when something lies there.
+  from the top of the spine to the table at the left, or is only past upright when something lies there or the box is on others.
 - **What is in it is its own for good** (`Thing::home`): its files never move. It can lie on the desk or be in a drive. Let go elsewhere it goes back, also far under the
   desk, and at the next start it is in the box. Nothing else goes in.
 - Each thing has its own slot, the largest lowest or furthest back. What is too large is smaller while it is in the box, and documents that are too thick together are thinner.
@@ -786,7 +787,7 @@ a document goes back to where it was taken.
   8 MB each and not compressed. One is uploaded in a frame. They go when it is closed. A turn begins when the pages it shows are there (`Book::next`).
 - One in the hand gets some light of its own (`READING` in `xr/render/shown.rs`), or it is too dim to read away from the lamp. With the lamp off it is dark. Where one sits to read it is lit by the wall lamp
   instead, in that one's colour (`READING_BY_WALL`, `Renderer::seated`).
-- Documents stack on each other. They count among the 192 of `SPARE`.
+- Documents stack on each other and on boxes. They count among the 192 of `SPARE`.
 - The ignored tests `a_book_opens...`, `a_magazine_...` and `a_leaflet_...` in `tests/desktop/books.rs` save pictures in `$MINIMARC_SHOTS`, of the PDFs in `$MINIMARC_LOCAL` if that is set.
 - **To check in the headset:** how it lies in the hand (`BOOK_TILT` in `hands.rs`), whether the text is sharp enough, and whether a page's upload
   drops a frame. `posters::block` could make them ASTC then.

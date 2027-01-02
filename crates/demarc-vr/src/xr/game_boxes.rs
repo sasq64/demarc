@@ -169,7 +169,7 @@ impl Room {
     pub(super) fn opened_by(&self, thing: ThingId) -> Option<ThingId> {
         let is_one = |i: &ThingId| self.packed(*i).is_some();
         let owner = self.holder_of(thing).filter(is_one);
-        owner.or(Some(thing).filter(|i| self.is_box(*i) || is_one(i))).filter(|&i| !self.on_shelf(i))
+        owner.or(Some(thing).filter(|i| self.is_box(*i) || is_one(i))).filter(|&i| !self.on_shelf(i) && !self.is_covered(i))
     }
 
     pub(super) fn turn_cover(&mut self, owner: ThingId) {
@@ -183,10 +183,12 @@ impl Room {
         let beside = self.packed(owner).and_then(|own| own.model.beside());
         let Some((beside, place)) = beside.zip(self.place).filter(|_| !self.things[owner].carried) else { return 1.0 };
         let drawer = self.drawer_of(owner);
+        let own = self.footprint(&place, owner);
         let beside = Footprint::new(&self.rest(&place, owner).within(&place), &beside);
         let mut others = self.things.ids().filter(|&i| i != owner && self.is_solid(i) && self.drawer_of(i) == drawer);
         let is_lamp = !self.mixed && beside.overlaps(&Footprint::new(&Pose::IDENTITY, &self.shapes.lamp_foot));
-        let is_blocked = drawer.is_some() || is_lamp || others.any(|i| beside.overlaps(&self.footprint(&place, i)));
+        let is_on = !self.stack(&place, own.center, drawer, owner).is_empty();
+        let is_blocked = drawer.is_some() || is_on || is_lamp || others.any(|i| beside.overlaps(&self.footprint(&place, i)));
         if is_blocked { UPRIGHT } else { 1.0 }
     }
 

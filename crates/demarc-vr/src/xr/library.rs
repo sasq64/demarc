@@ -256,6 +256,12 @@ impl Room {
         self.disk_box(owner).is_some_and(|own| own.opens) || self.opens(owner)
     }
 
+    /// Whether it is no box that is open, or on its way.
+    pub(super) fn is_lid_shut(&self, owner: ThingId) -> bool {
+        let is_down = self.disk_box(owner).is_none_or(|own| own.lid == 0.0) && self.packed(owner).is_none_or(|own| own.way == 0.0);
+        is_down && !self.lid_opens(owner)
+    }
+
     /// Open a box, or shut it.
     pub(super) fn turn_lid(&mut self, owner: ThingId) {
         self.turn_cover(owner);

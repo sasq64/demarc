@@ -14,9 +14,7 @@ pub(in crate::xr) fn eased(share: f32) -> f32 {
     share * share * (3.0 - 2.0 * share)
 }
 
-/// How far something may stick out over the edge of the desk or a desktop, and on the desk how
-/// much of its half.
-const OVERHANG: f32 = 0.05;
+/// How much of its half something may stick out over the edge of the desk.
 const OVERHANG_PART: f32 = 0.8;
 
 /// How far something may be under the floor of a drawer and still not be in the one below.
@@ -24,9 +22,7 @@ const SUNK: f32 = 0.03;
 
 /// How far apart the middles of what is in one stack may be.
 const STACKED: f32 = 0.005;
-/// How far beside a desktop the middle of a monitor may be, and in the real room how far over or
-/// under its top, to stand on it.
-const TOP_MARGIN: f32 = 0.02;
+/// In the real room, how far over or under the top of a desktop the foot of a monitor may be to stand on it.
 const TOP_REACH: f32 = 0.15;
 
 /// What things are put down on.
@@ -237,56 +233,62 @@ impl Room {
             self.restack(place, center, drawer, thing, Some(at));
         } else {
             self.move_to(place, thing, &at, drawer);
-            let owner = self.desktop_under(place, thing, &at).or_else(|| self.book_under(place, thing, &at, drawer));
-            if let Some(owner) = owner {
+            if let Some(owner) = self.owner_under(place, thing, &at, drawer) {
                 self.stand_on(place, owner, thing, &at);
             }
         }
         true
     }
 
-    /// The desktop that `thing` is over at `at`, as the scene has it, if it is a monitor.
-    fn desktop_under(&self, place: &Pose, thing: ThingId, at: &Pose) -> Option<ThingId> {
+    /// What `thing`, which is not for a stack, is over at `at`, as the scene has it, if that takes it.
+    fn owner_under(&self, place: &Pose, thing: ThingId, at: &Pose, drawer: Option<usize>) -> Option<ThingId> {
         let object = self.things[thing].object;
-        if object.role != Role::Screen || !object.rests {
-            return None;
-        }
+        let own = object.loose()?;
         let center = Footprint::new(at, &object.bounds()).center;
-        self.desktops()
-            .find(|&i| self.footprint(place, i).grown(TOP_MARGIN).contains(center))
-    }
-
-    /// The book or magazine that `thing`, a prop, is over at `at`, as the scene has it: the top of what lies there.
-    fn book_under(&self, place: &Pose, thing: ThingId, at: &Pose, drawer: Option<usize>) -> Option<ThingId> {
-        let object = self.things[thing].object;
-        if object.kind != Some(Kind::Prop) {
-            return None;
-        }
-        let center = Footprint::new(at, &object.bounds()).center;
-        let height = |i: &ThingId| self.rest(place, *i).within(place).at(self.things[*i].object.bounds().middle()).y;
         let under = self.things.ids()
             .filter(|&i| i != thing && self.is_solid(i) && self.drawer_of(i) == drawer)
-            .filter(|&i| self.footprint(place, i).contains(center));
-        let top = under.max_by(|a, b| height(a).total_cmp(&height(b)))?;
-        self.things[top].object.is_document().then_some(top)
+            .filter(|&i| self.footprint(place, i).grown(own.margin).contains(center));
+        let top = under.max_by(|&a, &b| self.height(place, a).total_cmp(&self.height(place, b)))?;
+        self.carries(place, top, thing).then_some(top)
     }
 
-    /// Where `thing`, over the book `owner` at `at`, stands on that clear of what else does, and its middle.
-    fn on_book(&self, place: &Pose, owner: ThingId, thing: ThingId, at: &Pose) -> Option<(Vec2, Pose)> {
+    /// Where `thing`, over `owner` at `at`, stands on that, and its middle.
+    fn on_owner(&self, place: &Pose, owner: ThingId, thing: ThingId, at: &Pose) -> Option<(Vec2, Pose)> {
         let object = self.things[thing].object;
-        let (cover, bounds) = (self.things[owner].object.bounds(), object.bounds());
+        let (surface, bounds) = (self.things[owner].object.surface(), object.bounds());
         let under = self.rest(place, owner).within(place);
         let mut at = Pose { rotation: flat(at.rotation, false), ..*at };
-        let others: Vec<_> = self.things.ids()
-            .filter(|&i| i != thing && self.things[i].on == Some(owner))
-            .map(|i| self.footprint(place, i))
-            .collect();
-        let center = Footprint::new(&at, &bounds).spot_on(&Footprint::new(&under, &cover), &others)?;
+        let (own, top) = (Footprint::new(&at, &bounds), Footprint::new(&under, &surface));
+        let center = if let Some(over) = object.loose()?.over {
+            own.onto(&top, over)
+        } else {
+            let others = self.things.ids().filter(|&i| i != thing && self.things[i].on == Some(owner));
+            own.spot_on(&top, &others.map(|i| self.footprint(place, i)).collect::<Vec<_>>())?
+        };
         let middle = at.at(bounds.middle());
         at.position += Vec3::new(center.x - middle.x, 0.0, center.y - middle.z);
-        let top = under.at(cover.middle()).y + self.thickness(owner, &under) / 2.0;
-        at.position.y += top - at.at(object.foot(at.rotation)).y;
+        let height = under.at(surface.middle().with_y(surface.max.y)).y;
+        at.position.y += height - at.at(object.foot(at.rotation)).y;
         Some((center, at))
+    }
+
+    /// Whether `thing` may be on `owner` as that is now.
+    fn carries(&self, place: &Pose, owner: ThingId, thing: ThingId) -> bool {
+        let Thing { object, .. } = &self.things[owner];
+        object.carries(self.things[thing].object) && self.is_lid_shut(owner) && self.mouth_of(place, owner).is_none()
+    }
+
+    /// How high the middle of `thing` is, as the scene has it.
+    fn height(&self, place: &Pose, thing: ThingId) -> f32 {
+        self.rest(place, thing).within(place).at(self.things[thing].object.bounds().middle()).y
+    }
+
+    /// Whether anything is on it, so that it cannot be opened.
+    pub(in crate::xr) fn is_covered(&self, thing: ThingId) -> bool {
+        let Some(place) = self.place.filter(|_| !self.things[thing].carried) else { return false };
+        let (center, height) = (self.footprint(&place, thing).center, self.height(&place, thing));
+        let stack = self.stack(&place, center, self.drawer_of(thing), thing);
+        self.is_laden(thing) || stack.iter().any(|(i, _)| self.height(&place, *i) > height)
     }
 
     /// Whether something stands on it.
@@ -294,16 +296,16 @@ impl Room {
         self.things.values().iter().any(|own| own.on == Some(thing))
     }
 
-    /// The props on `thing` fall to what is under it.
+    /// What is on `thing`, and does not go along with it, falls to what is under it.
     fn shed(&mut self, place: &Pose, thing: ThingId) {
-        let is_on = |own: &Thing| own.on == Some(thing) && own.object.kind == Some(Kind::Prop);
-        let props: Vec<_> = self.things.ids().filter(|&i| is_on(&self.things[i])).collect();
+        let is_on = |own: &Thing| own.on == Some(thing) && own.object.loose().is_some_and(|own| !own.follows);
+        let falling: Vec<_> = self.things.ids().filter(|&i| is_on(&self.things[i])).collect();
         let was = std::mem::replace(&mut self.things[thing].carried, true);
-        for prop in props {
-            let at = self.rest(place, prop);
-            let own = &mut self.things[prop];
+        for i in falling {
+            let at = self.rest(place, i);
+            let own = &mut self.things[i];
             (own.on, own.drawer, own.pose) = (None, None, Some(at));
-            self.let_go(prop, false);
+            self.let_go(i, false);
         }
         self.things[thing].carried = was;
     }
@@ -312,20 +314,7 @@ impl Room {
         self.things.ids().filter(|&i| self.things[i].object.top.is_some() && self.is_there(i))
     }
 
-    /// Where `thing`, over the desktop `owner` at `at`, stands on that, and its middle.
-    fn on_top(&self, place: &Pose, owner: ThingId, thing: ThingId, at: &Pose) -> Option<(Vec2, Pose)> {
-        let object = self.things[thing].object;
-        let (top, bounds) = (self.things[owner].object.top?, object.bounds());
-        let under = self.rest(place, owner).within(place);
-        let mut at = Pose { rotation: flat(at.rotation, false), ..*at };
-        let center = Footprint::new(&at, &bounds).onto(&Footprint::new(&under, &top), OVERHANG);
-        let middle = at.at(bounds.middle());
-        at.position += Vec3::new(center.x - middle.x, 0.0, center.y - middle.z);
-        at.position.y += under.at(top.max).y - at.at(object.foot(at.rotation)).y;
-        Some((center, at))
-    }
-
-    /// Have `thing` move with the desktop `owner` from now on, at `at` on it.
+    /// Have `thing` move with `owner` from now on, at `at` on it.
     fn stand_on(&mut self, place: &Pose, owner: ThingId, thing: ThingId, at: &Pose) {
         let stand = place.put(at).within(&self.rest(place, owner));
         self.things[thing].stand = stand;
@@ -337,8 +326,8 @@ impl Room {
         let Some(place) = self.place.filter(|_| self.mixed) else { return };
         let from = self.pose(&place, thing);
         let at = from.within(&place);
-        let owner = self.desktop_under(&place, thing, &at);
-        let to = owner.and_then(|owner| Some((owner, self.on_top(&place, owner, thing, &at)?.1)));
+        let owner = self.owner_under(&place, thing, &at, None);
+        let to = owner.and_then(|owner| Some((owner, self.on_owner(&place, owner, thing, &at)?.1)));
         if let Some((owner, to)) = to.filter(|(_, to)| (to.position.y - at.position.y).abs() < TOP_REACH) {
             self.stand_on(&place, owner, thing, &to);
             self.things[thing].fall = Some(Fall::new(from, &place.put(&to)));
@@ -370,7 +359,7 @@ impl Room {
             if !self.is_there(owner) {
                 self.things[screen].on = None;
                 self.things[screen].pose = (!self.mixed).then_some(at);
-            } else if let Some((_, at)) = self.on_top(place, owner, screen, &at.within(place)) {
+            } else if let Some((_, at)) = self.on_owner(place, owner, screen, &at.within(place)) {
                 // It can be another model.
                 self.stand_on(place, owner, screen, &at);
             }
@@ -383,7 +372,7 @@ impl Room {
         let Some(top) = self.things[owner].object.top else { return };
         let under = self.rest(place, owner).within(place);
         let position = under.at(top.middle()) - under.rotation * object.bounds().middle() * under.scale;
-        if let Some((_, at)) = self.on_top(place, owner, screen, &Pose { position, ..under }) {
+        if let Some((_, at)) = self.on_owner(place, owner, screen, &Pose { position, ..under }) {
             self.stand_on(place, owner, screen, &at);
         }
     }
@@ -446,11 +435,8 @@ impl Room {
         if !has_room(ground.height) {
             return None;
         }
-        if let Some(owner) = self.desktop_under(place, thing, &at) {
-            return self.on_top(place, owner, thing, &at);
-        }
-        if let Some(owner) = self.book_under(place, thing, &at, ground.drawer)
-            && let Some(spot) = self.on_book(place, owner, thing, &at)
+        if let Some(owner) = self.owner_under(place, thing, &at, ground.drawer)
+            && let Some(spot) = self.on_owner(place, owner, thing, &at)
             && has_room(spot.1.at(object.foot(spot.1.rotation)).y)
         {
             return Some(spot);
@@ -461,10 +447,8 @@ impl Room {
             .map(|i| (i, self.footprint(place, i)))
             .collect();
         let takes = |i: ThingId| {
-            let own = self.things[i].object;
-            let at = self.rest(place, i).within(place);
-            let top = at.at(own.bounds().middle()).y + self.thickness(i, &at) / 2.0;
-            own.carries(object) && !self.is_laden(i) && self.mouth_of(place, i).is_none() && has_room(top)
+            let top = self.height(place, i) + self.thickness(i, &self.rest(place, i).within(place)) / 2.0;
+            object.is_stacked() && self.carries(place, i, thing) && !self.is_laden(i) && has_room(top)
         };
         let (free, full): (Vec<_>, Vec<_>) = others.into_iter().partition(|&(i, _)| takes(i));
         let is_in = |own: &Footprint, (i, other): &(ThingId, Footprint)| {
@@ -558,8 +542,7 @@ impl Room {
             .filter(|&i| self.footprint(place, i).center.distance(center) < STACKED)
             .map(|i| (i, self.rest(place, i).within(place)))
             .collect();
-        let height = |(i, at): &(ThingId, Pose)| at.at(self.things[*i].object.bounds().middle()).y;
-        stack.sort_by(|a, b| height(a).total_cmp(&height(b)));
+        stack.sort_by(|a, b| self.height(place, a.0).total_cmp(&self.height(place, b.0)));
         stack
     }
 
@@ -627,7 +610,7 @@ impl Room {
             .map(|i| {
                 let object = self.things[i].object;
                 let at = self.rest(place, i).at(object.bounds().middle());
-                (i, object.layer(), place.find(at).y)
+                (i, object.layer().filter(|_| object.is_stacked()), place.find(at).y)
             })
             .collect();
         things.sort_by(|a, b| a.1.cmp(&b.1).then(a.2.total_cmp(&b.2)));

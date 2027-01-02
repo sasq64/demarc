@@ -82,18 +82,27 @@ fn the_drive_and_the_mouse_come_with_their_computers() {
 
 #[test]
 fn a_stack_gets_smaller_upwards() {
-    let made = |kind: Kind| Object::made(String::new(), kind, Vec3::ZERO, Quat::IDENTITY, Vec3::ZERO, Vec3::ONE);
-    let [book, large, small, tape, holder] =
-        [Kind::Document, Kind::Floppy525, Kind::Floppy35, Kind::Cassette, Kind::Holder].map(made);
+    let sized = |kind: Kind, size: Vec3| Object::made(String::new(), kind, Vec3::ZERO, Quat::IDENTITY, Vec3::ZERO, size);
+    let made = |kind: Kind| sized(kind, Vec3::ONE);
+    let [disks, game, book, large, small, tape, prop, holder] = [
+        Kind::DiskBox35, Kind::GameBox, Kind::Document, Kind::Floppy525, Kind::Floppy35, Kind::Cassette, Kind::Prop, Kind::Holder,
+    ].map(made);
+    let narrow = sized(Kind::GameBox, Vec3::new(0.18, 0.23, 0.035));
     let find = |role: Role| ALL.iter().find(|o| o.role == role).unwrap();
-    let (mouse, stick) = (find(Role::Mouse), find(Role::Joystick));
-    let all = [&book, &large, &small, &tape, mouse, stick, &holder];
-    let carried = |own: &Object| all.map(|other| own.carries(other));
-    assert_eq!(carried(&book), [true, true, true, true, true, true, false]);
-    assert_eq!(carried(&large), [false, true, true, true, false, false, false]);
-    assert_eq!(carried(&small), [false, false, true, true, false, false, false]);
+    let (mouse, stick, screen) = (find(Role::Mouse), find(Role::Joystick), find(Role::Screen));
+    let desktop = ALL.iter().find(|o| o.top.is_some()).unwrap();
+    let all = [&disks, &game, &narrow, &book, &large, &small, &tape, mouse, stick, &prop, &holder, screen, desktop];
+    let carried = |own: &Object| -> String { all.map(|other| if own.carries(other) { 'x' } else { '.' }).iter().collect() };
+    assert_eq!(carried(&disks), "xxxxxxxxxx...");
+    assert_eq!(carried(&game), carried(&disks));
+    assert_eq!(carried(&book), "...xxxxxxx...");
+    assert_eq!(carried(&large), "....xxx......");
+    assert_eq!(carried(&small), ".....xx......");
     assert_eq!(carried(&tape), carried(&small));
-    for own in [mouse, stick, &holder] {
-        assert_eq!(carried(own), [false; 7]);
+    assert_eq!(carried(desktop), "...........x.");
+    for own in [&narrow, mouse, stick, &prop, &holder, screen] {
+        assert_eq!(carried(own), ".............");
     }
+    let stacked = all.map(|own| own.is_stacked());
+    assert_eq!(stacked, [true, true, true, true, true, true, true, true, true, false, false, false, false]);
 }

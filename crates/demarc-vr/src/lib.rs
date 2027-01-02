@@ -50,6 +50,7 @@ mod room;
 mod scene;
 mod shelf;
 mod ssh;
+mod stacking;
 mod terminal;
 mod things;
 mod xr;

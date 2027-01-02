@@ -6,7 +6,7 @@
 use glam::{Quat, Vec2, Vec3};
 
 use super::book::{self, Book, Part, Shape};
-use super::drop::{Fall, Footprint, flat};
+use super::drop::{Fall, Footprint, OVERHANG, flat};
 use super::made::{Kind, Made};
 use super::model_keys::unshifted;
 use super::objects::{self, Bounds, Hold, Object, Role};

@@ -8,6 +8,7 @@ use serde::Deserialize;
 use super::panel::{Pose, Ray};
 use super::scene::{Block, hit_box};
 use super::shelf::BoxModel;
+use super::stacking::{Layer, Loose, Seat};
 use super::zone::Zone;
 use crate::made::Kind;
 use crate::settings::{Keyboard, Location, Monitor};
@@ -28,17 +29,6 @@ pub(super) enum Role {
     Mouse,
     Joystick,
     Plain,
-}
-
-/// What can lie in a stack, from the lowest up.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) enum Layer {
-    Document,
-    Floppy525,
-    /// A 3.5" floppy or a tape.
-    Small,
-    /// The mouse or the joystick.
-    Controller,
 }
 
 /// How it is carried.
@@ -317,29 +307,47 @@ impl Object {
     }
 
     pub(super) fn layer(&self) -> Option<Layer> {
-        if matches!(self.role, Role::Mouse | Role::Joystick) {
-            return Some(Layer::Controller);
+        match self.role {
+            Role::Mouse | Role::Joystick => return Some(Layer::Controller),
+            Role::Screen => return self.rests.then_some(Layer::Monitor),
+            _ if self.top.is_some() => return Some(Layer::Desktop),
+            _ => {}
         }
         match self.kind? {
             Kind::Document => Some(Layer::Document),
             Kind::Floppy525 => Some(Layer::Floppy525),
             Kind::Floppy35 | Kind::Cassette => Some(Layer::Small),
-            Kind::Cartridge | Kind::Holder | Kind::DiskBox35 | Kind::DiskBox525 | Kind::GameBox | Kind::Prop | Kind::Note => None,
+            Kind::DiskBox35 | Kind::DiskBox525 => Some(Layer::Box),
+            Kind::GameBox => {
+                let size = self.bounds().max - self.bounds().min;
+                Some(if size.y > size.x.min(size.z) { Layer::NarrowBox } else { Layer::Box })
+            }
+            Kind::Prop => Some(Layer::Prop),
+            Kind::Cartridge | Kind::Holder | Kind::Note => None,
         }
     }
 
     /// Whether it lies on a stack with others.
     pub(super) fn is_stacked(&self) -> bool {
-        self.layer().is_some()
+        self.layer().is_some_and(|layer| layer.seat() == Seat::Stacked)
     }
 
-    /// Whether `other` may be over it in a stack.
-    pub(super) fn carries(&self, other: &Self) -> bool {
-        match (self.layer(), other.layer()) {
-            (Some(own), Some(Layer::Controller)) => own == Layer::Document,
-            (Some(own), Some(other)) => own <= other,
-            _ => false,
+    /// How it is on others, if not in a stack.
+    pub(super) fn loose(&self) -> Option<Loose> {
+        match self.layer()?.seat() {
+            Seat::Loose(own) => Some(own),
+            Seat::Stacked => None,
         }
+    }
+
+    /// Whether `other` may be on it.
+    pub(super) fn carries(&self, other: &Self) -> bool {
+        self.layer().zip(other.layer()).is_some_and(|(own, other)| other.goes_on(own))
+    }
+
+    /// What others are on.
+    pub(super) fn surface(&self) -> Bounds {
+        self.top.unwrap_or_else(|| self.bounds())
     }
 
     /// What it stands on when it is turned by `rotation`.

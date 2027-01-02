@@ -14,6 +14,9 @@ const STEP: f32 = 0.02;
 const REACH: f32 = 2.0;
 const ENDLESS_REACH: f32 = 1.0;
 
+/// How far something may stick out over the edge of the desk or a desktop.
+pub(super) const OVERHANG: f32 = 0.05;
+
 const GRAVITY: f32 = 9.8;
 const FALL_TIME: (f32, f32) = (0.1, 0.35);
 
