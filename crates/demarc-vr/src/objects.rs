@@ -11,6 +11,7 @@ use super::shelf::BoxModel;
 use super::stacking::{Layer, Loose, Seat};
 use super::zone::Zone;
 use crate::made::Kind;
+use crate::note::Click;
 use crate::settings::{Keyboard, Location, Monitor};
 
 const FILE: &str = include_str!("../../../models/objects.json");
@@ -114,6 +115,9 @@ pub(super) struct Object {
     pub(super) bin: Option<Bounds>,
     /// Of a notice board, its cork.
     pub(super) notes: Option<Bounds>,
+    /// Of a note, what a click on it does.
+    #[serde(skip)]
+    pub(super) click: Option<Click>,
     /// The one of `Shapes::drawers` that it starts in, where there are any.
     pub(super) drawer: Option<usize>,
 }
@@ -167,6 +171,7 @@ impl Object {
             switch: None,
             bin: None,
             notes: None,
+            click: None,
             drawer: None,
         }
     }
@@ -208,9 +213,10 @@ impl Object {
     }
 
     /// A note on the notice board, at `pose`. It is not carried.
-    pub(super) fn note(id: String, pose: Pose) -> Self {
+    pub(super) fn note(id: String, pose: Pose, click: Option<Click>) -> Self {
         Self {
             hits: Vec::new(),
+            click,
             grab: Hold::Upright,
             rests: false,
             mixed: false,

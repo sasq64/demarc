@@ -59,6 +59,7 @@ impl VrPages {
     /// Ask what to make, or how the one of `path` is to be.
     pub(crate) fn open_create(&mut self, path: Option<PathBuf>, design: Design) {
         self.close_dialog();
+        self.close_settings();
         self.create = Some(Form { path, design });
         self.opened();
     }

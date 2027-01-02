@@ -10,6 +10,7 @@ pub(super) use ssh::SshRequest;
 
 mod create;
 mod dialog;
+mod settings;
 mod ssh;
 
 const BRIGHTNESS_STEP: i32 = 10;
@@ -29,8 +30,10 @@ pub(super) struct VrPages {
     ssh: Option<ssh::Form>,
     /// There is a terminal.
     pub(super) ssh_open: bool,
-    /// What makes or changes a box or a holder, while that is open. Of this and `dialog` one is, in the room.
+    /// What makes or changes a box or a holder, while that is open. Of this, `settings` and `dialog` one is, in the room.
     create: Option<create::Form>,
+    /// The dialog with the settings is open.
+    settings: bool,
     /// What is asked, until it is answered.
     dialog: Option<Dialog>,
     dialogs: dialog::Dialogs,
@@ -41,12 +44,12 @@ pub(super) struct VrPages {
 
 impl VrPages {
     pub(super) fn is_open(&self) -> bool {
-        self.has_ssh() || self.has_create() || self.has_dialog()
+        self.has_ssh() || self.in_room().is_some()
     }
 
     /// Whether one was open.
     pub(super) fn close(&mut self, ui: &mut Ui) -> bool {
-        self.close_dialog() || self.close_ssh(ui) || self.close_create(ui)
+        self.close_dialog() || self.close_settings() || self.close_ssh(ui) || self.close_create(ui)
     }
 }
 
@@ -92,13 +95,12 @@ impl Pages for VrPages {
 /// A settings row with a button for each way to step the value: -1, 0 or 1.
 fn step_row(ui: &mut egui::Ui, signs: [&str; 2], title: String, sub: &str) -> i32 {
     let theme = retro_ui::theme::theme(ui.ctx());
-    let (text, info) = (theme.picker.text, theme.picker.info);
+    let text = theme.picker.text;
     let mut stepped = 0;
     let size = egui::vec2(ui.available_width(), SETTINGS_ROW_HEIGHT);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let layout = egui::Layout::left_to_right(egui::Align::Center);
     let font = retro_ui::picker_font(ui.ctx(), SETTINGS_ROW_SIZE);
-    let sub_font = retro_ui::picker_font(ui.ctx(), SETTINGS_SUB_SIZE);
     let label = |s: String| egui::RichText::new(s).font(font.clone()).color(text);
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(layout), |ui| {
         let button = egui::Vec2::splat(SETTINGS_ROW_SIZE * 1.8);
@@ -112,7 +114,7 @@ fn step_row(ui: &mut egui::Ui, signs: [&str; 2], title: String, sub: &str) -> i3
         ui.add_space(12.0);
         ui.vertical(|ui| {
             ui.label(label(title));
-            ui.label(egui::RichText::new(sub).font(sub_font).color(info));
+            sub_label(ui, sub);
         });
     });
     stepped

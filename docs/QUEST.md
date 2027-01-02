@@ -619,7 +619,7 @@ A comic, `.cbz` or `.cbr`, goes wherever a `.pdf` does.
 ### Dialogs (built 2027-01-01, only seen in pictures from the tests)
 
 What is asked in the room is not on the phone: a black panel in the air, turned to the eyes as it opens. Create and Change are over the
-spot or the thing, "Empty Trash?" is over the bin. The phone keeps the picker, the settings and Connect.
+spot or the thing, "Empty Trash?" is over the bin. The phone keeps the picker, all of the settings and Connect.
 
 - `pages/dialog.rs` and `pages/create.rs` have what is in them (`VrPages::in_room`; one at a time), drawn with an egui context of its own. `xr/dialog.rs`
   has the panel: a layer behind a hole in the scene, as the terminal's window (`Renderer::panes`), as high as what is in it.
@@ -683,15 +683,18 @@ at the shelf it stands on to go back (`shelf::target`). The shelf is 0.38 deep, 
 ### The notice board (built 2027-01-01, only seen in pictures from the test)
 
 A cork board in a frame of light birch (`models/corkboard`) on the wall behind the desk, under the shelf and between its brackets.
-It is an object that is not carried, as the waste bin, and there in the drawn room only. It starts with one note, "Settings", which does nothing yet.
+It is an object that is not carried, as the waste bin, and there in the drawn room only. It starts with two notes that the trigger works (`note::Click`, `Control::Note`): "Settings" opens a dialog with the settings
+(`pages/settings.rs`: the phone's rows without Hide AI, Autoplay, Location, Change monitor, Change setup, Connect and Update databases; drag to scroll), and "Import" the file
+picker, as in the phone's list. In the desktop window Import only says that it needs the headset.
 
-- **`Room::add_note(xr, text)`** puts a yellow post-it on it at any time, at the first free of 28 places from the upper left
+- **`Room::add_note(xr, text, click)`** puts a yellow post-it on it at any time, at the first free of 28 places from the upper left
   (`note::place`), each a little askew. The text is wrapped and as large as fits (`note::picture`); too much of it, or a full board, is an error.
   `Room::remove` takes one away. They are not kept for the next start.
 - **It is drawn as the wall is** (`xr/render/hung.rs`): each vertex has the place in the lightmap, and the screen's light, of the
   wall's triangle behind it, so that lamps and shadows are the wall's. That leaves out relief and highlights, which is why
   the frame's relief is painted in its texture. A note cannot be made to glow yet when pointed at.
-- **To check in the headset:** whether the notes can be read from the seat.
+- **To check in the headset:** whether the notes can be read from the seat, that Import opens the file picker, and that the settings dialog stays
+  before the eyes when Mixed Reality is changed in it.
 
 ### Game boxes (built 2027-01-01, only seen in pictures from the test)
 

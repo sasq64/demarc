@@ -15,8 +15,8 @@ const NEAREST: f32 = 0.25;
 const GAP: f32 = 0.03;
 /// How far in front of what would hide it, as a part of the way there.
 const CLEAR: f32 = 0.95;
-/// Where it is looked for what would hide it, across and down.
-const PROBES: (usize, usize) = (6, 9);
+/// Where it is looked for what would hide it, across and down: a shelf is thin.
+const PROBES: (usize, usize) = (6, 50);
 
 pub(super) struct FloatingDialog {
     pose: Pose,
@@ -83,6 +83,13 @@ impl Room {
     pub(super) fn dialog(&self) -> Option<Panel> {
         let dialog = self.dialog.as_ref().filter(|dialog| dialog.shown.is_some())?;
         self.void.is_none().then(|| panel(&dialog.pose, dialog.size))
+    }
+
+    /// Keep the dialog before the eyes when those are moved `by`.
+    pub(super) fn move_dialog(&mut self, by: &Pose) {
+        if let Some(dialog) = &mut self.dialog {
+            dialog.pose = by.put(&dialog.pose);
+        }
     }
 
     /// How far along a ray the window or the dialog is, whatever is before it.

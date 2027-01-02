@@ -16,6 +16,8 @@ pub(in crate::xr) enum Control {
     Power,
     /// The waste bin, which is emptied.
     Trash,
+    /// A note on the notice board.
+    Note(ThingId, Click),
     /// Another seat, of `Shapes::seats`, or the desk.
     Seat(Option<usize>),
     /// To the rec room, or from there its stair; an exit of the party.
@@ -30,7 +32,7 @@ impl Control {
 
     /// The furniture can hide it.
     fn is_behind_blocks(self) -> bool {
-        matches!(self, Self::Drawer(_) | Self::Door | Self::Trash)
+        matches!(self, Self::Drawer(_) | Self::Door | Self::Trash | Self::Note(..))
     }
 }
 
@@ -101,7 +103,8 @@ impl Room {
         let power = object.power.filter(|_| !(holds && is_shared));
         let latch = latch.map(|lock| (Control::Latch(thing), lock.hit));
         let bin = object.bin.map(|hit| (Control::Trash, hit));
-        latch.into_iter().chain(power.map(|hit| (Control::Power, hit))).chain(bin)
+        let note = object.click.map(|click| (Control::Note(thing, click), note::bounds()));
+        latch.into_iter().chain(power.map(|hit| (Control::Power, hit))).chain(bin).chain(note)
     }
 
     /// What a click on it does.
@@ -113,6 +116,8 @@ impl Room {
             Control::Latch(owner) => return self.things[owner].slot.ejects().then_some(Icon::Eject),
             Control::Power => Icon::Power,
             Control::Trash => Icon::Trash,
+            Control::Note(_, Click::Settings) => Icon::Settings,
+            Control::Note(_, Click::Import) => Icon::Import,
             Control::Seat(_) | Control::Door => Icon::GoTo,
         })
     }

@@ -228,6 +228,8 @@ Symptoms, tools and past cases are in `.claude/skills/wine-demo-debug/SKILL.md`;
   `content_rect`, so above the safe area it is clipped.
 - `with_layout(right_to_left)` takes all the height that is left; use `horizontal` with a computed width. A `ScrollArea` in a panel wants
   `auto_shrink([false, true])`.
+- A `ScrollArea` in an `Area` only gets the height that had before, so it starts low and stays so: give it `min_scrolled_height`. Its
+  drag by touch is off until egui has seen a touch, so the first does nothing: `DragScroll::Always`.
 - Tests use the `Harness` (`crates/retro-ui/src/tests/lib_tests.rs`): move the pointer a frame before the press, send modifiers as
   `Event::ModifiersChanged`, and idle between clicks, as frames are 0.1 s apart and two clicks make a double.
   Use it to settle whether the picker or bevy_egui is at fault.

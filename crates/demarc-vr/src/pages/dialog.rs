@@ -62,6 +62,7 @@ impl VrPages {
 
     pub(crate) fn open_dialog(&mut self, dialog: Dialog) {
         self.create = None;
+        self.close_settings();
         self.dialog = Some(dialog);
         self.opened();
     }
@@ -77,7 +78,7 @@ impl VrPages {
 
     /// The one that is open in the room, by a number of its own.
     pub(crate) fn in_room(&self) -> Option<u32> {
-        (self.has_dialog() || self.has_create()).then_some(self.dialogs.opened)
+        (self.has_dialog() || self.has_create() || self.has_settings()).then_some(self.dialogs.opened)
     }
 
     pub(crate) fn dialog_ctx(&self) -> &egui::Context {
@@ -105,7 +106,13 @@ impl VrPages {
 
     /// Draw the one that is open in the room, and how large that is, in points.
     pub(crate) fn draw_in_room(&mut self, base: &mut Ui, ctx: &egui::Context) -> egui::Vec2 {
-        if self.has_create() { self.draw_create(base, ctx) } else { self.draw_dialog(ctx) }
+        if self.has_create() {
+            self.draw_create(base, ctx)
+        } else if self.has_settings() {
+            self.draw_settings(base, ctx)
+        } else {
+            self.draw_dialog(ctx)
+        }
     }
 
     fn draw_dialog(&mut self, ctx: &egui::Context) -> egui::Vec2 {

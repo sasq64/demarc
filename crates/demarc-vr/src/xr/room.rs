@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::documents::art::{Art, Package};
-use crate::note;
 
 mod books;
 mod control;
@@ -206,7 +205,8 @@ impl Room {
             sizes: Default::default(),
             renderer: Renderer::new(xr, location, mixed, objects)?,
         };
-        room.add_note(xr, "Settings")?;
+        room.add_note(xr, "Settings", Some(Click::Settings))?;
+        room.add_note(xr, "Import", Some(Click::Import))?;
         room.add_library(xr);
         let floppies: Vec<_> = Place::all().flat_map(|place| disks::all(&place.dir(&room.local))).collect();
         for disk in floppies {
@@ -286,7 +286,7 @@ impl Room {
     }
 
     /// Put a note with `text` on the notice board, at its first free place.
-    pub(super) fn add_note(&mut self, xr: &Device, text: &str) -> Result<ThingId> {
+    pub(super) fn add_note(&mut self, xr: &Device, text: &str, click: Option<Click>) -> Result<ThingId> {
         let board = self.things.find(|thing| thing.object.notes.is_some()).context("no notice board")?;
         let board = self.things[board].object;
         let cork = board.notes.context("no cork")?;
@@ -294,7 +294,7 @@ impl Room {
         let n = (0..).find(|&n| self.things.find(|thing| thing.object.id == id(n)).is_none()).expect("endless");
         let at = board.start().put(&note::place(&cork, n).context("no room on the notice board")?);
         let picture = note::picture(text)?;
-        let object: &'static Object = Box::leak(Box::new(Object::note(id(n), at)));
+        let object: &'static Object = Box::leak(Box::new(Object::note(id(n), at, click)));
         let there = object.is_there(self.location, self.mixed, self.keyboard_model.id());
         let thing = self.things.new_id();
         self.renderer.add_note(xr, thing, object, &note::shape(), &picture, there)?;

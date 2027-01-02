@@ -334,3 +334,74 @@ fn a_dialog_asks_only_for_what_yes_stands_for() {
     assert!(!pages.borrow().is_open());
     assert!(matches!(pages.borrow_mut().requests.pop(), Some(PageRequest::EmptyTrash)));
 }
+
+#[test]
+fn the_settings_dialog_changes_them_without_the_setup_and_connect() {
+    let mut ui = vr_ui();
+    let pages = std::cell::RefCell::new(VrPages::default());
+    let draw = |ui: &mut Ui, events| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(DIALOG_WIDTH, 1100.0))),
+            events,
+            ..Default::default()
+        };
+        let ctx = pages.borrow().dialog_ctx().clone();
+        let mut size = egui::Vec2::ZERO;
+        let mut out = ctx.run_ui(input, |egui_ui| size = pages.borrow_mut().draw_in_room(ui, egui_ui.ctx()));
+        out.textures_delta.clear();
+        (out.shapes, size)
+    };
+    let find = |ui: &mut Ui, label: &str| {
+        draw(ui, vec![]);
+        draw(ui, vec![]).0.iter().rev().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect().center()),
+            _ => None,
+        })
+    };
+    let press = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let click = |ui: &mut Ui, label: &str| {
+        let pos = find(ui, label).unwrap_or_else(|| panic!("no {label}"));
+        draw(ui, vec![egui::Event::PointerMoved(pos), press(pos, true)]);
+        draw(ui, vec![press(pos, false)]);
+    };
+    pages.borrow_mut().open_create(None, Default::default());
+    pages.borrow_mut().open_settings();
+    assert!(!pages.borrow().has_create() && pages.borrow().is_open());
+    let old = crate::settings::get();
+    click(&mut ui, "Disk Sound");
+    click(&mut ui, "3D Audio");
+    let changed = Settings { disk_sound: !old.disk_sound, spatial_audio: !old.spatial_audio, ..old };
+    assert!(crate::settings::get() == changed);
+    let size = draw(&mut ui, vec![]).1;
+    assert!(size.x <= DIALOG_WIDTH && size.y < 1100.0, "{size}");
+
+    // A finger drags the list to its end.
+    let touch = |phase, pos| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(0),
+        id: egui::TouchId(0),
+        phase,
+        pos,
+        force: None,
+    };
+    let gone = ["Hide AI", "Autoplay", "Brighter Picture", "Change monitor", "Change setup", "Connect", old.location.name()];
+    assert!(gone.iter().all(|label| find(&mut ui, label).is_none()));
+    let (from, to) = (egui::pos2(300.0, 800.0), egui::pos2(300.0, 100.0));
+    draw(&mut ui, vec![touch(egui::TouchPhase::Start, from), egui::Event::PointerMoved(from), press(from, true)]);
+    for part in [0.5, 1.0] {
+        let at = from.lerp(to, part);
+        draw(&mut ui, vec![touch(egui::TouchPhase::Move, at), egui::Event::PointerMoved(at)]);
+    }
+    draw(&mut ui, vec![touch(egui::TouchPhase::End, to), press(to, false), egui::Event::PointerGone]);
+    assert!(crate::settings::get() == changed);
+    assert!(find(&mut ui, "Refresh Rate Auto").is_some_and(|at| at.y < size.y - 80.0));
+    assert!(gone.iter().all(|label| find(&mut ui, label).is_none()));
+    click(&mut ui, "Close");
+    assert!(!pages.borrow().is_open());
+    pages.borrow_mut().open_settings();
+    assert!(pages.borrow_mut().close(&mut ui) && !pages.borrow().is_open());
+}

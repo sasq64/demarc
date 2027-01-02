@@ -30,6 +30,19 @@ const MARGIN: f32 = 14.0;
 /// The size of its text, and how small that gets for more of it.
 const TEXT: (f32, f32) = (96.0, 16.0);
 
+/// What a click on a note does.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub(super) enum Click {
+    Settings,
+    Import,
+}
+
+/// What a ray hits one by.
+pub(super) fn bounds() -> Bounds {
+    let half = Vec3::new(SIZE, SIZE, 0.0) / 2.0;
+    Bounds { min: -half, max: half.with_z(LIFTED) }
+}
+
 /// Where the `n`th note is on the `cork`, from the upper left one on. None when that is full.
 pub(super) fn place(cork: &Bounds, n: usize) -> Option<Pose> {
     let size = (cork.max - cork.min).truncate();

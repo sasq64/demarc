@@ -283,6 +283,18 @@ impl VrApp {
                 }
                 self.pages.open_dialog(Dialog::confirm("Empty Trash?", PageRequest::EmptyTrash));
             }
+            Control::Note(note, Click::Settings) => {
+                if let Some(place) = room.place {
+                    room.dialog_at = room.pose(&place, note).position;
+                }
+                self.pages.open_settings();
+            }
+            Control::Note(_, Click::Import) => {
+                #[cfg(target_os = "android")]
+                crate::roms::pick(crate::roms::Pick::Disks);
+                #[cfg(not(target_os = "android"))]
+                self.player.ui.message("Import works in the headset only");
+            }
             Control::Seat(to) => controls.seat = Some(room.change_seat(to)),
             Control::Door => room.go_through_door(),
         }

@@ -22,6 +22,75 @@ pub fn boxed(text: egui::RichText, min_size: egui::Vec2) -> egui::Button<'static
         .min_size(min_size)
 }
 
+/// The look of the rows of settings in `ui`.
+pub fn settings_style(ui: &mut egui::Ui) {
+    let widgets = &mut ui.visuals_mut().widgets;
+    for w in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
+        w.bg_fill = egui::Color32::BLACK;
+        w.bg_stroke = egui::Stroke::new(2.0, egui::Color32::WHITE);
+        w.fg_stroke = egui::Stroke::new(3.0, egui::Color32::WHITE);
+    }
+    // Or a drag on one would not scroll.
+    ui.style_mut().interaction.selectable_labels = false;
+    let spacing = ui.spacing_mut();
+    spacing.icon_width = SETTINGS_ROW_SIZE;
+    spacing.icon_width_inner = SETTINGS_ROW_SIZE * 0.6;
+    spacing.item_spacing.y = 0.0;
+}
+
+/// What a row says under its title, as large as fits: a second line would be in the next row.
+pub fn sub_label(ui: &mut egui::Ui, sub: &str) {
+    let color = retro_ui::theme::theme(ui.ctx()).picker.info;
+    let font = |size: f32| retro_ui::picker_font(ui.ctx(), size);
+    let width = ui.painter().layout_no_wrap(sub.into(), font(SETTINGS_SUB_SIZE), color).size().x;
+    let fits = ((ui.available_width() - 1.0) / width).min(1.0);
+    let sub = egui::RichText::new(sub).font(font(SETTINGS_SUB_SIZE * fits)).color(color);
+    ui.label(sub);
+}
+
+/// A row that is the target as a whole, drawn widgets included. Whether it was clicked.
+fn tap_row(ui: &mut egui::Ui, id: &str, add: &mut dyn FnMut(&mut egui::Ui)) -> bool {
+    let size = egui::vec2(ui.available_width(), SETTINGS_ROW_HEIGHT);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(layout), add);
+    ui.interact(rect, ui.id().with(id), egui::Sense::click()).clicked()
+}
+
+pub fn toggle_row(ui: &mut egui::Ui, (value, label, sub): Toggle) {
+    let theme = retro_ui::theme::theme(ui.ctx());
+    let mut shown = *value;
+    let clicked = tap_row(ui, label, &mut |ui| {
+        let font = retro_ui::picker_font(ui.ctx(), SETTINGS_ROW_SIZE);
+        let title = egui::RichText::new(label).font(font).color(theme.picker.text);
+        ui.checkbox(&mut shown, "");
+        ui.vertical(|ui| {
+            ui.label(title);
+            sub_label(ui, sub);
+        });
+    });
+    if clicked {
+        *value = !*value;
+    }
+}
+
+/// The switches for which releases there are.
+fn release_toggles(settings: &mut Settings) -> Vec<Toggle<'_>> {
+    vec![
+        (&mut settings.hide_ai, "Hide AI", "New releases with AI content will not be shown"),
+        (&mut settings.autoplay, "Autoplay", "Go to next demo on song end or silence"),
+    ]
+}
+
+/// The switches for how those are played.
+pub fn player_toggles(settings: &mut Settings) -> Vec<Toggle<'_>> {
+    vec![
+        (&mut settings.crt, "CRT Filter", "Use Lottes CRT shader"),
+        (&mut settings.fast_load, "Fast Load", "Use Retro Replay for loading"),
+        (&mut settings.disk_sound, "Disk Sound", "Emulate disk loading sounds"),
+    ]
+}
+
 /// A settings row with a button. Whether it was clicked.
 pub fn button_row(ui: &mut egui::Ui, title: &str, sub: &str, enabled: bool) -> bool {
     let theme = retro_ui::theme::theme(ui.ctx());
@@ -65,10 +134,8 @@ impl Ui {
             egui::emath::TSTransform::from_translation(egui::vec2(dx, 0.0)),
         );
         let font = retro_ui::picker_font(ctx, SETTINGS_TEXT_SIZE);
-        let theme = retro_ui::theme::theme(ctx);
         let rect = ctx.content_rect();
-        let old = crate::settings::get();
-        let mut new = old;
+        let mut new = crate::settings::get();
         egui::Area::new(id)
             .order(egui::Order::Foreground)
             .fixed_pos(rect.min)
@@ -79,31 +146,8 @@ impl Ui {
                     .show(ui, |ui| {
                         ui.set_width(rect.width() - 32.0);
                         ui.set_min_height(rect.height() - 32.0);
-                        let widgets = &mut ui.visuals_mut().widgets;
-                        for w in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active]
-                        {
-                            w.bg_fill = egui::Color32::BLACK;
-                            w.bg_stroke = egui::Stroke::new(2.0, egui::Color32::WHITE);
-                            w.fg_stroke = egui::Stroke::new(3.0, egui::Color32::WHITE);
-                        }
-                        let spacing = ui.spacing_mut();
-                        spacing.icon_width = SETTINGS_ROW_SIZE;
-                        spacing.icon_width_inner = SETTINGS_ROW_SIZE * 0.6;
-                        spacing.item_spacing.y = 0.0;
-                        // The whole row is the target, drawn widgets included.
-                        let row =
-                            |ui: &mut egui::Ui, id: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
-                                let size = egui::vec2(ui.available_width(), SETTINGS_ROW_HEIGHT);
-                                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                                let layout = egui::Layout::left_to_right(egui::Align::Center);
-                                ui.scope_builder(
-                                    egui::UiBuilder::new().max_rect(rect).layout(layout),
-                                    add,
-                                );
-                                ui.interact(rect, ui.id().with(id), egui::Sense::click())
-                                    .clicked()
-                            };
-                        let back = row(ui, "back", &mut |ui| {
+                        settings_style(ui);
+                        let back = tap_row(ui, "back", &mut |ui| {
                             ui.label(
                                 egui::RichText::new(format!("{BACK_ARROW}  Settings"))
                                     .font(font.clone()),
@@ -116,43 +160,9 @@ impl Ui {
                             .max_height(rect.height() - 32.0 - SETTINGS_ROW_HEIGHT)
                             .auto_shrink(false);
                         list.show(ui, |ui| {
-                            let rows = vec![
-                                (
-                                    &mut new.hide_ai,
-                                    "Hide AI",
-                                    "New releases with AI content will not be shown",
-                                ),
-                                (
-                                    &mut new.autoplay,
-                                    "Autoplay",
-                                    "Go to next demo on song end or silence",
-                                ),
-                                (&mut new.crt, "CRT Filter", "Use Lottes CRT shader"),
-                                (&mut new.fast_load, "Fast Load", "Use Retro Replay for loading"),
-                                (&mut new.disk_sound, "Disk Sound", "Emulate disk loading sounds"),
-                            ];
-                            let switch = |ui: &mut egui::Ui, (value, label, sub): Toggle| {
-                                let mut shown = *value;
-                                if row(ui, label, &mut |ui| {
-                                    ui.checkbox(&mut shown, "");
-                                    ui.vertical(|ui| {
-                                        ui.label(
-                                            egui::RichText::new(label)
-                                                .font(retro_ui::picker_font(ui.ctx(), SETTINGS_ROW_SIZE))
-                                                .color(theme.picker.text),
-                                        );
-                                        ui.label(
-                                            egui::RichText::new(sub)
-                                                .font(retro_ui::picker_font(ui.ctx(), SETTINGS_SUB_SIZE))
-                                                .color(theme.picker.info),
-                                        );
-                                    });
-                                }) {
-                                    *value = !*value;
-                                }
-                            };
-                            rows.into_iter().for_each(|toggle| switch(ui, toggle));
-                            pages.toggles(&mut new).into_iter().for_each(|toggle| switch(ui, toggle));
+                            release_toggles(&mut new).into_iter().for_each(|toggle| toggle_row(ui, toggle));
+                            player_toggles(&mut new).into_iter().for_each(|toggle| toggle_row(ui, toggle));
+                            pages.toggles(&mut new).into_iter().for_each(|toggle| toggle_row(ui, toggle));
                             pages.rows(self, ui, &mut new);
                             if let Some(updated) = &self.db_updated {
                                 let sub = match updated {
@@ -167,12 +177,19 @@ impl Ui {
                         });
                     });
             });
+        self.change_settings(new);
+    }
+
+    /// Have `new` be the settings. Whether they were others.
+    pub fn change_settings(&mut self, new: Settings) -> bool {
+        let old = crate::settings::get();
         if new != old {
             crate::settings::set(new);
         }
         if new.hide_ai != old.hide_ai {
             self.new_releases_dirty = true;
         }
+        new != old
     }
 
     /// The name of what is shown, the arrows to the others, and OK to have that one.

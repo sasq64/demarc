@@ -9,6 +9,7 @@ use super::book::{self, Book, Part, Shape};
 use super::drop::{Fall, Footprint, OVERHANG, flat};
 use super::made::{Kind, Made};
 use super::model_keys::unshifted;
+use super::note::{self, Click};
 use super::objects::{self, Bounds, Hold, Object, Role};
 use super::pace::Pace;
 use super::pages::{Dialog, PageRequest};
@@ -379,6 +380,7 @@ impl VrApp {
             room.seated = false;
             if room.seat() != seat {
                 controls.seat = Some(room.seat());
+                room.move_dialog(&seat.within(&room.seat()));
             }
             controls.put_back(room);
             room.tidy();
