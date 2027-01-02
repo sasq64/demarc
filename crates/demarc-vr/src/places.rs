@@ -10,6 +10,8 @@ use crate::files::{self, is_document, is_image};
 const BOOK_CASE: &str = "BookCase";
 /// In directories of their own the floppies of the boxes.
 const SHELF: &str = "Shelf";
+/// What the nightstand has.
+pub const NIGHT_STAND: &str = "NightStand";
 /// What was thrown in the bin, until that is emptied.
 const TRASH: &str = "Trash";
 /// How many drawers the desk has, and the nightstand.
@@ -31,7 +33,7 @@ impl Place {
     pub fn dir(self, local: &Path) -> PathBuf {
         match self {
             Self::Desk => local.join("Desk"),
-            Self::NightStand => local.join("NightStand"),
+            Self::NightStand => local.join(NIGHT_STAND),
             Self::Drawer(i) => {
                 let owner = if i < DRAWERS { Self::Desk } else { Self::NightStand };
                 owner.dir(local).join(format!("Drawer{}", i % DRAWERS + 1))

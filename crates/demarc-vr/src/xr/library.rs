@@ -124,7 +124,7 @@ impl Room {
 
     fn add_rack(&mut self, xr: &Device, object: Object, made: &Made, size: Vec3, rack: Rack) -> Result<ThingId> {
         let on_wall = rack.disks.as_ref().and_then(|_| {
-            shelf::on_wall(self.shapes, &object.bounds(), &self.shelved())
+            shelf::on_wall(crate::room::shapes(Location::Room), &object.bounds(), &self.shelved())
         });
         let order = if rack.disks.is_some() { &shelf::BOXES } else { &shelf::HOLDERS };
         let in_case = || Some(shelf::holder(self.free_place(order, Vec3::new(size.z, size.y, size.x))?, size));
@@ -363,7 +363,7 @@ impl Room {
 
     /// See `shelf::free`. What is taken from its place keeps that until it is put elsewhere.
     pub(super) fn free_place(&self, order: &[usize], size: Vec3) -> Option<Vec3> {
-        shelf::free(self.shapes, order, size, &self.shelved())
+        shelf::free(crate::room::shapes(Location::Room), order, size, &self.shelved())
     }
 
     /// The boxes around what has a place on a shelf.
@@ -390,7 +390,35 @@ impl Room {
 
     /// The bookcase is there.
     pub(super) fn has_bookcase(&self) -> bool {
-        !self.mixed && self.location == Location::Room
+        !self.mixed && self.location.has_desk()
+    }
+
+    /// Where a `Thing::shelf` is in the room one is in.
+    pub(super) fn shelf_place(&self, at: &Pose) -> Pose {
+        shelf::moved(crate::room::shapes(Location::Room), self.shapes, at)
+    }
+
+    /// Whether a `Thing::shelf` is on the shelf over the desk, which only the bedroom has.
+    fn has_no_shelf(&self, at: &Pose) -> bool {
+        self.location == Location::RecRoom && shelf::is_on_wall(crate::room::shapes(Location::Room), at)
+    }
+
+    /// Whether it stayed in the bedroom, on the nightstand or on the shelf over the desk.
+    pub(super) fn is_elsewhere(&self, thing: ThingId) -> bool {
+        let Thing { object, shelf, pose, drawer, inside, carried, home, .. } = &self.things[thing];
+        if self.location != Location::RecRoom || !object.is_made() || inside.is_some() || *carried {
+            return false;
+        }
+        if self.on_shelf(thing) {
+            return shelf.is_some_and(|at| self.has_no_shelf(&at));
+        }
+        if let Some(dir) = self.file_dir(thing).filter(|_| home.is_none()) {
+            return dir.strip_prefix(&self.local).is_ok_and(|dir| dir.starts_with(places::NIGHT_STAND));
+        }
+        let night = crate::room::shapes(Location::Room).nightstand;
+        let is_over = |at: Vec3| night.is_some_and(|top| at.clamp(top.min, top.max).with_y(at.y) == at);
+        let at = pose.zip(self.place).map(|(pose, place)| place.find(pose.at(object.bounds().middle())));
+        drawer.is_some_and(|(drawer, _)| drawer >= self.shapes.drawers.len()) || at.is_some_and(is_over)
     }
 
     /// The holder that a magazine is in, or the box of a floppy.
@@ -603,7 +631,11 @@ impl Room {
         if !self.has_bookcase() || home.is_some() || (paper.is_none() && rack.is_none()) {
             return None;
         }
-        let case = shelf::target(self.shapes, self.things[thing].shelf.as_ref())?;
+        let own = self.things[thing].shelf;
+        if own.is_some_and(|at| self.has_no_shelf(&at)) {
+            return None;
+        }
+        let case = shelf::target(self.shapes, own.as_ref())?;
         let inner = ray.within(place);
         let distance = scene::hit_box(case.min, case.max, 0.0, inner)? * place.scale;
         // What stands on the shelves is behind its front.
@@ -612,7 +644,7 @@ impl Room {
             return None;
         }
         let shelf = self.book_place(thing)?;
-        Some(Goal { pose: place.put(&shelf), stack: None, zone: None, shelf: Some(shelf), trash: false })
+        Some(Goal { pose: place.put(&self.shelf_place(&shelf)), stack: None, zone: None, shelf: Some(shelf), trash: false })
     }
 
     /// Take a magazine out of its holder, to where it is now.
@@ -732,10 +764,14 @@ impl Room {
 
     /// Where the files of `thing` are, or will be, if it lies by itself.
     pub(super) fn file_place(&self, thing: ThingId) -> Option<Place> {
+        Place::of(&self.local, self.file_dir(thing)?)
+    }
+
+    fn file_dir(&self, thing: ThingId) -> Option<&Path> {
         let Thing { media, paper, .. } = &self.things[thing];
         let waiting = media.as_ref().and_then(|disk| self.moves.iter().find(|(name, _)| *name == disk.name));
         let file = media.as_ref().map(|disk| &disk.image).or(paper.as_ref().map(|paper| &paper.path))?;
-        Place::of(&self.local, waiting.map(|(_, dir)| dir.as_path()).or(file.parent())?)
+        waiting.map(|(_, dir)| dir.as_path()).or(file.parent())
     }
 
     /// The place that `thing` lies on, or would at `at`.
@@ -756,7 +792,7 @@ impl Room {
         if own.home.is_some() || own.media.is_none() && own.paper.is_none() {
             return true;
         }
-        // Other rooms have only the desk.
+        // Elsewhere there is only the desk.
         if !self.has_bookcase() && self.file_place(thing).is_some() {
             return true;
         }
@@ -787,7 +823,7 @@ impl Room {
         let Some((place, own)) = self.place.zip(own).filter(|_| self.has_bookcase()) else { return };
         let Thing { inside, carried, object, .. } = &self.things[thing];
         let start = object.start();
-        if inside.is_some() || *carried || !self.is_loose(thing) {
+        if inside.is_some() || *carried || !self.is_loose(thing) || self.is_elsewhere(thing) {
             return;
         }
         let lies = match self.drawer_of(thing) {
@@ -838,7 +874,7 @@ impl Room {
     pub(super) fn go_home(&mut self, place: &Pose, thing: ThingId, home: Pose) {
         if let Some(owner) = self.things[thing].out_of {
             self.put_in(place, owner, thing, home, true);
-        } else if self.things[thing].shelf.is_some() {
+        } else if self.things[thing].shelf.is_some_and(|at| !self.has_no_shelf(&at)) {
             let from = self.pose(place, thing);
             self.things[thing].pose = None;
             self.things[thing].fall = Some(Fall::new(from, &self.rest(place, thing)));
@@ -857,8 +893,8 @@ impl Room {
         if let Some(owner) = own.out_of {
             return Some(self.pose(place, owner).put(&self.stand_in(owner, thing)?));
         }
-        if let Some(shelf) = &own.shelf {
-            return Some(place.put(shelf));
+        if let Some(shelf) = own.shelf.filter(|at| !self.has_no_shelf(at)) {
+            return Some(place.put(&self.shelf_place(&shelf)));
         }
         let start = place.put(&own.object.start());
         let spot = |from: &Pose| {

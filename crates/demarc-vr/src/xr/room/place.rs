@@ -580,6 +580,12 @@ impl Room {
     pub(in crate::xr) fn tidy(&mut self) {
         let Some(place) = self.place else { return };
         self.stack_monitor(&place);
+        for thing in self.things.ids().collect::<Vec<_>>() {
+            let is_lost = self.drawer_of(thing).is_some_and(|drawer| drawer >= self.shapes.drawers.len());
+            if is_lost && !self.is_elsewhere(thing) {
+                self.reset(thing);
+            }
+        }
         self.things.ids().collect::<Vec<_>>().into_iter().for_each(|thing| self.settle(thing));
         if self.mixed {
             // There are no drawers to get them from.
@@ -626,7 +632,7 @@ impl Room {
 
     /// Have `thing` lie where it was left, under what has come to that place before it.
     pub(in crate::xr) fn slip_in(&mut self, thing: ThingId) {
-        let Some(place) = self.place else { return };
+        let Some(place) = self.place.filter(|_| !self.is_elsewhere(thing)) else { return };
         let center = self.footprint(&place, thing).center;
         let stack = self.stack(&place, center, None, thing);
         let things: Vec<_> = stack.into_iter().map(|(i, _)| i).chain([thing]).collect();

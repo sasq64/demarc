@@ -39,7 +39,7 @@ pub(super) struct Thing {
     pub(super) carried: bool,
     pub(super) media: Option<Disk>,
     pub(super) paper: Option<Paper>,
-    /// Its place in the bookcase, as the scene has it. It is there while it has no `pose`.
+    /// Its place on the shelves of `Location::Room`, see `Room::shelf_place`. It is there while it has no `pose`.
     pub(super) shelf: Option<Pose>,
     /// Of a magazine holder or a disk box.
     pub(super) rack: Option<Rack>,
@@ -247,8 +247,10 @@ impl Room {
         self.monitor_model = monitor;
         self.keyboard_model = keyboard;
         if location != self.location {
-            // What was left on the bed is not in the hall.
-            self.forget_places();
+            // The bedroom and the rec room share the desk and the bookcase. The others have neither.
+            if self.mixed || mixed || !location.has_desk() || !self.location.has_desk() {
+                self.forget_places();
+            }
             self.location = location;
             self.shapes = crate::room::shapes(location);
         }
@@ -335,6 +337,7 @@ impl Room {
         };
         object.is_there(self.location, self.mixed, self.keyboard_model.id())
             && (!self.on_shelf(thing) || self.has_bookcase())
+            && !self.is_elsewhere(thing)
             && drawer.is_none_or(|(drawer, _)| self.has_bookcase() && self.way_out(drawer) > 0.0)
             && inside.is_none_or(|owner| (shows(owner) || fall.is_some()) && self.is_there(owner))
     }
@@ -394,7 +397,7 @@ impl Room {
             let position = shut.position + out * self.way_out(*drawer);
             return place.put(&Pose { position, ..*shut });
         }
-        pose.unwrap_or_else(|| place.put(&shelf.unwrap_or_else(|| object.start())))
+        pose.unwrap_or_else(|| place.put(&shelf.map_or_else(|| object.start(), |shelf| self.shelf_place(&shelf))))
     }
 
     pub(super) fn poses(&self, place: &Pose) -> Vec<Pose> {

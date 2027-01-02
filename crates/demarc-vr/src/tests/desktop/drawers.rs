@@ -587,3 +587,122 @@ fn the_phone_starts_in_the_top_drawer() {
     run(&mut world, 5);
     assert_eq!(world.vr.room.drawer_of(phone), Some(0));
 }
+
+/// Needs a GPU. What is on the desk, in its drawers and in the bookcase is there in the rec room too, and what the
+/// bedroom alone has a place for waits there.
+#[test]
+#[ignore]
+fn the_rec_room_has_the_desk_and_the_bookcase_of_the_bedroom() {
+    let (device, shot) = device().expect("no GPU");
+    let mut settings = crate::settings::get();
+    (settings.mixed_reality, settings.location, settings.keyboard) = (false, Location::Room, Keyboard::C64);
+    crate::settings::set(settings);
+    retro_core::set_system_dir(Path::new(env!("DEMARC_ROOT")).join("system"));
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("local");
+    crate::places::create(&local);
+    for (place, name) in [(Place::Desk, "a.adf"), (Place::Drawer(1), "b.adf"), (Place::NightStand, "c.adf"), (Place::Drawer(3), "d.adf")] {
+        std::fs::write(place.dir(&local).join(name), "data").unwrap();
+    }
+    let pdf = || crate::documents::tests::pdf(30, (420, 595), "");
+    for holder in ["BookCase/Zzap", "BookCase/Crash", "Shelf/Games"] {
+        std::fs::create_dir_all(local.join(holder)).unwrap();
+        std::fs::write(local.join(holder).join("container.toml"), "").unwrap();
+    }
+    std::fs::write(local.join("BookCase/Zzap/1.pdf"), pdf()).unwrap();
+    std::fs::write(local.join("BookCase/book.pdf"), pdf()).unwrap();
+    crate::paths::set_local_dir(local.clone());
+    let mut app = VrApp::new(Vec::new(), None);
+    let mut world = World::new(&mut app, device, FORMAT).unwrap();
+    world.vr.room.place_file = Some(dir.path().join("monitor.json"));
+    let run = |world: &mut World, frames: u32| {
+        for _ in 0..frames {
+            world.frame(&shot.view, PERIOD).unwrap();
+            std::thread::sleep(PERIOD);
+        }
+    };
+    let mut go = |world: &mut World, location: Location| {
+        settings.location = location;
+        crate::settings::set(settings);
+        run(world, 3);
+        assert_eq!(world.vr.room.location, location);
+    };
+    let book = |world: &World| world.vr.room.things.find(|thing| thing.paper.is_some() && thing.shelf.is_some());
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(20) && book(&world).is_none() {
+        run(&mut world, 1);
+    }
+    let book = book(&world).unwrap();
+    let place = world.vr.room.place.unwrap();
+    let floppies = ["a", "b", "c", "d"].map(|name| {
+        let is_it = |thing: &Thing| thing.media.as_ref().is_some_and(|disk| disk.image.file_stem().unwrap() == name);
+        world.vr.room.things.find(is_it).unwrap()
+    });
+    let rack = |world: &World, name: &str| {
+        world.vr.room.things.find(|thing| thing.rack.as_ref().is_some_and(|rack| rack.dir.ends_with(name))).unwrap()
+    };
+    let (zzap, crash, games) = (rack(&world, "Zzap"), rack(&world, "Crash"), rack(&world, "Games"));
+    // A holder on the desk, and one on the nightstand.
+    let put = |world: &mut World, thing: ThingId, at: Vec3| {
+        let home = world.vr.room.take_up(&place, thing);
+        world.vr.room.things[thing].pose = Some(place.put(&Pose { position: at, ..Pose::IDENTITY }));
+        world.vr.room.drop_from_hand(&place, thing, home);
+        run(world, 40);
+        assert!(!world.vr.room.on_shelf(thing));
+    };
+    let night = crate::room::shapes(Location::Room).nightstand.unwrap();
+    put(&mut world, crash, night.middle().with_y(night.max.y + 0.05));
+    let all = [floppies[0], floppies[1], floppies[2], floppies[3], zzap, crash, games, book];
+    let places = |world: &World| all.map(|thing| world.vr.room.rest(&place, thing));
+    let was = places(&world);
+    let case = |location| crate::shelf::bookcase(crate::room::shapes(location)).unwrap();
+    let by = case(Location::RecRoom).min - case(Location::Room).min;
+
+    go(&mut world, Location::RecRoom);
+    if let Some(dir) = std::env::var_os("MINIMARC_SHOTS") {
+        world.flight.position = Vec3::new(0.9, 0.1, 0.3);
+        look_at(&mut world.flight, case(Location::RecRoom).middle());
+        run(&mut world, 3);
+        shot.read(&world.device).save(Path::new(&dir).join("rec_bookcase.png")).unwrap();
+    }
+    let now = places(&world);
+    assert!(now[0].is_near(&was[0]) && now[1].is_near(&was[1]));
+    for i in [4, 7] {
+        assert!(now[i].position.distance(was[i].position + by) < 1e-4, "{i}");
+        assert!(world.vr.room.is_there(all[i]), "{i}");
+    }
+    for i in [2, 3, 5, 6] {
+        assert!(!world.vr.room.is_there(all[i]), "{i}");
+    }
+
+    // Moved here, kept for the next start, and there in the bedroom too.
+    put(&mut world, zzap, Vec3::new(0.4, scene::DESK + 0.1, -0.7));
+    put(&mut world, floppies[1], DOCUMENTS + Vec3::Y * 0.1);
+    assert_eq!(world.vr.room.file_place(floppies[1]), Some(Place::Desk));
+    world.vr.room.save_places();
+    let moved = places(&world);
+    let head = world.vr.room.head.unwrap();
+    world.vr.room.forget_places();
+    world.vr.room.first_place(head);
+    for (i, (now, moved)) in places(&world).iter().zip(&moved).enumerate() {
+        assert!(now.is_near(moved), "{i}");
+    }
+    go(&mut world, Location::Room);
+    let back = places(&world);
+    for i in [0, 1, 4] {
+        assert!(back[i].is_near(&moved[i]), "{i}");
+    }
+    for i in [2, 3, 5, 6, 7] {
+        assert!(back[i].is_near(&was[i]), "{i}");
+    }
+    assert!(all.iter().all(|&i| i == floppies[3] || world.vr.room.is_there(i)));
+
+    // What is on a table of the rec room is on the desk in the bedroom.
+    go(&mut world, Location::RecRoom);
+    let table = world.vr.room.shapes.tables[0];
+    put(&mut world, floppies[0], table.middle().with_y(table.max.y + 0.1));
+    assert!(world.vr.room.rest(&place, floppies[0]).position.x > table.min.x);
+    go(&mut world, Location::Room);
+    let at = world.vr.room.rest(&place, floppies[0]);
+    assert!(world.vr.room.shapes.top_under(at.position + Vec3::Y * 0.01).is_some(), "{}", at.position);
+}

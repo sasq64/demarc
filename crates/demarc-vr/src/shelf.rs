@@ -179,12 +179,21 @@ pub(super) fn on_wall(shapes: &Shapes, own: &Bounds, taken: &[Bounds]) -> Option
     (front - size.z >= top.min.z).then_some(Pose { position, rotation: Quat::IDENTITY, scale: 1.0 })
 }
 
+/// Whether a place is on that shelf.
+pub(super) fn is_on_wall(shapes: &Shapes, at: &Pose) -> bool {
+    wall(shapes).is_some_and(|wall| at.position.cmpge(wall.min).all() && at.position.cmple(wall.max).all())
+}
+
 /// What is aimed at to put something at its place `at`: that shelf's space, or the bookcase.
 pub(super) fn target(shapes: &Shapes, at: Option<&Pose>) -> Option<Bounds> {
-    let wall = wall(shapes).filter(|wall| {
-        at.is_some_and(|at| at.position.cmpge(wall.min).all() && at.position.cmple(wall.max).all())
-    });
+    let wall = wall(shapes).filter(|_| at.is_some_and(|at| is_on_wall(shapes, at)));
     wall.or_else(|| bookcase(shapes))
+}
+
+/// A place on the shelves of the room `from`, in the bookcase of the room `to`.
+pub(super) fn moved(from: &Shapes, to: &Shapes, at: &Pose) -> Pose {
+    let by = bookcase(from).zip(bookcase(to)).map_or(Vec3::ZERO, |(from, to)| to.min - from.min);
+    Pose { position: at.position + by, ..*at }
 }
 
 /// A holder or a box of that `size` at a place of `free`, its label to the room.

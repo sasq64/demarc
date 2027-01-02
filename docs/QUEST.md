@@ -340,7 +340,11 @@ on the floor. Mixed reality is always the room.
 `Location::RecRoom`, the basement of `models/recroom`, through the room's door; its stair leads back.
 
 - The desk is the room's, at the same place from the seat (`Location::has_desk`): what stands on it, its drawers, the
-  lamp, the bin and the corkboard are there. Places are not saved there, and the library and the boxes are not there.
+  lamp, the bin and the corkboard are there.
+- **The bookcase by the desk is the bedroom's** (2027-01-02, only seen in a test's picture): `Thing::shelf` is always a place on the
+  bedroom's shelves, and `Room::shelf_place` has it in the room one is in. Places are saved in both rooms, in the same files.
+- What is on the nightstand, or on the shelf over the desk, stays in the bedroom (`Room::is_elsewhere`). What is left on a table of the
+  rec room goes to the desk, or back to the bookcase, when one leaves; its files are in `Desk`.
 - `Shapes::sits` are more seats, the sofa and the chairs at the table (`Control::Seat`, `Room::sit`); none
   has a lamp to read by (`Room::reads`). A seat yields to any other control on the ray.
 - `Shapes::tv` shows the monitor's picture: a second emulator layer (`Room::screens`) behind a hole of its own in the
@@ -607,7 +611,7 @@ A comic, `.cbz` or `.cbr`, goes wherever a `.pdf` does.
 - **What is let go shuts and folds first**, where it was let go, and then goes into the holder, to its shelf or onto the desk (`Paper::is_closing`).
 - **The file moves when its thing is let go**: to the holder's directory, to `BookCase` or to the place where it lies. Let go anywhere else the thing goes
   back and nothing moves.
-- Not in Mixed Reality and not at the party, where the bookcase is not. What is on the desk is there.
+- In the rec room too. Not in Mixed Reality and not at the party, where the bookcase is not. What is on the desk is there.
 - The ignored test `a_magazine_goes_from_its_holder...` saves pictures in `$MINIMARC_SHOTS`. It moves files in `$MINIMARC_LOCAL`: give it a copy.
 - **To check in the headset:** how the holder lies in the hand (`HOLDER_*` in `hands.rs`), whether a magazine of 5 mm is easy to point at, how
   long a holder of 400 MB takes to open, and the frame time while one is carried.

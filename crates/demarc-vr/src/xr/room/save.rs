@@ -51,7 +51,7 @@ impl Room {
         self.things[thing].drawer = at.and_then(|at| {
             let middle = at.at(self.things[thing].object.bounds().middle());
             let is_in = |space: &Bounds| middle.cmpge(space.min).all() && middle.cmple(space.max).all();
-            let mut drawers = self.shapes.drawers.iter();
+            let mut drawers = crate::room::shapes(Location::Room).drawers.iter();
             Some((drawers.position(|drawer| is_in(&drawer.inside))?, at))
         });
         self.things[thing].pose = saved.filter(|_| self.things[thing].drawer.is_none());
@@ -66,7 +66,7 @@ impl Room {
     /// The monitor has none: in the real room it is where the scene is. Nor has anything in the
     /// party's hall.
     pub(in crate::xr) fn thing_file(&self, thing: &Thing) -> Option<PathBuf> {
-        let kept = thing.object.role != Role::Screen && self.location == Location::Room;
+        let kept = thing.object.role != Role::Screen && self.location.has_desk();
         self.file(&format!("{}.json", thing.object.name()))
             .filter(|_| kept)
     }
